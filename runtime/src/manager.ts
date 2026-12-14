@@ -427,7 +427,14 @@ export class SessionManager {
   /** Usage-limit fallback (set by index.ts); fed every Claude PTY output frame. */
   fallback?: { waitingSince?(id: string): number | null; onOutput(id: string, userId: string, data?: string): void; sweep?(live: Array<{ id: string; userId: string }>): void; beforeLaunch?(row: { id: string; user_id: string; provider: string; model: string | null }): Promise<{ model: string | null; notice?: string } | null> };
   /** Extra Claude logins (set by index.ts): attributes CLI-refreshed credentials to the right account and forgets extras on disconnect. */
-  accounts?: { adoptAttributed(userId: string, data: CredentialData): Promise<"single" | "active" | "reserve" | "unmatched" | "retry">; reset(userId: string): Promise<void> };
+  accounts?: { adoptAttributed(userId: string, data: CredentialData): Promise<"single" | "active" | "reserve" | "unmatched" | "retry">; reset(userId: string): Promise<void>; activeSlot?(userId: string): Promise<string> };
+  /** Claude account slot each Claude agent's CLI process was launched with (the usage-limit fallback attributes a limit to it). */
+  private readonly launchSlots = new Map<string, string>();
+
+  /** Slot the agent's current Claude process was started with, or null when unknown. */
+  launchSlot(id: string): string | null {
+    return this.launchSlots.get(id) ?? null;
+  }
   /** Test hook: overrides the TUI-ready detection timing. */
   readyTiming?: { quietMs: number; timeoutMs: number };
   /** Agent browser (set by index.ts): its daemon holds the shard awake and is stopped before the home locks. */
@@ -1781,6 +1788,12 @@ export class SessionManager {
         row = { ...row, model: pre.model };
         if (pre.notice) this.queueBootNotice(row.id, pre.notice);
       }
+    }
+    // Remember which login this process starts on (after the launch check, which may have switched it).
+    if (row.provider === "claude" && this.accounts?.activeSlot) {
+      const slot = await this.accounts.activeSlot(row.user_id).catch(() => null);
+      if (slot) this.launchSlots.set(row.id, slot);
+      else this.launchSlots.delete(row.id);
     }
     const definition = getProviderDefinition(row.provider, this.config);
     // Claude's conversation id is the Floq session id; Codex's is discovered and stored.

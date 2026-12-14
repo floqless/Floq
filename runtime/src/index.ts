@@ -117,6 +117,7 @@ claudeAccounts.start();
 // Claude usage-limit fallback: lower model or pause at a limit block, and back again when the window resets.
 const fallback = new FallbackService(pool, {
   readTranscript: (id, userId) => manager.readTranscriptText(id, userId),
+  launchSlot: (id) => manager.launchSlot(id),
   isLive: (id, userId) => Boolean(manager.findLive(id, userId)?.isAlive),
   quietMs: (id) => manager.outputQuietMs(id),
   isIdle: (id, userId) => manager.readAgentTurn(id, userId)?.status !== "working",
@@ -154,7 +155,12 @@ fallback.usage = {
     full.sort((a, b) => Date.parse(b.resetsAt!) - Date.parse(a.resetsAt!));
     return full[0] ? { window: full[0].id, resetsAt: full[0].resetsAt! } : null;
   },
-  claudeWindow: async (userId, windowId) => (await usage.get(userId)).claude?.windows.find((w) => w.id === windowId) ?? null };
+  claudeWindow: async (userId, windowId) => {
+    const claude = (await usage.get(userId)).claude;
+    const w = claude?.windows.find((x) => x.id === windowId);
+    // A value served with an error is the last good one (usage API failing or rate-limited): never proof that a limit was lifted.
+    return w ? { ...w, fresh: !claude?.error } : null;
+  } };
 manager.fallback = fallback;
 void fallback.start().catch((error) => log.error("fallback.start_failed", { error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
 const agentLinks = new AgentLinks(pool);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { CredentialBroker, CredentialData, OAuthProvider } from "./credentials.js";
 import { log } from "./logger.js";
 
@@ -18,12 +19,16 @@ export interface ProviderUsage {
   error?: string;
   /** Label of the active Claude account when it is not the primary one (set by the route, not cached). */
   accountLabel?: string;
+  /** Several Claude logins: each one's state from cached usage (set by the route). */
+  accounts?: Array<{ slot: string; label: string; active: boolean; status: "ok" | "limited" | "unknown"; usedPercent: number | null; resetsAt: string | null; fetchedAt: string | null }>;
 }
 
 const CACHE_MS = 60_000;
 const RATE_LIMIT_BACKOFF_MS = 5 * 60_000;
 const MAX_BACKOFF_MS = 30 * 60_000;
 const MAX_RETRY_AFTER_MS = 60 * 60_000;
+/** Answers for one Claude login are shared this long: the footer (active login) and the account fallback (every slot) ask the same endpoint. */
+const TOKEN_SHARE_MS = 15_000;
 
 /** The usage endpoint answered 429. `retryAfterMs` is its Retry-After header (null when absent). */
 export class RateLimitedError extends Error {
@@ -129,6 +134,11 @@ function isoOf(value: unknown): string | null {
 export class UsageService {
   private readonly cache = new Map<string, Entry>();
   private readonly shapeLogged = new Set<string>();
+  /** Per Claude login (hash of its access token, memory only): one request in flight, a short shared answer, and a 429 gate. */
+  private readonly tokenInflight = new Map<string, Promise<UsageWindow[]>>();
+  private readonly tokenRecent = new Map<string, { at: number; windows: UsageWindow[] }>();
+  private readonly tokenLimited = new Map<string, number>();
+  private readonly inflight = new Map<string, Promise<ProviderUsage | null>>();
 
   constructor(private readonly credentials: CredentialBroker) {}
 
@@ -137,11 +147,21 @@ export class UsageService {
     return { claude, codex };
   }
 
-  private async one(userId: string, provider: OAuthProvider): Promise<ProviderUsage | null> {
+  private one(userId: string, provider: OAuthProvider): Promise<ProviderUsage | null> {
     const key = userId + ":" + provider;
     const cached = this.cache.get(key);
-    if (cached && Date.now() - cached.at < CACHE_MS) return cached.value;
-    if (cached && Date.now() < cached.backoffUntil) return cached.value;
+    if (cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.value);
+    if (cached && Date.now() < cached.backoffUntil) return Promise.resolve(cached.value);
+    // Several footers and polls at once share one request.
+    const running = this.inflight.get(key);
+    if (running) return running;
+    const task = this.load(userId, provider, key).finally(() => this.inflight.delete(key));
+    this.inflight.set(key, task);
+    return task;
+  }
+
+  private async load(userId: string, provider: OAuthProvider, key: string): Promise<ProviderUsage | null> {
+    const cached = this.cache.get(key);
 
     await this.credentials.refresh(userId, provider);
     const data = await this.credentials.get(userId, provider);
@@ -190,6 +210,7 @@ export class UsageService {
   /** Forget the cached usage of a provider (the active Claude account changed: the old account's numbers must not be reported for the new one). */
   invalidate(userId: string, provider: OAuthProvider): void {
     this.cache.delete(userId + ":" + provider);
+    if (provider === "claude") this.tokenRecent.clear(); // the next read asks the API (a short shared answer must not outlive a switch)
   }
 
   /** Windows for a Claude credential that is not necessarily the stored one (a reserve account). Throws on HTTP errors. */
@@ -197,9 +218,40 @@ export class UsageService {
     return this.claude(data);
   }
 
-  private async claude(data: CredentialData): Promise<UsageWindow[]> {
-    const body = await this.getJson(CLAUDE_USAGE_URL, { Authorization: `Bearer ${String(data.accessToken)}`, "anthropic-beta": CLAUDE_BETA }, "claude");
-    return parseClaudeUsage(body);
+  private claude(data: CredentialData): Promise<UsageWindow[]> {
+    const token = String(data.accessToken);
+    const key = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    const now = Date.now();
+    const gate = this.tokenLimited.get(key) ?? 0;
+    // A login the endpoint just rate-limited is not asked again before its Retry-After (asking anyway extends the limit).
+    if (now < gate) return Promise.reject(new RateLimitedError(gate - now));
+    const recent = this.tokenRecent.get(key);
+    if (recent && now - recent.at < TOKEN_SHARE_MS) return Promise.resolve(recent.windows);
+    const running = this.tokenInflight.get(key);
+    if (running) return running;
+    const task = (async () => {
+      try {
+        const windows = parseClaudeUsage(await this.getJson(CLAUDE_USAGE_URL, { Authorization: `Bearer ${token}`, "anthropic-beta": CLAUDE_BETA }, "claude"));
+        this.tokenRecent.set(key, { at: Date.now(), windows });
+        return windows;
+      } catch (error) {
+        if (error instanceof RateLimitedError) this.tokenLimited.set(key, Date.now() + Math.min(MAX_RETRY_AFTER_MS, Math.max(RATE_LIMIT_BACKOFF_MS, error.retryAfterMs ?? 0)));
+        throw error;
+      }
+    })().finally(() => {
+      this.tokenInflight.delete(key);
+      this.prune();
+    });
+    this.tokenInflight.set(key, task);
+    return task;
+  }
+
+  /** Forget per-login entries of rotated tokens. */
+  private prune(): void {
+    if (this.tokenRecent.size + this.tokenLimited.size < 64) return;
+    const now = Date.now();
+    for (const [k, v] of this.tokenRecent) if (now - v.at > TOKEN_SHARE_MS) this.tokenRecent.delete(k);
+    for (const [k, until] of this.tokenLimited) if (until < now) this.tokenLimited.delete(k);
   }
 
   private codexPlan(data: CredentialData): string | null {

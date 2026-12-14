@@ -136,6 +136,8 @@ export interface FallbackState {
   keep?: boolean;
   /** Paused only: when the agent started waiting for the limit (ms epoch). The idle-sleep clock of a waiting agent counts from here, not from the CLI's countdown redraws. */
   waitingAt?: number;
+  /** Paused only: when this park happened (ms epoch). Only usage fetched after it can say the limit was lifted early. */
+  parkedAt?: number;
 }
 
 /** What Floq types into an agent whose usage limit reset. */
@@ -211,6 +213,8 @@ const ACCOUNT_RECHECK_MS = 30 * 60_000;
 export interface FallbackHost {
   /** Tail text of the live Claude agent's transcript, or null. */
   readTranscript(id: string, userId: string): string | null;
+  /** Claude account slot the agent's current CLI process was launched with (null when unknown). A limit it reports belongs to THAT account. */
+  launchSlot?(id: string): string | null;
   isLive(id: string, userId: string): boolean;
   /** ms since the terminal last produced output (Infinity when not live). */
   quietMs(id: string): number;
@@ -258,10 +262,12 @@ export interface FallbackAccounts {
  * Unknown usage (the usage endpoint rate-limits often) means "try it": a reserve that turns out blocked too reports its own
  * limit, gets marked tried and the chain moves on. Skipping it instead left agents parked while a free account sat idle.
  */
-export function accountUsable(windows: UsageWindow[] | null, rateLimitType: string, kind: LimitKind = "window"): boolean {
+export function accountUsable(windows: UsageWindow[] | null, rateLimitType: string, kind: LimitKind = "window", now: number = Date.now()): boolean {
   if (!windows) return true;
+  // A cached window whose reset time has passed says nothing any more (the last value served while the usage API rate-limits).
+  const live = (w: UsageWindow) => !w.resetsAt || !(Date.parse(w.resetsAt) <= now);
   // 98 % and up is exhausted in practice (the CLI blocks at 99-100 %): taking over there would just block again.
-  if (windows.some((w) => w.usedPercent >= NEAR_FULL_PERCENT && (w.id === rateLimitType || w.id === "five_hour" || w.id === "seven_day"))) return false;
+  if (windows.some((w) => live(w) && w.usedPercent >= NEAR_FULL_PERCENT && (w.id === rateLimitType || w.id === "five_hour" || w.id === "seven_day"))) return false;
   // An exhausted extra-usage / spend cap blocks an account whose plan windows still have room.
   return !windows.some((w) => w.id === "extra_usage" && w.usedPercent >= 100 && kind !== "window");
 }
@@ -301,7 +307,7 @@ export function isOldAccountBanner(state: FallbackState | null | undefined, acti
 /** Reserve slots that can take over: usable usage and not already found blocked in this fallback. Pure part of the chain walk. */
 export function walkableSlots(candidates: Array<{ slot: string; windows: UsageWindow[] | null }>, rateLimitType: string, kind: LimitKind, tried: Array<{ slot: string; until: string }>, now: number): string[] {
   const blocked = new Set(tried.filter((t) => Date.parse(t.until) > now).map((t) => t.slot));
-  return candidates.filter((c) => !blocked.has(c.slot) && accountUsable(c.windows, rateLimitType, kind)).map((c) => c.slot);
+  return candidates.filter((c) => !blocked.has(c.slot) && accountUsable(c.windows, rateLimitType, kind, now)).map((c) => c.slot);
 }
 
 /** Add the slot that just got blocked (until its reset, or one hour when unknown); expired entries are dropped. */
@@ -314,7 +320,7 @@ export function markTried(tried: Array<{ slot: string; until: string }> | undefi
 
 export interface FallbackUsage {
   /** Percent used of a Claude window right now (cached ok), or null when unknown. */
-  claudeWindow(userId: string, windowId: string): Promise<{ usedPercent: number; resetsAt: string | null } | null>;
+  claudeWindow(userId: string, windowId: string): Promise<{ usedPercent: number; resetsAt: string | null; /** false: the last value served while the usage API fails (never proof of an early reset). */ fresh?: boolean } | null>;
   /** The window that blocks the ACTIVE Claude account right now (full, reset in the future, latest reset wins), from cached usage; null when none or unknown. */
   claudeBlocked(userId: string): Promise<{ window: string; resetsAt: string } | null>;
 }
@@ -442,8 +448,11 @@ export class FallbackService {
     let event: ClaudeLimitEvent | null = text ? claudeLimitEvent(text) : null;
     const tty = this.ttyEvents.get(id);
     this.ttyEvents.delete(id);
+    // The account whose limit this is: the one the CLI process was LAUNCHED with (it keeps its login until restarted), else the active one.
+    const activeNow = this.accounts ? await this.accounts.activeSlot(userId) : null;
+    const sessionSlot = (this.accounts ? this.host.launchSlot?.(id) : null) ?? activeNow;
     if (!event && tty) {
-      const slot = this.accounts ? await this.accounts.activeSlot(userId) : "primary";
+      const slot = sessionSlot ?? "primary";
       const when = this.now();
       // The banner is a TRIGGER to ask the usage API now, not a verdict: only usage fetched after it can say the window has room.
       const { windows, fresh } = await this.bannerUsage(userId, slot, tty.at);
@@ -486,12 +495,12 @@ export class FallbackService {
     if (state?.current.kind === "codex" && state.scope.window === event.rateLimitType && state.swaps.length > 0 && now - Date.parse(state.swaps[state.swaps.length - 1]!) < 10 * 60_000) {
       ineffective.add(state.current.kind + "@" + event.rateLimitType);
     }
-    const activeNow = this.accounts ? await this.accounts.activeSlot(userId) : null;
     const base: FallbackState = {
       origin: state?.origin ?? { provider: "claude", model: row.model },
-      tried: markTried(state?.tried, activeNow, event.resetsAt, now),
+      // The account that reported the limit is the one found blocked (not the active one, when this process still runs on an older login).
+      tried: markTried(state?.tried, sessionSlot, event.resetsAt, now),
       current: state?.current ?? { kind: "paused" },
-      scope: { window: event.rateLimitType, family, ...(this.accounts ? { slot: await this.accounts.activeSlot(userId) } : {}) },
+      scope: { window: event.rateLimitType, family, ...(sessionSlot ? { slot: sessionSlot } : {}) },
       resetsAt: event.resetsAt,
       since: state?.since ?? new Date(now).toISOString(),
       swaps: (state?.swaps ?? []).filter((at) => now - Date.parse(at) < 3_600_000),
@@ -500,6 +509,19 @@ export class FallbackService {
       ...(state?.lowered ? { lowered: state.lowered } : {}),
     };
     const accountStep = settings.steps.find((st) => st.kind === "account" && st.enabled);
+    // This process still runs on an older login (the global account switch happened after it was launched): its limit is that
+    // account's, not the active one's. The active account was never tried by it: restart it there instead of parking it.
+    if (this.accounts && activeNow && sessionSlot && sessionSlot !== activeNow && override !== "pause") {
+      const activeWindows = await this.accounts.usageOf(userId, activeNow).catch(() => null);
+      const activeTried = (base.tried ?? []).some((t) => t.slot === activeNow && Date.parse(t.until) > now);
+      if (!activeTried && accountUsable(activeWindows, event.rateLimitType, event.kind ?? "window", now)) {
+        done();
+        this.screen.delete(id);
+        log.info("fallback.moved_to_active", { sessionId: id, from: sessionSlot, to: activeNow, window: event.rateLimitType, reason: "launched_on_other_account" });
+        await this.applyAccount(row, userId, event, base, null, true);
+        return;
+      }
+    }
     // An account switch made after this record was written already covers it: just restart this agent on the new login.
     const since = this.accounts ? await this.accounts.activeSince(userId) : null;
     if (this.accounts && since !== null && event.timestamp && Date.parse(event.timestamp) < since) {
@@ -559,11 +581,13 @@ export class FallbackService {
     // (restoreOnce). The normal idle timeout may still put it to sleep meanwhile; the reset then resumes it first. The state, with the
     // reset time, is persisted in the row and re-armed by start().
     const waitingAt = state?.current.kind === "paused" && state.waitingAt ? state.waitingAt : now;
-    const parked: FallbackState = { ...base, current: { kind: "paused" }, parkReason, waitingAt };
+    // The badge names the account the agent is waiting on (the one that reported the limit), so it can be told apart from the active one.
+    const waitLabel = this.accounts && sessionSlot ? (await this.accounts.list(userId).catch(() => [])).find((a) => a.slot === sessionSlot)?.label : undefined;
+    const parked: FallbackState = { ...base, current: { kind: "paused", ...(sessionSlot && waitLabel ? { slot: sessionSlot, label: waitLabel } : {}) }, parkReason, waitingAt, parkedAt: now };
     await this.pool.query("UPDATE agent_sessions SET fallback_state = $3, fallback_last_event = $4 WHERE id = $1 AND user_id = $2", [id, userId, JSON.stringify(parked), event.uuid]);
     this.waiting.set(id, waitingAt);
     this.tellParent(row, userId, event, `waiting for the limit; Floq will send '${PROCEED_TEXT}' at ${resetClock(event.resetsAt)}`);
-    log.info("fallback.park", { sessionId: id, window: event.rateLimitType, reason: plan.reason });
+    log.info("fallback.park", { sessionId: id, window: event.rateLimitType, reason: plan.reason, slot: sessionSlot, activeSlot: activeNow });
     this.schedule(id, userId, event.resetsAt);
   }
 
@@ -623,12 +647,16 @@ export class FallbackService {
       current: { kind: "account", slot: active, label: labelOf(active) },
       swaps: [...base.swaps, new Date(now).toISOString()],
     };
-    // A switch made by hand (or already reverted) has no way back, so nothing would ever clear a badge: only restart the agent then.
+    // A switch made by hand (or already reverted) has no way back, so nothing would ever clear a badge: only restart the agent then
+    // (and drop a waiting state: the agent is no longer waiting for anything).
     const hasWayBack = !alreadySwitched || (await this.accountReturn(userId)) !== null;
+    this.unpark(row.id);
     if (hasWayBack) await this.pool.query("UPDATE agent_sessions SET fallback_state = $3, fallback_last_event = $4 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(next), event.uuid]);
+    else if (row.fallback_state?.current.kind === "paused") await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL, fallback_last_event = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, event.uuid]);
     else await this.pool.query("UPDATE agent_sessions SET fallback_last_event = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, event.uuid]);
     if (!alreadySwitched && originSlot) await this.recordAccountSwitch(userId, active, { slot: originSlot, window: event.rateLimitType, resetsAt: event.resetsAt });
-    this.host.queueNotice(row.id, `[Floq] The Claude usage limit on ${labelOf(originSlot ?? from)} was reached${resetNote(event.resetsAt)}. You are now on ${labelOf(active)}. Continue the task you were working on.`);
+    const blockedSlot = base.scope.slot && base.scope.slot !== active ? base.scope.slot : originSlot ?? from;
+    this.host.queueNotice(row.id, `[Floq] The Claude usage limit on ${labelOf(blockedSlot)} was reached${resetNote(event.resetsAt)}. You are now on ${labelOf(active)}. Continue the task you were working on.`);
     log.info("fallback.account", { sessionId: row.id, window: event.rateLimitType, to: active, switched: !alreadySwitched });
     if (!alreadySwitched) this.tellParent(row, userId, event, `now on your ${labelOf(active)} Claude account`);
     try {
@@ -637,6 +665,74 @@ export class FallbackService {
       this.host.dropNotice(row.id);
       log.warn("fallback.restart_failed", { sessionId: row.id, step: "account", error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
       throw error;
+    }
+    // A global switch: agents waiting for the OLD account's limit can run on the new one now.
+    if (!alreadySwitched && slot) void this.moveWaitingToActive(userId, "account_switched").catch(() => undefined);
+  }
+
+  /** Drop the in-memory waiting marks of an agent (timer and idle-clock): it is no longer waiting for a limit. */
+  private unpark(id: string): void {
+    const timer = this.timers.get(id);
+    if (timer) { clearTimeout(timer); this.timers.delete(id); }
+    this.waiting.delete(id);
+  }
+
+  private readonly moving = new Set<string>();
+  /** Last "proceed" reason per agent ("early:" or "clock:" + slot@reset): at most one of each per reset and account. */
+  private readonly proceeded = new Map<string, string>();
+
+  /**
+   * After the active account changed (fallback switch, swap-back, or by hand): every agent waiting for the limit of ANOTHER account
+   * is restarted on the active one right away, unless the active one is known full or was already found blocked by that agent.
+   */
+  async moveWaitingToActive(userId: string, reason: string): Promise<number> {
+    if (!this.accounts || this.stopped) return 0;
+    const active = await this.accounts.activeSlot(userId);
+    const found = await this.pool.query(`SELECT ${COLUMNS} FROM agent_sessions WHERE user_id = $1 AND provider = 'claude' AND fallback_state->'current'->>'kind' = 'paused'`, [userId]);
+    let moved = 0;
+    for (const row of found.rows as AgentRow[]) {
+      if (await this.moveToActive(row, userId, active, reason).catch((error) => { log.warn("fallback.move_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }); return false; })) moved++;
+    }
+    return moved;
+  }
+
+  /** Restart one waiting agent on the active account (strict resume, with a continue notice). True when it was moved. */
+  private async moveToActive(row: AgentRow, userId: string, active: string, reason: string): Promise<boolean> {
+    const state = row.fallback_state;
+    if (!this.accounts || !state || state.current.kind !== "paused" || state.keep || row.provider !== "claude") return false;
+    const blocked = state.scope.slot;
+    if (!blocked || blocked === active || this.moving.has(row.id)) return false;
+    if ((row.fallback_override?.mode ?? "default") === "pause" || state.parkReason === "pause_override") return false;
+    const now = this.now();
+    if ((state.tried ?? []).some((t) => t.slot === active && Date.parse(t.until) > now)) return false;
+    const windows = await this.accounts.usageOf(userId, active).catch(() => null);
+    if (!accountUsable(windows, state.scope.window, "window", now)) return false;
+    this.moving.add(row.id);
+    try {
+      const labels = await this.accounts.list(userId);
+      const labelOf = (s: string) => labels.find((a) => a.slot === s)?.label ?? "another account";
+      const hasWayBack = (await this.accountReturn(userId)) !== null;
+      const next: FallbackState | null = hasWayBack
+        ? { ...state, current: { kind: "account", slot: active, label: labelOf(active) }, swaps: [...state.swaps.filter((at) => now - Date.parse(at) < 3_600_000), new Date(now).toISOString()], parkReason: undefined, waitingAt: undefined, parkedAt: undefined }
+        : null;
+      this.unpark(row.id);
+      await this.pool.query("UPDATE agent_sessions SET fallback_state = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, next ? JSON.stringify(next) : null]);
+      log.info("fallback.moved_to_active", { sessionId: row.id, from: blocked, to: active, window: state.scope.window, reason });
+      this.host.queueNotice(row.id, `[Floq] The Claude usage limit on ${labelOf(blocked)} was reached${resetNote(state.resetsAt)}. You are now on ${labelOf(active)}. Continue the task you were working on.`);
+      try {
+        if (this.host.isLive(row.id, userId)) await this.host.restart(userId, row.id);
+        else await this.host.resume(userId, row.id);
+      } catch (error) {
+        this.host.dropNotice(row.id);
+        // Put the waiting state back so the reset timer still resumes it.
+        await this.pool.query("UPDATE agent_sessions SET fallback_state = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(state)]).catch(() => undefined);
+        this.waiting.set(row.id, state.waitingAt ?? now);
+        this.schedule(row.id, userId, state.resetsAt);
+        throw error;
+      }
+      return true;
+    } finally {
+      this.moving.delete(row.id);
     }
   }
 
@@ -664,6 +760,7 @@ export class FallbackService {
     if (timer) { clearTimeout(timer); this.accountTimers.delete(userId); }
     await this.pool.query("UPDATE user_settings SET claude_account_return = NULL WHERE user_id = $1", [userId]);
     await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account'", [userId]);
+    void this.moveWaitingToActive(userId, "account_changed_by_user").catch(() => undefined);
   }
 
   /** User-level swap-back timer for an account switch (one per user). */
@@ -726,6 +823,8 @@ export class FallbackService {
       await this.pool.query("UPDATE user_settings SET claude_account_return = NULL WHERE user_id = $1", [userId]);
     }
     await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account'", [userId]);
+    // Agents waiting for the limit of the account just left (it may reset much later than this one) run on the restored one now.
+    if (record && this.accounts) void this.moveWaitingToActive(userId, "account_restored").catch(() => undefined);
     return true;
   }
 
@@ -758,28 +857,47 @@ export class FallbackService {
     const row = await this.load(id, userId);
     const state = row?.fallback_state;
     if (!row || !state || state.keep) return;
-    // The account that was blocked decides the reset (it may not be the active one after an account switch).
-    const slotWindows = state.scope.slot && this.accounts && state.scope.slot !== (await this.accounts.activeSlot(userId)) ? await this.accounts.usageOf(userId, state.scope.slot).catch(() => null) : null;
-    // Fresh API answer first (a manual or early reset shows up there at once); the cached value only when the API cannot answer.
-    const checkSlot = state.scope.slot ?? (this.accounts ? await this.accounts.activeSlot(userId) : null);
-    const freshWindows = this.accounts?.freshUsageOf && checkSlot ? await this.accounts.freshUsageOf(userId, checkSlot, this.now() - 60_000).catch(() => null) : null;
-    const freshWindow = freshWindows?.length ? freshWindows.find((x) => x.id === state.scope.window) ?? null : null;
-    const w = freshWindow ?? (slotWindows ? slotWindows.find((x) => x.id === state.scope.window) ?? null : await this.usage?.claudeWindow(userId, state.scope.window).catch(() => null));
-    // Before the reported reset only real usage decides: still full or unknown -> look again in a few minutes (attempts are not used up);
-    // known and no longer full -> the limit was cleared early (usage reset, extra usage): resume now instead of sleeping until the clock says so.
+    const active = this.accounts ? await this.accounts.activeSlot(userId) : null;
+    // Waiting for ANOTHER account's limit while the active one has room: run there now instead of waiting for that reset.
+    if (state.current.kind === "paused" && active && state.scope.slot && state.scope.slot !== active) {
+      if (await this.moveToActive(row, userId, active, "reset_check")) return;
+    }
+    // The account that was blocked (the one this agent runs on) decides the reset, not necessarily the active one.
+    const checkSlot = state.scope.slot ?? active;
+    const now = this.now();
+    // Only usage fetched after this agent was parked can prove the limit was lifted: an earlier value is what it ran into.
+    const since = Math.max(now - 60_000, state.parkedAt ?? 0);
+    const freshWindows = this.accounts?.freshUsageOf && checkSlot ? await this.accounts.freshUsageOf(userId, checkSlot, since).catch(() => null) : null;
     const resetAt = state.resetsAt ? Date.parse(state.resetsAt) : NaN;
-    const untilReset = Number.isFinite(resetAt) ? resetAt + RESET_GRACE_MS - this.now() : NaN;
+    const untilReset = Number.isFinite(resetAt) ? resetAt + RESET_GRACE_MS - now : NaN;
+    const key = (checkSlot ?? "") + "@" + (state.resetsAt ?? "");
     if (untilReset > 1_000) {
-      const blocked = !w || (w.usedPercent >= 100 && (!w.resetsAt || Date.parse(w.resetsAt) > this.now()));
-      if (blocked) { this.arm(id, userId, Math.min(EARLY_CHECK_MS, untilReset), attempt); return; }
-      log.info("fallback.early_reset", { sessionId: id, window: state.scope.window });
+      // Before the reported reset: only FRESH usage of the account this agent is on may say "cleared early". A cached value (the last
+      // one served while the usage API is rate-limited) is exactly what showed 30 % on an exhausted account and typed "proceed" again and again.
+      let room: boolean | null = null;
+      if (freshWindows && freshWindows.length) room = accountUsable(freshWindows, state.scope.window, "window", now) && !freshWindows.some((w) => w.id === state.scope.window && w.usedPercent >= NEAR_FULL_PERCENT);
+      else if (!this.accounts) {
+        const u = await this.usage?.claudeWindow(userId, state.scope.window).catch(() => null);
+        if (u && u.fresh !== false) room = !(u.usedPercent >= 100 && (!u.resetsAt || Date.parse(u.resetsAt) > now));
+      }
+      // One early resume per reset and account: a limit that comes straight back waits for the clock instead of a second "proceed".
+      if (!room || this.proceeded.get(id) === "early:" + key) {
+        if (room) log.info("fallback.proceed_skipped", { sessionId: id, slot: checkSlot, resetsAt: state.resetsAt, why: "early_already_sent" });
+        this.arm(id, userId, Math.min(EARLY_CHECK_MS, untilReset), attempt);
+        return;
+      }
+      log.info("fallback.early_reset", { sessionId: id, window: state.scope.window, slot: checkSlot });
+      this.proceeded.set(id, "early:" + key);
       await this.restore(id, userId, { force: false });
       return;
     }
+    const freshWindow = freshWindows?.length ? freshWindows.find((x) => x.id === state.scope.window) ?? null : null;
+    const cached = checkSlot && this.accounts ? await this.accounts.usageOf(userId, checkSlot).catch(() => null) : null;
+    const w = freshWindow ?? (cached ? cached.find((x) => x.id === state.scope.window) ?? null : await this.usage?.claudeWindow(userId, state.scope.window).catch(() => null));
     // Known and still full: stay on the fallback and look again later.
-    if (w && w.usedPercent >= 100 && (!w.resetsAt || Date.parse(w.resetsAt) > this.now())) {
+    if (w && w.usedPercent >= 100 && (!w.resetsAt || Date.parse(w.resetsAt) > now)) {
       const next = RETRY_STILL_BLOCKED_MS[attempt];
-      this.arm(id, userId, next ?? (w.resetsAt ? Date.parse(w.resetsAt) - this.now() + RESET_GRACE_MS : 30 * 60_000), attempt + 1);
+      this.arm(id, userId, next ?? (w.resetsAt ? Date.parse(w.resetsAt) - now + RESET_GRACE_MS : 30 * 60_000), attempt + 1);
       return;
     }
     // Unknown (usage API failing, other window id) is not "reset": look once more after a short delay before trusting the clock.
@@ -787,6 +905,13 @@ export class FallbackService {
       this.arm(id, userId, UNKNOWN_RETRY_MS, 1);
       return;
     }
+    if (this.proceeded.get(id) === "clock:" + key && !(freshWindow && freshWindow.usedPercent < NEAR_FULL_PERCENT)) {
+      // Already resumed once at this reset and limited again with the same reset time: only fresh usage with room sends another one.
+      log.info("fallback.proceed_skipped", { sessionId: id, slot: checkSlot, resetsAt: state.resetsAt, why: "clock_already_sent" });
+      this.arm(id, userId, 15 * 60_000, attempt + 1);
+      return;
+    }
+    this.proceeded.set(id, "clock:" + key);
     await this.restore(id, userId, { force: false });
   }
 
@@ -856,6 +981,7 @@ export class FallbackService {
         // The agent kept running idle in its terminal: type "proceed" once (the state is already cleared, so it is never sent twice).
         // A CLI sitting in its own "continuing automatically at <time>" wait gets an Esc first (see typeMessage), so it acts now.
         void this.host.notifyParent(userId, id, PROCEED_TEXT).catch(() => undefined);
+        log.info("fallback.proceed", { sessionId: id, slot: state.scope.slot ?? null, resetsAt: state.resetsAt, why: options.force ? "manual" : (this.proceeded.get(id) ?? "clock").split(":")[0] });
         return;
       }
       // Wake first, clear after: a resume that fails keeps the state and tries again later, it never strands the agent.
@@ -871,6 +997,7 @@ export class FallbackService {
       }
       await clear();
       this.waiting.delete(id);
+      log.info("fallback.proceed", { sessionId: id, slot: state.scope.slot ?? null, resetsAt: state.resetsAt, why: options.force ? "manual" : "resume" });
       return;
     }
     // Model step. User intent wins: a model changed by hand cancels the swap-back.
@@ -969,6 +1096,7 @@ export class FallbackService {
       await this.pool.query("UPDATE agent_sessions SET fallback_state = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(next)]);
       await this.recordAccountSwitch(userId, plan.slot, { slot: base.origin.slot ?? from, window: blocked.window, resetsAt: blocked.resetsAt });
       log.info("fallback.launch_account", { sessionId: row.id, window: blocked.window, to: plan.slot });
+      void this.moveWaitingToActive(userId, "account_switched").catch(() => undefined);
       return { model: stored.model, notice: `[Floq] The Claude usage limit${resetNote(blocked.resetsAt)} was reached on your other account. You are on ${label}.` };
     }
     return null;
@@ -1043,6 +1171,8 @@ export interface FallbackBadge {
   keep: boolean;
   /** Paused only: why (wording of the toast and the tooltip). */
   reason?: "no_step" | "pause_override" | "fallback_loop" | "steps_unavailable";
+  /** Paused only: label of the Claude account whose limit the agent waits for (set when several accounts are connected). */
+  account?: string;
 }
 
 export function fallbackBadge(state: FallbackState | null | undefined): FallbackBadge | null {
@@ -1053,6 +1183,6 @@ export function fallbackBadge(state: FallbackState | null | undefined): Fallback
     case "model": return { kind: "model", label: state.current.model ? modelLabel(state.current.model) : "lower model", ...common };
     case "account": return { kind: "account", label: state.current.label ?? "another account", ...common };
     case "codex": return { kind: "codex", label: "Codex", ...common };
-    default: return { kind: "paused", label: "Waiting for limit", ...common, ...(state.parkReason ? { reason: state.parkReason } : {}) };
+    default: return { kind: "paused", label: "Waiting for limit", ...common, ...(state.parkReason ? { reason: state.parkReason } : {}), ...(state.current.label ? { account: state.current.label } : {}) };
   }
 }

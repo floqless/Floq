@@ -1299,6 +1299,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         const accounts = await claudeAccounts.list(userId).catch(() => []);
         const active = accounts.find((a) => a.active);
         if (accounts.length > 1 && active && active.slot !== "primary") all.claude = { ...all.claude, accountLabel: active.label };
+        // Several logins: which one is in use and which are limited or unknown (from cached values only; never a request).
+        if (accounts.length > 1) all.claude = { ...all.claude, accounts: await claudeAccounts.usageSummary(userId).catch(() => []) };
       }
       return send(res, 200, all);
     }

@@ -1173,7 +1173,12 @@ test("terminalBannerStale: usage decides when known; with usage unknown a 5-hour
 import { isOldAccountBanner } from "../dist/fallback.js";
 import { backoffMs, parseRetryAfter, UsageService } from "../dist/usage.js";
 
-const BANNER_TEXT = "You've hit your 5-hour limit · resets 4:20am (UTC)\r\n";
+/** A banner whose reset is one hour from now (a fixed clock time made these tests depend on the time of day they ran at). */
+const BANNER_TEXT = (() => {
+  const at = new Date(Date.now() + 3_600_000);
+  const h = at.getUTCHours();
+  return `You've hit your 5-hour limit · resets ${h % 12 || 12}:${String(at.getUTCMinutes()).padStart(2, "0")}${h < 12 ? "am" : "pm"} (UTC)\r\n`;
+})();
 type Win = Array<{ id: string; usedPercent: number }>;
 function bannerSetup(opts: { stale: Win | null; fresh?: Win | null }) {
   const h = harness({ transcript: "", settings: accountChain() });
@@ -1272,4 +1277,31 @@ test("usage backoff: doubles, honours Retry-After, is capped; UsageService stops
     await svc.get("u1");
     assert.equal(fetches, 1, "no second request inside the backoff");
   } finally { globalThis.fetch = realFetch; }
+});
+
+test("production 2026-12-14: an agent still running on the old login hits that login's limit after the global switch: it is restarted on the active login with room, not parked", async () => {
+  const h = harness({ transcript: jl(user("go"), limit(fiveHour, "five_hour", "e1")), settings: accountChain() });
+  // The global switch already happened (another agent hit the limit first): Work is active and has room; this agent's CLI started on Primary.
+  const a = fakeAccounts({ active: "acct_b0b0b0b0", since: null, usage: okUsage, reserves: ["primary", "acct_c1c1c1c1"] });
+  h.svc.accounts = a.api;
+  (h.svc as unknown as { host: FallbackHost }).host.launchSlot = () => "primary";
+  await h.svc.evaluate("a1", "u1");
+  assert.deepEqual(a.st.switches, [], "no second global switch");
+  assert.deepEqual(h.calls, ["restart:opus"], "restarted once on the active login");
+  assert.notEqual(h.row.fallback_state?.current.kind, "paused", "not parked");
+  assert.match(h.notices[0]!, /usage limit on Primary was reached.*You are now on Work\. Continue the task/);
+  h.svc.stop();
+});
+
+test("production 2026-12-14: the limit of the login the agent runs on is not blamed on the active login", async () => {
+  // Same as above but the active login is known full too: the agent parks, and the account marked tried is the one it ran on.
+  const h = harness({ transcript: jl(user("go"), limit(fiveHour, "five_hour", "e1")), settings: accountChain() });
+  const a = fakeAccounts({ active: "acct_b0b0b0b0", since: null, usage: { acct_b0b0b0b0: [{ id: "five_hour", usedPercent: 100 }], acct_c1c1c1c1: [{ id: "five_hour", usedPercent: 100 }] }, reserves: ["primary", "acct_c1c1c1c1"] });
+  h.svc.accounts = a.api;
+  (h.svc as unknown as { host: FallbackHost }).host.launchSlot = () => "primary";
+  await h.svc.evaluate("a1", "u1");
+  assert.equal(h.row.fallback_state?.current.kind, "paused");
+  assert.equal(h.row.fallback_state?.scope.slot, "primary", "waiting for the login it actually runs on");
+  assert.ok((h.row.fallback_state?.tried ?? []).some((t) => t.slot === "primary"), "primary marked tried");
+  h.svc.stop();
 });

@@ -77,10 +77,29 @@ async function defaultProfile(accessToken: string): Promise<{ accountUuid: strin
 const LEGACY_IDENTITY = /^[^:]+$/;
 /** After a failed usage read (429 above all), the slot is not asked again for this long; the last known value is served. */
 const USAGE_BACKOFF_MS = 5 * 60_000;
+/** A forced (fresh) usage read of one slot is sent at most this often: many agents hitting a limit together must not become a burst of requests (that is what rate-limits the endpoint for an hour). */
+const FORCE_MIN_INTERVAL_MS = 30_000;
+/** Usage older than this is reported as unknown in the account summary. */
+const SUMMARY_STALE_MS = 10 * 60_000;
+
+export interface AccountUsageSummary {
+  slot: string;
+  label: string;
+  active: boolean;
+  /** limited: a plan window is full (until resetsAt); ok: room; unknown: no recent usage (rate-limited, failing or never read). */
+  status: "ok" | "limited" | "unknown";
+  usedPercent: number | null;
+  resetsAt: string | null;
+  fetchedAt: string | null;
+}
 
 export class ClaudeAccounts {
   private readonly chains = new Map<string, Promise<unknown>>();
-  private readonly usageCache = new Map<string, { at: number; windows: UsageWindow[] | null; backoffUntil: number; failures?: number }>();
+  private readonly usageCache = new Map<string, { at: number; windows: UsageWindow[] | null; backoffUntil: number; failures?: number; attempt?: number }>();
+  /** One usage request in flight per slot: concurrent callers share it. */
+  private readonly usageInflight = new Map<string, Promise<UsageWindow[] | null>>();
+  /** usage_not_fresh log lines per slot, at most one per minute (the count of suppressed ones goes with it). */
+  private readonly notFreshLog = new Map<string, { at: number; suppressed: number }>();
   private timer: NodeJS.Timeout | undefined;
   /** Called before a switch (outside the per-user chain): adopt any credential the CLI rotated in the sandbox file, so a rotated refresh token is not lost. */
   beforeSwitch?: (userId: string) => Promise<void>;
@@ -430,15 +449,51 @@ export class ClaudeAccounts {
     const windows = await this.loadUsage(userId, slot, true);
     const entry = this.usageCache.get(userId + ":" + slot);
     if (windows && entry && entry.at >= since) return windows;
-    log.info("claude_accounts.usage_not_fresh", { userId, slot, backoffMs: Math.max(0, (entry?.backoffUntil ?? 0) - Date.now()) });
+    const key = userId + ":" + slot;
+    const seen = this.notFreshLog.get(key);
+    if (seen && Date.now() - seen.at < 60_000) seen.suppressed++;
+    else {
+      log.info("claude_accounts.usage_not_fresh", { userId, slot, backoffMs: Math.max(0, (entry?.backoffUntil ?? 0) - Date.now()), ...(seen?.suppressed ? { suppressed: seen.suppressed } : {}) });
+      this.notFreshLog.set(key, { at: Date.now(), suppressed: 0 });
+    }
     return null;
   }
 
-  private async loadUsage(userId: string, slot: string, force: boolean): Promise<UsageWindow[] | null> {
-    if (!this.fetchUsage || !SLOT.test(slot)) return null;
+  /** Per-account usage from the cache only (never a request): which account is active and which are limited or unknown. */
+  async usageSummary(userId: string): Promise<AccountUsageSummary[]> {
+    const now = Date.now();
+    return (await this.list(userId)).map((a) => {
+      const entry = this.usageCache.get(userId + ":" + a.slot);
+      const windows = (entry?.windows ?? []).filter((w) => w.id === "five_hour" || w.id === "seven_day" || w.id === "seven_day_opus" || w.id === "seven_day_sonnet");
+      const live = windows.filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > now);
+      const full = live.filter((w) => w.usedPercent >= 98).sort((x, y) => Date.parse(y.resetsAt ?? "") - Date.parse(x.resetsAt ?? ""))[0];
+      const top = [...live].sort((x, y) => y.usedPercent - x.usedPercent)[0];
+      const recent = Boolean(entry && entry.at > 0 && now - entry.at < SUMMARY_STALE_MS);
+      // A full window stays known until its reset even when the value is old; room is only "ok" while the value is recent.
+      const status: AccountUsageSummary["status"] = full ? "limited" : recent && top ? "ok" : "unknown";
+      return { slot: a.slot, label: a.label, active: a.active, status, usedPercent: full?.usedPercent ?? top?.usedPercent ?? null, resetsAt: full?.resetsAt ?? top?.resetsAt ?? null, fetchedAt: entry && entry.at > 0 ? new Date(entry.at).toISOString() : null };
+    });
+  }
+
+  private loadUsage(userId: string, slot: string, force: boolean): Promise<UsageWindow[] | null> {
+    if (!this.fetchUsage || !SLOT.test(slot)) return Promise.resolve(null);
     const key = userId + ":" + slot;
     const hit = this.usageCache.get(key);
-    if (hit && ((!force && Date.now() - hit.at < USAGE_CACHE_MS) || Date.now() < hit.backoffUntil)) return hit.windows;
+    const now = Date.now();
+    if (hit && ((!force && now - hit.at < USAGE_CACHE_MS) || now < hit.backoffUntil)) return Promise.resolve(hit.windows);
+    // Coalesce: a request already on its way answers every caller; a forced read right after another attempt serves the cache.
+    const running = this.usageInflight.get(key);
+    if (running) return running;
+    if (force && hit && now - (hit.attempt ?? 0) < FORCE_MIN_INTERVAL_MS) return Promise.resolve(hit.windows);
+    const task = this.fetchSlotUsage(userId, slot, key).finally(() => this.usageInflight.delete(key));
+    this.usageInflight.set(key, task);
+    return task;
+  }
+
+  private async fetchSlotUsage(userId: string, slot: string, key: string): Promise<UsageWindow[] | null> {
+    const hit = this.usageCache.get(key);
+    if (hit) hit.attempt = Date.now();
+    else this.usageCache.set(key, { at: 0, windows: null, backoffUntil: 0, attempt: Date.now() });
     const active = await this.activeSlot(userId);
     let data: CredentialData | null;
     if (slot === active) data = await this.credentials.get(userId, "claude");
@@ -448,8 +503,8 @@ export class ClaudeAccounts {
     }
     if (!data) return null;
     try {
-      const windows = await this.fetchUsage(data);
-      this.usageCache.set(key, { at: Date.now(), windows, backoffUntil: 0, failures: 0 });
+      const windows = await this.fetchUsage!(data);
+      this.usageCache.set(key, { at: Date.now(), windows, backoffUntil: 0, failures: 0, attempt: Date.now() });
       return windows;
     } catch (error) {
       // Serve the last known value and stop asking for a while: hammering a 429 only extends the rate limit.
@@ -457,7 +512,7 @@ export class ClaudeAccounts {
       const limited = error instanceof RateLimitedError || (error instanceof Error && error.message === "rate_limited");
       const failures = (hit?.failures ?? 0) + 1;
       const wait = limited ? backoffMs(failures, error instanceof RateLimitedError ? error.retryAfterMs : null) : USAGE_BACKOFF_MS;
-      this.usageCache.set(key, { at: hit?.at ?? 0, windows: last, backoffUntil: Date.now() + wait, failures });
+      this.usageCache.set(key, { at: hit?.at ?? 0, windows: last, backoffUntil: Date.now() + wait, failures, attempt: Date.now() });
       log.warn("claude_accounts.usage_failed", { userId, slot, reason: error instanceof Error ? error.message.slice(0, 80) : "unknown" });
       return last;
     }

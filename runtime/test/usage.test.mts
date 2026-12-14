@@ -91,6 +91,7 @@ test("service: 429 keeps the last windows", async () => {
   await svc.get("u5");
   restore();
   (svc as any).cache.get("u5:claude").at = 0;
+  (svc as any).tokenRecent.clear(); // the 15 s shared answer per login would serve the 200 again
   restore = stubFetch(429, {});
   try {
     const r = await svc.get("u5");
