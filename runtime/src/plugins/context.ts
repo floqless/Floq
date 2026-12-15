@@ -321,7 +321,7 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
     kv: {
       async get(userId, key) {
         checkKey(key);
-        const r = await deps.pool.query("SELECT settings->'__kv'->$3::text AS v FROM floq_plugin_user_settings WHERE plugin_id = $1 AND user_id = $2", [id, userId, key]);
+        const r = await deps.pool.query("SELECT (CASE WHEN jsonb_typeof(settings->'__kv') = 'object' THEN settings->'__kv' ELSE '{}'::jsonb END)->$3::text AS v FROM floq_plugin_user_settings WHERE plugin_id = $1 AND user_id = $2", [id, userId, key]);
         return r.rows[0]?.v ?? undefined;
       },
       async set(userId, key, value) {
@@ -331,7 +331,7 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
           `INSERT INTO floq_plugin_user_settings (plugin_id, user_id, settings)
            VALUES ($1, $2, jsonb_build_object('__kv', jsonb_build_object($3::text, $4::jsonb)))
            ON CONFLICT (plugin_id, user_id) DO UPDATE SET
-             settings = jsonb_set(floq_plugin_user_settings.settings, '{__kv}', COALESCE(floq_plugin_user_settings.settings->'__kv', '{}'::jsonb) || jsonb_build_object($3::text, $4::jsonb)),
+             settings = jsonb_set(floq_plugin_user_settings.settings, '{__kv}', (CASE WHEN jsonb_typeof(floq_plugin_user_settings.settings->'__kv') = 'object' THEN floq_plugin_user_settings.settings->'__kv' ELSE '{}'::jsonb END) || jsonb_build_object($3::text, $4::jsonb)),
              updated_at = now()`,
           [id, userId, key, json],
         );

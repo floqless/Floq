@@ -771,11 +771,13 @@ export class PluginHost {
       await this.pool.query("UPDATE floq_plugins SET config = $2::jsonb, updated_at = now() WHERE id = $1", [e.id, JSON.stringify(values)]);
       return;
     }
+    // __kv is host-owned state. Ignore any value that reaches this method and preserve only an object-valued stored KV.
+    const { __kv: _ignored, ...settings } = values;
     await this.pool.query(
       `INSERT INTO floq_plugin_user_settings (plugin_id, user_id, settings) VALUES ($1,$2,$3::jsonb)
        ON CONFLICT (plugin_id, user_id) DO UPDATE SET
-         settings = $3::jsonb || COALESCE(jsonb_build_object('__kv', floq_plugin_user_settings.settings->'__kv'), '{}'::jsonb), updated_at = now()`,
-      [e.id, userId, JSON.stringify(values)]);
+         settings = $3::jsonb || jsonb_build_object('__kv', CASE WHEN jsonb_typeof(floq_plugin_user_settings.settings->'__kv') = 'object' THEN floq_plugin_user_settings.settings->'__kv' ELSE '{}'::jsonb END), updated_at = now()`,
+      [e.id, userId, JSON.stringify(settings)]);
   }
 
   // ---- agent access and webhooks ----

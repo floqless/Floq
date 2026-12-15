@@ -2,6 +2,7 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { PluginHost } from "../dist/plugins/host.js";
 import { FETCH_MAX_BYTES, USER_FETCH_MAX_BYTES, hostAllowed, matchRoute, compilePattern } from "../dist/plugins/context.js";
+import { migrateApp } from "../src/db.ts";
 import { fakePool, closeAll } from "./fixtures/plugins/pgPool.mts";
 import { makeEcho } from "./fixtures/plugins/echo/index.mts";
 
@@ -98,6 +99,47 @@ test("kv: namespaced per plugin and user, does not leak into settings", async ()
   assert.deepEqual(await ctx.kv.get("u1", "cursor"), { n: 2 });
   assert.equal(await ctx.kv.get("u1", "other"), "x");
   assert.deepEqual((await db.query("SELECT enabled FROM floq_plugin_user_settings")).rows, [{ enabled: false }]);
+});
+
+test("kv: JSON null is treated as an empty object by reads and writes", async () => {
+  const { ctx, pool, db } = await setup();
+  await pool.query("UPDATE floq_plugin_user_settings SET settings = jsonb_set(settings, '{__kv}', 'null'::jsonb, true) WHERE plugin_id = 'echo' AND user_id = 'u1'");
+  assert.equal(await ctx.kv.get("u1", "missing"), undefined);
+  await ctx.kv.set("u1", "repaired", { ok: true });
+  assert.deepEqual(await ctx.kv.get("u1", "repaired"), { ok: true });
+  assert.deepEqual((await db.query("SELECT settings->'__kv' AS kv FROM floq_plugin_user_settings WHERE plugin_id = 'echo' AND user_id = 'u1'")).rows[0].kv, { repaired: { ok: true } });
+});
+
+test("plugin KV migration folds malformed arrays in order and is idempotent", async () => {
+  const { pool, db, addUser } = await fakePool();
+  await addUser("kv-user");
+  const payload = "x".repeat(11_000_000);
+  const malformed = [null, { keep: "first", replaced: 1 }, ...Array.from({ length: 11_736 }, (_, replaced) => ({ replaced })), { replaced: 3, added: true, payload }];
+  const settings = JSON.stringify({ greeting: "preserved", __kv: malformed });
+  assert.ok(Buffer.byteLength(settings) > 11_000_000, "exercise a production-sized malformed value");
+  await pool.query("INSERT INTO floq_plugin_user_settings (plugin_id, user_id, settings) VALUES ('legacy-kv', 'kv-user', $1::jsonb)", [settings]);
+  await migrateApp(pool as never);
+  const first = (await db.query("SELECT settings FROM floq_plugin_user_settings WHERE plugin_id = 'legacy-kv' AND user_id = 'kv-user'")).rows[0].settings;
+  assert.deepEqual(Object.keys(first.__kv).sort(), ["added", "keep", "payload", "replaced"]);
+  assert.equal(first.greeting, "preserved");
+  assert.equal(first.__kv.keep, "first");
+  assert.equal(first.__kv.replaced, 3);
+  assert.equal(first.__kv.added, true);
+  assert.equal(first.__kv.payload.length, payload.length);
+  await migrateApp(pool as never);
+  const second = (await db.query("SELECT settings FROM floq_plugin_user_settings WHERE plugin_id = 'legacy-kv' AND user_id = 'kv-user'")).rows[0].settings;
+  assert.deepEqual(Object.keys(second.__kv).sort(), Object.keys(first.__kv).sort());
+  assert.equal(second.__kv.replaced, first.__kv.replaced);
+  assert.equal(second.__kv.payload.length, first.__kv.payload.length);
+});
+
+test("settings saves preserve host-owned KV", async () => {
+  const { ctx, host, pool, db } = await setup();
+  await ctx.kv.set("u1", "survives", "yes");
+  await host.handle({ userId: "u1", method: "PUT", pathname: "/v1/plugins/echo/settings", query: new URLSearchParams(), readBody: async () => ({ settings: { greeting: "saved" } }), requireAdmin: async () => undefined });
+  assert.equal(await ctx.kv.get("u1", "survives"), "yes");
+  const row = (await db.query("SELECT settings FROM floq_plugin_user_settings WHERE plugin_id = 'echo' AND user_id = 'u1'")).rows[0].settings;
+  assert.deepEqual(row, { greeting: "saved", __kv: { survives: "yes" } });
 });
 
 test("schedule: runs never overlap and stop with the plugin", async (t) => {

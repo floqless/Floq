@@ -551,6 +551,31 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
   await migrateOrganizations(pool);
   // Last: its triggers need agent_sessions and agent_progress.
   await pool.query(MODEL_OUTCOMES_SQL);
+  // Older plugin KV writes could concatenate an array when __kv was JSON null. Fold array entries in order
+  // (later values win), and normalize any other malformed value. The WHERE clause keeps this cheap after repair.
+  await pool.query(`
+    UPDATE floq_plugin_user_settings AS s
+    SET settings = jsonb_set(
+      CASE WHEN jsonb_typeof(s.settings) = 'object' THEN s.settings ELSE '{}'::jsonb END,
+      '{__kv}',
+      CASE
+        WHEN jsonb_typeof(s.settings->'__kv') = 'object' THEN s.settings->'__kv'
+        WHEN jsonb_typeof(s.settings->'__kv') = 'array' THEN COALESCE((
+          SELECT jsonb_object_agg(latest.key, latest.value)
+          FROM (
+            SELECT DISTINCT ON (entry.key) entry.key, entry.value
+            FROM jsonb_array_elements(s.settings->'__kv') WITH ORDINALITY AS item(value, ordinality)
+            CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(item.value) = 'object' THEN item.value ELSE '{}'::jsonb END) AS entry(key, value)
+            ORDER BY entry.key, item.ordinality DESC
+          ) AS latest
+        ), '{}'::jsonb)
+        ELSE '{}'::jsonb
+      END,
+      true
+    )
+    WHERE jsonb_typeof(s.settings) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(s.settings->'__kv') IS DISTINCT FROM 'object'
+  `);
 }
 
 /**
