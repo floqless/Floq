@@ -1026,6 +1026,9 @@ fn native_material(state: tauri::State<'_, NativeMaterial>) -> String {
 /// event alone is not proof: dragging the title bar or focusing the webview also reports a blur.
 #[tauri::command]
 fn native_material_window_active(window: WebviewWindow) -> bool {
+    if require_main(&window).is_err() {
+        return false;
+    }
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
