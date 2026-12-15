@@ -1,9 +1,11 @@
 import { useEffect, useRef } from "react";
-import { IconArrowsMaximize, IconPlayerPlay, IconRefresh, IconX } from "@tabler/icons-react";
+import { IconArrowsMaximize, IconPlayerPlay, IconRefresh, IconRoute, IconX } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatModelDecision } from "@/lib/model-decision";
 import { ActivityIndicator } from "@/components/agents/activity-indicator";
 import { PROVIDER_LABEL } from "@/components/agents/provider";
 import { RoleGlyph, roleLabel, roleThemeProps } from "@/lib/role-icons";
@@ -37,6 +39,7 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
   }, [session, onWake]);
 
   const dormant = !!session && session.state !== "running" && session.state !== "starting";
+  const decisionHint = session?.modelDecision ? formatModelDecision(session.modelDecision) : null;
   return (
     <Dialog open={session !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
@@ -61,6 +64,23 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
               <Badge variant="outline" className="h-5 shrink-0 text-[10px] font-normal capitalize leading-none">{session.state}</Badge>
               <ActivityIndicator session={session} className="self-center" />
               {session.role && <Badge variant="secondary" data-testid="role-chip" className="role-chip h-5 shrink-0 gap-1 text-[10px] font-normal leading-none"><RoleGlyph roleId={session.role} size={11} />{roleLabel(session.role)}</Badge>}
+              {decisionHint && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Badge
+                      variant="outline"
+                      data-testid="model-decision"
+                      title={decisionHint}
+                      aria-label={decisionHint}
+                      className="hidden h-5 max-w-[24rem] shrink-0 gap-1 truncate text-[10px] font-normal leading-none text-muted-foreground sm:inline-flex"
+                    >
+                      <IconRoute size={11} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">{decisionHint}</span>
+                    </Badge>
+                  </TooltipTrigger>
+                  <TooltipContent>{decisionHint}</TooltipContent>
+                </Tooltip>
+              )}
               <div className="ml-auto flex shrink-0 items-center gap-1">
                 <SessionProviderSwitch key={session.id} session={session} compact />
                 {dormant && (

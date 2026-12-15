@@ -6,9 +6,11 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
-import { IconPlayerPlay, IconSearch, IconChevronUp, IconChevronDown, IconX, IconGitCompare, IconUpload } from "@tabler/icons-react";
+import { IconPlayerPlay, IconSearch, IconChevronUp, IconChevronDown, IconX, IconGitCompare, IconRoute, IconUpload } from "@tabler/icons-react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { formatModelDecision } from "@/lib/model-decision";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { createPortal } from "react-dom";
@@ -680,6 +682,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         : null;
     const overlayTitle =
         session.state === "failed" ? "This agent failed" : session.state === "exited" ? "This agent exited" : "This agent is asleep";
+    const decisionHint = session.modelDecision ? formatModelDecision(session.modelDecision) : null;
 
     return (
         <div {...providerThemeProps(session.provider)} className={cn("absolute inset-0 flex-col", active ? "flex" : "hidden")}>
@@ -695,7 +698,24 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                                 className={cn("size-2 shrink-0 rounded-full", STATE_DOT[session.state])}
                             />
                         </>}
-                        <div className="ml-auto flex shrink-0 items-center">
+                        <div className="ml-auto flex shrink-0 items-center gap-1">
+                            {decisionHint && (
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Badge
+                                            variant="outline"
+                                            data-testid="model-decision"
+                                            title={decisionHint}
+                                            aria-label={decisionHint}
+                                            className="hidden h-5 max-w-[22rem] shrink-0 gap-1 truncate text-[10px] font-normal leading-none text-muted-foreground sm:inline-flex"
+                                        >
+                                            <IconRoute size={11} className="shrink-0" aria-hidden="true" />
+                                            <span className="truncate">{decisionHint}</span>
+                                        </Badge>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{decisionHint}</TooltipContent>
+                                </Tooltip>
+                            )}
                             <SessionProviderSwitch key={session.id} session={session} />
                             <Tooltip>
                                 <TooltipTrigger asChild>

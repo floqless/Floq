@@ -2,8 +2,9 @@ import { memo, useRef } from "react";
 import { Handle, NodeResizer, Position, useConnection, type Node, type NodeProps } from "@xyflow/react";
 import { RoleGlyph, roleLabel, roleThemeProps } from "@/lib/role-icons";
 import { ORCHESTRATOR_TEXT, orchestratorLabel } from "@/lib/runtime/orchestrator";
-import { IconChevronDown, IconChevronRight, IconLink, IconNote, IconPlayerPlay, IconRefresh, IconWindowMaximize } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronRight, IconLink, IconNote, IconPlayerPlay, IconRefresh, IconRoute, IconWindowMaximize } from "@tabler/icons-react";
 import { cn } from "cn";
+import { formatModelDecision } from "@/lib/model-decision";
 import { Badge } from "@/components/ui/badge";
 import { FallbackBadge } from "./fallback-badge";
 import { ConversationHistoryMenu, StartFreshWithSummaryButton } from "./conversation-history-menu";
@@ -64,6 +65,7 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
   const tail = getMirrorTail(id);
   const sleeping = session.state === "sleeping";
   const parentNote = session.parentSessionId ? `Subagent of ${sessions.find((item) => item.id === session.parentSessionId)?.title ?? "its parent"}` : null;
+  const decisionHint = session.modelDecision ? formatModelDecision(session.modelDecision) : null;
   const waking = ctx.waking.has(id);
   const links = ctx.linkInfo[id];
   const barRef = useRef<HTMLTextAreaElement>(null);
@@ -103,18 +105,30 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
           </Button>
           <span className="inline-flex shrink-0" title={STATE_LABEL[session.state].text}><AgentAvatar session={session} size={20} /></span>
           <ProviderMark provider={session.provider} />
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={[session.title, parentNote].filter(Boolean).join(" · ")}>{session.title}</span>
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={[session.title, parentNote, decisionHint].filter(Boolean).join(" · ")}>{session.title}</span>
           <ActivityIndicator session={session} />
           {session.state === "failed" && <span data-testid="agent-state" className="shrink-0 text-[10px] font-medium text-destructive">Failed</span>}
           {session.fallback && <FallbackBadge sessionId={session.id} fallback={session.fallback} />}
           {isLead && (
-            <Badge variant="outline" className={cn("role-chip h-4 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal", ORCHESTRATOR_TEXT)} title={[orchestratorLabel(lead), parentNote].filter(Boolean).join(" · ")} aria-label={`Orchestrator (lead), ${orchestratorLabel(lead)}`}>
+            <Badge variant="outline" className={cn("role-chip h-4 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal", ORCHESTRATOR_TEXT)} title={[orchestratorLabel(lead), parentNote, decisionHint].filter(Boolean).join(" · ")} aria-label={`Orchestrator (lead), ${orchestratorLabel(lead)}`}>
               <RoleGlyph roleId="orchestrator" size={10} />{roleLabel("orchestrator")}
             </Badge>
           )}
           {session.role && !isLead && (
-            <Badge variant="secondary" data-testid="role-chip" className="role-chip h-4 shrink-0 gap-0.5 px-1 text-[10px] font-normal @[420px]/head:px-1.5" title={[roleLabel(session.role), parentNote].filter(Boolean).join(" · ")} aria-label={[roleLabel(session.role), parentNote].filter(Boolean).join(", ")}>
+            <Badge variant="secondary" data-testid="role-chip" className="role-chip h-4 shrink-0 gap-0.5 px-1 text-[10px] font-normal @[420px]/head:px-1.5" title={[roleLabel(session.role), parentNote, decisionHint].filter(Boolean).join(" · ")} aria-label={[roleLabel(session.role), parentNote].filter(Boolean).join(", ")}>
               <RoleGlyph roleId={session.role} size={10} /><span className="hidden @[420px]/head:inline">{roleLabel(session.role)}</span>
+            </Badge>
+          )}
+          {decisionHint && (
+            <Badge
+              variant="outline"
+              data-testid="model-decision"
+              className="h-4 max-w-[14rem] shrink-0 gap-0.5 truncate px-1.5 text-[10px] font-normal text-muted-foreground"
+              title={decisionHint}
+              aria-label={decisionHint}
+            >
+              <IconRoute size={10} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{decisionHint}</span>
             </Badge>
           )}
         </div>

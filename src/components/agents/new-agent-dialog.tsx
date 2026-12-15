@@ -11,6 +11,8 @@ import { ORCHESTRATOR_HINT, ORCHESTRATOR_ROLE } from "@/lib/runtime/orchestrator
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { formatModelDecision } from "@/lib/model-decision";
+import { usePlugins } from "@/plugins/host";
 import type { AgentRole, CreateSessionInput, ProviderId } from "@/lib/runtime/types";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RoleGlyph, roleLabel } from "@/lib/role-icons";
@@ -30,6 +32,8 @@ const GENERALIST = "__generalist__";
 
 export default function NewAgentDialog() {
     const { client, info, newAgentOpen, newAgentOrigin, setNewAgentOpen, upsertSession, openSession, focusOnCanvas, view, refresh, projects, projectsLoading, activeProjectId, activeWorkspaceId, selectProject, createProject } = useRuntime();
+    const { plugins } = usePlugins();
+    const jevActive = plugins.some((p) => p.id === "jev-router");
     const [chosen, setChosen] = useState<ProviderId>(() => loadComposerPrefs().provider);
     const [modelByProvider, setModelByProvider] = useState<Record<string, string>>(() => loadComposerPrefs().models);
     const [title, setTitle] = useState("");
@@ -100,6 +104,9 @@ export default function NewAgentDialog() {
             if (!(await confirmAutoApprove(client, provider))) return;
             const session = await client.createSession(input);
             upsertSession(session);
+            if (session.modelDecision) {
+                toast.info(formatModelDecision(session.modelDecision));
+            }
             // Started from the canvas: stay on it and select + centre the new node. The terminal dialog opens only on an explicit "Open".
             if (view === "canvas" && session.projectId) focusOnCanvas(session);
             else openSession(session, newAgentOrigin);
@@ -245,7 +252,11 @@ export default function NewAgentDialog() {
                                 ))}
                             </SelectContent>
                         </Select>
-                        {role && !model && <p className="text-xs text-muted-foreground">Model: Auto, chosen for this role ({roles.find((r) => r.id === role)?.capability}).</p>}
+                        {role && !model && (
+                            <p data-testid="auto-model-hint" className="text-xs text-muted-foreground">
+                                Model: Auto, chosen for this role ({roles.find((r) => r.id === role)?.capability}){jevActive ? " · Jev routing active" : ""}.
+                            </p>
+                        )}
                     </div>
                 )}
 

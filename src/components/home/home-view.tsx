@@ -27,6 +27,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { LoadingState } from "@/components/ui/spinner";
 import { loadComposerPrefs, saveComposerPrefs } from "@/lib/prefs";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { formatModelDecision } from "@/lib/model-decision";
 import { ORCHESTRATOR_HINT, ORCHESTRATOR_ROLE, isOrchestrator } from "@/lib/runtime/orchestrator";
 import type { CreateSessionInput, ProviderId, SessionState, SessionSummary } from "@/lib/runtime/types";
 import ProjectPicker from "@/components/projects/project-picker";
@@ -217,13 +218,20 @@ export default function HomeView() {
             ]);
             if (orchestratorResult.status === "fulfilled" && orchestratorResult.value) {
                 upsertSession(orchestratorResult.value);
-                toast.success(`Orchestrator added to ${projectLabel}`, { description: ORCHESTRATOR_HINT });
+                toast.success(`Orchestrator added to ${projectLabel}`, {
+                    description: orchestratorResult.value.modelDecision
+                        ? `${ORCHESTRATOR_HINT} ${formatModelDecision(orchestratorResult.value.modelDecision)}`
+                        : ORCHESTRATOR_HINT,
+                });
             } else if (orchestratorResult.status === "rejected") {
                 toast.warning("Could not add an orchestrator", { description: errorMessage(orchestratorResult.reason) });
             }
             if (taskResult.status === "rejected") throw taskResult.reason;
             const session = taskResult.value;
             upsertSession(session);
+            if (session.modelDecision) {
+                toast.info(formatModelDecision(session.modelDecision));
+            }
             if (withFiles) {
                 try { await deliverWithAttachments(session, text); } catch (e) { toast.error("Could not send the task to the agent", { description: errorMessage(e) }); }
                 attachments.clear();

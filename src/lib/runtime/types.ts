@@ -15,6 +15,36 @@ export type KeyProviderId = "opencode" | "antigravity";
 
 export type SessionState = "starting" | "running" | "sleeping" | "exited" | "failed";
 
+/** Mirrors runtime/src/modelTiers.ts ModelTier. */
+export type ModelTier = "fast" | "standard" | "strong" | "top";
+
+/** Mirrors runtime/src/plugins/sdk.ts ReasoningEffort. */
+export type ReasoningEffort = "low" | "medium" | "high";
+
+/** Mirrors runtime/src/plugins/modelAdvisor.ts AdviceReason. */
+export type AdviceReason = "advice" | "cache" | "low-confidence" | "no-advice" | "no-task" | "timeout" | "error" | "circuit-open" | "disabled";
+
+/** Mirrors runtime/src/plugins/modelAdvisor.ts ModelDecision. Never holds task text, keys or headers. */
+export interface ModelDecision {
+  advisor: string | null;
+  source: string | null;
+  tier: ModelTier | null;
+  effort: ReasoningEffort | null;
+  confidence: number | null;
+  defaultTier: ModelTier | null;
+  finalTier: ModelTier | null;
+  model: string | null;
+  reason: AdviceReason;
+  latencyMs: number;
+  costUsd: number | null;
+  taskHash: string | null;
+  taskChars: number;
+  /** Set by the session manager: why the user's own agent outcomes replaced the default pick with `model`. */
+  adaptive?: string;
+  /** Set by the session manager: false when the provider's CLI has no way to take the effort. */
+  effortApplied?: boolean;
+}
+
 /** One provider conversation an agent has had (agent_conversations). `current` = the one a resume continues. */
 export interface AgentConversation {
   id: string;
@@ -53,6 +83,10 @@ export interface SessionSummary {
   resumeCount: number;
   sleepReason: string | null;
   model?: string | null;
+  /** Reasoning effort the CLI was started with. */
+  effort?: ReasoningEffort | null;
+  /** Set for an automatic model pick: what was chosen and why ("Auto → …" hint). */
+  modelDecision?: ModelDecision | null;
   /** The Codex login used by this agent, including the primary account. */
   codexAccountId?: string | null;
   /** Agent role preset id, or null/absent for a generalist. "orchestrator" = the only role that can recruit. */
@@ -340,6 +374,8 @@ export interface CreateSessionInput {
   lead?: boolean;
   /** Model id, or "auto" to let the role's capability choose. */
   model?: string;
+  /** Reasoning effort for CLIs that take one; an "auto" pick may set it. */
+  effort?: ReasoningEffort;
   /** Agent role preset id from /v1/agent-roles. */
   role?: string;
   /** Initial prompt passed to the CLI at launch. */

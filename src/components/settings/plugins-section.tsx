@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { IconChevronDown, IconDownload, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { toast } from "sonner";
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,6 +20,17 @@ import { useIsAdmin } from "./use-admin";
 import PluginCatalogDialog from "./plugin-catalog-dialog";
 import { MigrationNotice, PluginCredentials } from "./plugin-credentials";
 import { SettingsGroup, SettingsPage } from "./ui";
+
+const JEV_ROUTER_PLUGIN_ID = "jev-router";
+const JEV_PRIVACY_ACK_KEY = "floq:jev-router-privacy-ack";
+
+function hasJevPrivacyAck(): boolean {
+    try { return localStorage.getItem(JEV_PRIVACY_ACK_KEY) === "1"; } catch { return false; }
+}
+
+function saveJevPrivacyAck(): void {
+    try { localStorage.setItem(JEV_PRIVACY_ACK_KEY, "1"); } catch { /* storage blocked */ }
+}
 
 const STATUS: Record<PluginStatus, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
     available: { label: "Off", variant: "outline" },
@@ -157,6 +168,7 @@ export default function PluginsSection() {
     const [typed, setTyped] = useState("");
     const [alsoData, setAlsoData] = useState(false);
     const [uninstalling, setUninstalling] = useState(false);
+    const [jevConfirm, setJevConfirm] = useState<{ plugin: PluginInfo; level: "install" | "user" } | null>(null);
     // Integrations (WhatsApp) are bundled plugins with their own page: Settings > Integrations.
     const listed = all.filter((p) => !isIntegration(p));
 
@@ -240,6 +252,14 @@ export default function PluginsSection() {
         }
     }
 
+    function requestToggle(plugin: PluginInfo, on: boolean, level: "install" | "user") {
+        if (plugin.id === JEV_ROUTER_PLUGIN_ID && on && !hasJevPrivacyAck()) {
+            setJevConfirm({ plugin, level });
+            return;
+        }
+        void toggle(plugin, on, level);
+    }
+
     return (
         <SettingsPage title="Plugins" description="Plugins add screens and task sources to Floq. Each plugin keeps its own credentials, separate from Secrets. WhatsApp is built in: see Integrations.">
             <MigrationNotice items={migrations} onDismiss={() => void dismissMigrations()} />
@@ -259,8 +279,8 @@ export default function PluginsSection() {
                 {listed.map((plugin) => (
                     <PluginRow
                         key={plugin.id} plugin={plugin} isAdmin={isAdmin} busy={busyId === plugin.id}
-                        onToggleInstall={(on) => void toggle(plugin, on, "install")}
-                        onToggleUser={(on) => void toggle(plugin, on, "user")}
+                        onToggleInstall={(on) => requestToggle(plugin, on, "install")}
+                        onToggleUser={(on) => requestToggle(plugin, on, "user")}
                         deprecated={deprecated[plugin.id]} update={updates[plugin.id]} updating={updatingId === plugin.id} onUpdate={() => void applyUpdate(plugin, updates[plugin.id])}
                         onUninstall={plugin.source === "installed" ? () => askUninstall(plugin) : undefined}
                     />
@@ -291,6 +311,36 @@ export default function PluginsSection() {
                         <Button variant="destructive" loading={uninstalling} disabled={!removing || !confirmMatches(typed, removing.id) || uninstalling} data-slot="plugin-uninstall-confirm" onClick={() => void uninstall()}>
                             Uninstall
                         </Button>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+            <AlertDialog open={!!jevConfirm} onOpenChange={(o) => { if (!o) setJevConfirm(null); }}>
+                <AlertDialogContent data-slot="jev-privacy-dialog">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Turn on {jevConfirm?.plugin.name}?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Recruit task text (up to 4 KB, scrubbed) is sent to OpenRouter/TypeSafe to choose a model.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
+                        <p>
+                            Secrets, tokens, email addresses, and home paths are scrubbed first. Jev has no EU in-region routing.
+                        </p>
+                    </div>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                            data-slot="jev-privacy-confirm"
+                            onClick={() => {
+                                if (!jevConfirm) return;
+                                const pending = jevConfirm;
+                                saveJevPrivacyAck();
+                                setJevConfirm(null);
+                                void toggle(pending.plugin, true, pending.level);
+                            }}
+                        >
+                            Turn on
+                        </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
