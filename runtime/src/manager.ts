@@ -42,7 +42,8 @@ import { CLAUDE_CONVERSATION_SQL, canSwitchTo, endConversation, listConversation
 import { classifyResumeExit, resumeRetryDelay, bootRetryDelay, isTransientBootError, claudeProjectSlug, RESUME_FAILED_REASON, RESUME_FAILED_TITLE, BOOT_PAUSED_TITLE, type ResumeExitKind } from "./resumeRecovery.js";
 import { claudeTranscriptPath, readClaudeNativeTitle, readCodexNativeTitle, readTranscriptHead, readTranscriptTail } from "./nativeTitle.js";
 import { fallbackBadge, type FallbackState, type ProviderSwitch } from "./fallback.js";
-import { resolveTierModel } from "./modelTiers.js";
+import { resolveTierModel, tierFromRole } from "./modelTiers.js";
+import { adaptiveModelFor, recordRecruit } from "./modelOutcomes.js";
 import { codexQuotaFailure, type CodexAccountFallback, type CodexQuotaFailure } from "./codexAccountFallback.js";
 import { agentStatus, analyzeTranscript, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
 import { composeRolePrompt, getAgentRole, parseRoleId, requestedModelFor } from "./roles.js";
@@ -2573,8 +2574,16 @@ export class SessionManager {
   /** Plugins that advise "auto" model picks (the plugin host's registry, wired at boot). */
   modelAdvisors: ModelAdvisorRegistry | null = null;
 
-  private autoModel(userId: string, provider: string, role: Parameters<typeof decideAutoModel>[0]["role"], task: string | null, catalog: () => Promise<ModelEntry[]>): Promise<AutoModel> {
-    return decideAutoModel({ registry: this.modelAdvisors, userId, provider, role, task, catalog, secrets: () => this.vault.redactionValues(userId) });
+  private async autoModel(userId: string, provider: string, role: Parameters<typeof decideAutoModel>[0]["role"], task: string | null, catalog: () => Promise<ModelEntry[]>): Promise<AutoModel> {
+    let cached: Promise<ModelEntry[]> | undefined;
+    const readCatalog = () => (cached ??= catalog());
+    const picked = await decideAutoModel({ registry: this.modelAdvisors, userId, provider, role, task, catalog: readCatalog, secrets: () => this.vault.redactionValues(userId) });
+    // The user's own outcomes may prefer another model of the same tier than the rules' pick.
+    const tier = picked.decision.finalTier;
+    const proven = picked.model && tier
+      ? await adaptiveModelFor(this.pool, userId, { provider, role: role?.id ?? null, tier, model: picked.model }, readCatalog)
+      : null;
+    return proven ? { ...picked, model: proven.model, decision: { ...picked.decision, model: proven.model, adaptive: proven.reason } } : picked;
   }
 
   /** `floq models --explain`: what an "auto" recruit of this task would pick. Nothing is created. */
@@ -2763,6 +2772,12 @@ export class SessionManager {
     try {
       const session = await this.launch(inserted.rows[0] as Row, profile, handle, false, prompt);
       log.info("session.create", { sessionId: id, userId, provider: input.provider, promptLength: prompt?.length ?? 0 });
+      if (input.provider !== "shell") {
+        await recordRecruit(this.pool, {
+          sessionId: id, userId, parentSessionId: options.parentSessionId ?? null, provider: input.provider, model,
+          role: role?.id ?? null, tier: decision?.finalTier ?? (role ? tierFromRole(role) : null), task: input.prompt,
+        }).catch((error) => log.warn("model.outcome_record_failed", { sessionId: id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
+      }
       return session.toSummary();
     } catch (error) {
       await this.pool.query("DELETE FROM agent_sessions WHERE id = $1", [id]);

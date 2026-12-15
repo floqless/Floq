@@ -131,6 +131,8 @@ export interface ModelDecision {
   costUsd: number | null;
   taskHash: string | null;
   taskChars: number;
+  /** Set by the session manager: why the user's own agent outcomes replaced the default pick with `model`. */
+  adaptive?: string;
   /** Set by the session manager: false when the provider's CLI has no way to take the effort. */
   effortApplied?: boolean;
 }
@@ -205,6 +207,10 @@ export async function decideAutoModel(input: AutoModelInput): Promise<AutoModel>
 
 /** "Auto → sonnet · strong · effort high (jev-router 0.87)" or "Auto → CLI default (role default; jev-router timeout)". */
 export function formatDecision(decision: ModelDecision): string {
+  return describePick(decision) + (decision.adaptive ? "; from your outcomes: " + decision.adaptive : "");
+}
+
+function describePick(decision: ModelDecision): string {
   const model = decision.model ?? "CLI default";
   if (decision.confidence === null) {
     const why = decision.advisor ? "; " + decision.advisor + " " + decision.reason : "";

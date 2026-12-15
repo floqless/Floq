@@ -54,6 +54,8 @@ export interface PublicSettings {
   subagentCeilings: SubagentCeilings;
   /** The user has answered the one-time "auto-approve runs commands without prompts" confirmation. */
   autoApproveAcknowledged: boolean;
+  /** Automatic model choice may prefer a model the user's own agent outcomes show does better (default on; no effect below 20 runs). */
+  adaptiveModels: boolean;
   /** What happens when a Claude agent hits its plan usage limit (default: lower model only). */
   usageFallback: UsageFallback;
   /** Claude sessions load the user's claude.ai connectors (default on; applies to new or restarted sessions). */
@@ -88,6 +90,7 @@ export interface SettingsPatch {
   /** The whole chain; null resets to the defaults. */
   usageFallback?: UsageFallback | null;
   claudeAiConnectors?: boolean;
+  adaptiveModels?: boolean;
   agentBrowser?: boolean;
   agentBrowserEgress?: BrowserEgressMode;
 }
@@ -151,6 +154,7 @@ export class SettingsStore {
       subagentMaxTotal: row?.subagent_max_total ?? null,
       subagentCeilings: this.subagentCeilings,
       autoApproveAcknowledged: Boolean(row?.auto_approve_ack_at),
+      adaptiveModels: row?.adaptive_models !== false,
       usageFallback: readUsageFallback(row?.usage_fallback),
       claudeAiConnectors: row?.claude_ai_connectors !== false,
       agentBrowser: row?.agent_browser !== false,
@@ -215,6 +219,10 @@ export class SettingsStore {
       let next: unknown = patch.usageFallback;
       if (next !== null && typeof next === "object" && "codexChain" in next) next = reconcileCodexAccounts(next, await this.usageFallback(userId));
       push("usage_fallback", next === null ? null : JSON.stringify(parseUsageFallback(next)));
+    }
+    if (patch.adaptiveModels !== undefined) {
+      if (typeof patch.adaptiveModels !== "boolean") throw badRequest("adaptiveModels must be a boolean");
+      push("adaptive_models", patch.adaptiveModels);
     }
     if (patch.claudeAiConnectors !== undefined) {
       if (typeof patch.claudeAiConnectors !== "boolean") throw badRequest("claudeAiConnectors must be a boolean");

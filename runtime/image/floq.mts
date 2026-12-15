@@ -48,6 +48,7 @@ Commands:
   floq setup [--dry-run] [--agents]                              add Floq's workflow to this project's CLAUDE.md (no-op when already present)
   floq session restart                   restart this agent to reload its current configuration
   floq models [--provider claude|codex|opencode|antigravity] [--explain TASK [--role ID]]   (--explain: what an "auto" recruit of this task would pick; with Jev routing on, only the role and the scrubbed task are sent)
+  floq models --scorecard   (success, escalation and duration per provider, role and model, from your own agents' outcomes)
   floq roles                             one line per agent role preset (compare, then pick)
   floq role ID                           full description of a role: when to use, handoffs, model advice
   floq ask <UUID|Name> "prompt" [--timeout SECONDS] [--no-wait] [--chars N | --full]
@@ -251,7 +252,7 @@ const usage = (): never => {
 };
 
 const allowedOptions: Record<string, string[]> = {
-  top: ["project", "here", "interval", "once"], list: ["project", "here", "all-projects"], agents: ["project", "here", "all-projects"], link: [], roles: [], role: [], models: ["provider", "explain", "role"], ask: ["timeout", "wait", "no-wait", "chars", "full", "file"], inbox: [], progress: ["percent", "status", "file"], "ask-parent": ["file"], watch: ["since", "timeout", "reply"], wait: ["timeout", "chars", "full"], check: ["chars", "full"],
+  top: ["project", "here", "interval", "once"], list: ["project", "here", "all-projects"], agents: ["project", "here", "all-projects"], link: [], roles: [], role: [], models: ["provider", "explain", "role", "scorecard"], ask: ["timeout", "wait", "no-wait", "chars", "full", "file"], inbox: [], progress: ["percent", "status", "file"], "ask-parent": ["file"], watch: ["since", "timeout", "reply"], wait: ["timeout", "chars", "full"], check: ["chars", "full"],
   decision: ["question", "options-json", "detail", "ttl", "wait"],
   notify: ["title", "body", "level", "category", "action-url", "action-canvas", "action-agent", "action-settings", "action-label"],
   session: [], browser: [], port: ["protocol", "reason"], plugin: ["json"], display: [], approval: ["action", "detail", "target", "wait", "timeout", "consume"],
@@ -342,6 +343,10 @@ switch (command) {
   case "models": {
     if (named.provider !== undefined && typeof named.provider !== "string") usage();
     const requestedProvider = typeof named.provider === "string" ? named.provider : undefined;
+    if (named.scorecard) {
+      console.log((await call<{ text: string }>("agents/models/scorecard")).text);
+      break;
+    }
     if (named.explain !== undefined) {
       if (typeof named.explain !== "string") usage();
       const r = await call<{ decision: string }>("agents/models/explain", { provider: requestedProvider, role: named.role, task: named.explain });

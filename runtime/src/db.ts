@@ -1,5 +1,6 @@
 import pg from "pg";
 import type { Config } from "./config.js";
+import { MODEL_OUTCOMES_SQL } from "./modelOutcomes.js";
 
 export function createPool(config: Config): pg.Pool {
   return new pg.Pool({ connectionString: config.databaseUrl, max: 10, idleTimeoutMillis: 30_000 });
@@ -547,6 +548,8 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     );
   `);
   await migrateOrganizations(pool);
+  // Last: its triggers need agent_sessions and agent_progress.
+  await pool.query(MODEL_OUTCOMES_SQL);
 }
 
 /**

@@ -48,6 +48,7 @@ import type { BrowserLinks } from "./browserLinks.js";
 import { BrowserImportService } from "./browserImport.js";
 import type { ClientFrame, CreateSessionInput, ProviderId, ServerFrame, ServerInfo } from "./types.js";
 import { TasksService } from "./tasks.js";
+import { ADAPTIVE_MIN_SAMPLES, computeScorecard, formatScorecard, listOutcomes } from "./modelOutcomes.js";
 import { OrganizationsService, organizationLimitsFromEnv, routeOrganizations } from "./organizations.js";
 import { expireStaleCursors } from "./taskPresence.js";
 import { registerWithInvitation } from "./invitationRegistration.js";
@@ -673,6 +674,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           const provider = typeof body.provider === "string" ? body.provider : own === "shell" ? "claude" : own;
           return send(res, 200, { decision: formatDecision(await manager.explainModel(userId, provider, body.role, body.task)) });
         }
+        case "agents/models/scorecard":
+          return send(res, 200, { text: formatScorecard(computeScorecard(await listOutcomes(pool, userId))) });
         case "agents/roles":
           return send(res, 200, { roles: listAgentRoles() });
         case "agents/role": {
@@ -1109,6 +1112,9 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       if (url.pathname === "/v1/browser/import/commit" && method === "POST") return send(res, 200, await browserImport.commit(userId, await readJson(req)));
       if (url.pathname === "/v1/browser/data" && method === "GET") return send(res, 200, await browserImport.list(userId));
       if (url.pathname === "/v1/browser/data/remove" && method === "POST") return send(res, 200, await browserImport.removeDomain(userId, (await readJson<{ domain?: unknown }>(req)).domain));
+    }
+    if (method === "GET" && url.pathname === "/v1/model-scorecard") {
+      return send(res, 200, { scores: computeScorecard(await listOutcomes(pool, userId)), minSamples: ADAPTIVE_MIN_SAMPLES });
     }
     if (url.pathname === "/v1/settings") {
       if (method === "GET") return send(res, 200, { settings: await settings.get(userId) });
