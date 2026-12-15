@@ -8,7 +8,10 @@ export const BUBBLES_CSS = `
 .wa-mine .wa-bubble{--wa-bb:var(--wa-out)}
 .wa-p{white-space:pre-wrap;overflow-wrap:anywhere}
 .wa-text{min-width:0}
-.wa-pad{display:inline-block;height:1px;vertical-align:bottom}
+.wa-text,.wa-text *,.wa-caption,.wa-caption *,.wa-p,.wa-pre,.wa-pre *,.wa-code,.wa-bq,.wa-bq *,.wa-ul,.wa-ul *,.wa-ol,.wa-ol *,.wa-link,.wa-lp,.wa-lp *,.wa-loc-open,.wa-emoji-big,.wa-del,.wa-orig-body .wa-text,.wa-orig-body .wa-text *,.wa-orig-none,.wa-doc-t,.wa-doc-t *,.wa-loc-t,.wa-loc-t *,.wa-card-t,.wa-card-t *,.wa-poll-q,.wa-vers-t,.wa-lb-cap{user-select:text;-webkit-user-select:text}
+.wa-text,.wa-caption,.wa-p,.wa-pre,.wa-pre code,.wa-code,.wa-bq,.wa-bq div,.wa-ul,.wa-ul li,.wa-ol,.wa-ol li,.wa-at,.wa-mark,.wa-emoji-big,.wa-del,.wa-orig-none,.wa-doc-t,.wa-doc-t b,.wa-doc-t span,.wa-loc-t,.wa-loc-t b,.wa-loc-t span,.wa-card-t,.wa-card-t b,.wa-card-t span,.wa-poll-q,.wa-vers-t,.wa-lb-cap{cursor:var(--cursor-text,text)}
+.wa-text :is(strong,em,s),.wa-caption :is(strong,em,s){cursor:inherit}
+.wa-pad{display:inline-block;height:1px;vertical-align:bottom;user-select:none!important;-webkit-user-select:none!important;cursor:default}
 .wa-pre{margin:3px 0;padding:6px 9px;border-radius:6px;background:color-mix(in srgb,var(--wa-text) 7%,transparent);font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto}
 .wa-code{padding:0 3px;border-radius:4px;background:color-mix(in srgb,var(--wa-text) 9%,transparent);font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .wa-bq{margin:3px 0;padding:1px 0 1px 9px;border-left:4px solid color-mix(in srgb,var(--wa-text) 25%,transparent);color:color-mix(in srgb,var(--wa-text) 80%,var(--wa-bb));white-space:pre-wrap;overflow-wrap:anywhere}

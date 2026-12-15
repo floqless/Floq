@@ -29,7 +29,7 @@ function PostBubble({ m }: { m: ChannelMessage }) {
     <div className="wa-msg wa-theirs wa-first wa-last" data-mid={m.id}>
       <div className="wa-bubble">
         {kind && <div className="wa-media"><span className="wa-media-ico">{m.type === "video" ? <IconPlay /> : <IconFile />}</span><span><b>{kind}</b><span>Open WhatsApp to view it</span></span></div>}
-        {m.body}
+        {m.body && <div className="wa-text">{m.body}</div>}
         {!m.body && !kind && <span className="wa-unsupported">Unsupported message</span>}
         {m.reactions && m.reactions.length > 0 && <span className="wa-creacts">{m.reactions.map((r) => <span key={r.emoji}>{r.emoji} {r.count}</span>)}</span>}
         <time className="wa-stamp" dateTime={m.sentAt} title={fullDate(m.sentAt)}>{m.views !== undefined && <span className="wa-views">{compact(m.views)} views</span>}{timeOf(m.sentAt)}</time>

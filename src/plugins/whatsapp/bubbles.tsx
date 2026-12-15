@@ -304,7 +304,10 @@ function Row({ m, chat, first, last, sender }: RowProps) {
   const [menu, setMenu] = useState(false);
   const [quick, setQuick] = useState(false);
   const press = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancel = () => { if (press.current) { clearTimeout(press.current); press.current = null; } };
+  const pressOrigin = useRef<{ x: number; y: number } | null>(null);
+  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+  const cancel = () => { if (press.current) { clearTimeout(press.current); press.current = null; } pressOrigin.current = null; };
   const real = !m.pending && !m.failed && !m.id.startsWith("out-") && !m.id.startsWith("pending-");
   const canReply = Boolean(log.onReply) && real && kind !== "deleted";
   const plan: MenuKey[] = menuPlan(m, features, Date.now(), canReply);
@@ -353,11 +356,30 @@ function Row({ m, chat, first, last, sender }: RowProps) {
     <div className={cn("wa-msg", mine ? "wa-mine" : "wa-theirs", first && "wa-first", last && "wa-last", m.pending && "wa-pending", m.localId && "wa-sent-here", m.failed && "wa-failed", "wa-k-" + kind)} data-mid={m.id} data-kind={kind}>
       <div className="wa-bw">
       <div className={cn("wa-bubble", noBg && "wa-nobg", mediaOnly && "wa-b-media", (kind === "image" || kind === "video") && "wa-has-media", emoji > 0 && "wa-b-emoji", kind === "deleted" && "wa-b-deleted")}
-        onDoubleClick={canReply && kind !== "poll" ? (e) => { if (!(e.target as HTMLElement).closest("a,button,video,audio,[role=slider]")) log.onReply!(m); } : undefined}
-        onContextMenu={plan.length ? (e) => { if (window.getSelection()?.toString()) return; e.preventDefault(); setMenu(true); } : undefined}
-        // Touch: press and hold a bubble for its menu.
-        onPointerDown={plan.length ? (e) => { if (e.pointerType === "mouse") return; cancel(); press.current = setTimeout(() => { press.current = null; setMenu(true); }, LONG_PRESS_MS); } : undefined}
-        onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel} onPointerMove={(e) => { if (Math.abs(e.movementX) + Math.abs(e.movementY) > 6) cancel(); }}>
+        onPointerDownCapture={(e) => { dragOrigin.current = { x: e.clientX, y: e.clientY }; dragged.current = false; }}
+        onPointerMoveCapture={(e) => { if (dragOrigin.current && !dragged.current && Math.hypot(e.clientX - dragOrigin.current.x, e.clientY - dragOrigin.current.y) > 4) dragged.current = true; }}
+        onPointerUpCapture={() => { dragOrigin.current = null; }}
+        onPointerCancelCapture={() => { dragOrigin.current = null; dragged.current = false; }}
+        onClickCapture={(e) => {
+          if (!dragged.current) return;
+          dragged.current = false;
+          if ((e.target as HTMLElement).closest("a") || window.getSelection()?.toString().trim()) { e.preventDefault(); e.stopPropagation(); }
+        }}
+        onDoubleClick={canReply && kind !== "poll" ? (e) => {
+          if ((e.target as HTMLElement).closest("a,button,video,audio,[role=slider],.wa-text,.wa-emoji-big,.wa-del,.wa-orig-body,.wa-lp,.wa-doc-t,.wa-loc-t,.wa-card-t")) return;
+          if (window.getSelection()?.toString().trim()) return;
+          log.onReply!(m);
+        } : undefined}
+        onContextMenu={plan.length ? (e) => { if (window.getSelection()?.toString().trim()) return; e.preventDefault(); setMenu(true); } : undefined}
+        // Touch: press and hold a bubble for its menu (cancelled on drag/scroll or active text selection).
+        onPointerDown={plan.length ? (e) => {
+          if (e.pointerType === "mouse" || (e.target as HTMLElement).closest("a,button,video,audio,[role=slider]")) return;
+          cancel();
+          pressOrigin.current = { x: e.clientX, y: e.clientY };
+          press.current = setTimeout(() => { press.current = null; pressOrigin.current = null; if (!window.getSelection()?.toString().trim()) setMenu(true); }, LONG_PRESS_MS);
+        } : undefined}
+        onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel}
+        onPointerMove={(e) => { if (pressOrigin.current && Math.hypot(e.clientX - pressOrigin.current.x, e.clientY - pressOrigin.current.y) > 6) cancel(); }}>
         {sender && <span className="wa-sender" style={{ "--wa-h": hueOf(m.sender) } as CSSProperties}>{sender}</span>}
         {m.forwarded && kind !== "deleted" && <span className="wa-fwd"><IconForward />Forwarded</span>}
         {q && kind !== "deleted" && (

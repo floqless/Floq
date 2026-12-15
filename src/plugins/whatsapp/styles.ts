@@ -14,6 +14,7 @@ export const CSS = THEME_CSS + `
 .wa-root{position:absolute;inset:0;container-type:inline-size;font:14px/1.4 var(--font-sans,system-ui,sans-serif);color:var(--wa-text);background:var(--wa-panel);-webkit-backdrop-filter:var(--wa-blur);backdrop-filter:var(--wa-blur)}
 .wa-root *,.wa-root *::before,.wa-root *::after{box-sizing:border-box}
 .wa-root button{font:inherit}
+.wa-root button,.wa-avatar,.wa-stamp,.wa-stamp *,.wa-pad,.wa-day,.wa-sender,.wa-fwd,.wa-acts,.wa-chev,.wa-reacts,.wa-qbar,.wa-failrow,.wa-sys-chip,.wa-creacts,.wa-pill,.wa-rowico,.wa-lchips,.wa-archived,.wa-gone,.wa-orig-h,.wa-poll-h,.wa-poll-hint,.wa-poll-v{user-select:none;-webkit-user-select:none}
 .wa-panel{height:100%;display:grid;grid-template-columns:clamp(300px,34%,440px) minmax(0,1fr);overflow:hidden}
 .wa-pane{display:flex;flex-direction:column;min-height:0;min-width:0}
 .wa-list-pane{border-right:1px solid var(--wa-line)}
@@ -96,7 +97,7 @@ export const CSS = THEME_CSS + `
 .wa-logwrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;isolation:isolate}
 .wa-logwrap::before,.wa-wall::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(circle at center,var(--wa-wall-dot) .8px,transparent 1.2px) 0 0/22px 22px}
 .wa-wall{position:relative;isolation:isolate}
-.wa-log{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--wa-text) 22%,transparent) transparent;padding:10px 0 12px}
+.wa-log{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--wa-text) 22%,transparent) transparent;padding:10px 0 12px;user-select:text;-webkit-user-select:text}
 .wa-col{display:flex;flex-direction:column;padding:0 clamp(16px,6.5%,72px)}
 .wa-day{align-self:center;margin:10px auto;padding:5px 12px 6px;border-radius:8px;background:var(--wa-chip);color:var(--wa-sub);font-size:12.5px;line-height:15px;box-shadow:var(--wa-shadow)}
 .wa-msg{display:flex;flex-direction:column;margin-top:2px;max-width:100%}
