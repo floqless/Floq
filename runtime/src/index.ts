@@ -12,6 +12,7 @@ import { buildHandoff, parseClaudeContext } from "./handoff.js";
 import { ClaudeAccounts } from "./claudeAccounts.js";
 import { CredentialBroker } from "./credentials.js";
 import { createPool, migrateApp } from "./db.js";
+import { conflict } from "./errors.js";
 import { GithubLinker } from "./github.js";
 import { configureLogger, log } from "./logger.js";
 import { SessionManager } from "./manager.js";
@@ -139,11 +140,17 @@ const fallbackHost: FallbackHost = {
     const text = buildHandoff({
       from, back, summary, direction, title: found?.title ?? "Agent", cwd: found?.cwd ?? "", role: found?.role ?? null, parentSessionId: found?.parent_session_id ?? null,
       reason, context, git, transcriptPath: from === "claude" && !back ? manager.transcriptSandboxPath(id, userId) : null,
-      codexReply: from !== "claude" ? manager.readAgentTurn(id, userId)?.reply ?? null : null, previousHandoff,
+      codexReply: back || from !== "claude" ? manager.readAgentTurn(id, userId)?.reply ?? null : null, previousHandoff,
     });
     return manager.writeHandoffFile(userId, `${id}-${n}.md`, text);
   },
-  switchProvider: async (userId, id, to) => { await manager.switchProvider(userId, await settings.profile(userId), id, to); },
+  switchProvider: async (userId, id, to, options) => {
+    const live = options?.guardIdle ? manager.findLive(id, userId) : undefined;
+    if (options?.guardIdle && live?.isAlive && (manager.readAgentTurn(id, userId)?.status === "working" || manager.outputQuietMs(id) < 20_000)) {
+      throw conflict("Agent became busy before swap-back.", "session_busy");
+    }
+    await manager.switchProvider(userId, await settings.profile(userId), id, to, live?.isAlive ? { session: live, lastInputAt: live.lastInputAt } : undefined);
+  },
   resume: async (userId, id) => { await manager.resume(userId, await settings.profile(userId), id, { strict: true }); },
 };
 const fallback = new FallbackService(pool, fallbackHost, (userId) => settings.usageFallback(userId));

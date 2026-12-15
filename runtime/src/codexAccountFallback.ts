@@ -219,20 +219,25 @@ export class CodexAccountFallback {
         }
       } else if (step.kind === "model") {
         if (ineffective.has("model@codex") || !this.host.switchModel) continue;
-        const next = nextCodexModel(step.ladder, model);
-        if (!next || !(await unchanged())) continue;
-        let resumed: Session;
-        try {
-          resumed = await this.host.switchModel(current, next, input);
-        } catch (error) {
-          if (error instanceof HttpError && error.code === "invalid_model") continue;
-          throw error;
+        let candidate = nextCodexModel(step.ladder, model);
+        while (candidate) {
+          if (!(await unchanged())) return;
+          let resumed: Session;
+          try {
+            resumed = await this.host.switchModel(current, candidate, input);
+          } catch (error) {
+            if (error instanceof HttpError && error.code === "invalid_model") {
+              candidate = nextCodexModel(step.ladder, candidate);
+              continue;
+            }
+            throw error;
+          }
+          log.info("fallback.codex_model", { sessionId: id, to: candidate });
+          await this.host.record?.(resumed, { ...base, current: { kind: "model", model: candidate }, swaps: swapped() });
+          this.tellParent(ctx, userId, id, `now on ${candidate}`);
+          await this.host.proceed(resumed, failure);
+          return;
         }
-        log.info("fallback.codex_model", { sessionId: id, to: next });
-        await this.host.record?.(resumed, { ...base, current: { kind: "model", model: next }, swaps: swapped() });
-        this.tellParent(ctx, userId, id, `now on ${next}`);
-        await this.host.proceed(resumed, failure);
-        return;
       } else {
         const kind: Destination = step.kind;
         const mark = kind + "@codex";
@@ -252,6 +257,10 @@ export class CodexAccountFallback {
         try {
           await switchProvider.call(this.host, current, { provider: kind, model: ready.model, prompt: handoffPrompt(path, "Codex"), conversation: null }, input);
         } catch (error) {
+          if ((error instanceof HttpError && error.code === "session_busy") || !current.isAlive || current.lastInputAt !== input) {
+            await record.call(this.host, current, state ?? null);
+            return;
+          }
           log.warn("fallback.codex_destination_failed", { sessionId: id, to: kind, code: error instanceof HttpError ? error.code : "unknown" });
           ineffective.add(mark);
           base.ineffective = [...ineffective];

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type pg from "pg";
 import { FallbackService, accountUsable, modelLabel, defaultUsageFallback, codexChainOf, reconcileCodexAccounts, fallbackBadge, limitFamily, lowerModel, parseUsageFallback, planFallback, readUsageFallback, type FallbackAccounts, type FallbackHost, type FallbackState } from "../dist/fallback.js";
+import { SessionManager } from "../dist/manager.js";
 import { claudeLimitEvent } from "../dist/turn.js";
 
 const fixture = readFileSync(new URL("./fixtures/claude-usage-limit-2.1.319.jsonl", import.meta.url), "utf8");
@@ -120,7 +121,11 @@ function harness(opts: { parent?: string; blocked?: { window: string; resetsAt: 
     async query(sql: string, values: unknown[] = []) {
       if (sql.startsWith("SELECT user_id, claude_account_return")) return { rows: user.ret ? [{ user_id: "u1", claude_account_return: user.ret }] : [] };
       if (sql.startsWith("SELECT claude_account_return")) return { rows: [{ claude_account_return: user.ret }] };
-      if (sql.startsWith("UPDATE user_settings SET claude_account_return = $2")) { user.ret = JSON.parse(values[1] as string); return { rows: [], rowCount: 1 }; }
+      if (sql.startsWith("UPDATE user_settings SET claude_account_return = $2")) {
+        if (sql.includes("claude_account_return IS NULL") && user.ret !== null) return { rows: [], rowCount: 0 };
+        user.ret = JSON.parse(values[1] as string);
+        return { rows: [], rowCount: 1 };
+      }
       if (sql.startsWith("UPDATE user_settings SET claude_account_return = NULL")) { user.ret = null; return { rows: [], rowCount: 1 }; }
       if (sql.includes("fallback_state->'current'->>'kind' = 'account' AND fallback_state->>'keep'")) return { rows: row.fallback_state?.current.kind === "account" && row.fallback_state.keep ? [{ "?column?": 1 }] : [] };
       if (sql.includes("SET fallback_state = NULL WHERE user_id = $1")) { if (row.fallback_state?.current.kind === "account") row.fallback_state = null; return { rows: [], rowCount: 1 }; }
@@ -1359,20 +1364,153 @@ test("plan: provider steps follow the user's order, need a ready provider and sk
   assert.deepEqual(planFallback({ ...input, override: "model", providers: { opencode: { model: null } } }), { action: "park", reason: "no_step" });
 });
 
-test("Claude chain: OpenCode step starts a new conversation from a handoff; swap-back restores the stored Codex id", async () => {
-  const h = harness({ transcript: jl(limit(fiveHour, "five_hour", "e1")), settings: enable("opencode"), codexId: "codex-conv-1" });
-  const seen = captureSwitches(h);
-  h.svc.destinations = ready("opencode");
-  await h.svc.evaluate("a1", "u1");
-  assert.equal(seen[0]!.provider, "opencode");
-  assert.equal(seen[0]!.conversation, null);
-  assert.match(seen[0]!.prompt!, /from a Claude agent.*Read .*a1-1\.md/);
-  assert.deepEqual(h.calls, ["handoff:to-opencode:1", "switch:opencode:null:prompt"]);
-  assert.equal(fallbackBadge(h.row.fallback_state)?.label, "OpenCode");
-  await h.svc.restore("a1", "u1", { force: false });
-  assert.deepEqual([seen[1]!.provider, seen[1]!.conversation, seen[1]!.model], ["claude", "codex-conv-1", "opus"]);
-  assert.equal(h.row.fallback_state, null);
-  h.svc.stop();
+test("Claude chain: OpenCode step starts a new conversation from a handoff; swap-back restores the stored Codex id (or null) without a new Claude conversation", async () => {
+  for (const codexId of ["codex-conv-1", undefined]) {
+    const h = harness({ transcript: jl(limit(fiveHour, "five_hour", "e1")), settings: enable("opencode"), codexId });
+    const seen = captureSwitches(h);
+    h.svc.destinations = ready("opencode");
+    await h.svc.evaluate("a1", "u1");
+    assert.equal(seen[0]!.provider, "opencode");
+    assert.equal(seen[0]!.conversation, null);
+    assert.match(seen[0]!.prompt!, /from a Claude agent.*Read .*a1-1\.md/);
+    assert.deepEqual(h.calls, ["handoff:to-opencode:1", "switch:opencode:null:prompt"]);
+    assert.equal(fallbackBadge(h.row.fallback_state)?.label, "OpenCode");
+    await h.svc.restore("a1", "u1", { force: false });
+    assert.deepEqual([seen[1]!.provider, seen[1]!.conversation, seen[1]!.restoreProviderSessionId, seen[1]!.model], ["claude", undefined, codexId ?? null, "opus"]);
+    assert.equal(h.row.fallback_state, null);
+    h.svc.stop();
+  }
+});
+
+test("SessionManager.switchProvider: restoreProviderSessionId restores provider_session_id without starting a fresh Claude conversation (and rolls back on failure)", async () => {
+  const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  for (const restoreTo of [null, "codex-conv-1"] as const) {
+    const row = { id, user_id: "u1", provider: "opencode", model: "google/gemini-4-neon", provider_session_id: "opencode-conv-9", codex_account_id: null as string | null };
+    const queries: string[] = [];
+    const launches: Array<{ strict: boolean; fresh?: boolean; prompt?: string }> = [];
+    const manager = Object.create(SessionManager.prototype) as SessionManager;
+    Object.assign(manager, {
+      lifecycle: { assertOpen() {} },
+      restartTasks: new Map(),
+      resumeTasks: new Map(),
+      manualProviderSwitches: new Set(),
+      intentionalSleep: new Set(),
+      bootNotices: new Map(),
+      assertProviderConnected: async () => undefined,
+      sleepSession: async () => undefined,
+      pool: {
+        async query(sql: string, v: unknown[] = []) {
+          queries.push(sql);
+          if (sql.startsWith("SELECT")) return { rows: [{ ...row }] };
+          if (sql.includes("SET provider = $3, model = $4 WHERE")) { row.provider = v[2] as string; row.model = v[3] as string; return { rows: [] }; }
+          if (sql.includes("SET provider_session_id = $3, codex_account_id = $4")) { row.provider_session_id = v[2] as string; row.codex_account_id = v[3] as string | null; return { rows: [] }; }
+          if (sql.includes("SET provider_session_id = $3")) { row.provider_session_id = v[2] as string; return { rows: [] }; }
+          if (sql.includes("UPDATE agent_conversations")) return { rows: [] };
+          if (sql.includes("fallback-switch-failed")) { row.provider = v[2] as string; row.model = v[3] as string; return { rows: [] }; }
+          throw new Error("unexpected query: " + sql);
+        },
+      },
+      resumeOnce: async (_u: string, _p: unknown, sid: string, strict: boolean, opts: { fresh?: boolean; prompt?: string }) => {
+        launches.push({ strict, ...opts });
+        return { id: sid, state: "running" };
+      },
+    });
+    await manager.switchProvider("u1", {} as never, id, { provider: "claude", model: "opus", notice: "[Floq] back", restoreProviderSessionId: restoreTo });
+    assert.deepEqual(launches, [{ strict: true, fresh: false, prompt: undefined }]);
+    assert.equal(row.provider, "claude");
+    assert.equal(row.model, "opus");
+    assert.equal(row.provider_session_id, restoreTo);
+    assert.ok(!queries.some((q) => q.includes("INSERT INTO agent_conversations")), "never creates a new random Claude conversation");
+
+    // Failure after stop must roll back provider_session_id to the pre-switch value (repoint includes restoreProviderSessionId).
+    row.provider = "opencode";
+    row.provider_session_id = "opencode-conv-9";
+    (manager as unknown as { resumeOnce: () => Promise<never> }).resumeOnce = async () => { throw new Error("boom"); };
+    await assert.rejects(
+      manager.switchProvider("u1", {} as never, id, { provider: "claude", model: "opus", restoreProviderSessionId: restoreTo }),
+      /boom/,
+    );
+    assert.equal(row.provider, "opencode");
+    assert.equal(row.provider_session_id, "opencode-conv-9");
+  }
+});
+
+test("concurrent Claude account switches for the same user serialize and always record the original slot in claude_account_return", async () => {
+  const rows: Record<string, Row> = {
+    a1: { id: "a1", user_id: "u1", provider: "claude", model: "opus", state: "running", title: "A1", fallback_state: null, fallback_override: null, fallback_last_event: null, provider_session_id: null, parent_session_id: null },
+    a2: { id: "a2", user_id: "u1", provider: "claude", model: "opus", state: "running", title: "A2", fallback_state: null, fallback_override: null, fallback_last_event: null, provider_session_id: null, parent_session_id: null },
+  };
+  let ret: { slot: string; window: string; resetsAt: string | null } | null = null;
+  let active = "primary";
+  let since: number | null = null;
+  const switches: string[] = [];
+  const pool = {
+    async query(sql: string, values: unknown[] = []) {
+      if (sql.startsWith("SELECT claude_account_return")) {
+        await new Promise((r) => setTimeout(r, 15));
+        return { rows: [{ claude_account_return: ret }] };
+      }
+      if (sql.startsWith("UPDATE user_settings SET claude_account_return = $2")) {
+        if (sql.includes("claude_account_return IS NULL") && ret !== null) return { rows: [], rowCount: 0 };
+        ret = JSON.parse(values[1] as string);
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith("SELECT")) {
+        const id = values[0] as string;
+        return { rows: rows[id] ? [rows[id]] : [] };
+      }
+      if (sql.includes("SET fallback_state = $3, fallback_last_event = $4")) {
+        const r = rows[values[0] as string]!;
+        r.fallback_state = JSON.parse(values[2] as string);
+        r.fallback_last_event = values[3] as string;
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("SET fallback_last_event = $3")) {
+        rows[values[0] as string]!.fallback_last_event = values[2] as string;
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("paused")) return { rows: [] };
+      throw new Error("unexpected query " + sql);
+    },
+  } as never as pg.Pool;
+  const host: FallbackHost = {
+    readTranscript: () => jl(user("go"), limit(fiveHour, "five_hour", "e1")),
+    isLive: () => true,
+    quietMs: () => 30_000,
+    isIdle: () => true,
+    queueNotice: () => undefined,
+    dropNotice: () => undefined,
+    transcriptStamp: () => null,
+    restart: async () => undefined,
+    sleep: async () => undefined,
+    notifyParent: async () => undefined,
+    buildHandoff: async () => "/h",
+    switchProvider: async () => undefined,
+    resume: async () => undefined,
+  };
+  const svc = new FallbackService(pool, host, async () => accountChain());
+  svc.accounts = {
+    activeSlot: async () => active,
+    activeSince: async () => since,
+    reserveSlots: async () => (active === "primary" ? [{ slot: "acct_b0b0b0b0", label: "Work" }] : []),
+    list: async () => [{ slot: "primary", label: "Primary" }, { slot: "acct_b0b0b0b0", label: "Work" }],
+    usageOf: async (_u, slot) => (okUsage[slot as keyof typeof okUsage] ?? null) as never,
+    switchTo: async (_u, slot) => {
+      const from = active;
+      await new Promise((r) => setTimeout(r, 10));
+      switches.push(slot);
+      active = slot;
+      since = Date.now();
+      return { from, to: slot, changed: from !== slot };
+    },
+  };
+  await Promise.all([svc.evaluate("a1", "u1"), svc.evaluate("a2", "u1")]);
+  assert.equal((ret as { slot: string } | null)?.slot, "primary");
+  assert.equal(rows.a1!.fallback_state?.current.kind, "account");
+  assert.equal(rows.a2!.fallback_state?.current.kind, "account");
+  assert.equal(rows.a1!.fallback_state?.origin.slot, "primary");
+  assert.equal(rows.a2!.fallback_state?.origin.slot, "primary");
+  svc.stop();
 });
 
 const codexOrigin = (kind: FallbackState["current"]["kind"], extra: Partial<FallbackState> = {}): FallbackState => ({
@@ -1380,20 +1518,69 @@ const codexOrigin = (kind: FallbackState["current"]["kind"], extra: Partial<Fall
   scope: { window: "codex", family: null, slot: "primary" }, resetsAt: new Date(Date.now() - 600_000).toISOString(), since: "", swaps: [], ineffective: [], ...extra,
 });
 
-test("Codex origin on Claude hitting a Claude limit: only its own provider steps apply, never the Claude chain; else it waits for Codex", async () => {
+test("Codex origin on Claude hitting a Claude limit: only its own provider steps apply, never the Claude chain; handoffs are preserved and numbered sequentially", async () => {
   for (const withOpencode of [false, true]) {
     const settings = defaultUsageFallback();
     settings.codexChain = { steps: codexChainOf(settings).map((s) => (s.kind === "opencode" ? { ...s, enabled: withOpencode } : s)) };
     const h = harness({ transcript: jl(limit(fiveHour, "seven_day_opus", "e1")), settings });
-    h.row.fallback_state = codexOrigin("claude");
+    const handoffInputs: Array<Parameters<FallbackHost["buildHandoff"]>[0]> = [];
+    const host = (h.svc as unknown as { host: FallbackHost }).host;
+    const origBuild = host.buildHandoff;
+    host.buildHandoff = async (i) => { handoffInputs.push(i); return origBuild(i); };
+    h.row.fallback_state = codexOrigin("claude", { handoffs: ["/home/agent/.floq/handoff/a1-1.md"] });
     h.svc.destinations = ready("opencode");
     await h.svc.evaluate("a1", "u1");
     assert.equal(h.row.model, withOpencode ? null : "opus", "the Claude model ladder is not applied");
     assert.equal(h.row.provider, withOpencode ? "opencode" : "claude");
     assert.equal(h.row.fallback_state?.origin.provider, "codex");
     assert.equal(h.row.fallback_state?.scope.window, "codex");
+    if (withOpencode) {
+      assert.equal(handoffInputs[0]!.n, 2);
+      assert.equal(handoffInputs[0]!.previousHandoff, "/home/agent/.floq/handoff/a1-1.md");
+      assert.deepEqual(h.row.fallback_state?.handoffs, ["/home/agent/.floq/handoff/a1-1.md", "/home/agent/.floq/handoff/a1-2.md"]);
+    } else {
+      assert.deepEqual(h.row.fallback_state?.handoffs, ["/home/agent/.floq/handoff/a1-1.md"]);
+    }
     h.svc.stop();
   }
+});
+
+test("swap-back aborts when !options.force and the terminal becomes active during buildHandoff; force: true still proceeds", async () => {
+  // Claude origin on OpenCode -> Claude
+  const c = harness({ transcript: jl(limit(fiveHour, "five_hour", "e1")), settings: enable("opencode") });
+  c.svc.destinations = ready("opencode");
+  await c.svc.evaluate("a1", "u1");
+  c.calls.length = 0;
+  let idleNow = true;
+  const cHost = (c.svc as unknown as { host: FallbackHost }).host;
+  cHost.isIdle = () => idleNow;
+  const origBuildC = cHost.buildHandoff;
+  cHost.buildHandoff = async (i) => { idleNow = false; return origBuildC(i); };
+  await c.svc.restore("a1", "u1", { force: false });
+  assert.deepEqual(c.calls, ["handoff:to-claude:2"], "switchProvider must not run when terminal became active");
+  assert.equal(c.row.provider, "opencode");
+  assert.ok(c.row.fallback_state !== null);
+  assert.equal((c.svc as unknown as { timers: Map<string, unknown> }).timers.size, 1, "re-arms retry timer");
+  await c.svc.restore("a1", "u1", { force: true });
+  assert.equal(c.row.provider, "claude", "explicit force proceeds even while busy");
+
+  // Codex origin on Claude -> Codex
+  const x = harness({ transcript: "" });
+  x.row.provider = "claude";
+  x.row.fallback_state = codexOrigin("claude");
+  let xIdle = true;
+  const xHost = (x.svc as unknown as { host: FallbackHost }).host;
+  xHost.isIdle = () => xIdle;
+  const origBuildX = xHost.buildHandoff;
+  xHost.buildHandoff = async (i) => { xIdle = false; return origBuildX(i); };
+  await x.svc.restore("a1", "u1", { force: false });
+  assert.deepEqual(x.calls, ["handoff:to-codex:1"], "Codex swap-back must not switch when terminal became active");
+  assert.equal(x.row.provider, "claude");
+  assert.ok(x.row.fallback_state !== null);
+  assert.equal((x.svc as unknown as { timers: Map<string, unknown> }).timers.size, 1);
+  await x.svc.restore("a1", "u1", { force: true });
+  assert.equal(x.row.provider, "codex");
+  c.svc.stop(); x.svc.stop();
 });
 
 test("Codex swap-back: waits for fresh room after the reset, then returns to the origin login, model and conversation", async () => {

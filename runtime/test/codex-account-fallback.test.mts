@@ -306,3 +306,35 @@ test("a Claude agent limited on Codex rotates logins, then takes only the Claude
   assert.equal(f.recorded[0]!.origin.provider, "claude");
   assert.equal(f.recorded[0]!.stashedConversationId, "conv-1");
 });
+
+test("session_busy on destination switch aborts immediately without marking destination ineffective, resuming, or advancing to the next step", async () => {
+  const f = chainFixture(["claude", "opencode"], { ready: ["claude", "opencode"] });
+  f.host.switchProvider = async () => {
+    f.log.push("switch:claude:busy");
+    throw new HttpError(409, "session_busy", "The agent's process or input changed.");
+  };
+  await f.service.inspect(f.started);
+  assert.deepEqual(f.log, ["switch:claude:busy"], "no resume and no fallthrough to opencode");
+  assert.deepEqual(f.recorded, [f.recorded[0]!, null], "optimistic fallback state is reverted");
+  // A subsequent inspect (new turn failure) still attempts claude rather than treating it as ineffective.
+  f.transcript.text = failedTurn("turn-2", now + 200);
+  f.transcript.stamp = "2";
+  const fSent: ProviderSwitch[] = [];
+  f.host.switchProvider = async (_s, to) => { f.log.push("switch:" + to.provider); fSent.push(to); };
+  await f.service.inspect(f.started);
+  assert.deepEqual(f.log, ["switch:claude:busy", "switch:claude", "parent"]);
+  assert.equal(fSent[0]!.provider, "claude");
+});
+
+test("model ladder walks past entries that fail with invalid_model until one succeeds", async () => {
+  const f = chainFixture(["model", "claude"], { model: "gpt-6.2-sol", ready: ["claude"] });
+  f.host.switchModel = async (session, model) => {
+    f.log.push("try:" + model);
+    if (model === "gpt-6.1-terra") throw new HttpError(400, "invalid_model", "Unknown model");
+    return session;
+  };
+  await f.service.inspect(f.started);
+  assert.deepEqual(f.log, ["try:gpt-6.1-terra", "try:gpt-6-luna", "parent"]);
+  assert.deepEqual(f.recorded[0]!.current, { kind: "model", model: "gpt-6-luna" });
+  assert.deepEqual(f.calls.proceeded, ["primary"]);
+});

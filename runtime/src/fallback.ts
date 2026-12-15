@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { badRequest } from "./errors.js";
+import { badRequest, HttpError } from "./errors.js";
 import { log } from "./logger.js";
 import { claudeLimitEvent, type ClaudeLimitEvent } from "./turn.js";
 import { backNotice, codexHandoffPrompt, codexResumeNotice, handoffPrompt } from "./handoff.js";
@@ -355,7 +355,7 @@ export interface FallbackHost {
   /** Write the deterministic handoff file (0600, user's uid) and return its sandbox path. n numbers the file per agent. */
   buildHandoff(input: { userId: string; id: string; direction: `to-${FallbackProvider}`; from: FallbackProvider; back: boolean; n: number; reason: { window: string; resetsAt: string | null } | null; previousHandoff: string | null }): Promise<string>;
   /** Move the agent to another provider in place (same row/UUID). Throws when the switch failed. */
-  switchProvider(userId: string, id: string, to: ProviderSwitch): Promise<void>;
+  switchProvider(userId: string, id: string, to: ProviderSwitch, options?: { guardIdle?: boolean }): Promise<void>;
 }
 
 export interface ProviderSwitch {
@@ -365,6 +365,8 @@ export interface ProviderSwitch {
   notice?: string;
   /** Conversation to resume on the target (null starts a new one); absent keeps the stored pointer. */
   conversation?: string | null;
+  /** Restores agent_sessions.provider_session_id without altering the target's conversation selection. */
+  restoreProviderSessionId?: string | null;
   codexAccountId?: string;
 }
 
@@ -505,6 +507,7 @@ export class FallbackService {
   destinations?: FallbackDestinations;
   codexOrigin?: FallbackCodexOrigin;
   private readonly accountTimers = new Map<string, NodeJS.Timeout>();
+  private readonly accountSerial = new Map<string, Promise<void>>();
   /** One parent notice per agent per blocked window (resets when the window changes). */
   private readonly parentNotified = new Map<string, string>();
 
@@ -651,6 +654,7 @@ export class FallbackService {
       ineffective: [...ineffective],
       lastEventUuid: event.uuid,
       ...(state?.lowered ? { lowered: state.lowered } : {}),
+      ...(state?.handoffs?.length ? { handoffs: state.handoffs } : {}),
     };
     if (state?.origin.provider === "codex") {
       // A Codex agent running on Claude as a fallback: only the rest of ITS chain applies (never the Claude chain).
@@ -821,37 +825,51 @@ export class FallbackService {
     }
   }
 
+  private withAccountLock<T>(userId: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.accountSerial.get(userId) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(task);
+    const tail = next.then(() => undefined, () => undefined);
+    this.accountSerial.set(userId, tail);
+    void tail.then(() => { if (this.accountSerial.get(userId) === tail) this.accountSerial.delete(userId); });
+    return next;
+  }
+
   /**
    * Account step: switch the user's active Claude login (user-wide, idempotent) and restart this agent so it runs on it.
    * `alreadySwitched`: the login was switched after this block was written, so only this agent needs a restart.
    */
   private async applyAccount(row: AgentRow, userId: string, event: ClaudeLimitEvent, base: FallbackState, slot: string | null, alreadySwitched: boolean): Promise<void> {
     const accounts = this.accounts!;
-    const now = this.now();
-    const from = await accounts.activeSlot(userId);
-    if (slot && !alreadySwitched) await accounts.switchTo(userId, slot);
-    const active = slot ?? from;
-    const labels = await accounts.list(userId);
-    const labelOf = (s: string) => labels.find((a) => a.slot === s)?.label ?? "another account";
-    const originSlot = base.origin.slot ?? (alreadySwitched ? undefined : from);
-    const next: FallbackState = {
-      ...base,
-      origin: { ...base.origin, ...(originSlot ? { slot: originSlot } : {}) },
-      current: { kind: "account", slot: active, label: labelOf(active) },
-      swaps: [...base.swaps, new Date(now).toISOString()],
-    };
-    // A switch made by hand (or already reverted) has no way back, so nothing would ever clear a badge: only restart the agent then
-    // (and drop a waiting state: the agent is no longer waiting for anything).
-    const hasWayBack = !alreadySwitched || (await this.accountReturn(userId)) !== null;
-    this.unpark(row.id);
-    if (hasWayBack) await this.pool.query("UPDATE agent_sessions SET fallback_state = $3, fallback_last_event = $4 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(next), event.uuid]);
-    else if (row.fallback_state?.current.kind === "paused") await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL, fallback_last_event = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, event.uuid]);
-    else await this.pool.query("UPDATE agent_sessions SET fallback_last_event = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, event.uuid]);
-    if (!alreadySwitched && originSlot) await this.recordAccountSwitch(userId, active, { slot: originSlot, window: event.rateLimitType, resetsAt: event.resetsAt });
-    const blockedSlot = base.scope.slot && base.scope.slot !== active ? base.scope.slot : originSlot ?? from;
+    const { active, labelOf, blockedSlot, didSwitch } = await this.withAccountLock(userId, async () => {
+      const now = this.now();
+      const switched = slot && !alreadySwitched ? await accounts.switchTo(userId, slot) : null;
+      const didSwitch = !alreadySwitched && Boolean(switched?.changed);
+      const from = switched ? switched.from : await accounts.activeSlot(userId);
+      const active = switched ? switched.to : slot ?? from;
+      const labels = await accounts.list(userId);
+      const labelOf = (s: string) => labels.find((a) => a.slot === s)?.label ?? "another account";
+      const ret = didSwitch ? null : await this.accountReturn(userId);
+      const originSlot = base.origin.slot ?? (didSwitch ? from : ret?.slot);
+      const next: FallbackState = {
+        ...base,
+        origin: { ...base.origin, ...(originSlot ? { slot: originSlot } : {}) },
+        current: { kind: "account", slot: active, label: labelOf(active) },
+        swaps: [...base.swaps, new Date(now).toISOString()],
+      };
+      // A switch made by hand (or already reverted) has no way back, so nothing would ever clear a badge: only restart the agent then
+      // (and drop a waiting state: the agent is no longer waiting for anything).
+      const hasWayBack = didSwitch || ret !== null;
+      this.unpark(row.id);
+      if (hasWayBack) await this.pool.query("UPDATE agent_sessions SET fallback_state = $3, fallback_last_event = $4 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(next), event.uuid]);
+      else if (row.fallback_state?.current.kind === "paused") await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL, fallback_last_event = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, event.uuid]);
+      else await this.pool.query("UPDATE agent_sessions SET fallback_last_event = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, event.uuid]);
+      if (didSwitch && originSlot) await this.recordAccountSwitch(userId, active, { slot: originSlot, window: event.rateLimitType, resetsAt: event.resetsAt });
+      const blockedSlot = base.scope.slot && base.scope.slot !== active ? base.scope.slot : originSlot ?? from;
+      return { active, labelOf, blockedSlot, didSwitch };
+    });
     this.host.queueNotice(row.id, `[Floq] The Claude usage limit on ${labelOf(blockedSlot)} was reached${resetNote(event.resetsAt)}. You are now on ${labelOf(active)}. Continue the task you were working on.`);
-    log.info("fallback.account", { sessionId: row.id, window: event.rateLimitType, to: active, switched: !alreadySwitched });
-    if (!alreadySwitched) this.tellParent(row, userId, event, `now on your ${labelOf(active)} Claude account`);
+    log.info("fallback.account", { sessionId: row.id, window: event.rateLimitType, to: active, switched: didSwitch });
+    if (didSwitch) this.tellParent(row, userId, event, `now on your ${labelOf(active)} Claude account`);
     try {
       await this.host.restart(userId, row.id);
     } catch (error) {
@@ -860,7 +878,7 @@ export class FallbackService {
       throw error;
     }
     // A global switch: agents waiting for the OLD account's limit can run on the new one now.
-    if (!alreadySwitched && slot) void this.moveWaitingToActive(userId, "account_switched").catch(() => undefined);
+    if (didSwitch && slot) void this.moveWaitingToActive(userId, "account_switched").catch(() => undefined);
   }
 
   /** Drop the in-memory waiting marks of an agent (timer and idle-clock): it is no longer waiting for a limit. */
@@ -943,8 +961,11 @@ export class FallbackService {
       return;
     }
     if (existing) return; // keep the original slot, window and timer
-    await this.pool.query("UPDATE user_settings SET claude_account_return = $2 WHERE user_id = $1", [userId, JSON.stringify(record)]);
-    this.scheduleAccountReturn(userId, record.resetsAt);
+    const inserted = await this.pool.query(
+      "UPDATE user_settings SET claude_account_return = $2 WHERE user_id = $1 AND claude_account_return IS NULL",
+      [userId, JSON.stringify(record)],
+    );
+    if (inserted.rowCount) this.scheduleAccountReturn(userId, record.resetsAt);
   }
 
   /** The user changed or removed accounts by hand (activate, disconnect): the automatic way back and the account badges no longer apply. */
@@ -1000,25 +1021,27 @@ export class FallbackService {
 
   /** Put the original Claude login back (user-wide). Running agents are not restarted: they were not blocked. */
   async restoreAccount(userId: string, options: { force: boolean }): Promise<boolean> {
-    const record = await this.accountReturn(userId);
-    const timer = this.accountTimers.get(userId);
-    if (timer) { clearTimeout(timer); this.accountTimers.delete(userId); }
-    if (record && this.accounts) {
-      if (!options.force) {
-        const kept = await this.pool.query("SELECT 1 FROM agent_sessions WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND fallback_state->>'keep' = 'true' AND COALESCE(fallback_state->'origin'->>'provider', 'claude') = 'claude' LIMIT 1", [userId]);
-        if (!(await this.loadSettings(userId)).swapBack || kept.rows.length) {
-          // Not now (swap-back off, or an agent chose Keep): look again later instead of leaving the record without a timer.
-          this.armAccount(userId, ACCOUNT_RECHECK_MS, 1);
-          return false;
+    return this.withAccountLock(userId, async () => {
+      const record = await this.accountReturn(userId);
+      const timer = this.accountTimers.get(userId);
+      if (timer) { clearTimeout(timer); this.accountTimers.delete(userId); }
+      if (record && this.accounts) {
+        if (!options.force) {
+          const kept = await this.pool.query("SELECT 1 FROM agent_sessions WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND fallback_state->>'keep' = 'true' AND COALESCE(fallback_state->'origin'->>'provider', 'claude') = 'claude' LIMIT 1", [userId]);
+          if (!(await this.loadSettings(userId)).swapBack || kept.rows.length) {
+            // Not now (swap-back off, or an agent chose Keep): look again later instead of leaving the record without a timer.
+            this.armAccount(userId, ACCOUNT_RECHECK_MS, 1);
+            return false;
+          }
         }
+        await this.accounts.switchTo(userId, record.slot);
+        await this.pool.query("UPDATE user_settings SET claude_account_return = NULL WHERE user_id = $1", [userId]);
       }
-      await this.accounts.switchTo(userId, record.slot);
-      await this.pool.query("UPDATE user_settings SET claude_account_return = NULL WHERE user_id = $1", [userId]);
-    }
-    await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND COALESCE(fallback_state->'origin'->>'provider', 'claude') = 'claude'", [userId]);
-    // Agents waiting for the limit of the account just left (it may reset much later than this one) run on the restored one now.
-    if (record && this.accounts) void this.moveWaitingToActive(userId, "account_restored").catch(() => undefined);
-    return true;
+      await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND COALESCE(fallback_state->'origin'->>'provider', 'claude') = 'claude'", [userId]);
+      // Agents waiting for the limit of the account just left (it may reset much later than this one) run on the restored one now.
+      if (record && this.accounts) void this.moveWaitingToActive(userId, "account_restored").catch(() => undefined);
+      return true;
+    });
   }
 
   /** Timer at resetsAt + 90 s +- 30 s jitter (one per agent). No reset time: re-check in 15 minutes. */
@@ -1156,6 +1179,12 @@ export class FallbackService {
     return true;
   }
 
+  private canAutoSwapNow(id: string, userId: string, options: { force: boolean }): boolean {
+    if (options.force || this.forceNow.has(id)) return true;
+    if (!this.host.isLive(id, userId)) return true;
+    return this.host.isIdle(id, userId) && this.host.quietMs(id) >= IDLE_QUIET_MS;
+  }
+
   /** Move a Codex-origin agent back to its origin login, model and conversation. */
   private async restoreCodexOrigin(row: AgentRow, userId: string, state: FallbackState, options: { force: boolean }): Promise<void> {
     const id = row.id;
@@ -1190,7 +1219,19 @@ export class FallbackService {
       if (to.conversation) to.notice = backNotice(path, "Codex", providerName(from));
       else { delete to.notice; to.prompt = handoffPrompt(path, providerName(from)); }
     }
-    await this.host.switchProvider(userId, id, to);
+    if (!this.canAutoSwapNow(id, userId, options)) {
+      this.arm(id, userId, IDLE_POLL_MS, 0);
+      return;
+    }
+    try {
+      await this.host.switchProvider(userId, id, to, { guardIdle: !options.force && !this.forceNow.has(id) });
+    } catch (error) {
+      if (!options.force && !this.forceNow.has(id) && error instanceof HttpError && error.code === "session_busy") {
+        this.arm(id, userId, IDLE_POLL_MS, 0);
+        return;
+      }
+      throw error;
+    }
     await clear();
   }
 
@@ -1233,7 +1274,7 @@ export class FallbackService {
       // User intent wins: another provider chosen by hand cancels the swap-back.
       if (row.provider !== away) { await clear(); return; }
       if (!settings.swapBack && !options.force) return;
-      const restored = away === "codex" ? {} : { conversation: state.stashedConversationId ?? null };
+      const restored = away === "codex" ? {} : { restoreProviderSessionId: state.stashedConversationId ?? null };
       if (!this.host.isLive(id, userId)) {
         // Asleep: flip the row back without waking it; the next launch is Claude again, with the notice.
         const stash = away === "codex" ? "" : ", provider_session_id = $5";
@@ -1246,7 +1287,19 @@ export class FallbackService {
       const latest = await this.load(id, userId);
       if (!latest?.fallback_state || latest.provider !== away) return;
       const path = await this.host.buildHandoff({ userId, id, direction: "to-claude", from: away, back: true, n: (state.handoffs?.length ?? 0) + 1, reason: null, previousHandoff: state.handoffs?.at(-1) ?? null });
-      await this.host.switchProvider(userId, id, { provider: "claude", model: state.origin.model, notice: backNotice(path, "Claude", providerName(away)), ...restored });
+      if (!this.canAutoSwapNow(id, userId, options)) {
+        this.arm(id, userId, IDLE_POLL_MS, 0);
+        return;
+      }
+      try {
+        await this.host.switchProvider(userId, id, { provider: "claude", model: state.origin.model, notice: backNotice(path, "Claude", providerName(away)), ...restored }, { guardIdle: !options.force && !this.forceNow.has(id) });
+      } catch (error) {
+        if (!options.force && !this.forceNow.has(id) && error instanceof HttpError && error.code === "session_busy") {
+          this.arm(id, userId, IDLE_POLL_MS, 0);
+          return;
+        }
+        throw error;
+      }
       await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE id = $1 AND user_id = $2", [id, userId]);
       return;
     }
@@ -1364,16 +1417,25 @@ export class FallbackService {
       return { model: plan.model, notice: `[Floq] ${windowName(blocked.window)} limit is reached${resetNote(blocked.resetsAt)}. You are on ${modelLabel(plan.model)}.` };
     }
     if (plan.action === "account" && this.accounts) {
-      const from = await this.accounts.activeSlot(userId);
-      await this.accounts.switchTo(userId, plan.slot);
-      const labels = await this.accounts.list(userId);
-      const label = labels.find((a) => a.slot === plan.slot)?.label ?? "another account";
-      const next: FallbackState = { ...base, origin: { provider: "claude", model: base.origin.model, slot: base.origin.slot ?? from }, current: { kind: "account", slot: plan.slot, label } };
-      await this.pool.query("UPDATE agent_sessions SET fallback_state = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(next)]);
-      await this.recordAccountSwitch(userId, plan.slot, { slot: base.origin.slot ?? from, window: blocked.window, resetsAt: blocked.resetsAt });
-      log.info("fallback.launch_account", { sessionId: row.id, window: blocked.window, to: plan.slot });
-      void this.moveWaitingToActive(userId, "account_switched").catch(() => undefined);
-      return { model: stored.model, notice: `[Floq] The Claude usage limit${resetNote(blocked.resetsAt)} was reached on your other account. You are on ${label}.` };
+      return this.withAccountLock(userId, async () => {
+        const switched = await this.accounts!.switchTo(userId, plan.slot);
+        const from = switched.from;
+        const active = switched.to;
+        const labels = await this.accounts!.list(userId);
+        const label = labels.find((a) => a.slot === active)?.label ?? "another account";
+        const ret = switched.changed ? null : await this.accountReturn(userId);
+        const originSlot = base.origin.slot ?? (switched.changed ? from : ret?.slot);
+        const next: FallbackState = { ...base, origin: { provider: "claude", model: base.origin.model, ...(originSlot ? { slot: originSlot } : {}) }, current: { kind: "account", slot: active, label } };
+        if (switched.changed || ret !== null) {
+          await this.pool.query("UPDATE agent_sessions SET fallback_state = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(next)]);
+        }
+        if (switched.changed && originSlot) {
+          await this.recordAccountSwitch(userId, active, { slot: originSlot, window: blocked.window, resetsAt: blocked.resetsAt });
+        }
+        log.info("fallback.launch_account", { sessionId: row.id, window: blocked.window, to: active, switched: switched.changed });
+        if (switched.changed) void this.moveWaitingToActive(userId, "account_switched").catch(() => undefined);
+        return { model: stored.model, notice: `[Floq] The Claude usage limit${resetNote(blocked.resetsAt)} was reached on your other account. You are on ${label}.` };
+      });
     }
     return null;
   }

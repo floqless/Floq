@@ -55,6 +55,14 @@ test("T-6 back to Claude: carries the Codex reply and the earlier handoff; promp
   assert.match(claudeBackNotice("/h/f.md"), /Back on Claude.*\/h\/f\.md/);
 });
 
+test("Codex -> Claude -> Codex back handoff carries Claude's final reply and previous handoff", () => {
+  const text = buildHandoff({ direction: "to-codex", from: "claude", back: true, title: "B", cwd: "/w", role: null, parentSessionId: null, reason: null, context: { firstPrompt: null, lastPrompts: [], lastReply: null, todos: [] }, git: null, transcriptPath: null, codexReply: "Claude fixed the bug", previousHandoff: "/home/agent/.floq/handoff/x-1.md" });
+  assert.match(text, /# Handoff: Claude back to Codex/);
+  assert.match(text, /## What the Claude agent reported last/);
+  assert.match(text, /Claude fixed the bug/);
+  assert.match(text, /x-1\.md/);
+});
+
 test("T-6 writeHandoffFile: mode 0600, owned by the uid, name validated, files older than 7 days pruned", async () => {
   const root = mkdtempSync(join(tmpdir(), "floq-handoff-"));
   try {

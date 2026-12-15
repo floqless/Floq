@@ -2857,7 +2857,7 @@ export class SessionManager {
         if (live !== guard.session || !live.isAlive || live.lastInputAt !== guard.lastInputAt) throw conflict("The agent's process or input changed.", "session_busy");
       }
       let stopped = false;
-      const repoint = to.conversation !== undefined || to.codexAccountId !== undefined;
+      const repoint = to.conversation !== undefined || to.restoreProviderSessionId !== undefined || to.codexAccountId !== undefined;
       try {
         await this.sleepSession(id, "usage-fallback", { waitForExit: true });
         stopped = true;
@@ -2869,6 +2869,7 @@ export class SessionManager {
         // Claude resumes by its conversation row, the other providers by provider_session_id; null asks for a new conversation.
         if (to.provider === "claude" && to.conversation === null) await recordConversation(this.pool, id, "claude", randomUUID());
         if (to.provider !== "claude" && to.conversation !== undefined) await this.pool.query("UPDATE agent_sessions SET provider_session_id = $3 WHERE id = $1 AND user_id = $2", [id, userId, to.conversation]);
+        else if (to.restoreProviderSessionId !== undefined) await this.pool.query("UPDATE agent_sessions SET provider_session_id = $3 WHERE id = $1 AND user_id = $2", [id, userId, to.restoreProviderSessionId]);
         if (to.codexAccountId !== undefined) await this.pool.query("UPDATE agent_sessions SET codex_account_id = $3 WHERE id = $1 AND user_id = $2", [id, userId, to.codexAccountId === PRIMARY_CODEX_ACCOUNT ? null : to.codexAccountId]);
         if (to.notice) this.queueBootNotice(id, to.notice);
         // A conversation that already exists resumes; without one it is a fresh start with the prompt.
