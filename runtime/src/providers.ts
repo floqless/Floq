@@ -67,6 +67,12 @@ export function effortArgs(provider: string, effort: ReasoningEffort | null | un
   return [];
 }
 
+/**
+ * Codex offers "Update now" at startup when a newer CLI exists; the image's global install is read-only, so choosing it
+ * (a typed Enter after a resume) fails with EROFS and exits the agent. The image pins the CLI version: never offer it.
+ */
+const CODEX_NO_UPDATE = ["-c", "check_for_update_on_startup=false"];
+
 const definitions: Record<ProviderId, ProviderDefinition> = {
   claude: {
     id: "claude",
@@ -89,10 +95,10 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
     label: "Codex",
     bin: "codex",
     apiKeyEnv: "OPENAI_API_KEY",
-    buildArgs: (profile, _sessionId, model, effort) => ["--no-daemon", ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort)],
+    buildArgs: (profile, _sessionId, model, effort) => ["--no-daemon", ...CODEX_NO_UPDATE, ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort)],
     // Codex picks its own uuid; the runtime reads it back from the session-private CODEX_HOME.
     resumeArgs: (profile, id, model, effort) =>
-      id ? ["--no-daemon", ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort), "resume", id] : null,
+      id ? ["--no-daemon", ...CODEX_NO_UPDATE, ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort), "resume", id] : null,
   },
   // OpenCode (opencode-ai V1): own session ids (ses_*), found via `opencode session list` and stored for `-s`.
   // Auth is by provider API keys from the vault (OPENROUTER_API_KEY, OPENCODE_API_KEY, ...); no subscription login.
