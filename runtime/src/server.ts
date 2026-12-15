@@ -70,7 +70,7 @@ import { Automations } from "./automations.js";
 import { resolveTimeZone } from "./timezone.js";
 
 const startedAt = new Date().toISOString();
-const SESSION_PATH = /^\/v1\/sessions\/([\w-]+)(?:\/(stream|input|resize|interrupt|resume|sleep))?$/;
+const SESSION_PATH = /^\/v1\/sessions\/([\w-]+)(?:\/(stream|input|resize|interrupt|resume|sleep|ready))?$/;
 const MAX_WS_PAYLOAD = 256 * 1024;
 /** Terminal stream coalescing: output is held at most this long, or until a frame reaches this size. */
 const STREAM_FLUSH_MS = 4;
@@ -1919,6 +1919,10 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         manager.getLive(match[1], userId);
         await manager.sleepSession(match[1], "manual");
         return send(res, 200, { session: await manager.get(match[1], userId) });
+      }
+      if (action === "ready" && method === "POST") {
+        await manager.waitSessionReady(userId, match[1]);
+        return send(res, 200, { ready: true });
       }
       const session = manager.getLive(match[1], userId);
       if (action === "input" && method === "POST") {

@@ -3992,26 +3992,44 @@ export class SessionManager {
    * Ready = first output followed by a quiet period (the TUI finished painting), or the timeout, or the process exiting.
    * Never rejects.
    */
-  private waitReady(session: Session, maxWaitMs = Infinity): Promise<void> {
+  private waitReady(session: Session, maxWaitMs = Infinity): Promise<boolean> {
     const quietMs = this.readyTiming?.quietMs ?? READY_QUIET_MS;
     const timeoutMs = Math.min(this.readyTiming?.timeoutMs ?? READY_TIMEOUT_MS, maxWaitMs);
-    return new Promise<void>((resolve) => {
+    return new Promise<boolean>((resolve) => {
       let quiet: NodeJS.Timeout | undefined;
       let unsubscribe: (() => void) | undefined;
-      const done = () => {
+      let produced = false;
+      const done = (ready = produced) => {
         clearTimeout(quiet);
         clearTimeout(limit);
         unsubscribe?.();
-        resolve();
+        resolve(ready);
       };
-      const limit = setTimeout(done, timeoutMs);
+      const limit = setTimeout(() => done(false), timeoutMs);
       unsubscribe = session.subscribe((frame) => {
-        if (frame.type === "exit") return done();
+        if (frame.type === "exit") return done(false);
         if (frame.type !== "output") return;
+        produced = true;
         clearTimeout(quiet);
-        quiet = setTimeout(done, quietMs);
+        quiet = setTimeout(() => done(true), quietMs);
       });
+      // A waiter may attach after launch output has already settled (for example, uploads take a while).
+      try {
+        if (session.replaySince(0).chunks.length > 0) {
+          const remaining = quietMs - (Date.now() - session.lastActivity);
+          produced = true;
+          if (remaining <= 0) done(true);
+          else quiet = setTimeout(() => done(true), remaining);
+        }
+      } catch { /* timeout remains the bounded fallback */ }
     });
+  }
+
+  /** Wait for the same first-output/quiet-period readiness used by agent-to-agent delivery. */
+  async waitSessionReady(userId: string, id: string): Promise<void> {
+    const session = this.getLive(id, userId);
+    const ready = await this.waitReady(session);
+    if (!ready || !session.isAlive) throw conflict("This agent's terminal is not ready yet. Try sending again shortly.", "session_not_ready");
   }
 
   /** After a launch: wait for the TUI, type the boot-resume notice (if one is queued), then tell the ready listeners. */

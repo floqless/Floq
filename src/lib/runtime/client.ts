@@ -902,6 +902,11 @@ export class RuntimeClient {
     await this.call("POST", `/v1/sessions/${id}/input`, { data });
   }
 
+  /** Wait until the resumed CLI has finished its initial terminal paint before sending a composer message. */
+  async waitSessionReady(id: string): Promise<void> {
+    await this.call("POST", `/v1/sessions/${encodeURIComponent(id)}/ready`, {});
+  }
+
   async uploadSessionAttachment(id: string, name: string, data: string): Promise<{ path: string; size: number }> {
     return this.call("POST", `/v1/sessions/${encodeURIComponent(id)}/attachments`, { name, data }, { timeoutMs: 90_000 });
   }
