@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { maxTier, resolveTierModel, tierFromRole, type ModelTier } from "../src/modelTiers.ts";
-import { describeRole, getAgentRole, markRecommended, pickModelForCapability } from "../src/roles.ts";
+import { describeRole, getAgentRole, markRecommended, pickModelForCapability, requestedModelFor } from "../src/roles.ts";
 
 const entries = (ids: string) => ids.trim().split(/\s+/).map((id) => ({ id, label: id }));
 const TIERS: ModelTier[] = ["top", "strong", "standard", "fast"];
@@ -62,6 +62,23 @@ test("role tiers and maxTier", () => {
 
 test("unknown providers resolve to nothing", () => {
   for (const provider of ["shell", "toString", ""]) assert.equal(resolveTierModel(provider, "top", entries(CODEX)), null);
+});
+
+test("a role without a model gets the tier pick on every provider; an explicit choice wins", async () => {
+  const implementer = getAgentRole("implementer")!;
+  const catalogs = { claude: CLAUDE, codex: CODEX, opencode: GOOGLE, antigravity: AGY };
+  const picked = { claude: "sonnet", codex: "gpt-6-luna", opencode: "google/gemini-4-neon", antigravity: "gemini-4-neon-high" };
+  for (const [provider, ids] of Object.entries(catalogs)) {
+    for (const unset of [undefined, null, "", "auto"]) {
+      assert.equal(await requestedModelFor(unset, implementer, provider, async () => entries(ids)), picked[provider as keyof typeof picked], provider + " " + unset);
+    }
+  }
+  const unread = async () => { throw new Error("catalog must not be read"); };
+  assert.equal(await requestedModelFor("gpt-6.2-sol", implementer, "codex", unread), "gpt-6.2-sol");
+  assert.equal(await requestedModelFor("default", implementer, "codex", unread), "default");
+  assert.equal(await requestedModelFor(undefined, null, "codex", unread), undefined);
+  assert.equal(await requestedModelFor("auto", null, "codex", unread), null);
+  assert.equal(await requestedModelFor(undefined, implementer, "shell", unread), null);
 });
 
 test("floq role / floq models show the resolved ids", () => {

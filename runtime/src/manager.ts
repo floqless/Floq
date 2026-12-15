@@ -44,7 +44,7 @@ import { claudeTranscriptPath, readClaudeNativeTitle, readCodexNativeTitle, read
 import { fallbackBadge, type FallbackState } from "./fallback.js";
 import { codexQuotaFailure, type CodexAccountFallback, type CodexQuotaFailure } from "./codexAccountFallback.js";
 import { agentStatus, analyzeTranscript, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
-import { composeRolePrompt, getAgentRole, parseRoleId, pickModelForCapability } from "./roles.js";
+import { composeRolePrompt, getAgentRole, parseRoleId, requestedModelFor } from "./roles.js";
 import { buildRecruitSkillsBlock, storedRecruitSkills } from "./recruitSkills.js";
 import { MANAGED_FILE, promoteUserPlugins } from "./claudeManagedPlugins.js";
 
@@ -2577,10 +2577,8 @@ export class SessionManager {
       ? await this.providerModelList(userId, input.provider)
       : undefined;
     const requestedRole = parseRoleId(input.role);
-    // model "auto" = let the role's capability hint choose from the configured list (CLI default when nothing fits).
-    const requestedModel = input.model === "auto"
-      ? (requestedRole ? pickModelForCapability(requestedRole.capability, catalogModels ?? (input.provider === "shell" ? [] : await this.providerModelList(userId, input.provider)), input.provider) : null)
-      : input.model;
+    // "auto", or a role with no model: the role's capability tier chooses from the catalog (CLI default when unsure).
+    const requestedModel = await requestedModelFor(input.model, requestedRole, input.provider, async () => catalogModels ?? this.providerModelList(userId, input.provider));
     const model = resolveModel(this.config, input.provider, requestedModel, catalogModels ?? (requestedModel && requestedModel !== "default" && input.provider !== "shell" ? await this.providerModelList(userId, input.provider) : undefined));
     if (model === "invalid") {
       throw badRequest(invalidModelMessage(input.provider, requestedModel, input.provider === "shell" ? [] : await this.providerModelList(userId, input.provider)), "invalid_model");

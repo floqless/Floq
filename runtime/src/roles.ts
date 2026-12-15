@@ -247,6 +247,17 @@ export function pickModelForCapability(capability: RoleCapability, models: Model
   return resolveTierModel(provider, CAPABILITY_TIER[capability], models);
 }
 
+/**
+ * The model a new session asks for: an explicit one wins (including "default", the CLI's own); "auto", or a role preset with no
+ * model at all, gets the role's tier pick. `catalog` is only read when a pick is needed.
+ */
+export async function requestedModelFor<T>(requested: T, role: AgentRole | null, provider: string, catalog: () => Promise<ModelEntry[]>): Promise<T | string | null> {
+  const unset = requested === undefined || requested === null || requested === "";
+  if (requested !== "auto" && !(role && unset)) return requested;
+  if (!role || provider === "shell") return null;
+  return pickModelForCapability(role.capability, await catalog(), provider);
+}
+
 /** "claude: sonnet, codex: gpt-6-luna" for the providers whose catalog is given. */
 export function recommendedModelsText(capability: RoleCapability, catalogs: Partial<Record<string, ModelEntry[]>>): string {
   return TIER_PROVIDERS.filter((provider) => catalogs[provider])

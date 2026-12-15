@@ -137,7 +137,7 @@ export function buildSubagentInstruction(options: { enabled: boolean; depth: num
     lines.push(
       `Limits: depth at most ${limits.maxDepth} (you are at ${depth}), at most ${limits.maxChildren} awake (running) direct subagents at once (sleeping ones do not count), at most ${limits.maxTotal} subagents in total (sleeping ones count; dismissed ones do not). Do not recruit in loops or just to recruit; the limits are enforced and refusals are final.`,
       "Cost: every subagent is a full agent session that spends the user's quota. Skip it for trivial work (one quick edit, reading one file), recruit as few as the job needs, give each a self-contained task with paths and a done-criterion, and dismiss subagents when they finish.",
-      "Model: pass --model; `floq role ID` and `floq models` show the recommended id per provider. Execution (implementer, tester) goes to the small models (claude sonnet/haiku, codex the newest gpt-*-luna such as gpt-6-luna); the largest ones are for specifying, planning, orchestrating and review.",
+      "Model: with --role, omitting --model takes the recommended one; `floq role ID` and `floq models` show the recommended id per provider. Execution (implementer, tester) goes to the small models (claude sonnet/haiku, codex the newest gpt-*-luna such as gpt-6-luna); the largest ones are for specifying, planning, orchestrating and review.",
       "Authority: subagents inherit your workspace and project and never get more permission than you have (if you are read-only, so are they). You stay responsible for the result: read each report, verify important claims, and integrate the work.",
     );
   }
