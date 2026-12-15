@@ -139,17 +139,35 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useImperativeHandle(ref, () => ({ addFiles, focus }), [addFiles, focus]);
 
   const removeAttachment = (id: string) => {
-    const gone = attRef.current.find((x) => x.id === id);
+    const list = attRef.current;
+    const idx = list.findIndex((x) => x.id === id);
+    const gone = idx >= 0 ? list[idx] : undefined;
     if (gone) {
       jobs.current.get(id)?.abort();
       jobs.current.delete(id);
       if (gone.up.status === "done") upload.current.discard(gone.up.uploadId);
       revokeAttachment(gone);
     }
-    attRef.current = attRef.current.filter((x) => x.id !== id);
-    setAttachments((a) => a.filter((x) => x.id !== id));
+    const next = list.filter((x) => x.id !== id);
+    attRef.current = next;
+    setAttachments(next);
+    setActiveId((cur) => (cur === id ? (next[idx]?.id ?? next[idx - 1]?.id ?? "") : cur));
     focus();
   };
+  const clearAttachments = useCallback(() => {
+    const list = attRef.current;
+    if (!list.length) return;
+    for (const a of list) {
+      jobs.current.get(a.id)?.abort();
+      jobs.current.delete(a.id);
+      if (a.up.status === "done") upload.current.discard(a.up.uploadId);
+      revokeAttachment(a);
+    }
+    attRef.current = [];
+    setAttachments([]);
+    setActiveId("");
+    focus();
+  }, [focus]);
   const retryUpload = (id: string) => { const a = attRef.current.find((x) => x.id === id); if (a) startUpload(a); };
   // Leaving with files that were never sent: stop what is still moving and drop what is already stored.
   useEffect(() => () => {
@@ -294,6 +312,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
     if (e.key === "Escape") {
       if (popover) { e.preventDefault(); e.stopPropagation(); setPopover(null); return; }
+      if (attachments.length) { e.preventDefault(); e.stopPropagation(); clearAttachments(); return; }
       if (editing && p.onCancelEdit) { e.preventDefault(); e.stopPropagation(); p.onCancelEdit(); return; }
       if (reply) { e.preventDefault(); e.stopPropagation(); p.onCancelReply(); return; }
       return;
@@ -311,7 +330,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     addFiles(files.map((f, i) => (f.name ? f : new File([f], `pasted-${Date.now().toString(36)}${i}.${(f.type.split("/")[1] || "png").replace(/\+.*/, "")}`, { type: f.type }))));
   };
 
-  const onRecKey = (e: KeyboardEvent) => { if (e.key === "Escape" && recording) { e.preventDefault(); e.stopPropagation(); cancelRec(); } };
+  const onComposerKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || isComposing(e)) return;
+    if (recording) { e.preventDefault(); e.stopPropagation(); cancelRec(); return; }
+    if (popover) { e.preventDefault(); e.stopPropagation(); setPopover(null); focus(); return; }
+    if (attachments.length) { e.preventDefault(); e.stopPropagation(); clearAttachments(); }
+  };
 
   const closePopover = (restore: HTMLElement | null) => { setPopover(null); restore?.focus(); };
   const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -330,12 +354,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const choose = (open: () => void) => { setPopover(null); open(); };
   const author = reply ? quoteAuthor(reply, chat) : "";
   const placeholder = attachments.length ? "Add a caption" : p.placeholder;
-  const tray = <AttachmentTray items={attachments} activeId={activeId} onSelect={setActiveId} onRemove={removeAttachment} onRetry={retryUpload} onAdd={attachments.length < MAX_FILES && !disabled ? () => mediaIn.current?.click() : undefined} />;
+  const addMore = () => (attachments.some((a) => a.kind !== "document") ? mediaIn.current : docIn.current)?.click();
+  const tray = <AttachmentTray items={attachments} activeId={activeId} onSelect={setActiveId} onRemove={removeAttachment} onRetry={retryUpload} onAdd={attachments.length < MAX_FILES && !disabled ? addMore : undefined} />;
   const sendLabel = mode === "mic" ? "Record voice message" : mode === "check" ? "Save edit" : attachments.length > 1 ? `Send ${attachments.length} files` : "Send message";
   const sendHint = uploading ? "Wait for the upload to finish" : uploadFailed ? "Retry or remove the file that failed" : undefined;
 
   return (
-    <div ref={rootEl} className="wa-composer" data-recording={recording || undefined} data-disabled={disabled || undefined} onKeyDown={onRecKey}>
+    <div ref={rootEl} className="wa-composer" data-recording={recording || undefined} data-disabled={disabled || undefined} onKeyDown={onComposerKey}>
       {popover === "emoji" && <EmojiPicker onPick={insert} onClose={() => closePopover(emojiBtn.current)} />}
       {mentionList.length > 0 && (
         <ul className="wa-popover wa-mentions" data-wa-pop role="listbox" aria-label="Mention someone">
@@ -388,7 +413,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <div className="wa-fcol">
           {tray}
           <div className="wa-cfield">
-            <textarea ref={ta} rows={1} value={value} maxLength={4096} disabled={disabled} placeholder={placeholder} aria-label={editing ? "Edit message" : reply ? `Reply to ${author}` : "Message"}
+            <textarea ref={ta} rows={1} value={value} maxLength={4096} disabled={disabled} placeholder={placeholder} aria-label={editing ? "Edit message" : reply ? `Reply to ${author}` : attachments.length ? "Add a caption" : "Message"}
               aria-autocomplete={mentions.length ? "list" : undefined} aria-activedescendant={mentionList.length ? "wa-mention-" + mentionIdx : undefined}
               onChange={(e) => { onChange(e.target.value); setCursor(e.target.selectionStart); setDismissedAt(-1); noteTyping(e.target.value); }}
               onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
