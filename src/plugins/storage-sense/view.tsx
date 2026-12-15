@@ -11,7 +11,7 @@ export const ACTIVITY_MAX_MS = 15 * 60_000;
 export interface FolderEntry { label: string; path: string; bytes: number; root: "home" | "tmp" }
 export interface TopFolders { at: number; entries: FolderEntry[]; partial: boolean; unreadable: number; durationMs: number }
 /** The effective per-category thresholds: days idle, or MB for the package-cache cap. 0 = the category is off. */
-export interface Thresholds { worktreeDays: number; branchDays: number; scratchpadDays: number; buildDays: number; attachmentDays: number; tmpDays: number; historyDays: number; checkpointDays: number; cacheMaxMB: number; orphanDays: number; siblingDays?: number; gradleDays?: number; lowSpacePercent: number }
+export interface Thresholds { worktreeDays: number; branchDays: number; scratchpadDays: number; buildDays: number; attachmentDays: number; tmpDays: number; historyDays: number; checkpointDays: number; cacheMaxMB: number; orphanDays: number; siblingDays?: number; gradleDays?: number; idleCheckoutDays?: number; lowSpacePercent: number }
 export interface HistoryItem { at: string; trigger: string; dryRun: boolean; status: "ok" | "partial" | "failed" | "error"; durationMs: number; scanned: number; removed: number; failed: number; freedBytes: number; freeBefore: number | null; freeAfter: number | null; error?: string }
 export interface StorageSenseState {
   mode: "off" | "report" | "clean";
@@ -33,12 +33,12 @@ export interface StorageSenseState {
   lowSpaceUnfixable?: boolean;
 }
 
-export const CATEGORY: Record<string, string> = { worktree: "Merged worktrees", branch: "Orphan branches", scratchpad: "Agent scratchpads", build: "Build output", attachment: "Uploaded attachments", tmp: "Temp files", history: "Session history", checkpoint: "Old checkpoints", pkgcache: "Package caches", orphan: "Leftover worktree folders", sibling: "Sibling git worktrees", gradle: "Gradle caches" };
+export const CATEGORY: Record<string, string> = { worktree: "Merged worktrees", branch: "Orphan branches", scratchpad: "Agent scratchpads", build: "Build output", attachment: "Uploaded attachments", tmp: "Temp files", history: "Session history", checkpoint: "Old checkpoints", pkgcache: "Package caches", orphan: "Leftover worktree folders", sibling: "Sibling git worktrees", gradle: "Gradle caches", idleCheckout: "Dependencies & build output in idle checkouts" };
 
 /** The rule of one category as the settings hold it: "idle 30 d", "over 2 GB", or "off". */
 export function rule(key: string, config: Thresholds | undefined): string | null {
   if (!config) return null;
-  const v = { worktree: config.worktreeDays, branch: config.branchDays, scratchpad: config.scratchpadDays, build: config.buildDays, attachment: config.attachmentDays, tmp: config.tmpDays, history: config.historyDays, checkpoint: config.checkpointDays, pkgcache: config.cacheMaxMB, orphan: config.orphanDays, sibling: config.siblingDays, gradle: config.gradleDays }[key];
+  const v = { worktree: config.worktreeDays, branch: config.branchDays, scratchpad: config.scratchpadDays, build: config.buildDays, attachment: config.attachmentDays, tmp: config.tmpDays, history: config.historyDays, checkpoint: config.checkpointDays, pkgcache: config.cacheMaxMB, orphan: config.orphanDays, sibling: config.siblingDays, gradle: config.gradleDays, idleCheckout: config.idleCheckoutDays }[key];
   if (v === undefined) return null;
   if (!v) return "off";
   return key === "pkgcache" ? `over ${size(v * 1024 * 1024)}` : `idle ${v} d`;

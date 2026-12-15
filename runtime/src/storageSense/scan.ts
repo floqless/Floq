@@ -63,6 +63,13 @@ export interface ScanContext {
   checkpointEnabled?: boolean;
   pkgcacheEnabled?: boolean;
   gradleEnabled?: boolean;
+  idleCheckoutEnabled?: boolean;
+  /** Registered worktree checkouts, excluding project main checkouts. Paths are home relative. */
+  checkouts?: Array<{ path: string; mainPath: string; workspaceId: string }>;
+  /** Home-relative cwd paths for live manager sessions. */
+  liveCwds?: string[];
+  /** Workspace ids referenced by live manager sessions. */
+  liveWorkspaceIds?: string[];
   /** What processes hold open right now (see procUse.ts); without it nothing is judged in use. */
   use?: ProcUse;
   /** Idle limit per category in ms. An entry whose own times are younger than this is never walked: it cannot be old. */
@@ -82,16 +89,24 @@ const ENTRY_WALK_MAX = 3_000;
 /** Names examined per folder when ordering by age; the oldest of these are looked at first. */
 const ORDER_CAP = 600;
 
-/** Newest mtime of a folder and its entries two levels down (cargo touches target/<profile>/.fingerprint on every build). */
-async function shallowNewest(path: string): Promise<number> {
+/** Newest mtime of a folder and its entries two levels down (cargo touches target/<profile>/.fingerprint on every build).
+ * This walk is only a freshness hint, so it must never hold up the category scan or make a partial result look complete. */
+export async function shallowNewest(path: string, deadline = Date.now() + 1_500, maxEntries = 2_000): Promise<number | null> {
   let newest = 0;
+  let visited = 0;
   const walk = async (dir: string, depth: number) => {
+    if (Date.now() > deadline || visited >= maxEntries) return false;
+    visited++;
     let names: string[] = [];
-    try { const st = await lstat(dir); newest = Math.max(newest, st.mtimeMs); if (!st.isDirectory() || depth >= 2) return; names = await readdir(dir); } catch { return; }
-    for (const n of names.slice(0, 500)) await walk(join(dir, n), depth + 1);
+    try { const st = await lstat(dir); newest = Math.max(newest, st.mtimeMs); if (!st.isDirectory() || depth >= 2) return true; names = await readdir(dir); } catch { return false; }
+    if (names.length > 500) return false;
+    for (const n of names.slice(0, 500)) {
+      if (Date.now() > deadline) return false;
+      if (!(await walk(join(dir, n), depth + 1))) return false;
+    }
+    return Date.now() <= deadline;
   };
-  await walk(path, 0);
-  return newest;
+  return (await walk(path, 0)) ? newest : null;
 }
 
 /** Newest mtime/ctime of an entry and of its direct children (at most 2000, never deeper): the cheap stand-in for a deep walk of a huge tree. null when unreadable. */
@@ -187,6 +202,7 @@ export async function scanFs(ctx: ScanContext): Promise<FsCandidate[]> {
     { name: "checkpoint", enabled: Boolean(ctx.checkpointEnabled), run: scanCheckpoints },
     { name: "pkgcache", enabled: Boolean(ctx.pkgcacheEnabled), run: async (c, o) => { o.push(...(await scanPackageCaches(c))); } },
     { name: "gradle", enabled: Boolean(ctx.gradleEnabled), run: scanGradle },
+    { name: "idleCheckout", enabled: Boolean(ctx.idleCheckoutEnabled), run: scanIdleCheckouts },
   ];
   const active = scanners.filter((x) => x.enabled);
   for (let i = 0; i < active.length; i++) {
@@ -200,6 +216,67 @@ export async function scanFs(ctx: ScanContext): Promise<FsCandidate[]> {
     if (ctx.stats) ctx.stats[scanner.name] = { found: out.length - before, partial: Date.now() >= slice, ms };
   }
   return out;
+}
+
+const GENERATED_DIRS = new Set(["node_modules", ".next", ".turbo", "dist", "target"]);
+
+function inside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/** Scan registered non-main checkouts only. Every decision is conservative: bounded or unreadable scans yield no candidates. */
+async function scanIdleCheckouts(ctx: ScanContext, out: FsCandidate[]): Promise<void> {
+  const liveCwds = (ctx.liveCwds ?? []).map((p) => isAbsolute(p) ? resolve(p) : resolve(ctx.home, p));
+  const seen = new Set<string>();
+  for (const checkout of ctx.checkouts ?? []) {
+    if (Date.now() >= ctx.deadline) return;
+    let root: string;
+    try { root = resolve(ctx.home, checkout.path); } catch { continue; }
+    const rootRel = relative(resolve(ctx.home), root);
+    if (!rootRel || rootRel.startsWith("..") || isAbsolute(rootRel)) continue;
+    try { const st = await lstat(root); if (!st.isDirectory() || st.isSymbolicLink()) continue; } catch { continue; }
+    if (resolve(ctx.home, checkout.mainPath) === root) continue;
+    if (ctx.liveWorkspaceIds?.includes(checkout.workspaceId) || liveCwds.some((cwd) => inside(root, cwd))) continue;
+
+    let newestOutside = 0;
+    let complete = true;
+    let visited = 0;
+    const targets: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      if (Date.now() >= ctx.deadline || ++visited > 20_000) { complete = false; return; }
+      let names: import("node:fs").Dirent<string>[];
+      try { names = await readdir(dir, { withFileTypes: true }); } catch { complete = false; return; }
+      for (const ent of names) {
+        if (Date.now() >= ctx.deadline || visited > 20_000) { complete = false; return; }
+        const abs = join(dir, ent.name);
+        if (ent.isSymbolicLink()) {
+          try { const st = await lstat(abs); newestOutside = Math.max(newestOutside, st.mtimeMs, st.ctimeMs); } catch { complete = false; }
+          continue;
+        }
+        if (ent.isDirectory() && GENERATED_DIRS.has(ent.name)) { targets.push(abs); continue; }
+        let st;
+        try { st = await lstat(abs); } catch { complete = false; continue; }
+        newestOutside = Math.max(newestOutside, st.mtimeMs, st.ctimeMs);
+        if (ent.isDirectory()) await walk(abs);
+      }
+    };
+    await walk(root);
+    if (!complete) continue;
+    for (const abs of targets) {
+      const rel = relative(ctx.home, abs);
+      if (seen.has(rel) || (ctx.only !== undefined && ctx.only !== rel)) continue;
+      seen.add(rel);
+      const parent = relative(ctx.home, join(abs, ".."));
+      const dir = await children(ctx.home, parent);
+      if (!dir) continue;
+      const c = await candidate({ ...ctx, deadline: Math.min(ctx.deadline, Date.now() + 1_500) }, "idleCheckout", rel, dir.device);
+      c.idleCheckoutSafe = true;
+      c.newestMs = newestOutside;
+      c.approx = false;
+      out.push(c);
+    }
+  }
 }
 
 async function scanAttachments(ctx: ScanContext, out: FsCandidate[]): Promise<void> {
@@ -247,7 +324,7 @@ async function scanBuild(ctx: ScanContext, out: FsCandidate[]): Promise<void> {
     const c = await candidate({ ...ctx, deadline: Math.min(ctx.deadline, Date.now() + 2_000) }, "build", rel, device);
     c.cacheTag = true;
     c.newestMs = c.newestMs ?? null;
-    c.topMs = await shallowNewest(join(ctx.home, rel));
+    c.topMs = (await shallowNewest(join(ctx.home, rel), Math.min(ctx.deadline, Date.now() + 1_500))) ?? undefined;
     out.push(c);
   };
   if (ctx.only !== undefined) {
@@ -343,8 +420,8 @@ async function scanPackageCaches(ctx: ScanContext): Promise<PkgCacheCandidate[]>
     try { st = await lstat(join(ctx.home, rel)); } catch { continue; }
     const held = ctx.use ? (ctx.use.packageToolRunning ? true : isHeld(ctx.use, ctx.home, rel)) : undefined;
     const size = st.isDirectory() && !st.isSymbolicLink() ? await duBytes(join(ctx.home, rel), Math.max(1000, Math.min(20_000, ctx.deadline - Date.now()))) : { bytes: 0, partial: false };
-    const top = await shallowNewest(join(ctx.home, rel));
-    out.push({ category: "pkgcache", path: rel, isSymlink: st.isSymbolicLink(), isDirectory: st.isDirectory(), sameDevice: true, newestMs: top, hasLock: false, bytes: size.bytes, topMs: top, inUse: size.partial ? true : held, approx: size.partial || undefined });
+    const top = await shallowNewest(join(ctx.home, rel), Math.min(ctx.deadline, Date.now() + 1_500));
+    out.push({ category: "pkgcache", path: rel, isSymlink: st.isSymbolicLink(), isDirectory: st.isDirectory(), sameDevice: true, newestMs: top, hasLock: false, bytes: size.bytes, topMs: top ?? undefined, inUse: size.partial ? true : held, approx: size.partial || undefined });
   }
   return out;
 }

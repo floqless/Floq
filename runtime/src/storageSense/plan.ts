@@ -8,8 +8,8 @@
 
 export const DAY_MS = 24 * 3600 * 1000;
 
-export type Category = "worktree" | "branch" | "scratchpad" | "attachment" | "tmp" | "build" | "history" | "checkpoint" | "pkgcache" | "orphan" | "sibling" | "gradle";
-export const CATEGORIES: readonly Category[] = ["worktree", "branch", "scratchpad", "attachment", "tmp", "build", "history", "checkpoint", "pkgcache", "orphan", "sibling", "gradle"];
+export type Category = "worktree" | "branch" | "scratchpad" | "attachment" | "tmp" | "build" | "history" | "checkpoint" | "pkgcache" | "orphan" | "sibling" | "gradle" | "idleCheckout";
+export const CATEGORIES: readonly Category[] = ["worktree", "branch", "scratchpad", "attachment", "tmp", "build", "history", "checkpoint", "pkgcache", "orphan", "sibling", "gradle", "idleCheckout"];
 
 export interface StorageSenseConfig {
   /** Days of inactivity before an ended agent's clean, merged worktree is removed. */
@@ -36,11 +36,13 @@ export interface StorageSenseConfig {
   siblingDays: number;
   /** Days before superseded Gradle cache generations, old daemon folders and old wrapper distributions are removed (the newest of each kind is kept). 0 = never. */
   gradleDays: number;
+  /** Days with no source/config changes in an idle linked checkout before its generated dependencies/build outputs may be removed; 0 = clean disabled. */
+  idleCheckoutDays: number;
   /** Run an extra cleanup when the home's free space drops below this percentage (0 = never). */
   lowSpacePercent: number;
 }
 
-export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 60, tmpDays: 3, historyDays: 60, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, lowSpacePercent: 15 };
+export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 60, tmpDays: 3, historyDays: 60, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, idleCheckoutDays: 0, lowSpacePercent: 15 };
 
 export type ReasonCode =
   | "eligible"
@@ -106,7 +108,7 @@ export interface BranchCandidate {
 }
 
 export interface FsCandidate {
-  category: "scratchpad" | "attachment" | "tmp" | "build" | "history" | "checkpoint" | "pkgcache" | "gradle";
+  category: "scratchpad" | "attachment" | "tmp" | "build" | "history" | "checkpoint" | "pkgcache" | "gradle" | "idleCheckout";
   /** Home-relative path. */
   path: string;
   /** true: a process holds this open or has it as its working directory (or, for a package cache, a package manager is running). false: checked, nobody does. undefined: not checked. Only a verified false lets a stale lock file stop protecting an old entry. */
@@ -126,6 +128,8 @@ export interface FsCandidate {
   approx?: boolean;
   /** Gradle generations: the newest entry of its family, always kept. */
   newestOfFamily?: boolean;
+  /** Idle checkout proof supplied by the scanner; false means a live session, main checkout or recent outside activity. */
+  idleCheckoutSafe?: boolean;
   /** Build folders only: holds a valid CACHEDIR.TAG (the standard "safe to delete, can be regenerated" marker). */
   cacheTag?: boolean;
   /** Scratchpads, session history, checkpoints: the owning session (live = running, starting or sleeping). */
@@ -147,6 +151,7 @@ const ALLOWED_FS: Record<FsCandidate["category"], RegExp> = {
   pkgcache: /^(\.npm\/_cacache|\.npm\/_npx\/[A-Za-z0-9]+|\.cache\/pip)$/,
   // Generated, re-downloadable Gradle folders: versioned/generation folders under caches/, old daemon folders and old wrapper distributions.
   gradle: /^\.gradle\/(caches\/(transforms-\d+|jars-\d+|build-cache-\d+|\d+\.\d+(\.\d+)?(-[A-Za-z0-9.]+)?)|daemon\/\d+\.\d+(\.\d+)?(-[A-Za-z0-9.]+)?|wrapper\/dists\/gradle-[A-Za-z0-9.-]+)$/,
+  idleCheckout: /^(\.floq\/projects|\.floq\/worktrees|workspace)\/[^/]+(?:\/[^/]+)*\/(?:node_modules|\.next|\.turbo|dist|target)$/,
 };
 
 /** A linked git worktree directly under .floq/projects, or inside a project folder there, named like a worktree (wt-*, *-wt-*, *-wt, markets-*). */
@@ -177,7 +182,7 @@ function remove<T extends Candidate | OrphanCandidate>(item: T, label: string, d
 }
 
 function threshold(config: StorageSenseConfig, category: Category): number {
-  const value = { worktree: config.worktreeDays, branch: config.branchDays, scratchpad: config.scratchpadDays, build: config.buildDays, attachment: config.attachmentDays, tmp: config.tmpDays, history: config.historyDays, checkpoint: config.checkpointDays, pkgcache: config.cacheMaxMB > 0 ? 1 : 0, orphan: config.orphanDays, sibling: config.siblingDays, gradle: config.gradleDays }[category];
+  const value = { worktree: config.worktreeDays, branch: config.branchDays, scratchpad: config.scratchpadDays, build: config.buildDays, attachment: config.attachmentDays, tmp: config.tmpDays, history: config.historyDays, checkpoint: config.checkpointDays, pkgcache: config.cacheMaxMB > 0 ? 1 : 0, orphan: config.orphanDays, sibling: config.siblingDays, gradle: config.gradleDays, idleCheckout: config.idleCheckoutDays }[category];
   return Number.isFinite(value) && value > 0 ? value * DAY_MS : 0;
 }
 
@@ -218,6 +223,8 @@ export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number
   if (c.category === "checkpoint" && !c.staleGeneration && c.session?.state !== "missing") return keep(c, c.path, "agent_exists", "Its session still exists; only superseded generations are cleaned", false, c.bytes);
   if (c.category === "pkgcache") return keep(c, c.path, "protected_path", "Package caches are judged together against the size cap", false, c.bytes);
   if (c.category === "build" && !c.cacheTag) return keep(c, c.path, "protected_path", "No CACHEDIR.TAG marker", false, c.bytes);
+  if (c.category === "idleCheckout" && !c.idleCheckoutSafe) return keep(c, c.path, "agent_live", "Checkout is active, is a main checkout, or has recent source changes", false, c.bytes);
+  if (c.category === "idleCheckout" && c.bytes < 50 * 1024 * 1024) return keep(c, c.path, "under_cap", "Generated data is under 50 MB", false, c.bytes);
   // A scratchpad of an ended or deleted session too large to walk is still judged by when its session (or the folder) was last used;
   // a build folder is judged by its top-level times (the scanner reads them to depth 2), since it is regenerated anyway.
   if (c.category === "gradle" && c.newestOfFamily) return keep(c, c.path, "newest_kept", "The newest of its kind is kept", false, c.bytes);
@@ -228,6 +235,7 @@ export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number
   const idleSince = Math.max(c.newestMs ?? c.topMs ?? now, c.staleGeneration ? 0 : c.session?.lastActiveMs ?? 0);
   if (now - idleSince < limit) return keep(c, c.path, "too_recent", `Used ${days(now - idleSince)} days ago (threshold ${days(limit)})`, false, c.bytes);
   if (c.category === "gradle") return remove(c, c.path, "Generated Gradle data, not the newest of its kind (re-created on demand)", c.bytes);
+  if (c.category === "idleCheckout") return remove(c, c.path, "Dependencies or build output in an idle checkout (re-created on demand)", c.bytes);
   return remove(c, c.path, c.category === "build" ? "Build output (rebuilt on the next build)" : c.category === "history" ? (c.session?.state === "ended" ? "Saved history of an ended session" : "Saved history of a session that no longer exists") : c.category === "checkpoint" ? (c.staleGeneration ? "Superseded checkpoint generation (the newest is kept)" : "Checkpoint of a session that no longer exists") : c.session ? "Scratch data of an ended session" : "Unused", c.bytes);
 }
 

@@ -10,7 +10,7 @@ import { gatherOrphans } from "./orphans.js";
 import { isHeld, scanProcUse, type ProcUse } from "./procUse.js";
 
 export interface SessionRow {
-  id: string; workspaceId: string | null; state: string; lastActiveMs: number;
+  id: string; workspaceId: string | null; state: string; lastActiveMs: number; cwd?: string;
   /** Ids the provider files use for this session (Claude conversation id, Codex or other provider session id). Scratch folders and transcripts are named after these, not after the Floq id. */
   providerIds?: string[];
 }
@@ -104,9 +104,9 @@ export class StorageSense {
         // is abandoned, marked "timeout", and the run goes on with the next one. What a group proved safe before running out is acted on.
         interface Section { deadline: number; stalled: boolean; hit: boolean; timeUp: () => boolean }
         const fileStats: Record<string, ScanStat> = {};
-        const on = (c: Category): boolean => (config[CATEGORY_KEY[c]] as number) > 0;
+        const on = (c: Category): boolean => c === "idleCheckout" && options.dryRun || (config[CATEGORY_KEY[c]] as number) > 0;
         const groups: { cats: Category[]; run: (s: Section) => Promise<void> }[] = [
-          { cats: ["attachment", "scratchpad", "tmp", "build", "history", "checkpoint", "pkgcache", "gradle"], run: (s) => this.files(userId, home, config, options, sessions, now, s.deadline, record, s.timeUp, fileStats) },
+          { cats: ["attachment", "scratchpad", "tmp", "build", "history", "checkpoint", "pkgcache", "gradle", "idleCheckout"], run: (s) => this.files(userId, home, config, options, sessions, workspaces, now, s.deadline, record, s.timeUp, fileStats) },
           { cats: ["sibling"], run: (s) => this.siblings(userId, home, config, options, workspaces, now, record, s.timeUp) },
           { cats: ["worktree"], run: (s) => this.worktrees(userId, home, config, options, sessions, workspaces, now, record, s.timeUp) },
           { cats: ["orphan"], run: (s) => this.orphans(userId, home, config, options, sessions, workspaces, now, s.deadline, record, s.timeUp) },
@@ -248,12 +248,17 @@ export class StorageSense {
     }
   }
 
-  private async files(userId: string, home: string, config: StorageSenseConfig, options: RunOptions, sessions: SessionRow[], now: number, deadline: number, record: (d: Decision, o: "removed" | "failed" | null, extra?: string) => void, timeUp: () => boolean, stats: Record<string, ScanStat>): Promise<void> {
+  private async files(userId: string, home: string, config: StorageSenseConfig, options: RunOptions, sessions: SessionRow[], workspaces: WorkspaceRow[], now: number, deadline: number, record: (d: Decision, o: "removed" | "failed" | null, extra?: string) => void, timeUp: () => boolean, stats: Record<string, ScanStat>): Promise<void> {
     const sessionMap = sessionIndex(sessions);
-    const limits = fsLimits(config);
-    const flags = (only?: string): Pick<ScanContext, "attachmentsEnabled" | "tmpEnabled" | "scratchpadsEnabled" | "buildEnabled" | "historyEnabled" | "checkpointEnabled" | "pkgcacheEnabled" | "gradleEnabled"> => ({
+    const effective = options.dryRun && config.idleCheckoutDays === 0 ? { ...config, idleCheckoutDays: 7 } : config;
+    const limits = fsLimits(effective);
+    const checkouts = workspaces.filter((w) => w.isWorktree).map((w) => ({ path: w.cwd, mainPath: w.projectCwd, workspaceId: w.id }));
+    const live = sessions.filter((s) => LIVE.has(s.state));
+    const common = { checkouts, liveCwds: live.flatMap((s) => s.cwd ? [s.cwd] : []), liveWorkspaceIds: live.flatMap((s) => s.workspaceId ? [s.workspaceId] : []) };
+    const flags = (only?: string): Pick<ScanContext, "attachmentsEnabled" | "tmpEnabled" | "scratchpadsEnabled" | "buildEnabled" | "historyEnabled" | "checkpointEnabled" | "pkgcacheEnabled" | "gradleEnabled" | "idleCheckoutEnabled" | "checkouts" | "liveCwds" | "liveWorkspaceIds"> => ({
       attachmentsEnabled: config.attachmentDays > 0 && (!only || only === "attachment"), tmpEnabled: config.tmpDays > 0 && (!only || only === "tmp"), scratchpadsEnabled: config.scratchpadDays > 0 && (!only || only === "scratchpad"),
       buildEnabled: config.buildDays > 0 && (!only || only === "build"), historyEnabled: config.historyDays > 0 && (!only || only === "history"), checkpointEnabled: config.checkpointDays > 0 && (!only || only === "checkpoint"), pkgcacheEnabled: config.cacheMaxMB > 0 && (!only || only === "pkgcache"), gradleEnabled: config.gradleDays > 0 && (!only || only === "gradle"),
+      idleCheckoutEnabled: (effective.idleCheckoutDays > 0 || options.dryRun) && (!only || only === "idleCheckout"), ...common,
     });
     // The scan gets the first 60 % of this group's slice; the rest is for acting on what it proved safe, so a slow scan never means
     // "nothing was removed".
@@ -263,7 +268,7 @@ export class StorageSense {
     const candidates = await scanFs({ home, sessions: sessionMap, deadline: scanEnd, use, limits, stats, now: options.now, ...flags() });
     const caches = candidates.filter((c): c is PkgCacheCandidate => c.category === "pkgcache");
     const cacheDecisions = new Map<FsCandidate, Decision<FsCandidate>>(decidePkgCaches(caches, config, now).map((d) => [d.item, d]));
-    const decided = candidates.map((c) => ({ c, decision: c.category === "pkgcache" ? cacheDecisions.get(c)! : decideFs(c, config, now) }));
+    const decided = candidates.map((c) => ({ c, decision: c.category === "pkgcache" ? cacheDecisions.get(c)! : decideFs(c, effective, now) }));
     // Largest proven removals first: when time runs short, the most space is freed.
     decided.sort((x, y) => Number(y.decision.action === "remove") - Number(x.decision.action === "remove") || (y.decision.bytes ?? 0) - (x.decision.bytes ?? 0));
     for (const { c, decision } of decided) {
@@ -272,7 +277,7 @@ export class StorageSense {
       try {
         // Re-inspect right before deleting: a file touched since the scan postpones the removal to the next run.
         if (Date.now() - useAt > 15_000) { use = await scanProcUse(Math.min(deadline, Date.now() + 5_000)); useAt = Date.now(); }
-        const fresh = await this.recheck(home, c, config, sessionMap, deadline, options.now ?? Date.now(), flags(c.category), use, limits);
+        const fresh = await this.recheck(userId, home, c, effective, sessionMap, deadline, options.now ?? Date.now(), flags(c.category), use, limits);
         if (!fresh || fresh.action !== "remove") { record(fresh ?? decision, null); continue; }
         removeFsEntry(home, c.path);
         record(decision, "removed");
@@ -280,8 +285,18 @@ export class StorageSense {
     }
   }
 
-  private async recheck(home: string, c: FsCandidate, config: StorageSenseConfig, sessions: ScanContext["sessions"], deadline: number, now: number, flags: Partial<ScanContext>, use: ProcUse, limits: ScanContext["limits"]): Promise<Decision<FsCandidate> | null> {
+  private async recheck(userId: string, home: string, c: FsCandidate, config: StorageSenseConfig, sessions: ScanContext["sessions"], deadline: number, now: number, flags: Partial<ScanContext>, use: ProcUse, limits: ScanContext["limits"]): Promise<Decision<FsCandidate> | null> {
     const stop = Math.max(Date.now() + 2_000, Math.min(deadline, Date.now() + 10_000));
+    if (c.category === "idleCheckout") {
+      const [latestSessions, workspaces] = await Promise.all([this.host.sessions(userId), this.host.workspaces(userId)]);
+      const live = latestSessions.filter((s) => LIVE.has(s.state));
+      flags = {
+        ...flags,
+        checkouts: workspaces.filter((w) => w.isWorktree).map((w) => ({ path: w.cwd, mainPath: w.projectCwd, workspaceId: w.id })),
+        liveCwds: live.flatMap((s) => s.cwd ? [s.cwd] : []),
+        liveWorkspaceIds: live.flatMap((s) => s.workspaceId ? [s.workspaceId] : []),
+      };
+    }
     if (c.category === "pkgcache") {
       const all = await scanFs({ home, sessions, deadline: stop, use, limits, attachmentsEnabled: false, tmpEnabled: false, scratchpadsEnabled: false, ...flags });
       const decided = decidePkgCaches(all.filter((x): x is PkgCacheCandidate => x.category === "pkgcache"), config, now);

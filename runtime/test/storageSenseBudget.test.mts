@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DAY_MS, DEFAULT_CONFIG, decideSibling, isSiblingWorktreePath, type SiblingCandidate } from "../src/storageSense/plan.js";
-import { scanFs } from "../src/storageSense/scan.js";
+import { scanFs, shallowNewest } from "../src/storageSense/scan.js";
 import { StorageSense, type SessionRow, type StorageSenseHost, type WorkspaceRow } from "../src/storageSense/service.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -35,6 +35,18 @@ function fixture(opts: { hangGit?: boolean } = {}) {
 const old = (path: string) => utimesSync(path, OLD, OLD);
 const run = (f: ReturnType<typeof fixture>, over: Partial<typeof DEFAULT_CONFIG> = {}, o: Record<string, unknown> = {}) => f.svc.run("u", { ...DEFAULT_CONFIG, ...over }, { dryRun: false, trigger: "manual", now: FUTURE, ...o } as never);
 const find = (r: NonNullable<Awaited<ReturnType<typeof run>>>, label: string) => r.entries.find((e) => e.label.includes(label));
+
+test("shallow build freshness walk stops at its deadline and entry cap", async () => {
+  const f = fixture();
+  try {
+    const dir = join(f.home, "target");
+    mkdirSync(join(dir, "debug"), { recursive: true });
+    writeFileSync(join(dir, "debug", "fresh"), "x");
+    assert.equal(await shallowNewest(dir, Date.now() - 1), null, "an expired walk is incomplete");
+    assert.equal(await shallowNewest(dir, Date.now() + 5_000, 1), null, "a directory with an unvisited child is incomplete");
+    assert.equal(typeof await shallowNewest(dir, Date.now() + 5_000, 4), "number", "a fully visited tree returns its freshness time");
+  } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
 
 test("a huge old temp entry is judged by its top-level times (no deep walk) and removed, and every category is reached with progress", async () => {
   const f = fixture();

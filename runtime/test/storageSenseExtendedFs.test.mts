@@ -42,13 +42,53 @@ function fixture() {
 type Fx = ReturnType<typeof fixture>;
 const run = (f: Fx, config: Partial<StorageSenseConfig> = {}, dryRun = false) => f.svc.run("u", { ...DEFAULT_CONFIG, ...config }, { dryRun, trigger: "manual", now: FUTURE });
 const find = (r: NonNullable<Awaited<ReturnType<typeof run>>>, label: string) => r.entries.find((e) => e.label.includes(label));
-const only = (cfg: Partial<StorageSenseConfig>): Partial<StorageSenseConfig> => ({ worktreeDays: 0, branchDays: 0, scratchpadDays: 0, buildDays: 0, attachmentDays: 0, tmpDays: 0, historyDays: 0, checkpointDays: 0, cacheMaxMB: 0, orphanDays: 0, ...cfg });
+const only = (cfg: Partial<StorageSenseConfig>): Partial<StorageSenseConfig> => ({ worktreeDays: 0, branchDays: 0, scratchpadDays: 0, buildDays: 0, attachmentDays: 0, tmpDays: 0, historyDays: 0, checkpointDays: 0, cacheMaxMB: 0, orphanDays: 0, siblingDays: 0, gradleDays: 0, idleCheckoutDays: 0, ...cfg });
 
 test("sessionIndex: provider ids resolve to the session, a live session wins over an ended one sharing an id", () => {
   const m = sessionIndex([{ id: A, workspaceId: null, state: "sleeping", lastActiveMs: 5, providerIds: [B.toUpperCase()] }, { id: C, workspaceId: null, state: "stopped", lastActiveMs: 9, providerIds: [B] }]);
   assert.equal(m.get(B)!.live, true);
   assert.equal(m.get(A)!.sleeping, true);
   assert.equal(m.get(C)!.live, false);
+});
+
+test("idle checkout generated dirs are previewed by default, protected when live, and removed only after opting in", async () => {
+  const f = fixture();
+  try {
+    const checkout = ".floq/projects/p1-wt-idle";
+    const target = join(f.home, checkout, "node_modules");
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, "bundle.bin"), Buffer.alloc(51 * MB, 1));
+    writeFileSync(join(f.home, checkout, "source.ts"), "old source");
+    const small = join(f.home, checkout, "dist");
+    mkdirSync(small, { recursive: true });
+    writeFileSync(join(small, "small.js"), "small");
+    mkdirSync(join(f.repo, "node_modules"), { recursive: true });
+    writeFileSync(join(f.repo, "node_modules", "main.js"), Buffer.alloc(51 * MB, 1));
+    f.workspaces.push({ id: "ws-idle", projectId: "p1", cwd: checkout, projectCwd: ".floq/projects/p1", isWorktree: true, available: true, createdMs: 1 });
+
+    const recent = (await f.svc.run("u", { ...DEFAULT_CONFIG, ...only({}) }, { dryRun: true, trigger: "manual", now: Date.now() }))!;
+    assert.equal(find(recent, "p1-wt-idle/node_modules")!.reason, "too_recent", "recent changes outside generated folders protect the checkout");
+    const preview = (await run(f, only({}), true))!;
+    assert.equal(find(preview, "p1-wt-idle/node_modules")!.action, "would-remove");
+    assert.equal(preview.progress!.idleCheckout!.status, "done", "the preview category runs by default even with other categories off");
+    assert.equal(find(preview, "p1-wt-idle/dist")!.reason, "under_cap", "generated directories smaller than 50 MB are kept");
+    assert.equal(find(preview, "projects/p1/node_modules"), undefined, "the main checkout is excluded");
+    const longerThreshold = (await run(f, only({ idleCheckoutDays: 300 }), true))!;
+    assert.equal(find(longerThreshold, "p1-wt-idle/node_modules")!.reason, "too_recent", "the configured idle threshold is honored");
+    const defaultClean = (await run(f, only({}), false))!;
+    assert.equal(defaultClean.progress!.idleCheckout!.status, "off");
+    assert.equal(existsSync(target), true);
+
+    const cleaned = (await run(f, only({ idleCheckoutDays: 7 }), false))!;
+    assert.equal(find(cleaned, "p1-wt-idle/node_modules")!.action, "removed");
+    assert.equal(existsSync(target), false);
+
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, "bundle.bin"), Buffer.alloc(51 * MB, 1));
+    f.sessions.push({ id: A, workspaceId: null, state: "running", lastActiveMs: Date.now(), cwd: checkout });
+    const protectedRun = (await f.svc.run("u", { ...DEFAULT_CONFIG, ...only({ idleCheckoutDays: 7 }) }, { dryRun: true, trigger: "manual", now: FUTURE }))!;
+    assert.equal(find(protectedRun, "p1-wt-idle/node_modules"), undefined, "live worktrees are not scanned for cleanup");
+  } finally { rmSync(f.home, { recursive: true, force: true }); }
 });
 
 test("history: ended and unknown sessions are removed, sleeping/running ones (found by provider id too) are kept, memory/ is never touched", async () => {
