@@ -22,6 +22,17 @@ import { classifyPaste, readNativeImage } from "@/lib/paste";
 import { parseOsc52 } from "@/lib/osc52";
 import { createWriteBatcher } from "@/lib/terminal-write-batcher";
 import { HeldInput } from "@/lib/held-input";
+import {
+    altWheelSequence,
+    applyMouseEncodingMode,
+    cellFromPoint,
+    consumeWheelSteps,
+    createWheelAccumulator,
+    mouseWheelReport,
+    pixelsFromPoint,
+    routeTerminalWheel,
+    type MouseEncoding,
+} from "@/lib/terminal-wheel";
 import { MAX_UPLOAD_COUNT, browserUploadItems, shellQuote, tauriDropItems, uploadBatch, type UploadItem } from "./upload-toast";
 
 const MAX_INPUT_CHARS = 20_000;
@@ -124,6 +135,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
     const lastSeqRef = useRef(0);
     // True while replayed (buffered) output is being parsed; OSC 52 clipboard writes are ignored then.
     const replayingRef = useRef(false);
+    const mouseEncodingRef = useRef<MouseEncoding>("default");
     const replayUntilRef = useRef(0);
     // Set once the replay of a connection has been parsed (scroll to the end and unhide happen once, not per frame).
     const replayDoneRef = useRef(true);
@@ -481,6 +493,67 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
 
         // Ignore parser-triggered terminal query replies generated while parsing historical replay output.
         const data = term.onData((d) => { if (!replayingRef.current) send({ type: "input", data: d }); });
+        const binary = term.onBinary((d) => { if (!replayingRef.current) send({ type: "input", data: d }); });
+        const decset = term.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
+            for (const p of params) {
+                if (typeof p === "number") mouseEncodingRef.current = applyMouseEncodingMode(mouseEncodingRef.current, p, true);
+            }
+            return false;
+        });
+        const decrst = term.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
+            for (const p of params) {
+                if (typeof p === "number") mouseEncodingRef.current = applyMouseEncodingMode(mouseEncodingRef.current, p, false);
+            }
+            return false;
+        });
+        // Route wheel/trackpad events cleanly in mouse-tracking and alt-screen modes (e.g. OpenCode) without
+        // xterm 6's sub-50px 0.3x trackpad throttling, while leaving normal scrollback (Claude/Codex) native.
+        const wheelAcc = createWheelAccumulator();
+        const onWheel = (event: WheelEvent) => {
+            const route = routeTerminalWheel({
+                bufferType: term.buffer.active.type,
+                mouseTrackingMode: term.modes.mouseTrackingMode,
+                shiftKey: event.shiftKey,
+                ctrlKey: event.ctrlKey,
+                metaKey: event.metaKey,
+            });
+            if (route === "native") {
+                wheelAcc.rest = 0;
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            const steps = consumeWheelSteps(wheelAcc, event, term.rows);
+            if (!steps || route === "ignore") return;
+            if (route === "scrollback") {
+                term.scrollLines(steps * 3);
+                return;
+            }
+            if (replayingRef.current) return;
+            if (route === "mouse") {
+                const screen = host.querySelector<HTMLElement>(".xterm-screen") ?? host;
+                const rect = screen.getBoundingClientRect();
+                const cell = cellFromPoint(event.clientX, event.clientY, rect, term.cols, term.rows);
+                if (!cell) return;
+                const px = pixelsFromPoint(event.clientX, event.clientY, rect);
+                const report = mouseWheelReport({
+                    encoding: mouseEncodingRef.current,
+                    up: steps < 0,
+                    col: cell[0],
+                    row: cell[1],
+                    x: px?.[0],
+                    y: px?.[1],
+                    shiftKey: event.shiftKey,
+                    altKey: event.altKey,
+                    ctrlKey: event.ctrlKey,
+                });
+                if (report) send({ type: "input", data: report.repeat(Math.abs(steps)) });
+                return;
+            }
+            const seq = altWheelSequence(steps < 0, term.modes.applicationCursorKeysMode);
+            send({ type: "input", data: seq.repeat(Math.abs(steps)) });
+        };
+        host.addEventListener("wheel", onWheel, { capture: true, passive: false });
         const resize = term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
         const observer = new ResizeObserver(refit);
         observer.observe(host);
@@ -499,15 +572,20 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
             window.removeEventListener("resize", refit);
             stopFontWatch();
             doFitRef.current = () => undefined;
+            host.removeEventListener("wheel", onWheel, { capture: true });
             host.removeEventListener("paste", onPasteCapture, true);
             host.removeEventListener("contextmenu", onContextMenu);
             host.removeEventListener("mousedown", onMouseDown);
             document.removeEventListener("mouseup", onMouseUp);
             selectionChange.dispose();
             osc52.dispose();
+            decset.dispose();
+            decrst.dispose();
             data.dispose();
+            binary.dispose();
             resize.dispose();
             term.dispose();
+            mouseEncodingRef.current = "default";
             termRef.current = null;
             fitRef.current = null;
             searchAddonRef.current = null;
@@ -597,6 +675,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                         if (restarted) {
                             // A resumed session starts a new PTY with seq back at 0: start over.
                             batch.clear();
+                            mouseEncodingRef.current = "default";
                             term.reset();
                             lastSeqRef.current = 0;
                             ws.close();
@@ -650,6 +729,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
 
         return () => {
             stopped = true;
+            replayingRef.current = false;
             clearTimeout(timer);
             clearTimeout(reloadTimer);
             batch.dispose(); // lastSeq already counts these frames: write them so a reconnect does not lose them

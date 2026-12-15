@@ -7,6 +7,18 @@ import { registerUnicode11 } from "@/lib/terminal-unicode";
 import { useRuntime } from "@/lib/runtime/store";
 import { minimumContrastRatio, terminalTheme, useTerminalDark } from "@/lib/terminal-theme";
 import type { ServerFrame, SessionSummary } from "@/lib/runtime/types";
+import {
+  altWheelSequence,
+  applyMouseEncodingMode,
+  cellFromPoint,
+  consumeWheelSteps,
+  createWheelAccumulator,
+  mouseWheelReport,
+  pixelsFromPoint,
+  routeTerminalWheel,
+  sgrMouseReport,
+  type MouseEncoding,
+} from "@/lib/terminal-wheel";
 import { keyToSequence } from "./terminal-keys";
 import { cn } from "cn";
 
@@ -27,12 +39,6 @@ function bufferText(term: Terminal, maxLines = 400): string {
   const lines: string[] = [];
   for (let i = Math.max(0, buffer.length - maxLines); i < buffer.length; i++) lines.push(buffer.getLine(i)?.translateToString(true) ?? "");
   return lines.join("\n").replace(/\s+$/, "");
-}
-
-/** SGR (1006) mouse report: what Claude Code and Codex enable for their fullscreen TUIs. */
-function sgrMouse(button: number, col: number, row: number, release: boolean, event: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean }): string {
-  const code = button + (event.shiftKey ? 4 : 0) + (event.altKey ? 8 : 0) + (event.ctrlKey ? 16 : 0);
-  return `\x1b[<${code};${col};${row}${release ? "m" : "M"}`;
 }
 
 /**
@@ -60,7 +66,8 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
   providerRef.current = session.provider;
   const termRef = useRef<Terminal | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const wheelRest = useRef(0);
+  const wheelAcc = useRef(createWheelAccumulator());
+  const mouseEncodingRef = useRef<MouseEncoding>("default");
   const initial = useRef({ cols: session.cols, rows: session.rows });
 
   useEffect(() => {
@@ -73,6 +80,8 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
     let timer: ReturnType<typeof setTimeout> | undefined;
     let observer: ResizeObserver | undefined;
     let stopFontWatch: (() => void) | undefined;
+    let decset: { dispose(): void } | undefined;
+    let decrst: { dispose(): void } | undefined;
     let lastSeq = 0;
     let run: string | null = null;
     let attempt = 0;
@@ -100,7 +109,7 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
           const s = frame.session;
           if (frame.type === "hello") {
             const startedAt = String(s.startedAt);
-            if ((run !== null && run !== startedAt) || lastSeq > s.seq) { batch.clear(); t.reset(); lastSeq = 0; ws?.close(); }
+            if ((run !== null && run !== startedAt) || lastSeq > s.seq) { batch.clear(); mouseEncodingRef.current = "default"; t.reset(); lastSeq = 0; ws?.close(); }
             run = startedAt;
           }
           if (s.cols > 0 && s.rows > 0 && (s.cols !== t.cols || s.rows !== t.rows)) {
@@ -135,6 +144,18 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
         allowProposedApi: true,
       });
       registerUnicode11(created);
+      decset = created.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
+        for (const p of params) {
+          if (typeof p === "number") mouseEncodingRef.current = applyMouseEncodingMode(mouseEncodingRef.current, p, true);
+        }
+        return false;
+      });
+      decrst = created.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
+        for (const p of params) {
+          if (typeof p === "number") mouseEncodingRef.current = applyMouseEncodingMode(mouseEncodingRef.current, p, false);
+        }
+        return false;
+      });
       created.open(stage);
       term = created;
       termRef.current = created;
@@ -160,7 +181,10 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
       ws?.close();
       if (term) lastLines.set(id, bufferText(term, 14));
       snapshots.delete(id);
+      decset?.dispose();
+      decrst?.dispose();
       term?.dispose();
+      mouseEncodingRef.current = "default";
       termRef.current = null;
     };
   }, [client, id]);
@@ -182,16 +206,13 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
     const term = termRef.current;
     return !!term && term.modes.mouseTrackingMode !== "none";
   };
-  /** 1-based cell under the pointer, from the scaled screen rect (xterm's own mapping ignores the CSS scale). */
+  /** Scaled screen rect + 1-based cell under the pointer (xterm's own mapping ignores the CSS scale). */
+  const screenRect = () => stageRef.current?.querySelector<HTMLElement>(".xterm-screen")?.getBoundingClientRect() ?? null;
   const cellAt = (clientX: number, clientY: number): [number, number] | null => {
     const term = termRef.current;
-    const screen = stageRef.current?.querySelector<HTMLElement>(".xterm-screen");
-    if (!term || !screen) return null;
-    const rect = screen.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    const col = Math.min(term.cols, Math.max(1, Math.floor(((clientX - rect.left) / rect.width) * term.cols) + 1));
-    const row = Math.min(term.rows, Math.max(1, Math.floor(((clientY - rect.top) / rect.height) * term.rows) + 1));
-    return [col, row];
+    const rect = screenRect();
+    if (!term || !rect) return null;
+    return cellFromPoint(clientX, clientY, rect, term.cols, term.rows);
   };
 
   return (
@@ -205,20 +226,41 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
         event.stopPropagation();
         const term = termRef.current;
         if (!term) return;
-        // Pixel or line deltas -> whole steps; small trackpad deltas accumulate instead of being dropped.
-        const unit = event.deltaMode === 1 ? 1 : event.deltaMode === 2 ? term.rows : 1 / 40;
-        wheelRest.current += event.deltaY * unit;
-        const steps = Math.trunc(wheelRest.current);
-        if (!steps) return;
-        wheelRest.current -= steps;
-        if (tracking()) {
-          const cell = cellAt(event.clientX, event.clientY);
-          if (!cell) return;
-          const report = sgrMouse(steps < 0 ? 64 : 65, cell[0], cell[1], false, event);
-          sendInput(report.repeat(Math.min(Math.abs(steps), 10)));
-        } else {
-          term.scrollLines(steps * 3);
+        const route = routeTerminalWheel({
+          bufferType: term.buffer.active.type,
+          mouseTrackingMode: term.modes.mouseTrackingMode,
+          shiftKey: event.shiftKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+        });
+        const steps = consumeWheelSteps(wheelAcc.current, event, term.rows);
+        if (!steps || route === "ignore") return;
+        if (route === "native" || route === "scrollback") {
+          if (!event.ctrlKey && !event.metaKey) term.scrollLines(steps * 3);
+          return;
         }
+        if (route === "mouse") {
+          const rect = screenRect();
+          if (!rect) return;
+          const cell = cellFromPoint(event.clientX, event.clientY, rect, term.cols, term.rows);
+          if (!cell) return;
+          const px = pixelsFromPoint(event.clientX, event.clientY, rect);
+          const report = mouseWheelReport({
+            encoding: mouseEncodingRef.current,
+            up: steps < 0,
+            col: cell[0],
+            row: cell[1],
+            x: px?.[0],
+            y: px?.[1],
+            shiftKey: event.shiftKey,
+            altKey: event.altKey,
+            ctrlKey: event.ctrlKey,
+          });
+          if (report) sendInput(report.repeat(Math.abs(steps)));
+          return;
+        }
+        const seq = altWheelSequence(steps < 0, term.modes.applicationCursorKeysMode);
+        sendInput(seq.repeat(Math.abs(steps)));
       } : undefined}
       onKeyDown={interactive ? (event) => {
         // Keys go to the agent like in a real terminal; the canvas must not also act on them (Delete, Backspace, Esc...).
@@ -245,14 +287,14 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
         if (!cell) return;
         event.stopPropagation();
         event.currentTarget.setPointerCapture(event.pointerId);
-        sendInput(sgrMouse(event.button, cell[0], cell[1], false, event));
+        sendInput(sgrMouseReport(event.button, cell[0], cell[1], false, event));
       } : undefined}
       onPointerUp={interactive ? (event) => {
         if (event.button > 2 || !tracking()) return;
         const cell = cellAt(event.clientX, event.clientY);
         if (!cell) return;
         event.stopPropagation();
-        sendInput(sgrMouse(event.button, cell[0], cell[1], true, event));
+        sendInput(sgrMouseReport(event.button, cell[0], cell[1], true, event));
       } : undefined}
       onContextMenu={interactive ? (event) => { if (tracking()) event.preventDefault(); } : undefined}
     >

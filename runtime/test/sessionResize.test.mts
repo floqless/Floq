@@ -60,6 +60,27 @@ test("Session.replaySince restores active DEC private modes when oldest chunks w
   assert.ok(replay.modePrefix?.includes("\x1b[?1049h"));
   assert.ok(replay.modePrefix?.includes("\x1b[?1006h"));
   assert.ok(replay.modePrefix?.includes("\x1b[?2004h"));
+  // Reconnecting right at the last evicted seq (seq 2) missed nothing kept, so modePrefix is omitted.
+  const exact = session.replaySince(2);
+  assert.equal(exact.modePrefix, undefined);
+  session.dispose();
+});
+
+test("Session.replaySince tracks mutually exclusive mouse protocol/encoding and DECCKM", () => {
+  const fake = fakePty(120, 32);
+  const session = new Session({
+    id: "s-modes", userId: "u1", provider: "opencode", title: "OpenCode",
+    cwd: "/tmp", cols: 120, rows: 32, outputBufferBytes: 64, pty: fake.pty,
+  });
+  fake.emitData("\x1b[?1h\x1b[?1000h\x1b[?1003h\x1b[?1006h");
+  fake.emitData("\x1b[?1003l"); // disabling active protocol clears 1000/1003 together
+  fake.emitData("A".repeat(40));
+  fake.emitData("B".repeat(40));
+  const replay = session.replaySince(0);
+  assert.ok(replay.modePrefix?.includes("\x1b[?1h"));
+  assert.ok(replay.modePrefix?.includes("\x1b[?1006h"));
+  assert.ok(!replay.modePrefix?.includes("\x1b[?1000h"));
+  assert.ok(!replay.modePrefix?.includes("\x1b[?1003h"));
   session.dispose();
 });
 

@@ -205,7 +205,17 @@ export class Session {
             this.decModes.delete(1047);
             this.decModes.delete(47);
             if (enable) this.decModes.add(code);
-          } else if (code === 1000 || code === 1002 || code === 1003 || code === 1006 || code === 2004 || code === 25) {
+          } else if (code === 9 || code === 1000 || code === 1002 || code === 1003) {
+            this.decModes.delete(9);
+            this.decModes.delete(1000);
+            this.decModes.delete(1002);
+            this.decModes.delete(1003);
+            if (enable) this.decModes.add(code);
+          } else if (code === 1006 || code === 1016) {
+            this.decModes.delete(1006);
+            this.decModes.delete(1016);
+            if (enable) this.decModes.add(code);
+          } else if (code === 1 || code === 2004 || code === 25) {
             if (enable) this.decModes.add(code);
             else this.decModes.delete(code);
           }
@@ -217,7 +227,7 @@ export class Session {
 
   private modePrefix(): string {
     const seqs: string[] = [];
-    for (const code of [1049, 1047, 47, 1000, 1002, 1003, 1006, 2004]) {
+    for (const code of [1049, 1047, 47, 1, 9, 1000, 1002, 1003, 1006, 1016, 2004]) {
       if (this.decModes.has(code)) seqs.push(`\x1b[?${code}h`);
     }
     return seqs.join("");
@@ -285,7 +295,7 @@ export class Session {
   /** Output retained in memory, oldest first. */
   replaySince(sinceSeq: number): { chunks: OutputChunk[]; truncatedBytes: number; modePrefix?: string } {
     const chunks = this.chunks.filter((chunk) => chunk.seq > sinceSeq);
-    const truncated = this._droppedBytes > 0 && chunks.length > 0 && sinceSeq < chunks[0].seq;
+    const truncated = this._droppedBytes > 0 && chunks.length > 0 && sinceSeq < chunks[0].seq - 1;
     const prefix = truncated ? this.modePrefix() : "";
     return {
       chunks,
