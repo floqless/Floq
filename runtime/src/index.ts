@@ -5,7 +5,7 @@ import { warmProviderVersions } from "./providers.js";
 import { ClaudeOAuth } from "./claudeOauth.js";
 import { UsageService } from "./usage.js";
 import { ClaudeConnectors, apiKeyReachesSessions } from "./claudeConnectors.js";
-import { FallbackService } from "./fallback.js";
+import { accountUsable, FallbackService, type FallbackHost, type FallbackOverride, type FallbackState } from "./fallback.js";
 import { CodexAccountFallback } from "./codexAccountFallback.js";
 import { NEAR_FULL_PERCENT } from "./limitText.js";
 import { buildHandoff, parseClaudeContext } from "./handoff.js";
@@ -116,7 +116,7 @@ claudeAccounts.onReset = (userId) => void fallback.accountChangedByUser(userId).
 manager.accounts = claudeAccounts;
 claudeAccounts.start();
 // Claude usage-limit fallback: lower model or pause at a limit block, and back again when the window resets.
-const fallback = new FallbackService(pool, {
+const fallbackHost: FallbackHost = {
   readTranscript: (id, userId) => manager.readTranscriptText(id, userId),
   launchSlot: (id) => manager.launchSlot(id),
   isLive: (id, userId) => Boolean(manager.findLive(id, userId)?.isAlive),
@@ -128,27 +128,39 @@ const fallback = new FallbackService(pool, {
   restart: async (userId, id) => { await manager.restartSelf(userId, await settings.profile(userId), id); },
   sleep: (id, reason) => manager.sleepSession(id, reason, { resumeOnBoot: false }),
   notifyParent: async (userId, parentId, text) => { await manager.typeNotice(userId, parentId, text); },
-  buildHandoff: async ({ userId, id, direction, n, reason, previousHandoff }) => {
+  buildHandoff: async ({ userId, id, direction, from, back, n, reason, previousHandoff }) => {
     const found = (await pool.query("SELECT title, cwd, role, parent_session_id FROM agent_sessions WHERE id = $1 AND user_id = $2", [id, userId])).rows[0] as { title: string; cwd: string; role: string | null; parent_session_id: string | null } | undefined;
     const git = await gitReview.changes(userId, id).then((c) => ({ branch: c.branch, changes: c.changes.map((x) => ({ status: x.status, path: x.path })), truncated: c.truncated })).catch(() => null);
-    const context = direction === "to-codex"
+    const context = from === "claude"
       ? parseClaudeContext(manager.readTranscriptHeadText(id, userId, 256 * 1024) ?? "", manager.readTranscriptText(id, userId) ?? "")
       : { firstPrompt: null, lastPrompts: [], lastReply: null, todos: [] };
+    // Non-Claude sources are summarised from their transcript (none for OpenCode/Antigravity: the file then lists the checkout only).
+    const summary = from !== "claude" && !back ? await manager.conversationSummary(userId, id).catch(() => null) : null;
     const text = buildHandoff({
-      direction, title: found?.title ?? "Agent", cwd: found?.cwd ?? "", role: found?.role ?? null, parentSessionId: found?.parent_session_id ?? null,
-      reason, context, git, transcriptPath: direction === "to-codex" ? manager.transcriptSandboxPath(id, userId) : null,
-      codexReply: direction === "to-claude" ? manager.readAgentTurn(id, userId)?.reply ?? null : null, previousHandoff,
+      from, back, summary, direction, title: found?.title ?? "Agent", cwd: found?.cwd ?? "", role: found?.role ?? null, parentSessionId: found?.parent_session_id ?? null,
+      reason, context, git, transcriptPath: from === "claude" && !back ? manager.transcriptSandboxPath(id, userId) : null,
+      codexReply: from !== "claude" ? manager.readAgentTurn(id, userId)?.reply ?? null : null, previousHandoff,
     });
     return manager.writeHandoffFile(userId, `${id}-${n}.md`, text);
   },
   switchProvider: async (userId, id, to) => { await manager.switchProvider(userId, await settings.profile(userId), id, to); },
   resume: async (userId, id) => { await manager.resume(userId, await settings.profile(userId), id, { strict: true }); },
-}, (userId) => settings.usageFallback(userId));
+};
+const fallback = new FallbackService(pool, fallbackHost, (userId) => settings.usageFallback(userId));
 fallback.codex = {
   usable: async (userId) => { if (!(await manager.providerConnected(userId, "codex"))) return false; const u = (await usage.get(userId)).codex; return Boolean(u?.connected) && (u?.windows.length ?? 0) > 0 && (u?.windows ?? []).every((w) => w.usedPercent < 100); },
   defaultModel: async (userId) => (await manager.codexModels(userId))[0]?.id ?? null,
 };
 fallback.accounts = claudeAccounts;
+/** A Claude destination needs a login whose usage is readable and has room (never a guess: it can be billed). */
+const claudeHasRoom = async (userId: string) => {
+  const claude = (await usage.get(userId)).claude;
+  return Boolean(claude?.connected && !claude.error && claude.windows.length && accountUsable(claude.windows, "five_hour"));
+};
+fallback.destinations = {
+  ready: async (userId, provider, model) => (provider === "claude" && !(await claudeHasRoom(userId)) ? null : manager.fallbackDestination(userId, provider, model)),
+};
+fallback.codexOrigin = { hasRoom: (userId, accountId) => usage.codexAccountHasRoom(userId, accountId) };
 fallback.usage = {
   claudeBlocked: async (userId) => {
     const windows = (await usage.get(userId)).claude?.windows ?? [];
@@ -165,10 +177,26 @@ fallback.usage = {
 manager.fallback = fallback;
 manager.codexAccountFallback = new CodexAccountFallback({
   readTranscript: (session, stamp) => manager.readCodexFallbackTranscript(session, stamp),
-  settings: async (session) => {
-    const { fallbackOverride } = await manager.get(session.id, session.userId);
-    return fallbackOverride ? null : settings.usageFallback(session.userId);
+  settings: (session) => settings.usageFallback(session.userId),
+  context: async (session) => {
+    const row = (await pool.query("SELECT model, title, parent_session_id, provider_session_id, fallback_state, fallback_override FROM agent_sessions WHERE id = $1 AND user_id = $2", [session.id, session.userId])).rows[0] as
+      { model: string | null; title: string; parent_session_id: string | null; provider_session_id: string | null; fallback_state: FallbackState | null; fallback_override: { mode?: FallbackOverride } | null } | undefined;
+    return row ? { state: row.fallback_state, model: row.model, title: row.title, parentId: row.parent_session_id, conversationId: row.provider_session_id, override: row.fallback_override?.mode ?? "default" } : null;
   },
+  record: (session, state) => fallback.recordSwap(session.id, session.userId, state),
+  resetsAt: async (userId, accountId) => (await usage.codexAccountResetsAt(userId, accountId)),
+  switchModel: async (session, model, expectedLastInputAt) => manager.switchCodexAccountForFallback(
+    session.userId, await settings.profile(session.userId), session.id,
+    { codexAccountId: session.codexAccountId ?? "primary", fromCodexAccountId: session.codexAccountId ?? "primary", fromLaunch: session, expectedLastInputAt, model },
+  ),
+  destination: async (userId, kind, model) => fallback.destinations!.ready(userId, kind, model),
+  handoff: async (session, kind, n, previous) => fallbackHost.buildHandoff({ userId: session.userId, id: session.id, direction: `to-${kind}`, from: "codex", back: false, n, reason: { window: "Codex usage limit", resetsAt: null }, previousHandoff: previous }),
+  switchProvider: async (session, to, expectedLastInputAt) => { await manager.switchProvider(session.userId, await settings.profile(session.userId), session.id, to, { session, lastInputAt: expectedLastInputAt }); },
+  resume: async (session) => {
+    await manager.resume(session.userId, await settings.profile(session.userId), session.id, { strict: true });
+    return manager.getLive(session.id, session.userId);
+  },
+  notifyParent: async (userId, parentId, text) => { await manager.typeNotice(userId, parentId, text); },
   listAccounts: (userId) => credentials.listCodexAccounts(userId),
   hasRoom: (userId, accountId) => usage.codexAccountHasRoom(userId, accountId),
   switchAccount: async (session, from, to, expectedLastInputAt) => manager.switchCodexAccountForFallback(

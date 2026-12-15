@@ -1,10 +1,43 @@
 import { PRIMARY_CODEX_ACCOUNT } from "./credentials.js";
 import { HttpError } from "./errors.js";
-import type { UsageFallback } from "./fallback.js";
+import { codexChainOf, MAX_SWAPS_PER_HOUR, providerName, type CodexStep, type FallbackOverride, type FallbackState, type ProviderStepKind, type ProviderSwitch, type UsageFallback } from "./fallback.js";
+import { handoffPrompt } from "./handoff.js";
 import { log } from "./logger.js";
 import type { Session } from "./session.js";
 
 const LIMIT_COOLDOWN_MS = 60 * 60_000;
+/** A second limit this soon after a swap means that swap did not help. */
+const INEFFECTIVE_WINDOW_MS = 10 * 60_000;
+
+type Destination = "claude" | ProviderStepKind;
+
+/** The model of the latest turn (what "default" really resolved to), or null. */
+export function codexActiveModel(text: string): string | null {
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i]!.includes('"turn_context"')) continue;
+    try {
+      const record = JSON.parse(lines[i]!);
+      if (record?.type === "turn_context" && typeof record.payload?.model === "string") return record.payload.model;
+    } catch { /* partial line */ }
+  }
+  return null;
+}
+
+/** The next lower ladder model, or null when the current one is unknown, off the ladder or already the lowest. */
+export function nextCodexModel(ladder: string[], current: string | null): string | null {
+  const at = current ? ladder.indexOf(current) : -1;
+  return at < 0 ? null : ladder[at + 1] ?? null;
+}
+
+export interface CodexAgentContext {
+  state: FallbackState | null;
+  model: string | null;
+  override: FallbackOverride;
+  conversationId: string | null;
+  title: string;
+  parentId: string | null;
+}
 
 export interface CodexQuotaFailure {
   turnId: string;
@@ -34,10 +67,24 @@ export function codexQuotaFailure(text: string): CodexQuotaFailure | null {
 interface FallbackHost {
   readTranscript(session: Session, stamp?: string): { text: string; stamp: string } | null;
   settings(session: Session): Promise<UsageFallback | null>;
-  listAccounts(userId: string): Promise<Array<{ id: string; state: string }>>;
+  listAccounts(userId: string): Promise<Array<{ id: string; state: string; label?: string }>>;
   hasRoom(userId: string, accountId: string): Promise<boolean>;
   switchAccount(session: Session, from: string, to: string, expectedLastInputAt: number): Promise<Session>;
   proceed(session: Session, failure: CodexQuotaFailure): Promise<void>;
+  // The rest of the chain. Without them only the account step runs.
+  context?(session: Session): Promise<CodexAgentContext | null>;
+  /** Persist the badge state and arm the swap-back. */
+  record?(session: Session, state: FallbackState | null): Promise<void>;
+  /** When the limit of this login resets, or null when unknown. */
+  resetsAt?(userId: string, accountId: string): Promise<string | null>;
+  /** Relaunch on the same login and conversation with another model. */
+  switchModel?(session: Session, model: string, expectedLastInputAt: number): Promise<Session>;
+  destination?(userId: string, kind: Destination, model: string): Promise<{ model: string | null } | null>;
+  handoff?(session: Session, to: Destination, n: number, previous: string | null): Promise<string>;
+  switchProvider?(session: Session, to: ProviderSwitch, expectedLastInputAt: number): Promise<void>;
+  /** Bring the Codex agent back after a destination failed to start. */
+  resume?(session: Session): Promise<Session>;
+  notifyParent?(userId: string, parentId: string, text: string): Promise<void>;
 }
 
 interface LaunchState {
@@ -49,6 +96,7 @@ interface LaunchState {
 export class CodexAccountFallback {
   private readonly launches = new WeakMap<Session, LaunchState>();
   private readonly limitedUntil = new Map<string, number>();
+  private readonly failedDestinations = new Map<string, Array<{ key: string; until: number }>>();
 
   constructor(private readonly host: FallbackHost, private readonly now = Date.now) {}
 
@@ -82,39 +130,147 @@ export class CodexAccountFallback {
     }
   }
 
+  /** Walk the chain in the user's order until one step takes the work over. Nothing available leaves the agent as it is. */
   private async recover(session: Session, failure: CodexQuotaFailure, lastInput: number): Promise<void> {
     const { userId, id } = session;
     const from = session.codexAccountId ?? PRIMARY_CODEX_ACCOUNT;
     const key = (account: string) => `${userId}:${account}`;
     this.limitedUntil.set(key(from), this.now() + LIMIT_COOLDOWN_MS);
     const settings = await this.host.settings(session);
-    if (!settings?.enabled || settings.codexAccounts?.enabled === false) return;
-    const accounts = await this.host.listAccounts(userId);
-    if (!accounts.some((account) => account.id === from)) return;
-    const connected = new Set(accounts.filter((account) => account.state === "connected").map((account) => account.id));
-    const preferences = settings.codexAccounts?.slots ?? [];
-    const order = preferences.length ? preferences : connected;
-    for (const account of order) {
-      if (!session.isAlive || session.lastInputAt !== lastInput) return;
-      if (account === from || !connected.has(account) || (this.limitedUntil.get(key(account)) ?? 0) > this.now()) continue;
-      if (!(await this.host.hasRoom(userId, account).catch(() => false))) continue;
-      const current = await this.host.settings(session);
-      const latest = codexQuotaFailure(this.host.readTranscript(session)?.text ?? "");
-      if (!current?.enabled || current.codexAccounts?.enabled === false || latest?.turnId !== failure.turnId || latest.timestamp !== failure.timestamp
-        || (current.codexAccounts?.slots ?? []).join(",") !== preferences.join(",")
-        || !session.isAlive || session.lastInputAt !== lastInput) return;
-      if ((this.limitedUntil.get(key(account)) ?? 0) > this.now()) continue;
-      let resumed: Session;
-      try {
-        resumed = await this.host.switchAccount(session, from, account, lastInput);
-      } catch (error) {
-        // The manager reports these errors before stopping the original launch, so another candidate is safe.
-        if (error instanceof HttpError && ["invalid_codex_account", "provider_not_connected"].includes(error.code)) continue;
-        throw error;
-      }
-      log.info("fallback.codex_account_switched", { sessionId: id, fromAccountId: from, accountId: account });
-      await this.host.proceed(resumed, failure);
+    if (!settings?.enabled) return;
+    const ctx = await this.host.context?.(session) ?? { state: null, model: null, override: "default" as const, conversationId: null, title: "", parentId: null };
+    if (ctx.override === "pause") return;
+    const state = ctx.state;
+    // A Claude agent that fell back to Codex stays in the Claude chain: another Codex login, then the steps after Codex.
+    const claudeOrigin = state?.origin.provider === "claude";
+    const account = codexChainOf(settings).find((step) => step.kind === "account")!;
+    let chain: CodexStep[] = claudeOrigin
+      ? [account, ...settings.steps.filter((st): st is Extract<CodexStep, { kind: ProviderStepKind }> => st.kind === "opencode" || st.kind === "antigravity")]
+      : codexChainOf(settings);
+    if (ctx.override === "model") chain = chain.filter((step) => step.kind === "model");
+    const fingerprint = (value: UsageFallback) => JSON.stringify([codexChainOf(value), value.steps]);
+    const initial = fingerprint(settings);
+
+    const now = this.now();
+    const swaps = (state?.swaps ?? []).filter((at) => now - Date.parse(at) < 3_600_000);
+    if (swaps.length >= MAX_SWAPS_PER_HOUR) {
+      log.warn("fallback.codex_loop", { sessionId: id });
       return;
     }
+    const ineffective = new Set(state?.ineffective ?? []);
+    for (const dead of this.failedDestinations.get(id) ?? []) if (dead.until > now) ineffective.add(dead.key);
+    if (state?.current.kind === "model" && swaps.length && now - Date.parse(swaps[swaps.length - 1]!) < INEFFECTIVE_WINDOW_MS) ineffective.add("model@codex");
+
+    let current = session;
+    let input = lastInput;
+    const model = (state?.current.kind === "model" ? state.current.model : ctx.model) ?? codexActiveModel(this.host.readTranscript(session)?.text ?? "");
+    const resetsAt = state ? state.resetsAt : await this.host.resetsAt?.(userId, from).catch(() => null) ?? null;
+    const base: FallbackState = {
+      ...(state ?? {
+        origin: { provider: "codex", model: ctx.model, codexAccountId: from, conversationId: ctx.conversationId },
+        current: { kind: "account", slot: from },
+        scope: { window: "codex", family: null, slot: from },
+        since: new Date(now).toISOString(),
+      }),
+      resetsAt,
+      swaps,
+      ineffective: [...ineffective],
+    };
+    const swapped = () => [...swaps, new Date(this.now()).toISOString()];
+    /** The world is still the one the failure happened in: same process, no new input or turn, same settings. */
+    const unchanged = async () => {
+      const latestSettings = await this.host.settings(current);
+      const latest = codexQuotaFailure(this.host.readTranscript(current)?.text ?? "");
+      return Boolean(latestSettings?.enabled) && fingerprint(latestSettings!) === initial && latest?.turnId === failure.turnId
+        && latest.timestamp === failure.timestamp && current.isAlive && current.lastInputAt === input;
+    };
+
+    for (const step of chain) {
+      if (!step.enabled) continue;
+      if (!current.isAlive || current.lastInputAt !== input) return;
+      if (step.kind === "account") {
+        const accounts = await this.host.listAccounts(userId);
+        if (!accounts.some((entry) => entry.id === from)) continue;
+        const connected = new Set(accounts.filter((entry) => entry.state === "connected").map((entry) => entry.id));
+        // The listed logins first, in the user's order; a login linked (or left out) since then is tried after them.
+        const order = [...step.slots, ...[...connected].filter((entry) => !step.slots.includes(entry))];
+        for (const candidate of order) {
+          if (!current.isAlive || current.lastInputAt !== input) return;
+          if (candidate === from || !connected.has(candidate) || (this.limitedUntil.get(key(candidate)) ?? 0) > this.now()) continue;
+          if (!(await this.host.hasRoom(userId, candidate).catch(() => false))) continue;
+          if (!(await unchanged())) return;
+          if ((this.limitedUntil.get(key(candidate)) ?? 0) > this.now()) continue;
+          let resumed: Session;
+          try {
+            resumed = await this.host.switchAccount(current, from, candidate, input);
+          } catch (error) {
+            // The manager reports these errors before stopping the original launch, so another candidate is safe.
+            if (error instanceof HttpError && ["invalid_codex_account", "provider_not_connected"].includes(error.code)) continue;
+            throw error;
+          }
+          log.info("fallback.codex_account_switched", { sessionId: id, fromAccountId: from, accountId: candidate });
+          // Rotating back onto the origin login and model is no fallback at all.
+          const home = !claudeOrigin && candidate === base.origin.codexAccountId && base.current.kind !== "model";
+          const label = accounts.find((entry) => entry.id === candidate)?.label;
+          await this.host.record?.(resumed, home ? null : { ...base, ...(claudeOrigin ? {} : { current: { kind: "account", slot: candidate, ...(label ? { label } : {}) } }), swaps: swapped() });
+          this.tellParent(ctx, userId, id, "continuing on another Codex account");
+          await this.host.proceed(resumed, failure);
+          return;
+        }
+      } else if (step.kind === "model") {
+        if (ineffective.has("model@codex") || !this.host.switchModel) continue;
+        const next = nextCodexModel(step.ladder, model);
+        if (!next || !(await unchanged())) continue;
+        let resumed: Session;
+        try {
+          resumed = await this.host.switchModel(current, next, input);
+        } catch (error) {
+          if (error instanceof HttpError && error.code === "invalid_model") continue;
+          throw error;
+        }
+        log.info("fallback.codex_model", { sessionId: id, to: next });
+        await this.host.record?.(resumed, { ...base, current: { kind: "model", model: next }, swaps: swapped() });
+        this.tellParent(ctx, userId, id, `now on ${next}`);
+        await this.host.proceed(resumed, failure);
+        return;
+      } else {
+        const kind: Destination = step.kind;
+        const mark = kind + "@codex";
+        const { destination, handoff, switchProvider, record } = this.host;
+        if (ineffective.has(mark) || !destination || !handoff || !switchProvider || !record) continue;
+        const ready = await destination.call(this.host, userId, kind, step.model).catch(() => null);
+        if (!ready || !(await unchanged())) continue;
+        const path = await handoff.call(this.host, current, kind, (base.handoffs?.length ?? 0) + 1, base.handoffs?.at(-1) ?? null);
+        if (!(await unchanged())) return;
+        await record.call(this.host, current, {
+          ...base,
+          current: { kind, ...(ready.model ? { model: ready.model } : {}) },
+          ...(claudeOrigin ? { stashedConversationId: ctx.conversationId } : {}),
+          handoffs: [...(base.handoffs ?? []), path],
+          swaps: swapped(),
+        });
+        try {
+          await switchProvider.call(this.host, current, { provider: kind, model: ready.model, prompt: handoffPrompt(path, "Codex"), conversation: null }, input);
+        } catch (error) {
+          log.warn("fallback.codex_destination_failed", { sessionId: id, to: kind, code: error instanceof HttpError ? error.code : "unknown" });
+          ineffective.add(mark);
+          base.ineffective = [...ineffective];
+          this.failedDestinations.set(id, [...(this.failedDestinations.get(id) ?? []), { key: mark, until: this.now() + LIMIT_COOLDOWN_MS }]);
+          await record.call(this.host, current, state ? { ...state, ineffective: [...ineffective] } : null);
+          if (!this.host.resume) return;
+          current = await this.host.resume(current);
+          input = current.lastInputAt;
+          continue;
+        }
+        log.info("fallback.codex_destination", { sessionId: id, to: kind, model: ready.model });
+        this.tellParent(ctx, userId, id, `continuing on ${providerName(kind)} (a new conversation from a handoff file)`);
+        return;
+      }
+    }
+  }
+
+  private tellParent(ctx: CodexAgentContext, userId: string, id: string, what: string): void {
+    if (!ctx.parentId) return;
+    void this.host.notifyParent?.(userId, ctx.parentId, `[Floq] Your subagent ${ctx.title} (${id}) hit a Codex usage limit: ${what}.`).catch(() => undefined);
   }
 }

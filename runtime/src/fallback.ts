@@ -2,26 +2,60 @@ import type pg from "pg";
 import { badRequest } from "./errors.js";
 import { log } from "./logger.js";
 import { claudeLimitEvent, type ClaudeLimitEvent } from "./turn.js";
-import { claudeBackNotice, codexHandoffPrompt, codexResumeNotice } from "./handoff.js";
+import { backNotice, codexHandoffPrompt, codexResumeNotice, handoffPrompt } from "./handoff.js";
 import type { UsageWindow } from "./usage.js";
 import { appendTail, classifyBanner, NEAR_FULL_PERCENT, type LimitKind } from "./limitText.js";
 
-/** Claude usage-limit fallback (docs/design/claude-swap-fallback.md). Steps: lower model, other account, Codex. */
+/**
+ * Usage-limit fallback (docs/design/claude-swap-fallback.md). Claude steps: lower model, other account, Codex, OpenCode,
+ * Antigravity. The Codex chain is walked in codexAccountFallback.ts; its state and swap-back live here.
+ */
 
-export type FallbackStepKind = "model" | "account" | "codex";
-export const FALLBACK_STEP_KINDS: readonly FallbackStepKind[] = ["model", "account", "codex"];
+export type ProviderStepKind = "opencode" | "antigravity";
+export type FallbackStepKind = "model" | "account" | "codex" | ProviderStepKind;
+export const FALLBACK_STEP_KINDS: readonly FallbackStepKind[] = ["model", "account", "codex", "opencode", "antigravity"];
+/** Every stored chain has these three; the provider steps were added later and are appended when missing. */
+const LEGACY_STEP_KINDS: readonly FallbackStepKind[] = ["model", "account", "codex"];
 export const DEFAULT_LADDER = ["fable", "opus", "sonnet", "haiku"] as const;
+export const DEFAULT_CODEX_LADDER = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] as const;
+
+export type CodexStep =
+  | { kind: "account"; enabled: boolean; slots: string[] }
+  | { kind: "model"; enabled: boolean; ladder: string[] }
+  | { kind: "claude"; enabled: boolean; model: string }
+  | { kind: ProviderStepKind; enabled: boolean; model: string };
+export type CodexStepKind = CodexStep["kind"];
+const CODEX_STEP_KINDS: readonly CodexStepKind[] = ["account", "model", "claude", "opencode", "antigravity"];
 
 export type FallbackStep =
   | { kind: "model"; enabled: boolean; ladder: string[] }
   | { kind: "account"; enabled: boolean; slots: string[] }
-  | { kind: "codex"; enabled: boolean; model: string };
+  | { kind: "codex"; enabled: boolean; model: string }
+  | { kind: ProviderStepKind; enabled: boolean; model: string };
 
 export interface UsageFallback {
   enabled: boolean;
   steps: FallbackStep[];
   swapBack: boolean;
+  /** Chain for Codex agents. Absent in older stored settings: see codexChainOf. */
+  codexChain?: { steps: CodexStep[] };
+  /** Mirror of the codexChain account step, kept for older clients. */
   codexAccounts?: { enabled: boolean; slots: string[] };
+}
+
+/** Destinations on another provider are opt-in (they can change billing). */
+function defaultCodexStep(kind: CodexStepKind): CodexStep {
+  if (kind === "account") return { kind, enabled: true, slots: [] };
+  if (kind === "model") return { kind, enabled: false, ladder: [...DEFAULT_CODEX_LADDER] };
+  return { kind, enabled: false, model: "auto" };
+}
+
+/** The Codex chain in force: the stored one, else the defaults with the account step taken from the legacy codexAccounts. */
+export function codexChainOf(settings: UsageFallback): CodexStep[] {
+  if (settings.codexChain) return settings.codexChain.steps;
+  return CODEX_STEP_KINDS.map((kind) => (kind === "account" && settings.codexAccounts
+    ? { kind, enabled: settings.codexAccounts.enabled, slots: settings.codexAccounts.slots }
+    : defaultCodexStep(kind)));
 }
 
 export function defaultUsageFallback(): UsageFallback {
@@ -31,6 +65,8 @@ export function defaultUsageFallback(): UsageFallback {
       { kind: "model", enabled: true, ladder: [...DEFAULT_LADDER] },
       { kind: "account", enabled: true, slots: [] },
       { kind: "codex", enabled: false, model: "auto" },
+      { kind: "opencode", enabled: false, model: "auto" },
+      { kind: "antigravity", enabled: false, model: "auto" },
     ],
     swapBack: true,
   };
@@ -39,49 +75,99 @@ export function defaultUsageFallback(): UsageFallback {
 const MODEL_ID = /^[\w.\-[\]]{1,64}$/;
 const CODEX_ACCOUNT_ID = /^(primary|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
-/** Strict validation of a settings patch. Each kind exactly once; unknown kinds or ladder ids are rejected. */
+const PROVIDER_MODEL_ID = /^[\w.\-[\]/:@+]{1,160}$/;
+
+function parseLadder(ladder: unknown, message: string): string[] {
+  if (!Array.isArray(ladder) || ladder.length < 1 || ladder.length > 8 || ladder.some((id) => typeof id !== "string" || !MODEL_ID.test(id)) || new Set(ladder).size !== ladder.length) throw badRequest(message);
+  return ladder as string[];
+}
+
+function parseStepModel(model: unknown, message: string, pattern: RegExp = PROVIDER_MODEL_ID): string {
+  if (typeof model !== "string" || (model !== "auto" && !pattern.test(model))) throw badRequest(message);
+  return model;
+}
+
+function parseCodexSlots(slots: unknown, message: string): string[] {
+  if (!Array.isArray(slots) || slots.some((id) => typeof id !== "string" || !CODEX_ACCOUNT_ID.test(id)) || new Set(slots).size !== slots.length) throw badRequest(message);
+  return slots as string[];
+}
+
+/** Each kind at most once, in the user's order; missing kinds are appended with their (disabled, except account) defaults. */
+function parseCodexChain(raw: unknown): { steps: CodexStep[] } {
+  const list = (raw as { steps?: unknown } | null)?.steps;
+  if (!Array.isArray(list) || list.length > CODEX_STEP_KINDS.length) throw badRequest("usageFallback.codexChain.steps is invalid");
+  const seen = new Set<string>();
+  const steps: CodexStep[] = [];
+  for (const item of list) {
+    const step = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>;
+    const kind = step.kind as CodexStepKind;
+    if (!CODEX_STEP_KINDS.includes(kind) || seen.has(kind) || typeof step.enabled !== "boolean") throw badRequest("usageFallback.codexChain step is invalid");
+    seen.add(kind);
+    const enabled = step.enabled;
+    if (kind === "account") steps.push({ kind, enabled, slots: parseCodexSlots(step.slots, "usageFallback.codexChain account slots are invalid") });
+    else if (kind === "model") steps.push({ kind, enabled, ladder: parseLadder(step.ladder, "usageFallback.codexChain model ladder is invalid") });
+    else steps.push({ kind, enabled, model: parseStepModel(step.model, "usageFallback.codexChain " + kind + " model is invalid") });
+  }
+  for (const kind of CODEX_STEP_KINDS) if (!seen.has(kind)) steps.push(defaultCodexStep(kind));
+  return { steps };
+}
+
+/** Strict validation of a settings patch. Each kind at most once (the three original ones required); unknown kinds or ladder ids are rejected. */
 export function parseUsageFallback(raw: unknown): UsageFallback {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw badRequest("usageFallback must be an object");
   const input = raw as Record<string, unknown>;
   if (typeof input.enabled !== "boolean") throw badRequest("usageFallback.enabled must be boolean");
   if (typeof input.swapBack !== "boolean") throw badRequest("usageFallback.swapBack must be boolean");
-  if (!Array.isArray(input.steps) || input.steps.length !== FALLBACK_STEP_KINDS.length) throw badRequest("usageFallback.steps must list every step once");
+  if (!Array.isArray(input.steps) || input.steps.length < LEGACY_STEP_KINDS.length || input.steps.length > FALLBACK_STEP_KINDS.length) throw badRequest("usageFallback.steps must list every step once");
   const seen = new Set<string>();
   const steps: FallbackStep[] = [];
   for (const item of input.steps) {
     if (typeof item !== "object" || item === null) throw badRequest("usageFallback step is invalid");
     const step = item as Record<string, unknown>;
-    const kind = step.kind;
-    if (kind !== "model" && kind !== "account" && kind !== "codex") throw badRequest("usageFallback step kind is unknown");
+    const kind = step.kind as FallbackStepKind;
+    if (!FALLBACK_STEP_KINDS.includes(kind)) throw badRequest("usageFallback step kind is unknown");
     if (seen.has(kind)) throw badRequest("usageFallback step kinds must be unique");
     seen.add(kind);
     if (typeof step.enabled !== "boolean") throw badRequest("usageFallback step enabled must be boolean");
     if (kind === "model") {
-      const ladder = step.ladder;
-      if (!Array.isArray(ladder) || ladder.length < 1 || ladder.length > 8 || ladder.some((id) => typeof id !== "string" || !MODEL_ID.test(id)) || new Set(ladder).size !== ladder.length) {
-        throw badRequest("usageFallback model ladder is invalid");
-      }
-      steps.push({ kind, enabled: step.enabled, ladder: ladder as string[] });
+      steps.push({ kind, enabled: step.enabled, ladder: parseLadder(step.ladder, "usageFallback model ladder is invalid") });
     } else if (kind === "account") {
       const slots = step.slots;
       if (!Array.isArray(slots) || slots.length > 16 || slots.some((s) => typeof s !== "string" || !/^(primary|acct_[0-9a-f]{8})$/.test(s))) throw badRequest("usageFallback account slots are invalid");
       steps.push({ kind, enabled: step.enabled, slots: slots as string[] });
+    } else if (kind === "codex") {
+      steps.push({ kind, enabled: step.enabled, model: parseStepModel(step.model, "usageFallback codex model is invalid", MODEL_ID) });
     } else {
-      const model = step.model;
-      if (typeof model !== "string" || (model !== "auto" && !MODEL_ID.test(model))) throw badRequest("usageFallback codex model is invalid");
-      steps.push({ kind, enabled: step.enabled, model });
+      steps.push({ kind, enabled: step.enabled, model: parseStepModel(step.model, "usageFallback " + kind + " model is invalid") });
     }
   }
+  if (LEGACY_STEP_KINDS.some((kind) => !seen.has(kind))) throw badRequest("usageFallback.steps must list model, account and codex");
+  for (const kind of ["opencode", "antigravity"] as const) if (!seen.has(kind)) steps.push({ kind, enabled: false, model: "auto" });
   const result: UsageFallback = { enabled: input.enabled, steps, swapBack: input.swapBack };
   if (input.codexAccounts !== undefined) {
     const prefs = input.codexAccounts as Record<string, unknown> | null;
-    if (!prefs || typeof prefs !== "object" || typeof prefs.enabled !== "boolean" || !Array.isArray(prefs.slots)
-      || prefs.slots.some((id) => typeof id !== "string" || !CODEX_ACCOUNT_ID.test(id)) || new Set(prefs.slots).size !== prefs.slots.length) {
-      throw badRequest("usageFallback.codexAccounts must provide enabled and unique Codex account ids");
-    }
-    result.codexAccounts = { enabled: prefs.enabled, slots: prefs.slots as string[] };
+    const message = "usageFallback.codexAccounts must provide enabled and unique Codex account ids";
+    if (!prefs || typeof prefs !== "object" || typeof prefs.enabled !== "boolean") throw badRequest(message);
+    result.codexAccounts = { enabled: prefs.enabled, slots: parseCodexSlots(prefs.slots, message) };
+  }
+  if (input.codexChain !== undefined && input.codexChain !== null) {
+    result.codexChain = parseCodexChain(input.codexChain);
+    const account = result.codexChain.steps.find((st) => st.kind === "account")!;
+    if (account.kind === "account") result.codexAccounts = { enabled: account.enabled, slots: account.slots };
   }
   return result;
+}
+
+/**
+ * An older client edits codexAccounts and echoes codexChain back untouched: that edit must not be overwritten by the chain.
+ * Returns the raw patch with the chain's account step brought up to date in that case.
+ */
+export function reconcileCodexAccounts(raw: unknown, stored: UsageFallback): unknown {
+  const input = raw as { codexChain?: unknown; codexAccounts?: { enabled?: unknown; slots?: unknown } } | null;
+  if (!input || typeof input !== "object" || !input.codexChain || !input.codexAccounts || !stored.codexChain) return raw;
+  const chain = parseCodexChain(input.codexChain);
+  if (JSON.stringify(chain) !== JSON.stringify(stored.codexChain) || JSON.stringify(input.codexAccounts) === JSON.stringify(stored.codexAccounts)) return raw;
+  return { ...input, codexChain: { steps: chain.steps.map((st) => (st.kind === "account" ? { ...st, enabled: input.codexAccounts!.enabled, slots: input.codexAccounts!.slots } : st)) } };
 }
 
 /** Stored JSON to a usable value: anything invalid falls back to the defaults. */
@@ -127,9 +213,18 @@ export function lowerModel(ladder: string[], current: string | null, blocked: "o
   return null;
 }
 
+/** Where an agent can be running after a fallback swap. */
+export type FallbackKind = "model" | "account" | "codex" | "claude" | ProviderStepKind | "paused";
+/** The providers a fallback can move an agent to. */
+export type FallbackProvider = "claude" | "codex" | ProviderStepKind;
+export const providerName = (provider: string): string => ({ claude: "Claude", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" }[provider] ?? provider);
+
 export interface FallbackState {
-  origin: { provider: "claude"; model: string | null; slot?: string };
-  current: { kind: "model" | "account" | "codex" | "paused"; model?: string; slot?: string; label?: string };
+  /** What the agent ran on before the first swap. Codex origins also remember the login and conversation to return to. */
+  origin: { provider: "claude" | "codex"; model: string | null; slot?: string; codexAccountId?: string; conversationId?: string | null };
+  current: { kind: FallbackKind; model?: string; slot?: string; label?: string };
+  /** Claude origin moved to OpenCode/Antigravity: the Codex conversation id to put back (they share one column). */
+  stashedConversationId?: string | null;
   scope: { window: string; family: "opus" | "sonnet" | null; /** Claude slot that was active when the block hit (its usage decides the reset). */ slot?: string };
   /** Why the agent is paused (badge wording). */
   parkReason?: "no_step" | "pause_override" | "fallback_loop" | "steps_unavailable";
@@ -163,6 +258,8 @@ export type Plan =
   | { action: "model"; model: string }
   | { action: "account"; slot: string }
   | { action: "codex"; model: string }
+  | { action: "opencode"; model: string | null }
+  | { action: "antigravity"; model: string | null }
   | { action: "park"; reason: "no_step" | "pause_override" | "fallback_loop" };
 
 export const MAX_SWAPS_PER_HOUR = 4;
@@ -178,6 +275,8 @@ export interface PlanInput {
   accounts?: string[];
   /** Codex model to continue on when Codex is connected and below its limits; null when unavailable. */
   codex?: string | null;
+  /** OpenCode / Antigravity steps whose provider is ready (model null = the provider's default). Resolved by the caller. */
+  providers?: Partial<Record<ProviderStepKind, { model: string | null }>>;
 }
 
 /** Decide what to do with a confirmed limit block. Pure: the caller applies the result. */
@@ -197,6 +296,11 @@ export function planFallback(input: PlanInput): Plan {
     if (step.kind === "codex") {
       if (state?.ineffective.includes("codex@" + event.rateLimitType)) continue;
       if (input.codex) return { action: "codex", model: input.codex };
+    }
+    if (step.kind === "opencode" || step.kind === "antigravity") {
+      if (state?.ineffective.includes(step.kind + "@" + event.rateLimitType)) continue;
+      const ready = input.providers?.[step.kind];
+      if (ready) return { action: step.kind, model: ready.model };
     }
     if (step.kind === "model") {
       if (state?.ineffective.includes("model@" + event.rateLimitType)) continue;
@@ -244,9 +348,29 @@ export interface FallbackHost {
   /** Tell the agent's parent (a typed notice, short). Fire and forget: never blocks or fails a swap. */
   notifyParent(userId: string, parentId: string, text: string): Promise<void>;
   /** Write the deterministic handoff file (0600, user's uid) and return its sandbox path. n numbers the file per agent. */
-  buildHandoff(input: { userId: string; id: string; direction: "to-codex" | "to-claude"; n: number; reason: { window: string; resetsAt: string | null } | null; previousHandoff: string | null }): Promise<string>;
+  buildHandoff(input: { userId: string; id: string; direction: `to-${FallbackProvider}`; from: FallbackProvider; back: boolean; n: number; reason: { window: string; resetsAt: string | null } | null; previousHandoff: string | null }): Promise<string>;
   /** Move the agent to another provider in place (same row/UUID). Throws when the switch failed. */
-  switchProvider(userId: string, id: string, to: { provider: "claude" | "codex"; model: string | null; prompt?: string; notice?: string }): Promise<void>;
+  switchProvider(userId: string, id: string, to: ProviderSwitch): Promise<void>;
+}
+
+export interface ProviderSwitch {
+  provider: FallbackProvider;
+  model: string | null;
+  prompt?: string;
+  notice?: string;
+  /** Conversation to resume on the target (null starts a new one); absent keeps the stored pointer. */
+  conversation?: string | null;
+  codexAccountId?: string;
+}
+
+/** Is a destination usable right now? Null when the provider is not connected/ready or the model is unknown. "auto" = its default. */
+export interface FallbackDestinations {
+  ready(userId: string, provider: "claude" | ProviderStepKind, model: string): Promise<{ model: string | null } | null>;
+}
+
+/** Fresh Codex usage of one login, for moving a Codex-origin agent back. */
+export interface FallbackCodexOrigin {
+  hasRoom(userId: string, accountId: string): Promise<boolean>;
 }
 
 /** The Codex port: connected + below its limits, and which model to use for "auto". */
@@ -345,12 +469,13 @@ interface AgentRow {
   title: string;
   fallback_state: FallbackState | null;
   fallback_override: { mode?: FallbackOverride } | null;
+  codex_account_id?: string | null;
   parent_session_id: string | null;
   fallback_last_event: string | null;
   provider_session_id: string | null;
 }
 
-const COLUMNS = "id, user_id, provider, model, state, title, fallback_state, fallback_override, fallback_last_event, provider_session_id, parent_session_id";
+const COLUMNS = "id, user_id, provider, model, state, title, fallback_state, fallback_override, fallback_last_event, provider_session_id, parent_session_id, codex_account_id";
 
 export interface FallbackServiceOptions {
   now?: () => number;
@@ -372,6 +497,8 @@ export class FallbackService {
   usage?: FallbackUsage;
   accounts?: FallbackAccounts;
   codex?: FallbackCodex;
+  destinations?: FallbackDestinations;
+  codexOrigin?: FallbackCodexOrigin;
   private readonly accountTimers = new Map<string, NodeJS.Timeout>();
   /** One parent notice per agent per blocked window (resets when the window changes). */
   private readonly parentNotified = new Map<string, string>();
@@ -391,7 +518,7 @@ export class FallbackService {
     const found = await this.pool.query(`SELECT ${COLUMNS} FROM agent_sessions WHERE fallback_state IS NOT NULL`);
     for (const row of found.rows as AgentRow[]) {
       if (row.fallback_state?.current.kind === "paused") this.waiting.set(row.id, row.fallback_state.waitingAt ?? this.now());
-      if (row.fallback_state && !row.fallback_state.keep && row.fallback_state.current.kind !== "account") this.schedule(row.id, row.user_id, row.fallback_state.resetsAt);
+      if (row.fallback_state && !row.fallback_state.keep && (row.fallback_state.current.kind !== "account" || row.fallback_state.origin.provider === "codex")) this.schedule(row.id, row.user_id, row.fallback_state.resetsAt);
     }
     const returns = await this.pool.query("SELECT user_id, claude_account_return FROM user_settings WHERE claude_account_return IS NOT NULL");
     for (const r of returns.rows as Array<{ user_id: string; claude_account_return: AccountReturn }>) this.scheduleAccountReturn(r.user_id, r.claude_account_return.resetsAt);
@@ -498,6 +625,7 @@ export class FallbackService {
     const override = row.fallback_override?.mode ?? "default";
     const family = limitFamily(event.rateLimitType);
     const ineffective = new Set(state?.ineffective ?? []);
+    // (Provider steps cannot report a Claude window again; Codex can only on a claude.ai window, hence the guard below.)
     // The very same window blocked again right after a model step: that step does not help for this window.
     if (state?.current.kind === "model" && state.scope.window === event.rateLimitType && state.swaps.length > 0 && now - Date.parse(state.swaps[state.swaps.length - 1]!) < 10 * 60_000) {
       ineffective.add("model@" + event.rateLimitType);
@@ -519,6 +647,13 @@ export class FallbackService {
       lastEventUuid: event.uuid,
       ...(state?.lowered ? { lowered: state.lowered } : {}),
     };
+    if (state?.origin.provider === "codex") {
+      // A Codex agent running on Claude as a fallback: only the rest of ITS chain applies (never the Claude chain).
+      done();
+      this.screen.delete(id);
+      await this.codexOriginBlocked(row, userId, event, settings, override, { ...base, scope: state.scope, resetsAt: state.resetsAt, ineffective: [...new Set([...base.ineffective, "claude@codex"])] });
+      return;
+    }
     const accountStep = settings.steps.find((st) => st.kind === "account" && st.enabled);
     // This process still runs on an older login (the global account switch happened after it was launched): its limit is that
     // account's, not the active one's. The active account was never tried by it: restart it there instead of parking it.
@@ -555,7 +690,8 @@ export class FallbackService {
     if (this.codex && codexStep && codexStep.kind === "codex" && override === "default" && (await this.codex.usable(userId))) {
       codexModel = codexStep.model === "auto" ? await this.codex.defaultModel(userId) : codexStep.model;
     }
-    const plan = planFallback({ settings, override, event, model: row.model, state: base, now, accounts: usable, codex: codexModel });
+    const providers = override === "default" ? await this.readyProviders(userId, settings.steps) : {};
+    const plan = planFallback({ settings, override, event, model: row.model, state: base, now, accounts: usable, codex: codexModel, providers });
     done();
     this.screen.delete(id);
     if (plan.action === "account") {
@@ -563,7 +699,11 @@ export class FallbackService {
       return;
     }
     if (plan.action === "codex") {
-      await this.applyCodex(row, userId, event, base, plan.model);
+      await this.applyProvider(row, userId, event, base, "codex", plan.model);
+      return;
+    }
+    if (plan.action === "opencode" || plan.action === "antigravity") {
+      await this.applyProvider(row, userId, event, base, plan.action, plan.model);
       return;
     }
 
@@ -586,7 +726,7 @@ export class FallbackService {
       return;
     }
     // "No step" while an account or Codex step IS enabled means they exist but had no room: word the badge accordingly.
-    const stepsOn = override === "default" && settings.steps.some((st) => st.enabled && ((st.kind === "account" && hadReserves) || st.kind === "codex"));
+    const stepsOn = override === "default" && settings.steps.some((st) => st.enabled && ((st.kind === "account" && hadReserves) || st.kind === "codex" || st.kind === "opencode" || st.kind === "antigravity"));
     const parkReason = plan.reason === "no_step" && stepsOn ? "steps_unavailable" : plan.reason;
     // Waiting for the limit: the agent is NOT slept. Its process stays up and idle in its terminal; Floq types "proceed" at the reset
     // (restoreOnce). The normal idle timeout may still put it to sleep meanwhile; the reset then resumes it first. The state, with the
@@ -616,25 +756,62 @@ export class FallbackService {
     void this.host.notifyParent(userId, row.parent_session_id, `[Floq] Your subagent ${row.title} (${row.id}) hit a Claude usage limit: ${what}.`).catch(() => undefined);
   }
 
+  private async readyProviders(userId: string, steps: ReadonlyArray<{ kind: string; enabled: boolean; model?: string }>): Promise<Partial<Record<ProviderStepKind, { model: string | null }>>> {
+    const ready: Partial<Record<ProviderStepKind, { model: string | null }>> = {};
+    for (const step of steps) {
+      if (!step.enabled || (step.kind !== "opencode" && step.kind !== "antigravity") || !this.destinations) continue;
+      const found = await this.destinations.ready(userId, step.kind, step.model ?? "auto").catch(() => null);
+      if (found) ready[step.kind] = found;
+    }
+    return ready;
+  }
+
+  /** A Codex-origin agent hit a Claude limit: try the OpenCode/Antigravity steps of the Codex chain, else wait for Codex. */
+  private async codexOriginBlocked(row: AgentRow, userId: string, event: ClaudeLimitEvent, settings: UsageFallback, override: FallbackOverride, base: FallbackState): Promise<void> {
+    const steps = codexChainOf(settings).filter((st): st is Extract<CodexStep, { kind: ProviderStepKind }> => st.kind === "opencode" || st.kind === "antigravity");
+    const providers = override === "default" ? await this.readyProviders(userId, steps) : {};
+    const plan = planFallback({ settings: { ...settings, steps }, override, event, model: row.model, state: base, now: this.now(), providers });
+    if (plan.action === "opencode" || plan.action === "antigravity") {
+      await this.applyProvider(row, userId, event, base, plan.action, plan.model);
+      return;
+    }
+    await this.pool.query("UPDATE agent_sessions SET fallback_state = $3, fallback_last_event = $4 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(base), event.uuid]);
+    log.info("fallback.codex_origin_waiting", { sessionId: row.id, window: event.rateLimitType });
+    this.tellParent(row, userId, event, "no other destination is available; it returns to Codex when that has room");
+  }
+
   /**
-   * Codex step: a new conversation in the SAME agent (row, UUID, node, wires). The deterministic handoff file is the first
-   * message; a later swap in the same agent resumes the earlier Codex conversation and delivers the handoff as a notice.
+   * Provider step: a new conversation in the SAME agent (row, UUID, node, wires). The deterministic handoff file is the first
+   * message; a later swap to Codex in the same agent resumes the earlier Codex conversation and delivers the handoff as a notice.
    */
-  private async applyCodex(row: AgentRow, userId: string, event: ClaudeLimitEvent, base: FallbackState, model: string): Promise<void> {
+  private async applyProvider(row: AgentRow, userId: string, event: ClaudeLimitEvent, base: FallbackState, provider: "codex" | ProviderStepKind, model: string | null): Promise<void> {
     const now = this.now();
-    const path = await this.host.buildHandoff({ userId, id: row.id, direction: "to-codex", n: (base.handoffs?.length ?? 0) + 1, reason: { window: event.rateLimitType, resetsAt: event.resetsAt }, previousHandoff: base.handoffs?.at(-1) ?? null });
-    const next: FallbackState = { ...base, current: { kind: "codex", model }, handoffs: [...(base.handoffs ?? []), path], swaps: [...base.swaps, new Date(now).toISOString()] };
+    const codexOrigin = base.origin.provider === "codex";
+    const path = await this.host.buildHandoff({ userId, id: row.id, direction: `to-${provider}`, from: "claude", back: false, n: (base.handoffs?.length ?? 0) + 1, reason: { window: event.rateLimitType, resetsAt: event.resetsAt }, previousHandoff: base.handoffs?.at(-1) ?? null });
+    const next: FallbackState = {
+      ...base,
+      current: { kind: provider, ...(model ? { model } : {}) },
+      // OpenCode/Antigravity overwrite the shared conversation column: keep the Codex id to put back later.
+      ...(provider !== "codex" && !codexOrigin ? { stashedConversationId: row.provider_session_id } : {}),
+      handoffs: [...(base.handoffs ?? []), path],
+      swaps: [...base.swaps, new Date(now).toISOString()],
+    };
     await this.pool.query("UPDATE agent_sessions SET fallback_state = $3, fallback_last_event = $4 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(next), event.uuid]);
-    log.info("fallback.codex", { sessionId: row.id, window: event.rateLimitType, model });
-    this.tellParent(row, userId, event, `continuing on Codex (a new conversation from a handoff file), returning to Claude at the reset`);
-    this.schedule(row.id, userId, event.resetsAt);
+    log.info(provider === "codex" ? "fallback.codex" : "fallback.provider", { sessionId: row.id, window: event.rateLimitType, to: provider, model });
+    this.tellParent(row, userId, event, `continuing on ${providerName(provider)} (a new conversation from a handoff file), returning to ${providerName(base.origin.provider)} at the reset`);
+    // A Codex origin keeps its own (Codex reset) timer.
+    if (!codexOrigin) this.schedule(row.id, userId, event.resetsAt);
+    const to: ProviderSwitch = provider === "codex"
+      ? { provider, model, ...(row.provider_session_id ? { notice: codexResumeNotice(path) } : { prompt: codexHandoffPrompt(path) }) }
+      : { provider, model, prompt: handoffPrompt(path, "Claude"), conversation: null };
     try {
-      await this.host.switchProvider(userId, row.id, { provider: "codex", model, ...(row.provider_session_id ? { notice: codexResumeNotice(path) } : { prompt: codexHandoffPrompt(path) }) });
+      await this.host.switchProvider(userId, row.id, to);
     } catch (error) {
-      // The agent is still a Claude agent that cannot run: pause it until the reset (the timer is set) and never try Codex for this window again.
-      log.warn("fallback.codex_switch_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
-      const parked: FallbackState = { ...next, current: { kind: "paused" }, ineffective: [...new Set([...next.ineffective, "codex@" + event.rateLimitType])] };
-      await this.pool.query("UPDATE agent_sessions SET fallback_state = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(parked)]).catch(() => undefined);
+      // The agent is still a Claude agent that cannot run: never try this destination for this window again, and wait.
+      log.warn("fallback.provider_switch_failed", { sessionId: row.id, to: provider, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
+      const failed: FallbackState = { ...next, current: codexOrigin ? base.current : { kind: "paused" }, ineffective: [...new Set([...next.ineffective, provider + "@" + event.rateLimitType])] };
+      await this.pool.query("UPDATE agent_sessions SET fallback_state = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(failed)]).catch(() => undefined);
+      if (codexOrigin) await this.host.resume(userId, row.id).catch(() => undefined);
       throw error;
     }
   }
@@ -757,7 +934,7 @@ export class FallbackService {
       await this.pool.query("UPDATE user_settings SET claude_account_return = NULL WHERE user_id = $1", [userId]);
       const timer = this.accountTimers.get(userId);
       if (timer) { clearTimeout(timer); this.accountTimers.delete(userId); }
-      await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account'", [userId]);
+      await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND COALESCE(fallback_state->'origin'->>'provider', 'claude') = 'claude'", [userId]);
       return;
     }
     if (existing) return; // keep the original slot, window and timer
@@ -770,7 +947,7 @@ export class FallbackService {
     const timer = this.accountTimers.get(userId);
     if (timer) { clearTimeout(timer); this.accountTimers.delete(userId); }
     await this.pool.query("UPDATE user_settings SET claude_account_return = NULL WHERE user_id = $1", [userId]);
-    await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account'", [userId]);
+    await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND COALESCE(fallback_state->'origin'->>'provider', 'claude') = 'claude'", [userId]);
     void this.moveWaitingToActive(userId, "account_changed_by_user").catch(() => undefined);
   }
 
@@ -823,7 +1000,7 @@ export class FallbackService {
     if (timer) { clearTimeout(timer); this.accountTimers.delete(userId); }
     if (record && this.accounts) {
       if (!options.force) {
-        const kept = await this.pool.query("SELECT 1 FROM agent_sessions WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND fallback_state->>'keep' = 'true' LIMIT 1", [userId]);
+        const kept = await this.pool.query("SELECT 1 FROM agent_sessions WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND fallback_state->>'keep' = 'true' AND COALESCE(fallback_state->'origin'->>'provider', 'claude') = 'claude' LIMIT 1", [userId]);
         if (!(await this.loadSettings(userId)).swapBack || kept.rows.length) {
           // Not now (swap-back off, or an agent chose Keep): look again later instead of leaving the record without a timer.
           this.armAccount(userId, ACCOUNT_RECHECK_MS, 1);
@@ -833,7 +1010,7 @@ export class FallbackService {
       await this.accounts.switchTo(userId, record.slot);
       await this.pool.query("UPDATE user_settings SET claude_account_return = NULL WHERE user_id = $1", [userId]);
     }
-    await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account'", [userId]);
+    await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND COALESCE(fallback_state->'origin'->>'provider', 'claude') = 'claude'", [userId]);
     // Agents waiting for the limit of the account just left (it may reset much later than this one) run on the restored one now.
     if (record && this.accounts) void this.moveWaitingToActive(userId, "account_restored").catch(() => undefined);
     return true;
@@ -868,6 +1045,7 @@ export class FallbackService {
     const row = await this.load(id, userId);
     const state = row?.fallback_state;
     if (!row || !state || state.keep) return;
+    if (state.origin.provider === "codex") return this.onCodexReset(row, userId, state, attempt);
     const active = this.accounts ? await this.accounts.activeSlot(userId) : null;
     // Waiting for ANOTHER account's limit while the active one has room: run there now instead of waiting for that reset.
     if (state.current.kind === "paused" && active && state.scope.slot && state.scope.slot !== active) {
@@ -926,6 +1104,91 @@ export class FallbackService {
     await this.restore(id, userId, { force: false });
   }
 
+  /** A Codex origin returns only after its reset, and only on fresh usage showing room on the origin login. */
+  private async onCodexReset(row: AgentRow, userId: string, state: FallbackState, attempt: number): Promise<void> {
+    const resetAt = state.resetsAt ? Date.parse(state.resetsAt) : NaN;
+    const untilReset = Number.isFinite(resetAt) ? resetAt + RESET_GRACE_MS - this.now() : 0;
+    if (untilReset > 1_000) { this.arm(row.id, userId, untilReset, attempt); return; }
+    if (!(await this.codexOriginHasRoom(userId, state))) {
+      this.arm(row.id, userId, RETRY_STILL_BLOCKED_MS[attempt] ?? 30 * 60_000, attempt + 1);
+      return;
+    }
+    await this.restore(row.id, userId, { force: false });
+  }
+
+  private async codexOriginHasRoom(userId: string, state: FallbackState): Promise<boolean> {
+    return (await this.codexOrigin?.hasRoom(userId, state.origin.codexAccountId ?? "primary").catch(() => false)) ?? false;
+  }
+
+  /** The Codex chain records its swap here, so this service owns the badge state and the swap-back timer for it too. */
+  async recordSwap(id: string, userId: string, state: FallbackState | null): Promise<void> {
+    await this.pool.query("UPDATE agent_sessions SET fallback_state = $3 WHERE id = $1 AND user_id = $2", [id, userId, state ? JSON.stringify(state) : null]);
+    if (state && state.origin.provider !== "codex") return; // a Claude origin keeps the timer of its Claude reset
+    const timer = this.timers.get(id);
+    if (timer) { clearTimeout(timer); this.timers.delete(id); }
+    if (state && !state.keep) this.arm(id, userId, this.codexDelay(state.resetsAt), 0);
+  }
+
+  private codexDelay(resetsAt: string | null): number {
+    const at = resetsAt ? Date.parse(resetsAt) : NaN;
+    return Number.isFinite(at) ? Math.max(1_000, at - this.now() + RESET_GRACE_MS + (this.random() * 2 - 1) * RESET_JITTER_MS) : 15 * 60_000;
+  }
+
+  /** Wait for the agent's turn to end (never interrupt it). False when the wait was abandoned or `still` says the fallback changed. */
+  private async waitIdle(id: string, userId: string, options: { force: boolean }, still: (row: AgentRow) => boolean): Promise<boolean> {
+    const started = this.now();
+    while (!options.force && !this.forceNow.has(id) && this.host.isLive(id, userId) && !(this.host.isIdle(id, userId) && this.host.quietMs(id) >= IDLE_QUIET_MS)) {
+      if (this.stopped || this.now() - started > IDLE_GIVE_UP_MS) return false;
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, IDLE_POLL_MS);
+        t.unref();
+        this.wakers.set(id, () => { clearTimeout(t); resolve(); });
+      });
+      this.wakers.delete(id);
+      const again = await this.load(id, userId);
+      if (!again?.fallback_state || again.fallback_state.keep || !still(again)) return false;
+    }
+    return true;
+  }
+
+  /** Move a Codex-origin agent back to its origin login, model and conversation. */
+  private async restoreCodexOrigin(row: AgentRow, userId: string, state: FallbackState, options: { force: boolean }): Promise<void> {
+    const id = row.id;
+    const clear = () => this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE id = $1 AND user_id = $2", [id, userId]);
+    const kind = state.current.kind;
+    const crossed = kind !== "account" && kind !== "model";
+    // User intent wins: a provider, login or model chosen by hand cancels the way back.
+    const changed = (r: AgentRow) => (crossed ? r.provider !== kind : r.provider !== "codex"
+      || (kind === "account" && (r.codex_account_id ?? "primary") !== state.current.slot)
+      || (kind === "model" && r.model !== state.current.model));
+    if (changed(row)) { await clear(); return; }
+    const login = state.origin.codexAccountId ?? "primary";
+    const notice = `[Floq] Back on ${kind === "model" && state.origin.model ? state.origin.model : "Codex"} (limit reset).`;
+    // The same conversation when only the login or model changed; the one left behind when the provider changed.
+    const conversation = (r: AgentRow) => (crossed ? state.origin.conversationId ?? null : r.provider_session_id);
+    if (!this.host.isLive(id, userId)) {
+      await this.pool.query(
+        "UPDATE agent_sessions SET provider = 'codex', model = $3, codex_account_id = $4, provider_session_id = $5, fallback_state = NULL WHERE id = $1 AND user_id = $2 AND provider = $6",
+        [id, userId, state.origin.model, login === "primary" ? null : login, conversation(row), row.provider],
+      );
+      const last = state.handoffs?.at(-1);
+      this.host.queueNotice(id, crossed && last ? backNotice(last, "Codex", providerName(kind)) : notice);
+      return;
+    }
+    if (!(await this.waitIdle(id, userId, options, (r) => !changed(r)))) return;
+    const latest = await this.load(id, userId);
+    if (!latest?.fallback_state || changed(latest)) return;
+    const to: ProviderSwitch = { provider: "codex", model: state.origin.model, codexAccountId: login, conversation: conversation(latest), notice };
+    if (crossed) {
+      const from = kind as FallbackProvider;
+      const path = await this.host.buildHandoff({ userId, id, direction: "to-codex", from, back: true, n: (state.handoffs?.length ?? 0) + 1, reason: null, previousHandoff: state.handoffs?.at(-1) ?? null });
+      if (to.conversation) to.notice = backNotice(path, "Codex", providerName(from));
+      else { delete to.notice; to.prompt = handoffPrompt(path, providerName(from)); }
+    }
+    await this.host.switchProvider(userId, id, to);
+    await clear();
+  }
+
   /** Swap back (or resume a parked agent). Model swap-back waits for an idle agent and never interrupts a turn. A forced call pre-empts a waiting one. */
   restore(id: string, userId: string, options: { force: boolean }): Promise<void> {
     const running = this.restoring.get(id);
@@ -951,37 +1214,34 @@ export class FallbackService {
     // The origin model comes back too when this service lowered it and the user did not change it since.
     const originModel = state.lowered && row.model === state.lowered ? state.origin.model : row.model;
 
+    if (state.origin.provider === "codex") {
+      if (!settings.swapBack && !options.force) return;
+      await this.restoreCodexOrigin(row, userId, state, options);
+      return;
+    }
     if (state.current.kind === "account") {
       if (await this.restoreAccount(userId, { force: options.force })) await clear();
       return;
     }
-    if (state.current.kind === "codex") {
+    const away = state.current.kind === "codex" || state.current.kind === "opencode" || state.current.kind === "antigravity" ? state.current.kind : null;
+    if (away) {
       // User intent wins: another provider chosen by hand cancels the swap-back.
-      if (row.provider !== "codex") { await clear(); return; }
+      if (row.provider !== away) { await clear(); return; }
       if (!settings.swapBack && !options.force) return;
+      const restored = away === "codex" ? {} : { conversation: state.stashedConversationId ?? null };
       if (!this.host.isLive(id, userId)) {
         // Asleep: flip the row back without waking it; the next launch is Claude again, with the notice.
-        await this.pool.query("UPDATE agent_sessions SET provider = 'claude', model = $3, fallback_state = NULL WHERE id = $1 AND user_id = $2 AND provider = 'codex'", [id, userId, state.origin.model]);
+        const stash = away === "codex" ? "" : ", provider_session_id = $5";
+        await this.pool.query(`UPDATE agent_sessions SET provider = 'claude', model = $3, fallback_state = NULL${stash} WHERE id = $1 AND user_id = $2 AND provider = $4`, [id, userId, state.origin.model, away, ...(away === "codex" ? [] : [state.stashedConversationId ?? null])]);
         const last = state.handoffs?.at(-1);
-        if (last) this.host.queueNotice(id, claudeBackNotice(last));
+        if (last) this.host.queueNotice(id, backNotice(last, "Claude", providerName(away)));
         return;
       }
-      const started = this.now();
-      while (!options.force && !this.forceNow.has(id) && this.host.isLive(id, userId) && !(this.host.isIdle(id, userId) && this.host.quietMs(id) >= IDLE_QUIET_MS)) {
-        if (this.stopped || this.now() - started > IDLE_GIVE_UP_MS) return;
-        await new Promise<void>((resolve) => {
-          const t = setTimeout(resolve, IDLE_POLL_MS);
-          t.unref();
-          this.wakers.set(id, () => { clearTimeout(t); resolve(); });
-        });
-        this.wakers.delete(id);
-        const again = await this.load(id, userId);
-        if (!again?.fallback_state || again.fallback_state.keep || again.provider !== "codex") return;
-      }
+      if (!(await this.waitIdle(id, userId, options, (r) => r.provider === away))) return;
       const latest = await this.load(id, userId);
-      if (!latest?.fallback_state || latest.provider !== "codex") return;
-      const path = await this.host.buildHandoff({ userId, id, direction: "to-claude", n: (state.handoffs?.length ?? 0) + 1, reason: null, previousHandoff: state.handoffs?.at(-1) ?? null });
-      await this.host.switchProvider(userId, id, { provider: "claude", model: state.origin.model, notice: claudeBackNotice(path) });
+      if (!latest?.fallback_state || latest.provider !== away) return;
+      const path = await this.host.buildHandoff({ userId, id, direction: "to-claude", from: away, back: true, n: (state.handoffs?.length ?? 0) + 1, reason: null, previousHandoff: state.handoffs?.at(-1) ?? null });
+      await this.host.switchProvider(userId, id, { provider: "claude", model: state.origin.model, notice: backNotice(path, "Claude", providerName(away)), ...restored });
       await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE id = $1 AND user_id = $2", [id, userId]);
       return;
     }
@@ -1145,6 +1405,9 @@ export class FallbackService {
 
   /** Reset time when the blocked window of this fallback is still full (usage known), else null. */
   private async stillLimited(userId: string, state: FallbackState): Promise<string | null> {
+    if (state.origin.provider === "codex") {
+      return (await this.codexOriginHasRoom(userId, state)) ? null : state.resetsAt ?? new Date(this.now() + 15 * 60_000).toISOString();
+    }
     const slot = state.scope.slot ?? state.origin.slot;
     const windows = slot && this.accounts ? await this.accounts.usageOf(userId, slot).catch(() => null) : null;
     const w = windows ? windows.find((x) => x.id === state.scope.window) ?? null : await this.usage?.claudeWindow(userId, state.scope.window).catch(() => null) ?? null;
@@ -1175,7 +1438,9 @@ function resetNote(resetsAt: string | null): string {
 
 /** Public badge data for a row (SessionSummary.fallback). */
 export interface FallbackBadge {
-  kind: "model" | "account" | "codex" | "paused";
+  kind: FallbackKind;
+  /** The agent's origin provider. */
+  from: "claude" | "codex";
   label: string;
   originLabel: string;
   resetsAt: string | null;
@@ -1189,11 +1454,11 @@ export interface FallbackBadge {
 export function fallbackBadge(state: FallbackState | null | undefined): FallbackBadge | null {
   if (!state || typeof state !== "object" || !state.current) return null;
   const originLabel = state.origin?.model ? modelLabel(state.origin.model) : "default model";
-  const common = { originLabel, resetsAt: state.resetsAt ?? null, keep: state.keep === true };
+  const common = { from: state.origin?.provider ?? "claude", originLabel, resetsAt: state.resetsAt ?? null, keep: state.keep === true };
   switch (state.current.kind) {
     case "model": return { kind: "model", label: state.current.model ? modelLabel(state.current.model) : "lower model", ...common };
     case "account": return { kind: "account", label: state.current.label ?? "another account", ...common };
-    case "codex": return { kind: "codex", label: "Codex", ...common };
+    case "codex": case "claude": case "opencode": case "antigravity": return { kind: state.current.kind, label: providerName(state.current.kind), ...common };
     default: return { kind: "paused", label: "Waiting for limit", ...common, ...(state.parkReason ? { reason: state.parkReason } : {}), ...(state.current.label ? { account: state.current.label } : {}) };
   }
 }

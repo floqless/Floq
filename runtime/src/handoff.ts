@@ -1,5 +1,5 @@
 /**
- * Deterministic handoff for the Codex fallback step (docs/design/claude-swap-fallback.md section 3.7). Claude is blocked, so the
+ * Deterministic handoff for a provider fallback step (docs/design/claude-swap-fallback.md section 3.7). The source is blocked, so the
  * summary is built from local state only: no model call. The result is written by the runtime as the user's uid, mode 0600.
  */
 
@@ -12,6 +12,8 @@ const PROMPT_CHARS = 1_500;
 const REPLY_CHARS = 3_000;
 const MAX_TODOS = 40;
 const MAX_CHANGES = 60;
+const SUMMARY_CHARS = 8_000;
+const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
 
 /** Same shape as the log scrubber: long token-like strings never reach a file other agents read. Absolute file paths are kept (the handoff points at them). */
 export function redactSecrets(text: string): string {
@@ -82,7 +84,13 @@ export function parseClaudeContext(headText: string, tailText: string): ClaudeCo
 }
 
 export interface HandoffInput {
-  direction: "to-codex" | "to-claude";
+  direction: "to-codex" | "to-claude" | "to-opencode" | "to-antigravity";
+  /** Provider being left (default: the other one of Claude/Codex). */
+  from?: string;
+  /** Returning to the origin provider: the text reports what happened meanwhile (default: to-claude). */
+  back?: boolean;
+  /** Deterministic summary of a non-Claude source conversation. */
+  summary?: string | null;
   title: string;
   cwd: string;
   role: string | null;
@@ -93,9 +101,9 @@ export interface HandoffInput {
   git: { branch: string | null; changes: Array<{ status: string; path: string }>; truncated: boolean } | null;
   /** Sandbox path of the full transcript the reader may open (Claude: ~/.claude/projects/.../<id>.jsonl). */
   transcriptPath: string | null;
-  /** to-claude: the Codex agent's final reply. */
+  /** The source agent's final reply (non-Claude sources). */
   codexReply?: string | null;
-  /** to-claude: the earlier handoff file the Codex agent started from. */
+  /** When going back: the earlier handoff file the other agent started from. */
   previousHandoff?: string | null;
 }
 
@@ -105,20 +113,26 @@ const fence = (text: string) => "```text\n" + text.replace(/```/g, "'''") + "\n`
 /** Markdown handoff, at most HANDOFF_MAX_CHARS, token-like strings redacted. */
 export function buildHandoff(input: HandoffInput): string {
   const out: string[] = [];
-  out.push(input.direction === "to-codex" ? "# Handoff: Claude to Codex" : "# Handoff: Codex back to Claude");
+  const to = NAMES[input.direction.slice(3)]!;
+  const from = NAMES[input.from ?? (input.direction === "to-claude" ? "codex" : "claude")] ?? "another agent";
+  const back = input.back ?? input.direction === "to-claude";
+  out.push(back ? `# Handoff: ${from} back to ${to}` : `# Handoff: ${from} to ${to}`);
   out.push(
-    input.direction === "to-codex"
-      ? "The Claude agent hit its plan usage limit" + (input.reason ? ` (${input.reason.window}${input.reason.resetsAt ? ", resets " + input.reason.resetsAt : ""})` : "") + ". You continue its task in the same checkout. Do not redo finished steps."
-      : "A Codex agent continued this task while Claude was limited. What it did is below; the checkout already contains its changes.",
+    back
+      ? `A ${from} agent continued this task while ${to} was limited. What it did is below; the checkout already contains its changes.`
+      : `The ${from} agent hit its plan usage limit` + (input.reason ? ` (${input.reason.window}${input.reason.resetsAt ? ", resets " + input.reason.resetsAt : ""})` : "") + ". You continue its task in the same checkout. Do not redo finished steps.",
   );
   out.push(`- Agent: ${input.title}\n- Directory: ${input.cwd}${input.role ? `\n- Role: ${input.role}` : ""}${input.parentSessionId ? `\n- Parent agent (Floq UUID): ${input.parentSessionId}` : ""}`);
-  if (input.direction === "to-claude") {
-    out.push("## What the Codex agent reported last\n" + (input.codexReply ? fence(cut(input.codexReply, REPLY_CHARS)) : "(no final message)"));
+  if (back) {
+    out.push(`## What the ${from} agent reported last\n` + (input.codexReply ? fence(cut(input.codexReply, REPLY_CHARS)) : "(no final message)"));
     if (input.previousHandoff) out.push("It started from " + input.previousHandoff);
+  } else if (input.summary) {
+    out.push("## Task so far\n" + cut(input.summary, SUMMARY_CHARS));
+    if (input.codexReply) out.push(`## ${from}'s last reply\n` + fence(cut(input.codexReply, REPLY_CHARS)));
   } else {
     out.push("## Original task\n" + (input.context.firstPrompt ? fence(cut(input.context.firstPrompt, FIRST_PROMPT_CHARS)) : "(not found in the transcript)"));
     if (input.context.lastPrompts.length) out.push("## Latest requests\n" + input.context.lastPrompts.map((p, i) => `${i + 1}. ${cut(p, PROMPT_CHARS).replace(/\n+/g, " ")}`).join("\n"));
-    if (input.context.lastReply) out.push("## Claude's last reply\n" + fence(cut(input.context.lastReply, REPLY_CHARS)));
+    if (input.context.lastReply) out.push(`## ${from}'s last reply\n` + fence(cut(input.context.lastReply, REPLY_CHARS)));
     if (input.context.todos.length) {
       out.push("## Todo list at the time\n" + input.context.todos.slice(0, MAX_TODOS).map((t) => `- [${t.status === "completed" ? "x" : t.status === "in_progress" ? "~" : " "}] ${cut(t.content, 200)}`).join("\n"));
     }
@@ -132,15 +146,19 @@ export function buildHandoff(input: HandoffInput): string {
   return text.length > HANDOFF_MAX_CHARS ? text.slice(0, HANDOFF_MAX_CHARS - 30) + "\n[handoff cut at the size limit]\n" : text;
 }
 
-/** Initial prompt for the fresh Codex conversation (typed as argv after `--`, no shell). */
-export function codexHandoffPrompt(sandboxPath: string): string {
-  return `[Floq] You are taking over a task from a Claude agent that hit its usage limit. Read ${sandboxPath} first, then continue the work. Do not redo finished steps.`;
+/** Initial prompt for a fresh conversation on the destination (passed as argv after `--`, no shell). */
+export function handoffPrompt(sandboxPath: string, from: string): string {
+  return `[Floq] You are taking over a task from a ${from} agent that hit its usage limit. Read ${sandboxPath} first, then continue the work. Do not redo finished steps.`;
 }
+
+export const codexHandoffPrompt = (sandboxPath: string): string => handoffPrompt(sandboxPath, "Claude");
 
 export function codexResumeNotice(sandboxPath: string): string {
   return `[Floq] Claude hit its usage limit again and this task is back with you. Read ${sandboxPath}, then continue the work. Do not redo finished steps.`;
 }
 
-export function claudeBackNotice(sandboxPath: string): string {
-  return `[Floq] Back on Claude (limit reset). While you were limited, a Codex agent continued this task: read ${sandboxPath} for what changed.`;
+export function backNotice(sandboxPath: string, to: string, via: string): string {
+  return `[Floq] Back on ${to} (limit reset). While you were limited, a ${via} agent continued this task: read ${sandboxPath} for what changed.`;
 }
+
+export const claudeBackNotice = (sandboxPath: string): string => backNotice(sandboxPath, "Claude", "Codex");

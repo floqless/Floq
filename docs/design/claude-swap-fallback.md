@@ -336,3 +336,12 @@ All four rollout phases are built; this section records where the code differs f
 - **Return now** is refused (`applied: false, reason: "still_limited"`) while the blocked window is still full; resuming a paused agent by hand always works. A chained account switch (A to B to C) keeps A as the way back; a manual "Make active" removes the automatic way back.
 - **Credential safety on a switch:** the CLI's sandbox file is adopted first (`syncClaudeNow`), the active credential is re-read under the credential broker's advisory lock inside the switch transaction, and a renewed reserve token is persisted (compare-and-set) before the transaction. An account that cannot be identified when a rewritten file is adopted is retried, never dropped.
 - **Not built:** handoff pruning on session delete (files older than 7 days are pruned at every write), `Undo` on the swap toast, detecting Codex's own limit, passing `--fallback` into create (it is applied right after recruit), a Connect link next to unavailable steps (an inline note says what is missing).
+
+## 13. Chains across providers (Dec 2026)
+
+- **Claude chain** gains `opencode` and `antigravity` steps (off by default, appended to stored three-step chains).
+- **Codex chain** (`usageFallback.codexChain`, walked by `codexAccountFallback.ts`): `account` (another login; listed ones first, then every other connected one), `model` (next lower ladder model on the same login and conversation), `claude`, `opencode`, `antigravity`. Only the account step is on by default; `codexAccounts` mirrors it for older clients.
+- **Destinations** on another provider are opt-in, need the CLI installed and signed in (Claude also needs readable usage with room), and start a new conversation from a handoff file. An "auto" model resolves to the standard capability tier (`modelTiers.ts`). A destination that fails to start is marked ineffective and the next step is tried.
+- **A fallback never changes chains:** a Claude agent on Codex only rotates Codex logins and then takes the Claude steps after Codex; a Codex agent on Claude only takes the Codex chain's OpenCode/Antigravity steps.
+- **Swap-back** to a Codex origin happens after its reset, on fresh usage with room, at an idle moment (same login, model and conversation).
+- **Limits:** OpenCode and Antigravity usage limits are not detected, so nothing moves an agent off them except the swap-back. A Claude destination uses the active Claude login only.

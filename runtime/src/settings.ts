@@ -2,7 +2,7 @@ import type pg from "pg";
 import type { Config } from "./config.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
 import { badRequest } from "./errors.js";
-import { parseUsageFallback, readUsageFallback, type UsageFallback } from "./fallback.js";
+import { parseUsageFallback, readUsageFallback, reconcileCodexAccounts, type UsageFallback } from "./fallback.js";
 
 /** Hard bounds for the user-configurable subagent limits (defaults live in subagents.ts DEFAULT_LIMITS). */
 export const SUBAGENT_CHILDREN_RANGE = { min: 1, max: 32 } as const;
@@ -211,7 +211,11 @@ export class SettingsStore {
       if (patch.autoApproveAcknowledged !== true) throw badRequest("autoApproveAcknowledged can only be set to true");
       sets.push("auto_approve_ack_at = COALESCE(auto_approve_ack_at, now())");
     }
-    if (patch.usageFallback !== undefined) push("usage_fallback", patch.usageFallback === null ? null : JSON.stringify(parseUsageFallback(patch.usageFallback)));
+    if (patch.usageFallback !== undefined) {
+      let next: unknown = patch.usageFallback;
+      if (next !== null && typeof next === "object" && "codexChain" in next) next = reconcileCodexAccounts(next, await this.usageFallback(userId));
+      push("usage_fallback", next === null ? null : JSON.stringify(parseUsageFallback(next)));
+    }
     if (patch.claudeAiConnectors !== undefined) {
       if (typeof patch.claudeAiConnectors !== "boolean") throw badRequest("claudeAiConnectors must be a boolean");
       push("claude_ai_connectors", patch.claudeAiConnectors);

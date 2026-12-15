@@ -113,6 +113,22 @@ test("T-6 switchProvider: stops the old process, flips provider+model in the sam
   assert.equal((manager as unknown as { bootNotices: Map<string, string> }).bootNotices.has(id), false);
 });
 
+test("switchProvider: a stale launch or new input refuses a guarded switch before stopping anything", async () => {
+  const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const manager = Object.create(SessionManager.prototype) as SessionManager;
+  const live = { isAlive: true, lastInputAt: 5 };
+  Object.assign(manager, {
+    lifecycle: { assertOpen() {} }, restartTasks: new Map(), resumeTasks: new Map(), intentionalSleep: new Set(),
+    assertProviderConnected: async () => undefined,
+    findLive: () => live,
+    pool: { async query(sql: string) { if (sql.startsWith("SELECT")) return { rows: [{ id, user_id: "u1", provider: "codex", model: null }] }; throw new Error("unexpected " + sql); } },
+    sleepSession: async () => { throw new Error("must not stop"); },
+  });
+  const to = { provider: "claude" as const, model: null, conversation: null };
+  await assert.rejects(manager.switchProvider("u1", {} as never, id, to, { session: live as never, lastInputAt: 4 }), { code: "session_busy" });
+  await assert.rejects(manager.switchProvider("u1", {} as never, id, to, { session: { ...live } as never, lastInputAt: 5 }), { code: "session_busy" });
+});
+
 test("review2-1 redaction keeps file paths (relative and long absolute) and still removes token-like strings", () => {
   const files = "M src/components/canvas/agent-node.tsx\n?? runtime/test/fixtures/claude-usage-limit-2.1.319.jsonl\nR  docs/design/claude-swap-fallback.md";
   assert.equal(redactSecrets(files), files);

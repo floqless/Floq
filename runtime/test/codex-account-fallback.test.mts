@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CodexAccountFallback, codexQuotaFailure } from "../dist/codexAccountFallback.js";
+import { CodexAccountFallback, codexActiveModel, codexQuotaFailure, nextCodexModel } from "../dist/codexAccountFallback.js";
 import { HttpError } from "../dist/errors.js";
-import { defaultUsageFallback, parseUsageFallback } from "../dist/fallback.js";
+import { codexChainOf, DEFAULT_CODEX_LADDER, defaultUsageFallback, parseUsageFallback, type CodexStep, type FallbackState, type ProviderSwitch } from "../dist/fallback.js";
 import { SessionManager } from "../dist/manager.js";
 import { PASTE_END, PASTE_START } from "../dist/messageDelivery.js";
 import type { Session } from "../dist/session.js";
@@ -94,11 +94,19 @@ test("skips exhausted, unreadable and disconnected candidates without retrying a
   assert.deepEqual(calls, { checked: [second, third, "unreadable", "available"], switches: ["available"], proceeded: ["available"] });
 });
 
-test("honors global disable, account disable, allowlist and per-agent override", async () => {
+test("connected accounts missing from the user's order are still tried, after the listed ones", async () => {
+  const { service, calls, started, settings, host } = fixture();
+  settings.codexAccounts = { enabled: true, slots: [third, "primary"] };
+  host.hasRoom = async (_user, id) => { calls.checked.push(id); return id === second; };
+  await service.inspect(started);
+  assert.deepEqual(calls.checked, [third, second]);
+  assert.deepEqual(calls.switches, [second]);
+});
+
+test("honors global disable, account disable and per-agent override", async () => {
   for (const configure of [
     (f: ReturnType<typeof fixture>) => { f.settings.enabled = false; },
     (f: ReturnType<typeof fixture>) => { f.settings.codexAccounts = { enabled: false, slots: [] }; },
-    (f: ReturnType<typeof fixture>) => { f.settings.codexAccounts = { enabled: true, slots: ["primary"] }; },
     (f: ReturnType<typeof fixture>) => { f.host.settings = async () => null; },
   ]) {
     const f = fixture();
@@ -178,4 +186,103 @@ test("usage checks the requested linked credential and respects the provider's l
   assert.equal(await usage.codexAccountHasRoom("user", second), false);
   assert.equal(await usage.codexAccountHasRoom("user", third), false);
   assert.equal(fetch.mock.callCount(), 4);
+});
+
+const turnContext = (model: string) => JSON.stringify({ type: "turn_context", payload: { model } });
+
+/** A chain fixture: the listed Codex steps enabled, in order, with every port of the full chain faked. */
+function chainFixture(kinds: Array<CodexStep["kind"]>, options: { ready?: string[]; room?: boolean; failSwitch?: string[]; model?: string | null; state?: FallbackState | null; override?: "default" | "model" | "pause" } = {}) {
+  const f = fixture();
+  const all = codexChainOf(f.settings);
+  f.settings.codexChain = { steps: [...kinds.map((k) => ({ ...all.find((s) => s.kind === k)!, enabled: true })), ...all.filter((s) => !kinds.includes(s.kind)).map((s) => ({ ...s, enabled: false }))] as CodexStep[] };
+  const log: string[] = [];
+  const recorded: Array<FallbackState | null> = [];
+  const sent: ProviderSwitch[] = [];
+  Object.assign(f.host, {
+    hasRoom: async () => options.room ?? true,
+    context: async () => ({ state: options.state ?? null, model: options.model === undefined ? "gpt-6.2-sol" : options.model, override: options.override ?? "default", conversationId: "conv-1", title: "t", parentId: "parent" }),
+    record: async (_s: Session, state: FallbackState | null) => { recorded.push(state); },
+    resetsAt: async () => new Date(now + 3600_000).toISOString(),
+    switchModel: async (session: Session, model: string) => { log.push("model:" + model); return session; },
+    destination: async (_u: string, kind: string) => ((options.ready ?? []).includes(kind) ? { model: null } : null),
+    handoff: async (_s: Session, kind: string, n: number) => "/h/" + kind + "-" + n + ".md",
+    switchProvider: async (_s: Session, to: ProviderSwitch) => { log.push("switch:" + to.provider); if (options.failSwitch?.includes(to.provider)) throw new Error("no start"); sent.push(to); },
+    resume: async () => { log.push("resume"); return f.started; },
+    notifyParent: async () => { log.push("parent"); },
+  });
+  return { ...f, log, recorded, sent };
+}
+
+test("model ladder: only a known model strictly higher than the lowest moves down; the transcript names a default model", () => {
+  const ladder = [...DEFAULT_CODEX_LADDER];
+  assert.equal(nextCodexModel(ladder, "gpt-6.2-sol"), "gpt-6.1-terra");
+  for (const current of ["gpt-6-luna", "something-else", null]) assert.equal(nextCodexModel(ladder, current), null);
+  assert.equal(codexActiveModel(turnContext("gpt-6.3-astra") + "\n" + turnContext("gpt-6.2-sol") + "\nbroken"), "gpt-6.2-sol");
+});
+
+test("chain walks the user's order: model step relaunches on the same login, records state and continues the turn", async () => {
+  const f = chainFixture(["model", "account"]);
+  await f.service.inspect(f.started);
+  assert.deepEqual(f.log, ["model:gpt-6.1-terra", "parent"]);
+  assert.deepEqual(f.calls.switches, []);
+  assert.deepEqual(f.calls.proceeded, ["primary"]);
+  assert.deepEqual(f.recorded[0]!.current, { kind: "model", model: "gpt-6.1-terra" });
+  assert.deepEqual(f.recorded[0]!.origin, { provider: "codex", model: "gpt-6.2-sol", codexAccountId: "primary", conversationId: "conv-1" });
+  assert.equal(f.recorded[0]!.swaps.length, 1);
+});
+
+test("an account rotation records the origin login so it can swap back", async () => {
+  const f = chainFixture(["account", "model"]);
+  await f.service.inspect(f.started);
+  assert.deepEqual(f.calls.switches, [second]);
+  assert.deepEqual(f.recorded[0]!.current, { kind: "account", slot: second });
+  assert.equal(f.recorded[0]!.origin.codexAccountId, "primary");
+});
+
+test("each unavailable step is skipped; the first ready destination gets a fresh conversation with a handoff", async () => {
+  const f = chainFixture(["account", "model", "claude", "opencode", "antigravity"], { room: false, model: "gpt-6-luna", ready: ["antigravity"] });
+  await f.service.inspect(f.started);
+  assert.deepEqual(f.log, ["switch:antigravity", "parent"]);
+  assert.equal(f.sent[0]!.conversation, null);
+  assert.match(f.sent[0]!.prompt!, /from a Codex agent.*\/h\/antigravity-1\.md/);
+  assert.equal(f.recorded[0]!.current.kind, "antigravity");
+  assert.deepEqual(f.calls.proceeded, [], "the handoff prompt is the next message");
+  const none = chainFixture(["claude", "opencode"], {});
+  await none.service.inspect(none.started);
+  assert.deepEqual([none.log, none.recorded], [[], []]);
+});
+
+test("a destination that fails to start is marked ineffective, the agent comes back and the next step is tried", async () => {
+  const f = chainFixture(["claude", "opencode"], { ready: ["claude", "opencode"], failSwitch: ["claude"] });
+  await f.service.inspect(f.started);
+  assert.deepEqual(f.log, ["switch:claude", "resume", "switch:opencode", "parent"]);
+  assert.equal(f.recorded[1], null, "nothing to show while the agent is back on its own");
+  assert.deepEqual(f.recorded.at(-1)!.ineffective, ["claude@codex"]);
+});
+
+test("loop guard, repeated limit after a model step, pause and model-only overrides", async () => {
+  const recent = (n: number) => Array.from({ length: n }, () => new Date(now - 60_000).toISOString());
+  const state = (swaps: string[], kind: "model" | "account", model?: string): FallbackState => ({ origin: { provider: "codex", model: "gpt-6.3-astra", codexAccountId: "primary" }, current: { kind, ...(model ? { model } : {}) }, scope: { window: "codex", family: null }, resetsAt: null, since: "", swaps, ineffective: [] });
+  const loop = chainFixture(["account", "model"], { state: state(recent(4), "account") });
+  await loop.service.inspect(loop.started);
+  assert.deepEqual([loop.log, loop.calls.switches], [[], []]);
+  const again = chainFixture(["model", "claude"], { state: state(recent(1), "model", "gpt-6.2-sol"), ready: ["claude"] });
+  await again.service.inspect(again.started);
+  assert.deepEqual(again.log, ["switch:claude", "parent"], "a lower model did not help: move on");
+  const paused = chainFixture(["account"], { override: "pause" });
+  await paused.service.inspect(paused.started);
+  assert.deepEqual(paused.calls.checked, []);
+  const modelOnly = chainFixture(["account", "claude", "model"], { override: "model", ready: ["claude"] });
+  await modelOnly.service.inspect(modelOnly.started);
+  assert.deepEqual(modelOnly.log, ["model:gpt-6.1-terra", "parent"]);
+});
+
+test("a Claude agent limited on Codex rotates logins, then takes only the Claude chain's steps after Codex", async () => {
+  const state: FallbackState = { origin: { provider: "claude", model: "opus" }, current: { kind: "codex" }, scope: { window: "five_hour", family: null }, resetsAt: null, since: "", swaps: [], ineffective: [] };
+  const f = chainFixture(["claude", "model", "account"], { state, room: false, ready: ["claude", "opencode"] });
+  f.settings.steps.find((s) => s.kind === "opencode")!.enabled = true;
+  await f.service.inspect(f.started);
+  assert.deepEqual(f.log, ["switch:opencode", "parent"]);
+  assert.equal(f.recorded[0]!.origin.provider, "claude");
+  assert.equal(f.recorded[0]!.stashedConversationId, "conv-1");
 });

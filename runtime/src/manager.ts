@@ -41,7 +41,8 @@ import { assertCanDelete, deleteWorktree, inspectWorktree, type WorktreeDeleteRe
 import { CLAUDE_CONVERSATION_SQL, canSwitchTo, endConversation, listConversations, planFreshStart, recordConversation, resolveClaudeConversationId, type ConversationRow } from "./agentConversations.js";
 import { classifyResumeExit, resumeRetryDelay, bootRetryDelay, isTransientBootError, claudeProjectSlug, RESUME_FAILED_REASON, RESUME_FAILED_TITLE, BOOT_PAUSED_TITLE, type ResumeExitKind } from "./resumeRecovery.js";
 import { claudeTranscriptPath, readClaudeNativeTitle, readCodexNativeTitle, readTranscriptHead, readTranscriptTail } from "./nativeTitle.js";
-import { fallbackBadge, type FallbackState } from "./fallback.js";
+import { fallbackBadge, type FallbackState, type ProviderSwitch } from "./fallback.js";
+import { resolveTierModel } from "./modelTiers.js";
 import { codexQuotaFailure, type CodexAccountFallback, type CodexQuotaFailure } from "./codexAccountFallback.js";
 import { agentStatus, analyzeTranscript, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
 import { composeRolePrompt, getAgentRole, parseRoleId, requestedModelFor } from "./roles.js";
@@ -161,6 +162,8 @@ interface CodexFallbackSwitch {
   fromCodexAccountId: string;
   fromLaunch: Session;
   expectedLastInputAt: number;
+  /** Model step: relaunch on the same login with this model. */
+  model?: string;
 }
 
 interface Row {
@@ -2788,15 +2791,23 @@ export class SessionManager {
    * process is stopped first (strict), then the new provider starts: `prompt` is the first message of a fresh conversation,
    * `notice` is typed after a resumed one is ready. Claude conversations resume by the row id; Codex ones by provider_session_id.
    */
-  async switchProvider(userId: string, profile: RuntimeProfile, id: string, to: { provider: "claude" | "codex"; model: string | null; prompt?: string; notice?: string }): Promise<SessionSummary> {
+  async switchProvider(userId: string, profile: RuntimeProfile, id: string, to: ProviderSwitch, guard?: { session: Session; lastInputAt: number }): Promise<SessionSummary> {
     this.assertLifecycleOpen();
     // Refuse before the old process is stopped: never leave an agent parked on a provider the user is not logged in to.
-    await this.assertProviderConnected(userId, to.provider);
-    if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
-    return coalesce(this.restartTasks, userId + ":" + id, async () => {
+    await this.assertProviderConnected(userId, to.provider, to.codexAccountId ?? null);
+    const key = userId + ":" + id;
+    if (this.manualProviderSwitches?.has(key)) throw conflict("This agent is switching provider.", "session_busy");
+    // A guarded switch must run itself: joining another restart would report success for something else.
+    if (guard && (this.restartTasks.has(key) || this.resumeTasks?.has(key))) throw conflict("This agent is already restarting.", "session_busy");
+    return coalesce(this.restartTasks, key, async () => {
       const row = await this.row(id, userId);
-      if (row.provider !== "claude" && row.provider !== "codex") throw badRequest("Only Claude and Codex agents can switch provider", "invalid_provider");
+      if (row.provider === "shell") throw badRequest("Shell sessions cannot switch provider", "invalid_provider");
+      if (guard) {
+        const live = this.findLive(id, userId);
+        if (live !== guard.session || !live.isAlive || live.lastInputAt !== guard.lastInputAt) throw conflict("The agent's process or input changed.", "session_busy");
+      }
       let stopped = false;
+      const repoint = to.conversation !== undefined || to.codexAccountId !== undefined;
       try {
         await this.sleepSession(id, "usage-fallback", { waitForExit: true });
         stopped = true;
@@ -2805,15 +2816,28 @@ export class SessionManager {
           const old = row.provider === "claude" ? resolveClaudeConversationId(row) : row.provider_session_id;
           if (old) await endConversation(this.pool, id, row.provider, old, "provider_switch").catch(() => undefined);
         }
+        // Claude resumes by its conversation row, the other providers by provider_session_id; null asks for a new conversation.
+        if (to.provider === "claude" && to.conversation === null) await recordConversation(this.pool, id, "claude", randomUUID());
+        if (to.provider !== "claude" && to.conversation !== undefined) await this.pool.query("UPDATE agent_sessions SET provider_session_id = $3 WHERE id = $1 AND user_id = $2", [id, userId, to.conversation]);
+        if (to.codexAccountId !== undefined) await this.pool.query("UPDATE agent_sessions SET codex_account_id = $3 WHERE id = $1 AND user_id = $2", [id, userId, to.codexAccountId === PRIMARY_CODEX_ACCOUNT ? null : to.codexAccountId]);
         if (to.notice) this.queueBootNotice(id, to.notice);
-        // A Codex conversation that already exists resumes; without one (or when starting Codex the first time) it is a fresh start with the prompt.
-        const resumeCodex = to.provider === "codex" && Boolean((await this.row(id, userId)).provider_session_id);
-        return await this.resumeOnce(userId, profile, id, true, { fresh: to.provider === "codex" && !resumeCodex, prompt: to.prompt });
+        // A conversation that already exists resumes; without one it is a fresh start with the prompt.
+        const fresh = to.provider === "claude" ? to.conversation === null : !(await this.row(id, userId)).provider_session_id;
+        const summary = await this.resumeOnce(userId, profile, id, true, { fresh, prompt: to.prompt });
+        if (guard) {
+          const replacement = this.findLive(id, userId);
+          if (replacement?.isAlive) await this.waitReady(replacement, 4_000);
+          if (summary.state === "failed" || summary.state === "exited" || (replacement && !replacement.isAlive)) throw unavailable("The new provider exited during startup.", "provider_switch_failed");
+        }
+        return summary;
       } catch (error) {
         this.dropBootNotice(id);
         // The row keeps the provider it had. It is only marked failed when the old process is really gone and the new one did not start;
         // if the old process could not be stopped, sleepSession already left the row sleeping and the process is still tracked.
-        if (stopped) await this.pool.query("UPDATE agent_sessions SET provider = $3, model = $4, state = 'failed', sleep_reason = 'fallback-switch-failed', slept_at = now() WHERE id = $1 AND user_id = $2 AND state IN ('running','sleeping')", [id, userId, row.provider, row.model]).catch(() => undefined);
+        if (stopped) {
+          if (repoint) await this.pool.query("UPDATE agent_sessions SET provider_session_id = $3, codex_account_id = $4 WHERE id = $1 AND user_id = $2", [id, userId, row.provider_session_id ?? null, row.codex_account_id ?? null]).catch(() => undefined);
+          await this.pool.query("UPDATE agent_sessions SET provider = $3, model = $4, state = 'failed', sleep_reason = 'fallback-switch-failed', slept_at = now() WHERE id = $1 AND user_id = $2 AND state IN ('running','sleeping')", [id, userId, row.provider, row.model]).catch(() => undefined);
+        }
         throw error;
       } finally {
         this.intentionalSleep.delete(id);
@@ -2827,7 +2851,7 @@ export class SessionManager {
   }
 
   async switchCodexAccountForFallback(userId: string, profile: RuntimeProfile, id: string, fallback: CodexFallbackSwitch): Promise<Session> {
-    await this.runProviderSwitch(userId, id, () => this.manualSwitchProviderOnce(userId, profile, id, { provider: "codex", codexAccountId: fallback.codexAccountId }, { fallback }));
+    await this.runProviderSwitch(userId, id, () => this.manualSwitchProviderOnce(userId, profile, id, { provider: "codex", codexAccountId: fallback.codexAccountId, ...(fallback.model ? { model: fallback.model } : {}) }, { fallback }));
     return this.getLive(id, userId);
   }
 
@@ -2874,7 +2898,7 @@ export class SessionManager {
     const catalog = requestedModel && requestedModel !== "default" && (fresh || to.model !== undefined) ? await this.providerModelList(userId, provider) : undefined;
     const model = !fresh && to.model === undefined ? initial.model : resolveModel(this.config, provider, requestedModel, catalog);
     if (model === "invalid") throw badRequest(invalidModelMessage(provider, requestedModel, catalog ?? []), "invalid_model");
-    if (!fresh && account === (initial.codex_account_id ?? null)) throw badRequest("Choose a different provider or Codex account.", "invalid_provider");
+    if (!fresh && !fallback && account === (initial.codex_account_id ?? null)) throw badRequest("Choose a different provider or Codex account.", "invalid_provider");
     assertSource();
     const releaseWake = !this.findLive(id, userId)?.isAlive ? await this.subagents?.assertCanWake?.(userId, id) : undefined;
     try {
@@ -3073,6 +3097,23 @@ export class SessionManager {
   }
 
   /** First bytes of a live Claude agent's transcript (the original task is there); null when unavailable. */
+  /** Whether a fallback can move work to this provider now (installed, signed in, model known). "auto" means a standard-tier model. */
+  async fallbackDestination(userId: string, provider: "claude" | "opencode" | "antigravity", model: string): Promise<{ model: string | null } | null> {
+    if (!detectVersion(getProviderDefinition(provider, this.config).bin).available) return null;
+    if (!(await this.providerConnected(userId, provider))) return null;
+    // "auto" is the standard capability tier in the live catalog; when unsure, the CLI's own default.
+    if (model === "auto") return { model: resolveTierModel(provider, "standard", await this.providerModelList(userId, provider).catch(() => [])) };
+    const resolved = resolveModel(this.config, provider, model, await this.providerModelList(userId, provider));
+    return resolved === "invalid" ? null : { model: resolved };
+  }
+
+  /** Deterministic summary of an agent's current conversation (Claude and Codex transcripts), for a handoff file. */
+  async conversationSummary(userId: string, id: string): Promise<string | null> {
+    const row = await this.row(id, userId);
+    const current = row.provider === "claude" ? resolveClaudeConversationId(row) : row.provider_session_id;
+    return (await this.buildSummaryPrompt(userId, row, current))?.replace(RESUME_SUMMARY_PREFIX + "\n\n", "") ?? null;
+  }
+
   readTranscriptHeadText(id: string, userId: string, maxBytes: number): string | null {
     const state = this.nativeTitleSessions.get(id);
     if (!state || state.userId !== userId || state.provider !== "claude") return null;

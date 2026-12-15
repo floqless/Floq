@@ -165,6 +165,15 @@ export class UsageService {
     return check;
   }
 
+  /** When the full limit window(s) of one Codex login reset (the latest of them), or null when unknown. */
+  async codexAccountResetsAt(userId: string, accountId: string): Promise<string | null> {
+    const data = await this.credentials.get(userId, "codex", undefined, accountId);
+    if (!validCredential("codex", data)) return null;
+    const { windows } = await this.codexLimits(data);
+    const resets = windows.filter((window) => window.usedPercent >= 100 && window.resetsAt).map((window) => window.resetsAt!);
+    return resets.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+  }
+
   private one(userId: string, provider: OAuthProvider): Promise<ProviderUsage | null> {
     const key = userId + ":" + provider;
     const cached = this.cache.get(key);

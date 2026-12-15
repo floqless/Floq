@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type pg from "pg";
-import { FallbackService, accountUsable, modelLabel, defaultUsageFallback, fallbackBadge, limitFamily, lowerModel, parseUsageFallback, planFallback, readUsageFallback, type FallbackAccounts, type FallbackHost, type FallbackState } from "../dist/fallback.js";
+import { FallbackService, accountUsable, modelLabel, defaultUsageFallback, codexChainOf, reconcileCodexAccounts, fallbackBadge, limitFamily, lowerModel, parseUsageFallback, planFallback, readUsageFallback, type FallbackAccounts, type FallbackHost, type FallbackState } from "../dist/fallback.js";
 import { claudeLimitEvent } from "../dist/turn.js";
 
 const fixture = readFileSync(new URL("./fixtures/claude-usage-limit-2.1.319.jsonl", import.meta.url), "utf8");
@@ -103,7 +103,7 @@ test("T-12 settings validation: each kind once, unknown kinds and ladder ids rej
 test("badge: model and paused states, no state is no badge", () => {
   assert.equal(fallbackBadge(null), null);
   const base = { origin: { provider: "claude" as const, model: "opus" }, scope: { window: "seven_day_opus", family: "opus" as const }, resetsAt: "2026-11-16T09:00:00.000Z", since: "", swaps: [], ineffective: [] };
-  assert.deepEqual(fallbackBadge({ ...base, current: { kind: "model", model: "sonnet" } }), { kind: "model", label: "Sonnet", originLabel: "Opus", resetsAt: base.resetsAt, keep: false });
+  assert.deepEqual(fallbackBadge({ ...base, current: { kind: "model", model: "sonnet" } }), { kind: "model", label: "Sonnet", from: "claude", originLabel: "Opus", resetsAt: base.resetsAt, keep: false });
   assert.equal(fallbackBadge({ ...base, current: { kind: "paused" } })?.kind, "paused");
 });
 
@@ -134,7 +134,8 @@ function harness(opts: { parent?: string; blocked?: { window: string; resetsAt: 
         if (ok) { row.model = values[2] as string | null; row.fallback_state = null; }
         return { rows: [], rowCount: ok ? 1 : 0 };
       }
-      if (sql.includes("SET provider = 'claude', model = $3, fallback_state = NULL")) { row.provider = "claude"; row.model = values[2] as string | null; row.fallback_state = null; return { rows: [], rowCount: 1 }; }
+      if (sql.includes("SET provider = 'codex', model = $3")) { Object.assign(row, { provider: "codex", model: values[2], codex_account_id: values[3], provider_session_id: values[4], fallback_state: null }); return { rows: [], rowCount: 1 }; }
+      if (sql.includes("SET provider = 'claude', model = $3, fallback_state = NULL")) { if (values.length > 4) row.provider_session_id = values[4] as string | null; row.provider = "claude"; row.model = values[2] as string | null; row.fallback_state = null; return { rows: [], rowCount: 1 }; }
       if (sql.includes("SET model = $3, fallback_state = NULL, fallback_last_event")) { row.model = values[2] as string | null; row.fallback_state = null; if (values[3]) row.fallback_last_event = values[3] as string; return { rows: [], rowCount: 1 }; }
       if (sql.includes("SET model = $3, fallback_state = NULL")) { row.model = values[2] as string | null; row.fallback_state = null; return { rows: [], rowCount: 1 }; }
       if (sql.includes("SET model = $3 WHERE")) { row.model = values[2] as string | null; return { rows: [], rowCount: 1 }; }
@@ -365,7 +366,7 @@ test("T-12 SettingsStore: usageFallback defaults, patch validation, persisted as
   const store = new SettingsStore(pool, { gitCoauthor: "", encryptionKey: Buffer.alloc(32) } as never);
   assert.deepEqual((await store.get("u1")).usageFallback, defaultUsageFallback());
   const chain = defaultUsageFallback();
-  chain.steps = [chain.steps[2]!, chain.steps[0]!, chain.steps[1]!];
+  chain.steps = [chain.steps[2]!, chain.steps[0]!, chain.steps[1]!, ...chain.steps.slice(3)];
   assert.deepEqual((await store.update("u1", { usageFallback: chain })).usageFallback, chain);
   await assert.rejects(store.update("u1", { usageFallback: { ...chain, steps: [chain.steps[0]!, chain.steps[0]!, chain.steps[1]!] } }), /unique/);
   assert.deepEqual((await store.update("u1", { usageFallback: null })).usageFallback, defaultUsageFallback());
@@ -1304,4 +1305,134 @@ test("production 2026-12-14: the limit of the login the agent runs on is not bla
   assert.equal(h.row.fallback_state?.scope.slot, "primary", "waiting for the login it actually runs on");
   assert.ok((h.row.fallback_state?.tried ?? []).some((t) => t.slot === "primary"), "primary marked tried");
   h.svc.stop();
+});
+
+// ---- chains across providers ----
+
+type Switch = Parameters<FallbackHost["switchProvider"]>[2];
+function captureSwitches(h: ReturnType<typeof harness>) {
+  const seen: Switch[] = [];
+  const host = (h.svc as unknown as { host: FallbackHost }).host;
+  const original = host.switchProvider;
+  host.switchProvider = async (userId, id, to) => { seen.push(to); await original(userId, id, to); };
+  return seen;
+}
+const enable = (...kinds: string[]) => {
+  const chain = defaultUsageFallback();
+  for (const step of chain.steps) step.enabled = kinds.includes(step.kind);
+  return chain;
+};
+const ready = (...kinds: string[]) => ({ ready: async (_u: string, provider: string) => (kinds.includes(provider) ? { model: null } : null) });
+
+test("settings: the legacy 3-step shape gains disabled provider steps; the 5-step shape keeps the user's order", () => {
+  const full = defaultUsageFallback();
+  const legacy = { ...full, steps: full.steps.slice(0, 3) };
+  assert.deepEqual(readUsageFallback(legacy), full);
+  assert.deepEqual(full.steps.slice(3), [{ kind: "opencode", enabled: false, model: "auto" }, { kind: "antigravity", enabled: false, model: "auto" }]);
+  const ordered = { ...full, steps: [full.steps[4]!, full.steps[0]!, full.steps[3]!, full.steps[1]!, full.steps[2]!] };
+  assert.deepEqual(parseUsageFallback(ordered).steps.map((s) => s.kind), ["antigravity", "model", "opencode", "account", "codex"]);
+  assert.throws(() => parseUsageFallback({ ...full, steps: [full.steps[0], full.steps[1], full.steps[3]] }), /model, account and codex/);
+});
+
+test("settings: codexChain defaults, legacy codexAccounts derivation, mirroring and an older client's edit", () => {
+  const second = "a1234567-0000-4000-8000-000000000001";
+  const full = defaultUsageFallback();
+  assert.deepEqual(codexChainOf(full).map((s) => [s.kind, s.enabled]), [["account", true], ["model", false], ["claude", false], ["opencode", false], ["antigravity", false]]);
+  assert.deepEqual(codexChainOf({ ...full, codexAccounts: { enabled: false, slots: [second] } })[0], { kind: "account", enabled: false, slots: [second] });
+  const parsed = parseUsageFallback({ ...full, codexAccounts: { enabled: false, slots: [] }, codexChain: { steps: [{ kind: "claude", enabled: true, model: "auto" }, { kind: "account", enabled: true, slots: [second] }] } });
+  assert.deepEqual(parsed.codexChain!.steps.map((s) => s.kind), ["claude", "account", "model", "opencode", "antigravity"]);
+  assert.deepEqual(parsed.codexAccounts, { enabled: true, slots: [second] }, "kept in sync with the account step");
+  for (const bad of [[{ kind: "codex", enabled: true }], [{ kind: "account", enabled: true, slots: ["acct_12345678"] }], [{ kind: "claude", enabled: true, model: "a b" }], [{ kind: "model", enabled: true, ladder: [] }]]) {
+    assert.throws(() => parseUsageFallback({ ...full, codexChain: { steps: bad } }), /codexChain/);
+  }
+  const old = { ...parsed, codexAccounts: { enabled: false, slots: [] } };
+  assert.deepEqual(parseUsageFallback(reconcileCodexAccounts(old, parsed)).codexAccounts, { enabled: false, slots: [] });
+});
+
+test("plan: provider steps follow the user's order, need a ready provider and skip an ineffective destination", () => {
+  const settings = enable("opencode", "antigravity");
+  const input = { settings, override: "default" as const, event: { rateLimitType: "five_hour" }, model: "opus", state: null, now: Date.now() };
+  assert.deepEqual(planFallback(input), { action: "park", reason: "no_step" });
+  assert.deepEqual(planFallback({ ...input, providers: { antigravity: { model: "g" } } }), { action: "antigravity", model: "g" });
+  const state = { ineffective: ["opencode@five_hour"], swaps: [], current: { kind: "paused" } } as unknown as FallbackState;
+  assert.deepEqual(planFallback({ ...input, state, providers: { opencode: { model: null }, antigravity: { model: null } } }), { action: "antigravity", model: null });
+  assert.deepEqual(planFallback({ ...input, override: "model", providers: { opencode: { model: null } } }), { action: "park", reason: "no_step" });
+});
+
+test("Claude chain: OpenCode step starts a new conversation from a handoff; swap-back restores the stored Codex id", async () => {
+  const h = harness({ transcript: jl(limit(fiveHour, "five_hour", "e1")), settings: enable("opencode"), codexId: "codex-conv-1" });
+  const seen = captureSwitches(h);
+  h.svc.destinations = ready("opencode");
+  await h.svc.evaluate("a1", "u1");
+  assert.equal(seen[0]!.provider, "opencode");
+  assert.equal(seen[0]!.conversation, null);
+  assert.match(seen[0]!.prompt!, /from a Claude agent.*Read .*a1-1\.md/);
+  assert.deepEqual(h.calls, ["handoff:to-opencode:1", "switch:opencode:null:prompt"]);
+  assert.equal(fallbackBadge(h.row.fallback_state)?.label, "OpenCode");
+  await h.svc.restore("a1", "u1", { force: false });
+  assert.deepEqual([seen[1]!.provider, seen[1]!.conversation, seen[1]!.model], ["claude", "codex-conv-1", "opus"]);
+  assert.equal(h.row.fallback_state, null);
+  h.svc.stop();
+});
+
+const codexOrigin = (kind: FallbackState["current"]["kind"], extra: Partial<FallbackState> = {}): FallbackState => ({
+  origin: { provider: "codex", model: "gpt-a", codexAccountId: "primary", conversationId: "conv-a" }, current: { kind },
+  scope: { window: "codex", family: null, slot: "primary" }, resetsAt: new Date(Date.now() - 600_000).toISOString(), since: "", swaps: [], ineffective: [], ...extra,
+});
+
+test("Codex origin on Claude hitting a Claude limit: only its own provider steps apply, never the Claude chain; else it waits for Codex", async () => {
+  for (const withOpencode of [false, true]) {
+    const settings = defaultUsageFallback();
+    settings.codexChain = { steps: codexChainOf(settings).map((s) => (s.kind === "opencode" ? { ...s, enabled: withOpencode } : s)) };
+    const h = harness({ transcript: jl(limit(fiveHour, "seven_day_opus", "e1")), settings });
+    h.row.fallback_state = codexOrigin("claude");
+    h.svc.destinations = ready("opencode");
+    await h.svc.evaluate("a1", "u1");
+    assert.equal(h.row.model, withOpencode ? null : "opus", "the Claude model ladder is not applied");
+    assert.equal(h.row.provider, withOpencode ? "opencode" : "claude");
+    assert.equal(h.row.fallback_state?.origin.provider, "codex");
+    assert.equal(h.row.fallback_state?.scope.window, "codex");
+    h.svc.stop();
+  }
+});
+
+test("Codex swap-back: waits for fresh room after the reset, then returns to the origin login, model and conversation", async () => {
+  const h = harness({ transcript: "" });
+  const seen = captureSwitches(h);
+  let room = false;
+  h.svc.codexOrigin = { hasRoom: async () => room };
+  Object.assign(h.row, { provider: "claude", fallback_state: codexOrigin("claude") });
+  const onReset = () => (h.svc as unknown as { onReset(id: string, userId: string, attempt: number): Promise<void> }).onReset("a1", "u1", 0);
+  await onReset();
+  assert.equal(seen.length, 0, "no room: stays on the fallback");
+  assert.equal((await h.svc.act("u1", "a1", "return")).reason, "still_limited");
+  room = true;
+  h.row.fallback_state = codexOrigin("claude", { resetsAt: new Date(Date.now() + 3600_000).toISOString() });
+  await onReset();
+  assert.equal(seen.length, 0, "never before the reset");
+  h.row.fallback_state = codexOrigin("claude");
+  await onReset();
+  assert.deepEqual([seen[0]!.provider, seen[0]!.model, seen[0]!.codexAccountId, seen[0]!.conversation], ["codex", "gpt-a", "primary", "conv-a"]);
+  assert.match(seen[0]!.notice!, /Back on Codex/);
+  assert.equal(h.row.fallback_state, null);
+  h.svc.stop();
+});
+
+test("Codex swap-back of a rotated account keeps the conversation; a hand-made change cancels; a sleeping agent is not woken", async () => {
+  const rotated = () => codexOrigin("account", { current: { kind: "account", slot: "other" } });
+  const h = harness({ transcript: "" });
+  const seen = captureSwitches(h);
+  Object.assign(h.row, { provider: "codex", codex_account_id: "other", provider_session_id: "conv-now", fallback_state: rotated() });
+  await h.svc.restore("a1", "u1", { force: false });
+  assert.deepEqual([seen[0]!.codexAccountId, seen[0]!.conversation], ["primary", "conv-now"]);
+  Object.assign(h.row, { codex_account_id: "third", fallback_state: rotated() });
+  await h.svc.restore("a1", "u1", { force: false });
+  assert.equal(seen.length, 1);
+  assert.equal(h.row.fallback_state, null);
+  const asleep = harness({ transcript: "", live: false });
+  Object.assign(asleep.row, { provider: "claude", fallback_state: codexOrigin("claude") });
+  await asleep.svc.restore("a1", "u1", { force: false });
+  assert.deepEqual([asleep.row.provider, asleep.row.model, asleep.row.provider_session_id], ["codex", "gpt-a", "conv-a"]);
+  assert.deepEqual(asleep.calls, []);
+  h.svc.stop(); asleep.svc.stop();
 });

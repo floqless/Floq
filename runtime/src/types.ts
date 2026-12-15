@@ -52,7 +52,7 @@ export interface SessionSummary {
   /** Set while the agent runs on a usage-limit fallback (or is paused until the limit resets). */
   /** Per-agent usage-limit policy: "model" = model step only, "pause" = pause instead of any change; null/absent = the default chain. */
   fallbackOverride?: "model" | "pause" | null;
-  fallback?: { kind: "model" | "account" | "codex" | "paused"; label: string; originLabel: string; resetsAt: string | null; keep: boolean; reason?: "no_step" | "pause_override" | "fallback_loop" | "steps_unavailable" } | null;
+  fallback?: { kind: "model" | "account" | "codex" | "claude" | "opencode" | "antigravity" | "paused"; from: "claude" | "codex"; label: string; originLabel: string; resetsAt: string | null; keep: boolean; reason?: "no_step" | "pause_override" | "fallback_loop" | "steps_unavailable" } | null;
 }
 
 export interface ProjectWorkspace {
