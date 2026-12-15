@@ -2579,7 +2579,7 @@ export class SessionManager {
     const requestedRole = parseRoleId(input.role);
     // model "auto" = let the role's capability hint choose from the configured list (CLI default when nothing fits).
     const requestedModel = input.model === "auto"
-      ? (requestedRole ? pickModelForCapability(requestedRole.capability, catalogModels ?? (input.provider === "shell" ? [] : await this.providerModelList(userId, input.provider))) : null)
+      ? (requestedRole ? pickModelForCapability(requestedRole.capability, catalogModels ?? (input.provider === "shell" ? [] : await this.providerModelList(userId, input.provider)), input.provider) : null)
       : input.model;
     const model = resolveModel(this.config, input.provider, requestedModel, catalogModels ?? (requestedModel && requestedModel !== "default" && input.provider !== "shell" ? await this.providerModelList(userId, input.provider) : undefined));
     if (model === "invalid") {

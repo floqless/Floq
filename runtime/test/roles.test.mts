@@ -44,14 +44,14 @@ test("list and describe output", () => {
   assert.match(describeRole(getAgentRole("specifier")!), /none \(start of chain\)/);
 });
 
-test("model selection falls back deterministically and never invents ids", () => {
+test("model selection goes by capability tier and never invents ids", () => {
   const claude = [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }, { id: "haiku", label: "Haiku" }];
-  assert.equal(pickModelForCapability("reasoning-heavy", claude), "opus");
-  assert.equal(pickModelForCapability("code-heavy", claude), "sonnet");
-  assert.equal(pickModelForCapability("fast-cheap", claude), "haiku");
-  assert.equal(pickModelForCapability("fast-cheap", [{ id: "gpt-5-mini", label: "m" }]), "gpt-5-mini");
-  assert.equal(pickModelForCapability("reasoning-heavy", [{ id: "default", label: "Default" }, { id: "gpt-6-astra", label: "A" }]), null);
-  assert.equal(pickModelForCapability("code-heavy", []), null);
+  assert.equal(pickModelForCapability("reasoning-heavy", claude, "claude"), "opus");
+  assert.equal(pickModelForCapability("code-heavy", claude, "claude"), "sonnet");
+  assert.equal(pickModelForCapability("fast-cheap", claude, "claude"), "haiku");
+  assert.equal(pickModelForCapability("fast-cheap", [{ id: "gpt-5-mini", label: "m" }], "codex"), "gpt-5-mini");
+  assert.equal(pickModelForCapability("reasoning-heavy", [{ id: "default", label: "Default" }], "codex"), null);
+  assert.equal(pickModelForCapability("code-heavy", [], "claude"), null);
 });
 
 test("orchestrator acts on the next step instead of recommending a next role", () => {

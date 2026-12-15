@@ -8,6 +8,7 @@
  */
 import type { ModelEntry } from "./config.js";
 import { badRequest } from "./errors.js";
+import { CAPABILITY_TIER, resolveTierModel, TIER_PROVIDERS } from "./modelTiers.js";
 
 export type RoleCapability = "reasoning-heavy" | "code-heavy" | "fast-cheap" | "review-strict";
 
@@ -35,8 +36,8 @@ export interface AgentRole {
 
 const CAPABILITY_ADVICE: Record<RoleCapability, string> = {
   "reasoning-heavy": "Pick the strongest reasoning model available (largest/opus-class or highest reasoning tier).",
-  "code-heavy": "Pick a strong coding model (sonnet-class or the provider's coding model); balance speed and quality.",
-  "fast-cheap": "Pick a small, fast model (haiku-class or mini); the work is mechanical and high-volume.",
+  "code-heavy": "Pick the execution model (sonnet-class, Codex luna); keep the largest models for planning and review.",
+  "fast-cheap": "Pick a small, fast model (haiku-class, Codex luna); the work is mechanical and high-volume.",
   "review-strict": "Pick a strong model, ideally a different one than the implementer, to get independent judgement.",
 };
 
@@ -220,12 +221,13 @@ export function formatRoleLine(role: AgentRole): string {
 }
 
 /** Full description (`floq role ID`). */
-export function describeRole(role: AgentRole): string {
+export function describeRole(role: AgentRole, catalogs?: Partial<Record<string, ModelEntry[]>>): string {
   return [
     role.label + " (" + role.id + ")",
     role.summary,
     "",
     "Capability: " + role.capability + " - " + role.modelAdvice,
+    ...(catalogs ? ["Recommended model (pass --model): " + recommendedModelsText(role.capability, catalogs)] : []),
     "Suggested provider: " + (role.suggestedProvider ?? "any") + " (optional; override freely)",
     "Access: " + (role.readOnly ? "read-only (must not edit files)" : "read-write"),
     "When to use: " + role.whenToUse,
@@ -237,22 +239,28 @@ export function describeRole(role: AgentRole): string {
   ].join("\n");
 }
 
-const CAPABILITY_PATTERNS: Record<RoleCapability, RegExp[]> = {
-  // Word-boundary patterns: opus, o1/o3-style ids, "-pro" tiers.
-  "reasoning-heavy": [/opus/i, /(^|[^a-z])o\d/i, /(^|[^a-z])pro([^a-z]|$)/i],
-  "code-heavy": [/sonnet/i, /codex/i],
-  "review-strict": [/opus/i, /sonnet/i, /codex/i],
-  "fast-cheap": [/haiku/i, /mini/i, /nano/i, /flash/i],
-};
-
 /**
- * Deterministic fallback when the recruiting AI/UI does not choose a model: first configured model
- * matching the capability hint; otherwise null = the CLI's default. Never returns an id that is not in `models`.
+ * Deterministic choice when the recruiting AI/UI asks for model "auto": the capability's tier resolved against the provider's
+ * catalog (see modelTiers.ts); null = the CLI's default. Never returns an id that is not in `models`.
  */
-export function pickModelForCapability(capability: RoleCapability, models: ModelEntry[]): string | null {
-  for (const pattern of CAPABILITY_PATTERNS[capability]) {
-    const hit = models.find((m) => m.id !== "default" && pattern.test(m.id));
-    if (hit) return hit.id;
-  }
-  return null;
+export function pickModelForCapability(capability: RoleCapability, models: ModelEntry[], provider: string): string | null {
+  return resolveTierModel(provider, CAPABILITY_TIER[capability], models);
+}
+
+/** "claude: sonnet, codex: gpt-6-luna" for the providers whose catalog is given. */
+export function recommendedModelsText(capability: RoleCapability, catalogs: Partial<Record<string, ModelEntry[]>>): string {
+  return TIER_PROVIDERS.filter((provider) => catalogs[provider])
+    .map((provider) => provider + ": " + (pickModelForCapability(capability, catalogs[provider]!, provider) ?? "CLI default (omit --model)"))
+    .join(", ");
+}
+
+/** Adds to each catalog entry the role ids it is the recommended model for (`floq models` shows them). */
+export function markRecommended<T extends ModelEntry>(catalogs: Record<string, T[]>): Record<string, Array<T & { recommendedFor?: string[] }>> {
+  return Object.fromEntries(Object.entries(catalogs).map(([provider, models]) => {
+    const picks = AGENT_ROLES.map((role) => ({ role: role.id, id: pickModelForCapability(role.capability, models, provider) }));
+    return [provider, models.map((model) => {
+      const recommendedFor = picks.filter((pick) => pick.id === model.id).map((pick) => pick.role);
+      return recommendedFor.length ? { ...model, recommendedFor } : model;
+    })];
+  }));
 }

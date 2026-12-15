@@ -21,7 +21,7 @@ import { HttpError, badRequest, conflict, forbidden, notFound, unauthorized, una
 import { log } from "./logger.js";
 import type { SessionManager } from "./manager.js";
 import type { GithubLinker } from "./github.js";
-import { AGENT_ROLES, describeRole, getAgentRole, listAgentRoles } from "./roles.js";
+import { AGENT_ROLES, describeRole, getAgentRole, listAgentRoles, markRecommended } from "./roles.js";
 import type { AgentLinks } from "./links.js";
 import type { CanvasNotes } from "./notes.js";
 import { defangMemories, type MemoryService, type MemoryCtx } from "./memories.js";
@@ -664,7 +664,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           const requested = body.provider;
           if (requested !== undefined && requested !== "claude" && requested !== "codex" && requested !== "opencode" && requested !== "antigravity") throw badRequest("provider must be claude, codex, opencode or antigravity");
           return send(res, 200, {
-            models: await selectableAgentModels(config, (id) => manager.codexModels(id), userId, requested, (id) => manager.cliModels(userId, id)),
+            models: markRecommended(await selectableAgentModels(config, (id) => manager.codexModels(id), userId, requested, (id) => manager.cliModels(userId, id))),
           });
         }
         case "agents/roles":
@@ -672,7 +672,9 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         case "agents/role": {
           const role = typeof body.id === "string" ? getAgentRole(body.id) : undefined;
           if (!role) throw notFound("Unknown role; run `floq roles` for the list (" + AGENT_ROLES.map((r) => r.id).join(", ") + ")");
-          return send(res, 200, { role, text: describeRole(role) });
+          // A catalog that cannot be read only drops the recommendation line.
+          const catalogs = await selectableAgentModels(config, (id) => manager.codexModels(id), userId, undefined, (id) => manager.cliModels(userId, id)).catch(() => undefined);
+          return send(res, 200, { role, text: describeRole(role, catalogs) });
         }
         case "agents/ask":
           return send(res, 200, await orchestrator.ask(userId, sessionId, body.name, body.prompt, Number(body.timeoutSec) || undefined, body.wait !== false, Number(body.chars) || undefined, body.full === true));
