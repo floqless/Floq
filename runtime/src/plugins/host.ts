@@ -10,6 +10,7 @@ import { decryptSecret, deriveKey, encryptSecret } from "../crypto.js";
 import { migrateVaultSecrets, type VaultReferences } from "./secretMigration.js";
 import { PluginEvents } from "./events.js";
 import { TaskSourceRegistry } from "./taskSources.js";
+import { ModelAdvisorRegistry } from "./modelAdvisor.js";
 import { buildContext, expandSql, matchRoute, type BuiltContext, type ContextDeps } from "./context.js";
 import { ManifestError, parseManifest } from "./manifest.js";
 import { PluginUploads } from "../pluginUploads.js";
@@ -206,6 +207,8 @@ export class PluginHost {
   private readonly storage: "schema" | "prefix";
   readonly taskSources: TaskSourceRegistry;
   readonly events = new PluginEvents();
+  /** Plugins that advise the model of "auto" recruits. A user only reaches one they switched on themselves. */
+  readonly modelAdvisors: ModelAdvisorRegistry;
   private readonly hits = new Map<string, { count: number; resetAt: number }>();
   readonly secrets: PluginSecrets;
   private mcp?: PluginMcpPort;
@@ -348,6 +351,14 @@ export class PluginHost {
     this.storage = opts.storage ?? "schema";
     this.secrets = new PluginSecrets(pool, opts.encryptionKey, (pluginId) => this.entries.get(pluginId)?.manifest?.secrets.map((x) => x.name) ?? [], { now: opts.now });
     this.taskSources = new TaskSourceRegistry(opts.now);
+    this.modelAdvisors = new ModelAdvisorRegistry({
+      isActive: async (pluginId, userId) => {
+        const e = this.entries.get(pluginId);
+        if (!e?.manifest || e.status !== "enabled" || !e.built) return false;
+        return this.requireActiveFor(e, userId).then(() => true, () => false);
+      },
+      settings: async (pluginId, userId) => (await this.entries.get(pluginId)?.built?.ctx.settings.get(userId)) ?? {},
+    }, opts.now);
     for (const def of opts.plugins) this.register(def, "builtin");
   }
 
@@ -621,11 +632,12 @@ export class PluginHost {
     e.built?.dispose();
     e.built = undefined;
     this.taskSources.unregisterPlugin(e.id);
+    this.modelAdvisors.unregisterPlugin(e.id);
     this.skills?.setPluginSkills(e.id, null);
   }
 
   private contextDeps(e: Entry): ContextDeps {
-    return { pool: this.pool, secrets: this.secrets, schema: this.storage === "schema" ? pluginSchema(e.id) : null, tablePrefix: pluginTablePrefix(e.id), fetchImpl: this.opts.fetchImpl, sink: this.opts.sink, taskSources: this.taskSources, events: this.events, approvals: () => this.approvals, attention: () => this.attention, notifications: () => this.notifications, webhookUrl: (name) => this.webhookUrl(e, name), uploads: { get: (u, id) => { const f = this.uploads.get(u, e.id, id); return f ? { id: f.id, size: f.size, filename: f.filename, mime: f.mime, path: f.path } : null; }, remove: async (u, id) => { await this.uploads.remove(u, e.id, id); }, url: (u, id) => this.uploadUrl(e, u, id) }, integration: async () => { const i = await this.activeIntegration(e); return i ? { settings: { [i.urlSetting]: i.builtin.url }, secrets: { [i.secretName]: i.builtin.secret }, onFetch: i.onFetch } : null; }, storageSense: () => this.storageSense, enabledUserIds: async () => ((await this.pool.query("SELECT user_id FROM floq_plugin_user_settings WHERE plugin_id = $1 AND enabled", [e.id])).rows as { user_id: string }[]).map((r) => r.user_id) };
+    return { pool: this.pool, secrets: this.secrets, schema: this.storage === "schema" ? pluginSchema(e.id) : null, tablePrefix: pluginTablePrefix(e.id), fetchImpl: this.opts.fetchImpl, sink: this.opts.sink, taskSources: this.taskSources, modelAdvisors: this.modelAdvisors, events: this.events, approvals: () => this.approvals, attention: () => this.attention, notifications: () => this.notifications, webhookUrl: (name) => this.webhookUrl(e, name), uploads: { get: (u, id) => { const f = this.uploads.get(u, e.id, id); return f ? { id: f.id, size: f.size, filename: f.filename, mime: f.mime, path: f.path } : null; }, remove: async (u, id) => { await this.uploads.remove(u, e.id, id); }, url: (u, id) => this.uploadUrl(e, u, id) }, integration: async () => { const i = await this.activeIntegration(e); return i ? { settings: { [i.urlSetting]: i.builtin.url }, secrets: { [i.secretName]: i.builtin.secret }, onFetch: i.onFetch } : null; }, storageSense: () => this.storageSense, enabledUserIds: async () => ((await this.pool.query("SELECT user_id FROM floq_plugin_user_settings WHERE plugin_id = $1 AND enabled", [e.id])).rows as { user_id: string }[]).map((r) => r.user_id) };
   }
 
   /** Pending migrations and their ledger rows commit or roll back together. */

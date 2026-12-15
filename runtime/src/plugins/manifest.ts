@@ -113,7 +113,7 @@ export function parseManifest(input: unknown): PluginManifest {
     return { key, type, label: str(s.label, `settings[${i}].label`), description: optStr(s.description, `settings[${i}].description`, 300), required: s.required === undefined ? undefined : bool(s.required, `settings[${i}].required`, false), options };
   });
 
-  const c = m.contributes === undefined ? {} : obj(m.contributes, "contributes", ["views", "taskSources", "rightSidebarTabs", "settingsPanel", "routes", "internalRoutes", "webhooks", "mcpServers", "skills", "migrations", "attention"]);
+  const c = m.contributes === undefined ? {} : obj(m.contributes, "contributes", ["views", "taskSources", "rightSidebarTabs", "settingsPanel", "routes", "internalRoutes", "webhooks", "mcpServers", "skills", "migrations", "attention", "modelAdvisor"]);
 
   const idList = <T extends { id: string }>(raw: unknown, path: string, label: string, build: (r: Record<string, unknown>, p: string) => T, keys: string[]): T[] => {
     const seen = new Set<string>();
@@ -185,6 +185,7 @@ export function parseManifest(input: unknown): PluginManifest {
       webhooks, mcpServers, skills,
       migrations: bool(c.migrations, "contributes.migrations", false),
       attention: bool(c.attention, "contributes.attention", false),
+      modelAdvisor: bool(c.modelAdvisor, "contributes.modelAdvisor", false),
     },
   };
 }

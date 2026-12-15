@@ -6,6 +6,7 @@ import type { Approvals, ApprovalFrame, ApprovalView } from "../approvals.js";
 import type { Decisions } from "../decisions.js";
 import type { PluginEvents } from "./events.js";
 import type { TaskSourceRegistry } from "./taskSources.js";
+import type { ModelAdvisorRegistry } from "./modelAdvisor.js";
 import { INSTALL_OWNER, type PluginSecrets } from "./secrets.js";
 import type { PluginStorageSense, AttentionPending, AttentionResolved, WebhookHandler, WebhookRequest, PluginContext, PluginFetchInit, PluginFetchResponse, PluginLog, PluginManifest, PluginRouteHandler, PluginRouteMethod } from "./sdk.js";
 
@@ -35,6 +36,7 @@ export interface ContextDeps {
   tablePrefix: string;
   fetchImpl?: typeof fetch;
   taskSources?: TaskSourceRegistry;
+  modelAdvisors?: ModelAdvisorRegistry;
   events?: PluginEvents;
   /** Lazy: the server (and its Approvals) is created after plugins are loaded. */
   approvals?: () => Pick<Approvals, "askAsPlugin"> | undefined;
@@ -342,6 +344,13 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
         deps.taskSources.register(id, sourceId, provider);
       },
     },
+    modelAdvisor: {
+      register(advise) {
+        if (!manifest.contributes.modelAdvisor) throw new Error("plugin did not declare contributes.modelAdvisor");
+        if (!deps.modelAdvisors) throw new Error("model advice is not available");
+        deps.modelAdvisors.register(id, advise);
+      },
+    },
     enabledUserIds: () => deps.enabledUserIds?.() ?? Promise.resolve([]),
     storageSense: new Proxy({} as PluginStorageSense, {
       get(_t, prop) {
@@ -413,5 +422,5 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
       return cancel;
     },
   };
-  return { ctx, routes, internalRoutes, webhooks, scrub, scrubText, dispose: () => { abort.abort(); for (const c of [...cancels]) c(); routes.length = 0; internalRoutes.length = 0; webhooks.clear(); deps.taskSources?.unregisterPlugin(id); } };
+  return { ctx, routes, internalRoutes, webhooks, scrub, scrubText, dispose: () => { abort.abort(); for (const c of [...cancels]) c(); routes.length = 0; internalRoutes.length = 0; webhooks.clear(); deps.taskSources?.unregisterPlugin(id); deps.modelAdvisors?.unregisterPlugin(id); } };
 }
