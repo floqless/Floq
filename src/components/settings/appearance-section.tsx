@@ -34,7 +34,7 @@ export default function AppearanceSection() {
     const acrylicOnly = support.includes("acrylic") && !support.includes("mica");
     const materialDescription = support.length === 0
         ? "Translucent window materials need Windows 10 or later, or macOS. This window is solid."
-        : `${support.includes("vibrancy") ? "Vibrancy lets" : acrylicOnly ? "Acrylic lets" : "Mica and Acrylic let"} the desktop show through the window shell. The window turns solid when transparency effects are off in your OS settings.${acrylicOnly ? " Acrylic may lag while moving or resizing the window." : ""}`;
+        : `${support.includes("vibrancy") ? "Vibrancy lets" : acrylicOnly ? "Acrylic lets" : "Mica and Acrylic let"} the desktop show through the window shell. The window turns solid when transparency effects are off in your OS settings${support.includes("acrylic") ? ", and with Acrylic while Floq is in the background" : ""}.${acrylicOnly ? " Acrylic may lag while moving or resizing the window." : ""}`;
 
     return (
         <SettingsPage title="Appearance" description="Theme and terminal look. Stored on this device only.">

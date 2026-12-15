@@ -1022,6 +1022,19 @@ fn native_material(state: tauri::State<'_, NativeMaterial>) -> String {
     state.0.lock().map(|m| (*m).to_string()).unwrap_or_else(|_| "none".into())
 }
 
+/// Whether the main window is the foreground window. Windows drops the Acrylic backdrop otherwise, and a focus
+/// event alone is not proof: dragging the title bar or focusing the webview also reports a blur.
+#[tauri::command]
+fn native_material_window_active(window: WebviewWindow) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        return window.hwnd().map(|hwnd| unsafe { GetForegroundWindow() } == hwnd).unwrap_or(true);
+    }
+    #[cfg(not(windows))]
+    window.is_focused().unwrap_or(true)
+}
+
 #[tauri::command]
 fn set_native_material(
     window: WebviewWindow,
@@ -1145,6 +1158,7 @@ pub fn run() {
             native_material_support,
             native_material,
             set_native_material,
+            native_material_window_active,
             port_forward_start,
             port_forward_stop,
             egress_start,

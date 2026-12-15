@@ -20,6 +20,7 @@ commands.allow = [
   "native_material_support",
   "native_material",
   "set_native_material",
+  "native_material_window_active",
   "port_forward_start",
   "port_forward_stop",
   "egress_start",

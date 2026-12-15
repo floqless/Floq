@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTheme } from "next-themes";
 
 /** A native window material the shell can apply (src-tauri `set_native_material`). */
@@ -55,6 +56,57 @@ function applyAttribute(material: NativeMaterial) {
   else root.dataset.nativeMaterial = material;
 }
 
+/** What the shell applied, and whether the main window is the foreground window. */
+let current: NativeMaterial = "none";
+let windowActive = true;
+const SOLID_QUERIES = ["(prefers-reduced-transparency: reduce)", "(forced-colors: active)"];
+
+/**
+ * Windows draws Acrylic only for the active window, and not at all with transparency effects off. The webview stays
+ * transparent either way, so translucent CSS would then show other apps through, unblurred: drop to solid instead.
+ */
+function render() {
+  const solid = current === "acrylic" && (!windowActive || SOLID_QUERIES.some((query) => window.matchMedia?.(query).matches));
+  applyAttribute(solid ? "none" : current);
+}
+
+function readWindowActive(): Promise<boolean> {
+  return invoke<unknown>("native_material_window_active").then((value) => value !== false, () => true);
+}
+
+/**
+ * Follows window activation. A focus or blur event is only a hint (dragging the title bar or moving focus inside the
+ * webview emits them too), so each one asks the shell, after it settles, whether Floq is really in the foreground.
+ */
+function watchWindowActive(): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let latest = 0;
+  const check = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const request = ++latest;
+      void readWindowActive().then((active) => {
+        if (request !== latest) return;
+        windowActive = active;
+        render();
+      });
+    }, 100);
+  };
+  window.addEventListener("focus", check);
+  window.addEventListener("blur", check);
+  const unlisten = getCurrentWindow().onFocusChanged(check).catch(() => undefined);
+  const queries = window.matchMedia ? SOLID_QUERIES.map((query) => window.matchMedia(query)) : [];
+  queries.forEach((query) => query.addEventListener("change", render));
+  return () => {
+    clearTimeout(timer);
+    latest++;
+    window.removeEventListener("focus", check);
+    window.removeEventListener("blur", check);
+    queries.forEach((query) => query.removeEventListener("change", render));
+    void unlisten.then((stop) => stop?.());
+  };
+}
+
 /** Bumped on every set_native_material request; stale results are dropped. */
 let generation = 0;
 
@@ -66,6 +118,8 @@ export function useNativeMaterial(choice: MaterialChoice) {
   const { theme = "system", resolvedTheme } = useTheme();
   const list = useNativeMaterialSupport();
 
+  useEffect(() => (isTauri() ? watchWindowActive() : undefined), []);
+
   useEffect(() => {
     if (!isTauri() || list === null) return;
     const material = nativeMaterialFor(choice, list);
@@ -74,9 +128,14 @@ export function useNativeMaterial(choice: MaterialChoice) {
     const request = ++generation;
     void invoke<unknown>("set_native_material", { material, theme: forcedTheme })
       .then(normalize, () => "none" as const)
-      .then((applied) => {
+      .then(async (applied) => {
+        // Checked before painting, so a window that starts in the background never turns translucent.
+        const active = applied === "acrylic" ? await readWindowActive() : true;
         // Only the latest request wins, so a slow earlier call cannot undo a newer setting.
-        if (request === generation) applyAttribute(applied);
+        if (request !== generation) return;
+        current = applied;
+        windowActive = active;
+        render();
       });
   }, [choice, list, theme, resolvedTheme]);
 }
