@@ -1053,6 +1053,7 @@
 }
 .terminal-dialog-shell {
   backdrop-filter: none;
+  --tw-enter-scale: 1;
 }
 
 [data-slot="sidebar-inner"] {

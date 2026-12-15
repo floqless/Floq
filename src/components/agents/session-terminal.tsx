@@ -46,6 +46,7 @@ export const STATE_DOT: Record<SessionState, string> = {
 };
 import { openExternal } from "@/lib/open-external";
 import { MONO_FONT_FAMILY, loadMonoFont, watchMonoFontLoad } from "@/lib/fonts";
+import { proposeTerminalDimensions, shouldSendTerminalResize } from "@/lib/terminal-fit";
 import { registerUnicode11 } from "@/lib/terminal-unicode";
 import { effectiveScrollback, loadPerformancePrefs, loadTerminalPrefs, usePerformancePrefs, useTerminalPrefs } from "@/lib/prefs";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
@@ -72,6 +73,8 @@ interface Props {
     embedded?: { session: SessionSummary; onSession: (session: SessionSummary) => void };
     /** Use an alpha terminal background when displayed over the expanded glass dialog. */
     transparentBackground?: boolean;
+    /** Optional toolbar container (e.g. TerminalDialog header) to host Upload/Search icons without overlaying terminal cells. */
+    actionsSlot?: HTMLElement | null;
     /** Called with every chunk of terminal output. */
     onOutput?: (data: string) => void;
 }
@@ -88,7 +91,7 @@ function DelayedReloadLabel() {
     return <div role="status" className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center text-xs text-muted-foreground">Reloading…</div>;
 }
 
-export default function SessionTerminal({ sessionId, active, titlebarActions = true, titlebarTitle = true, focusOnActive = true, embedded, onOutput, transparentBackground = false }: Props) {
+export default function SessionTerminal({ sessionId, active, titlebarActions = true, titlebarTitle = true, focusOnActive = true, embedded, onOutput, transparentBackground = false, actionsSlot }: Props) {
     const { client, sessions, upsertSession, resumeRequest, consumeResumeRequest } = useRuntime();
     const session = embedded?.session ?? sessions.find((s) => s.id === sessionId);
     const live = session ? isLive(session.state) : false;
@@ -468,14 +471,50 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
             // Hidden tabs (display: none) have no size; fitting would collapse the terminal.
             if (!activeRef.current || host.clientWidth === 0 || host.clientHeight === 0) return;
             try {
-                const dims = fit.proposeDimensions();
+                type InternalTerm = {
+                    _core?: {
+                        _renderService?: {
+                            clear?: () => void;
+                            dimensions?: { css?: { cell?: { width?: number; height?: number } } };
+                        };
+                    };
+                };
+                const core = (term as unknown as InternalTerm)._core;
+                const cell = core?._renderService?.dimensions?.css?.cell;
+                const hostStyle = window.getComputedStyle(host);
+                const termStyle = term.element ? window.getComputedStyle(term.element) : null;
+                const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
+                const measuredScrollbar = viewport ? Math.max(0, viewport.offsetWidth - viewport.clientWidth) : 0;
+                const defaultScrollbar = term.options.scrollback === 0 ? 0 : (term.options.overviewRuler?.width || 14);
+                const scrollbarWidth = term.options.scrollback === 0 ? 0 : Math.max(defaultScrollbar, measuredScrollbar);
+                const dims = (cell?.width && cell?.height)
+                    ? proposeTerminalDimensions({
+                        containerWidth: parseFloat(hostStyle.getPropertyValue("width")) || host.clientWidth,
+                        containerHeight: parseFloat(hostStyle.getPropertyValue("height")) || host.clientHeight,
+                        paddingTop: termStyle ? parseFloat(termStyle.getPropertyValue("padding-top")) || 0 : 0,
+                        paddingRight: termStyle ? parseFloat(termStyle.getPropertyValue("padding-right")) || 0 : 0,
+                        paddingBottom: termStyle ? parseFloat(termStyle.getPropertyValue("padding-bottom")) || 0 : 0,
+                        paddingLeft: termStyle ? parseFloat(termStyle.getPropertyValue("padding-left")) || 0 : 0,
+                        cellWidth: cell.width,
+                        cellHeight: cell.height,
+                        scrollbarWidth,
+                        devicePixelRatio: window.devicePixelRatio || 1,
+                    })
+                    : fit.proposeDimensions();
                 if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows)) return;
-                // Same cell grid: nothing to do (avoids needless reflow/SIGWINCH redraws that shift the viewport).
-                if (dims.cols === term.cols && dims.rows === term.rows) return;
+                // Same cell grid: ensure the live socket has this size, then skip needless reflow/SIGWINCH.
+                if (dims.cols === term.cols && dims.rows === term.rows) {
+                    const ws = wsRef.current;
+                    if (ws && ws.readyState === WebSocket.OPEN && shouldSendTerminalResize(sentResizeRef.current, ws, term.cols, term.rows)) {
+                        send({ type: "resize", cols: term.cols, rows: term.rows });
+                    }
+                    return;
+                }
                 const buffer = term.buffer.active;
                 const wasAtBottom = buffer.viewportY >= buffer.baseY;
                 const previousY = buffer.viewportY;
-                fit.fit();
+                core?._renderService?.clear?.();
+                term.resize(dims.cols, dims.rows);
                 // Keep the bottom pinned if the user was there; otherwise keep their scroll position.
                 if (wasAtBottom) term.scrollToBottom();
                 else term.scrollToLine(Math.min(previousY, term.buffer.active.baseY));
@@ -557,13 +596,20 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         const resize = term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
         const observer = new ResizeObserver(refit);
         observer.observe(host);
+        if (host.parentElement) observer.observe(host.parentElement);
         window.addEventListener("resize", refit);
-        const stopFontWatch = watchMonoFontLoad(() => {
+        const remeasureAndFit = () => {
             // Nudge fontFamily so xterm re-measures CharSizeService + DomRenderer WidthCache after late webfont load.
             term.options.fontFamily = `${MONO_FONT_FAMILY}, monospace`;
             term.options.fontFamily = MONO_FONT_FAMILY;
             doFit();
-        });
+        };
+        const stopFontWatch = watchMonoFontLoad(remeasureAndFit);
+        if (typeof document !== "undefined" && document.fonts?.status !== "loaded") {
+            void document.fonts?.ready?.then(() => {
+                if (!disposed && termRef.current === term) remeasureAndFit();
+            }).catch(() => undefined);
+        }
         doFit();
 
         return () => {
@@ -701,7 +747,12 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                                 replayDoneRef.current = true;
                                 clearTimeout(reloadTimer);
                                 batch.flush();
-                                term.write("", () => { replayingRef.current = false; term.scrollToBottom(); setReloading(false); });
+                                term.write("", () => {
+                                    replayingRef.current = false;
+                                    term.scrollToBottom();
+                                    setReloading(false);
+                                    requestAnimationFrame(() => doFitRef.current());
+                                });
                             }
                             outputRef.current?.(frame.data);
                         }
@@ -751,16 +802,27 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
     // Refit and focus when the tab becomes visible or the terminal finishes mounting.
     useEffect(() => {
         if (!active || !termReady) return;
+        const host = hostRef.current;
+        let innerFrame = 0;
         const frame = requestAnimationFrame(() => {
             doFitRef.current();
-            const host = hostRef.current;
             if (host && host.clientWidth > 0 && host.clientHeight > 0 && focusOnActive) termRef.current?.focus();
+            innerFrame = requestAnimationFrame(() => { doFitRef.current(); });
         });
-        // Re-check once dialog/view open transitions settle.
-        const settle = setTimeout(() => { doFitRef.current(); }, 180);
+        // Refit once dialog open animations/transitions or late layout/font settles complete.
+        const onSettled = () => { doFitRef.current(); };
+        const dialog = host?.closest<HTMLElement>("[role='dialog']");
+        dialog?.addEventListener("animationend", onSettled);
+        dialog?.addEventListener("transitionend", onSettled);
+        const settle1 = setTimeout(onSettled, 180);
+        const settle2 = setTimeout(onSettled, 360);
         return () => {
             cancelAnimationFrame(frame);
-            clearTimeout(settle);
+            cancelAnimationFrame(innerFrame);
+            dialog?.removeEventListener("animationend", onSettled);
+            dialog?.removeEventListener("transitionend", onSettled);
+            clearTimeout(settle1);
+            clearTimeout(settle2);
         };
     }, [active, termReady]);
 
@@ -876,19 +938,21 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                             browserUploadItems(files, (items) => uploadFilesRef.current(items));
                         }}
                     />
-                    <div className="absolute top-2 right-11 z-10 flex items-center gap-1">
-                        {uploading && <span role="status" aria-live="polite" className="flex items-center gap-1.5 rounded-md border border-border bg-popover/90 px-2 py-1 text-xs text-popover-foreground"><Spinner className="size-3" />Uploading</span>}
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <Button variant="ghost" size="icon-sm" aria-label="Upload files to terminal" disabled={!canUploadRef.current || uploadingRef.current} onClick={() => fileInputRef.current?.click()}>
-                                    <IconUpload />
-                                </Button>
-                            </TooltipTrigger>
+                    {actionsSlot === undefined && (
+                        <div className="absolute top-2 right-11 z-10 flex items-center gap-1">
+                            {uploading && <span role="status" aria-live="polite" className="flex items-center gap-1.5 rounded-md border border-border bg-popover/90 px-2 py-1 text-xs text-popover-foreground"><Spinner className="size-3" />Uploading</span>}
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <Button variant="ghost" size="icon-sm" aria-label="Upload files to terminal" disabled={!canUploadRef.current || uploadingRef.current} onClick={() => fileInputRef.current?.click()}>
+                                        <IconUpload />
+                                    </Button>
+                                </TooltipTrigger>
                                 <TooltipContent>Upload files (up to 8 GiB each, 50 files)</TooltipContent>
-                        </Tooltip>
-                    </div>
+                            </Tooltip>
+                        </div>
+                    )}
                 </>}
-                {!embedded && active && !searchOpen && (
+                {!embedded && active && actionsSlot === undefined && !searchOpen && (
                     <div className="absolute top-2 right-2 z-10">
                         <Tooltip>
                             <TooltipTrigger asChild>
@@ -899,6 +963,28 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                             <TooltipContent>Search terminal output (Ctrl+F)</TooltipContent>
                         </Tooltip>
                     </div>
+                )}
+                {!embedded && active && actionsSlot && createPortal(
+                    <>
+                        {uploading && <span role="status" aria-live="polite" className="flex items-center gap-1.5 rounded-md border border-border bg-popover/90 px-2 py-1 text-xs text-popover-foreground"><Spinner className="size-3" />Uploading</span>}
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <Button variant="ghost" size="icon-sm" aria-label="Upload files to terminal" disabled={!canUploadRef.current || uploadingRef.current} onClick={() => fileInputRef.current?.click()}>
+                                    <IconUpload />
+                                </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>Upload files (up to 8 GiB each, 50 files)</TooltipContent>
+                        </Tooltip>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <Button variant="ghost" size="icon-sm" aria-label="Search terminal output" onClick={() => (searchOpen ? searchInputRef.current?.focus() : openSearch())}>
+                                    <IconSearch />
+                                </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>Search terminal output (Ctrl+F)</TooltipContent>
+                        </Tooltip>
+                    </>,
+                    actionsSlot,
                 )}
                 {!embedded && active && searchOpen && (
                     <div role="search" aria-label="Terminal scrollback search" className="absolute top-2 right-2 z-20 flex w-[min(28rem,calc(100%-1rem))] items-center gap-1 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">

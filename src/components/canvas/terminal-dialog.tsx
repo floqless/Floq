@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IconArrowsMaximize, IconPlayerPlay, IconRefresh, IconRoute, IconX } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,7 @@ interface Props {
 export default function TerminalDialog({ session, waking, onClose, onFullView, onWake, onCloseFocus }: Props) {
   // A sleeping or stopped agent is woken when its terminal is opened (once per open).
   const wokenFor = useRef<string | null>(null);
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!session) { wokenFor.current = null; return; }
     if (wokenFor.current === session.id) return;
@@ -82,6 +83,7 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
                 </Tooltip>
               )}
               <div className="ml-auto flex shrink-0 items-center gap-1">
+                <div ref={setActionsSlot} className="flex shrink-0 items-center gap-1 empty:hidden" />
                 <SessionProviderSwitch key={session.id} session={session} compact />
                 {dormant && (
                   <Button type="button" size="xs" variant="secondary" disabled={waking} onClick={() => onWake(session)}>
@@ -94,7 +96,7 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
               </div>
             </FloqSurface>
             <div className="terminal-dialog-body relative min-h-0 flex-1 overflow-hidden">
-              <SessionTerminal key={session.id} sessionId={session.id} active titlebarActions={false} titlebarTitle={false} />
+              <SessionTerminal key={session.id} sessionId={session.id} active titlebarActions={false} titlebarTitle={false} actionsSlot={actionsSlot} />
             </div>
           </>
         )}
