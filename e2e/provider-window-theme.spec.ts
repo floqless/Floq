@@ -15,8 +15,20 @@ const ACCENT: Record<Provider, { light: string; dark: string }> = {
 };
 const TITLE: Record<Provider, string> = { claude: 'Planner', codex: 'Builder', opencode: 'Researcher', antigravity: 'Designer', shell: 'Terminal' };
 
-async function open(page: Page, query: string, order: readonly Provider[] = PROVIDERS) {
-  const sessions = order.map((provider) => ({ id: `a-${provider}`, provider, title: TITLE[provider], state: 'running', activity: 'idle', cwd: '/repo', projectId: null, worktreeId: null, branch: 'main', cols: 80, rows: 12, createdAt: '2026-12-01T00:00:00Z', startedAt: '2026-12-01T00:00:00Z', endedAt: null, exitCode: null, signal: null, pid: 1, seq: 0, bufferedBytes: 0, droppedBytes: 0, resumeCount: 0 }));
+const ROLE: Record<string, { light: string; dark: string }> = {
+  generalist: { light: '#52606D', dark: '#AEBBC8' },
+  orchestrator: { light: '#6D28D9', dark: '#B7A1FB' },
+  specifier: { light: '#4338CA', dark: '#A5B4FC' },
+  planner: { light: '#855300', dark: '#EBC15C' },
+  implementer: { light: '#0E6A8A', dark: '#5CCBEA' },
+  reviewer: { light: '#B01E5A', dark: '#F595B8' },
+  tester: { light: '#3D6B0F', dark: '#A3D468' },
+  researcher: { light: '#7C4A2D', dark: '#D9AE8E' },
+};
+type Roles = Partial<Record<Provider, string>>;
+
+async function open(page: Page, query: string, order: readonly Provider[] = PROVIDERS, roles: Roles = {}) {
+  const sessions = order.map((provider) => ({ id: `a-${provider}`, provider, title: TITLE[provider], state: 'running', activity: 'idle', cwd: '/repo', projectId: null, worktreeId: null, branch: 'main', cols: 80, rows: 12, createdAt: '2026-12-01T00:00:00Z', startedAt: '2026-12-01T00:00:00Z', endedAt: null, exitCode: null, signal: null, pid: 1, seq: 0, bufferedBytes: 0, droppedBytes: 0, resumeCount: 0, role: roles[provider] ?? null, parentSessionId: roles[provider] && roles[provider] !== 'orchestrator' ? `a-${order[0]}` : null }));
   await page.addInitScript(({ user, base, sessions }) => {
     localStorage.setItem('floq.connection', JSON.stringify({ baseUrl: base, token: 't', user }));
     class Stream {
@@ -137,6 +149,69 @@ for (const mode of ['light', 'dark'] as const) {
     });
   }
 }
+
+test('role colours are readable as text on the card and on their tint, and match the map', async ({ page }) => {
+  await open(page, 'view=cards');
+  expect(await page.evaluate(async () => (await import(/* @vite-ignore */ '/src/lib/role-icons.tsx' as string)).ROLE_COLORS)).toEqual(ROLE);
+  const card = { light: [255, 255, 255], dark: [28, 28, 30] };
+  for (const [role, colors] of Object.entries(ROLE)) for (const mode of ['light', 'dark'] as const) {
+    const color = [1, 3, 5].map((i) => parseInt(colors[mode].slice(i, i + 2), 16));
+    expect(contrast(color, card[mode]), `${role} ${mode} on card`).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(color, card[mode].map((v, i) => v * 0.9 + color[i] * 0.1)), `${role} ${mode} on tint`).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+const COMBOS: Roles = { claude: 'orchestrator', codex: 'implementer', opencode: 'reviewer', antigravity: 'planner' };
+
+for (const mode of ['light', 'dark'] as const) {
+  test(`cards show provider on the border and role on the header (${mode})`, async ({ page }) => {
+    await open(page, `view=cards&mode=${mode}`, PROVIDERS, COMBOS);
+    for (const [provider, role] of Object.entries(COMBOS) as [Provider, string][]) {
+      const wrap = page.locator(`.canvas-node-wrap[data-provider="${provider}"]`);
+      await expect(wrap).toHaveAttribute('data-role', role);
+      await expect(wrap.locator('.provider-header')).toHaveCSS('background-image', new RegExp(rgb(ROLE[role][mode]).replace(/[()]/g, '\\$&')));
+      await expect(wrap.locator('.role-chip')).toHaveCSS('color', rgb(ROLE[role][mode]));
+      expect(await cssVar(page, `.canvas-node-wrap[data-provider="${provider}"]`)).toBe(ACCENT[provider][mode]);
+    }
+    await expect(page.locator('.canvas-node-wrap[data-provider="codex"] > .canvas-agent-card-material')).toHaveCSS('border-top-color', rgb(ACCENT.codex[mode]));
+    // No "Subagent" badge; the parent stays in the card's accessible name and the chip tooltip.
+    await expect(page.locator('.react-flow').getByText('Subagent', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Builder, Running, Subagent of Planner' })).toBeVisible();
+    await expect(page.locator('[data-provider="codex"] [data-testid="role-chip"]')).toHaveAttribute('title', 'Implementer · Subagent of Planner');
+    // No role: the header keeps the provider colour.
+    await expect(page.locator('.canvas-node-wrap[data-provider="shell"] .provider-header')).toHaveCSS('background-image', new RegExp(rgb(ACCENT.shell[mode]).replace(/[()]/g, '\\$&')));
+    await page.screenshot({ path: `${SHOTS}/roles-canvas-${mode}.png` });
+  });
+
+  for (const [provider, role] of [['claude', 'orchestrator'], ['codex', 'tester'], ['antigravity', 'researcher']] as [Provider, string][]) {
+    test(`dialog and session view combine ${provider} and ${role} (${mode})`, async ({ page }) => {
+      const order = [provider, ...PROVIDERS.filter((p) => p !== provider)];
+      await open(page, `view=dialog&mode=${mode}`, order, { [provider]: role });
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toHaveAttribute('data-role', role);
+      await expect(dialog.locator('.role-chip')).toHaveCSS('color', rgb(ROLE[role][mode]));
+      await expect(dialog.locator('.xterm-rows')).toContainText('is ready');
+      await expect.poll(async () => (await xtermTheme(page, provider))?.cursor).toBe(ACCENT[provider][mode]);
+      await page.screenshot({ path: `${SHOTS}/roles-dialog-${provider}-${role}-${mode}.png` });
+      await open(page, `view=session&mode=${mode}`, order, { [provider]: role });
+      await expect(page.getByTestId('right-sidebar-header').locator('.role-chip')).toHaveCSS('color', rgb(ROLE[role][mode]));
+      await expect(page.locator('.provider-view:visible .xterm-rows')).toContainText('is ready');
+      await page.screenshot({ path: `${SHOTS}/roles-session-${provider}-${role}-${mode}.png` });
+    });
+  }
+}
+
+test('a role change re-colours a live window at once', async ({ page }) => {
+  await open(page, 'view=session&mode=dark');
+  const header = page.getByTestId('right-sidebar-header');
+  await expect(header).toHaveAttribute('data-provider', 'claude');
+  await expect(header).not.toHaveAttribute('data-role');
+  const strip = () => page.locator('.provider-view:visible').evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
+  for (const role of ['reviewer', 'planner', null]) {
+    await page.evaluate((role) => (window as unknown as { __setRole: (id: string, role: string | null) => void }).__setRole('a-claude', role), role);
+    await expect.poll(strip).toBe(rgb(role ? ROLE[role].dark : ACCENT.claude.dark));
+  }
+});
 
 test('hovered terminal links take the accent', async ({ page }) => {
   await open(page, 'view=dialog&mode=dark');

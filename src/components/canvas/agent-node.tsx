@@ -1,6 +1,6 @@
 import { memo, useRef } from "react";
 import { Handle, NodeResizer, Position, useConnection, type Node, type NodeProps } from "@xyflow/react";
-import { RoleGlyph, roleLabel } from "@/lib/role-icons";
+import { RoleGlyph, roleLabel, roleThemeProps } from "@/lib/role-icons";
 import { ORCHESTRATOR_TEXT, orchestratorLabel } from "@/lib/runtime/orchestrator";
 import { IconChevronDown, IconChevronRight, IconLink, IconNote, IconPlayerPlay, IconRefresh, IconWindowMaximize } from "@tabler/icons-react";
 import { cn } from "cn";
@@ -63,6 +63,7 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
   const isLinkSource = ctx.linkMode?.from === id;
   const tail = getMirrorTail(id);
   const sleeping = session.state === "sleeping";
+  const parentNote = session.parentSessionId ? `Subagent of ${sessions.find((item) => item.id === session.parentSessionId)?.title ?? "its parent"}` : null;
   const waking = ctx.waking.has(id);
   const links = ctx.linkInfo[id];
   const barRef = useRef<HTMLTextAreaElement>(null);
@@ -74,7 +75,8 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
   return (
     <div
       {...providerThemeProps(session.provider)}
-      role="group" aria-label={`${session.title}, ${STATE_LABEL[session.state].text}`}
+      {...roleThemeProps(session.role)}
+      role="group" aria-label={[session.title, STATE_LABEL[session.state].text, parentNote].filter(Boolean).join(", ")}
       data-link-state={linkState}
       data-selected={selected ? "true" : undefined}
       className="canvas-node-wrap group/node relative size-full"
@@ -101,21 +103,20 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
           </Button>
           <span className="inline-flex shrink-0" title={STATE_LABEL[session.state].text}><AgentAvatar session={session} size={20} /></span>
           <ProviderMark provider={session.provider} />
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={session.title}>{session.title}</span>
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={[session.title, parentNote].filter(Boolean).join(" · ")}>{session.title}</span>
           <ActivityIndicator session={session} />
           {session.state === "failed" && <span data-testid="agent-state" className="shrink-0 text-[10px] font-medium text-destructive">Failed</span>}
           {session.fallback && <FallbackBadge sessionId={session.id} fallback={session.fallback} />}
-          {session.parentSessionId && (
-            <Badge variant="outline" className="h-4 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal text-muted-foreground" title={`Subagent of ${sessions.find((item) => item.id === session.parentSessionId)?.title ?? "its parent"}`} aria-label={`Subagent of ${sessions.find((item) => item.id === session.parentSessionId)?.title ?? "its parent"}`}>
-              <RoleGlyph roleId="subagent" size={10} />{roleLabel("subagent")}
-            </Badge>
-          )}
           {isLead && (
-            <Badge variant="outline" className={cn("h-4 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal", ORCHESTRATOR_TEXT)} title={orchestratorLabel(lead)} aria-label={`Orchestrator (lead), ${orchestratorLabel(lead)}`}>
+            <Badge variant="outline" className={cn("role-chip h-4 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal", ORCHESTRATOR_TEXT)} title={[orchestratorLabel(lead), parentNote].filter(Boolean).join(" · ")} aria-label={`Orchestrator (lead), ${orchestratorLabel(lead)}`}>
               <RoleGlyph roleId="orchestrator" size={10} />{roleLabel("orchestrator")}
             </Badge>
           )}
-          {session.role && !isLead && <Badge variant="secondary" className="hidden h-4 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal @[420px]/head:inline-flex"><RoleGlyph roleId={session.role} size={10} />{roleLabel(session.role)}</Badge>}
+          {session.role && !isLead && (
+            <Badge variant="secondary" data-testid="role-chip" className="role-chip h-4 shrink-0 gap-0.5 px-1 text-[10px] font-normal @[420px]/head:px-1.5" title={[roleLabel(session.role), parentNote].filter(Boolean).join(" · ")} aria-label={[roleLabel(session.role), parentNote].filter(Boolean).join(", ")}>
+              <RoleGlyph roleId={session.role} size={10} /><span className="hidden @[420px]/head:inline">{roleLabel(session.role)}</span>
+            </Badge>
+          )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {links && links.count > 0 && (

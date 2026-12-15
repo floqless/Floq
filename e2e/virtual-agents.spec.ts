@@ -16,7 +16,9 @@ test('renders swarm workers as antigravity nodes, hides killed, follows frames, 
   await expect(parser.getByTestId('virtual-step')).toHaveCount(2);
   await expect(parser.getByText('▸ Viewing parser.ts')).toBeVisible();
   const tester = by(page, 'tester');
-  await expect(tester.getByTestId('virtual-kind')).toHaveText('subagent');
+  // No "Subagent" badge: it is redundant. The name's tooltip keeps the information.
+  await expect(tester.getByTestId('virtual-kind')).toHaveCount(0);
+  await expect(tester.getByTitle('tester · Subagent')).toBeVisible();
   await expect(tester.getByTestId('virtual-status')).toHaveText('Waiting');
   // Laid out under the host (y > 120), child below its parent.
   const [hb, pb, tb] = await Promise.all([page.locator('.react-flow__node-default').boundingBox(), parser.boundingBox(), tester.boundingBox()]);

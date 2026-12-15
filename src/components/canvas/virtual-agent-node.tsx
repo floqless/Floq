@@ -84,16 +84,18 @@ const VirtualAgentCard = memo(function VirtualAgentCard({ id, data, selected }: 
               {collapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
             </Button>
             <span className="inline-flex shrink-0"><AgentAvatar session={{ id: agent.id, provider: "antigravity" }} size={20} /></span>
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={agent.name}>{agent.name}</span>
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={agent.kind === "subagent" ? `${agent.name} · Subagent` : agent.name}>{agent.name}</span>
             {agent.status === "working" && (
               <span role="status" aria-label="Working" className="inline-flex shrink-0 items-center gap-[2px]">
                 {[0, 1, 2].map((i) => <span key={i} className="size-1 animate-bounce rounded-full bg-sky-500 motion-reduce:animate-none" style={{ animationDelay: `${i * 150}ms`, animationDuration: "900ms" }} />)}
               </span>
             )}
             <span data-testid="virtual-status" className={cn("shrink-0 text-[10px] font-medium", status.className)}>{status.text}</span>
-            <Badge data-testid="virtual-kind" variant="outline" className="h-4 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal text-muted-foreground" title={agent.swarmTitle ?? undefined}>
-              <RoleGlyph roleId="subagent" size={10} />{agent.kind}
-            </Badge>
+            {agent.kind === "swarm" && (
+              <Badge data-testid="virtual-kind" variant="outline" className="h-4 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal text-muted-foreground" title={agent.swarmTitle ?? undefined}>
+                <RoleGlyph roleId="subagent" size={10} />{agent.kind}
+              </Badge>
+            )}
             {agent.unread > 0 && <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground" title="Unread board posts">{agent.unread}</span>}
           </div>
         </div>

@@ -18,6 +18,7 @@ import {
 import { usePanelContext } from "./use-panel-context";
 import { ProviderIcon } from "../provider";
 import { providerThemeProps } from "@/lib/provider-theme";
+import { RoleGlyph, roleLabel, roleThemeProps } from "@/lib/role-icons";
 import { useDisplayAnnouncements } from "./app-window-tab";
 import ArtifactsTab from "./artifacts-tab";
 import ConversationsTab from "./conversations-tab";
@@ -192,7 +193,7 @@ export default function RightSidebar() {
           className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize hover:bg-ring/30 focus-visible:bg-ring/40 focus-visible:outline-none"
         />
       )}
-      <div {...(activeSession ? providerThemeProps(activeSession.provider) : undefined)} data-testid="right-sidebar-header" className="provider-header shrink-0 border-b border-border/70 px-3 pt-3 pb-2">
+      <div {...(activeSession ? providerThemeProps(activeSession.provider) : undefined)} {...roleThemeProps(activeSession?.role)} data-testid="right-sidebar-header" className="provider-header shrink-0 border-b border-border/70 px-3 pt-3 pb-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <div
             role="group"
@@ -208,6 +209,7 @@ export default function RightSidebar() {
         <div className="mt-1 flex min-w-0 items-center gap-1.5 text-sm font-medium" title={activeSession?.title ?? (view === "canvas" ? "Workspace overview" : "Project overview")}>
           {activeSession && <ProviderIcon provider={activeSession.provider} className="size-3.5" />}
           <span className="truncate">{activeSession?.title ?? (view === "canvas" ? "Workspace overview" : "Project overview")}</span>
+          {activeSession?.role && <span data-testid="role-chip" className="role-chip flex shrink-0 items-center gap-1 rounded-full border px-1.5 text-[10px] leading-4 font-normal"><RoleGlyph roleId={activeSession.role} size={10} />{roleLabel(activeSession.role)}</span>}
         </div>
       </div>
       <div className="flex h-10 shrink-0 items-center border-b border-border/70 px-2">

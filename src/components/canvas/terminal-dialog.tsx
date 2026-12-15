@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Spinner } from "@/components/ui/spinner";
 import { ActivityIndicator } from "@/components/agents/activity-indicator";
 import { PROVIDER_LABEL } from "@/components/agents/provider";
-import { roleLabel } from "@/lib/role-icons";
+import { RoleGlyph, roleLabel, roleThemeProps } from "@/lib/role-icons";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { ProviderMark } from "@/components/agents/provider-mark";
 import { providerThemeProps } from "@/lib/provider-theme";
@@ -41,6 +41,7 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
     <Dialog open={session !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
         {...(session ? providerThemeProps(session.provider) : undefined)}
+        {...roleThemeProps(session?.role)}
         showCloseButton={false}
         overlayBackdropBlur={false}
         className="provider-frame terminal-dialog-shell flex h-[min(780px,88vh)] w-[min(1200px,92vw)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-none"
@@ -59,7 +60,7 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
               <span className={cn("size-2 shrink-0 rounded-full", STATE_DOT[session.state])} title={session.state} />
               <Badge variant="outline" className="h-5 shrink-0 text-[10px] font-normal capitalize leading-none">{session.state}</Badge>
               <ActivityIndicator session={session} className="self-center" />
-              {session.role && <Badge variant="secondary" className="h-5 shrink-0 text-[10px] font-normal leading-none">{roleLabel(session.role)}</Badge>}
+              {session.role && <Badge variant="secondary" data-testid="role-chip" className="role-chip h-5 shrink-0 gap-1 text-[10px] font-normal leading-none"><RoleGlyph roleId={session.role} size={11} />{roleLabel(session.role)}</Badge>}
               <div className="ml-auto flex shrink-0 items-center gap-1">
                 <SessionProviderSwitch key={session.id} session={session} compact />
                 {dormant && (

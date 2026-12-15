@@ -16,6 +16,7 @@ import { isLive } from "./provider";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { ProviderMark } from "@/components/agents/provider-mark";
 import { providerThemeProps } from "@/lib/provider-theme";
+import { roleThemeProps } from "@/lib/role-icons";
 import { usePerformancePrefs } from "@/lib/prefs";
 import { chooseSplitPeer, resolveSplitPeer, visibleSplitIds } from "@/lib/runtime/terminal-split";
 import {
@@ -320,7 +321,7 @@ export default function TerminalPanel() {
                             const project = projects.find((item) => item.id === session.projectId);
                             const active = session.id === selectedTerminalId;
                             return (
-                                <div key={session.id} {...providerThemeProps(session.provider)} className={cn("group flex h-7 shrink-0 items-center gap-1.5 rounded-md pr-1 pl-2.5 text-xs", active ? "provider-header bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/50")}>
+                                <div key={session.id} {...providerThemeProps(session.provider)} {...roleThemeProps(session.role)} className={cn("group flex h-7 shrink-0 items-center gap-1.5 rounded-md pr-1 pl-2.5 text-xs", active ? "provider-header bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/50")}>
                                     <span className={cn("size-1.5 shrink-0 rounded-full", STATE_DOT[session.state])} title={session.state} />
                                     <AgentAvatar session={session} size={20} />
                                     <button type="button" className="max-w-40 truncate" title={[shellLocationLabel(session, project?.displayName || project?.name), session.branch, session.title].filter(Boolean).join(" · ")} onClick={() => activateSession(session, "terminal")}>
@@ -352,7 +353,7 @@ export default function TerminalPanel() {
                         const project = projects.find((item) => item.id === session.projectId);
                         const active = session.id === selectedId;
                         return (
-                            <div key={session.id} {...providerThemeProps(session.provider)} className={cn("group flex h-7 shrink-0 items-center gap-1.5 rounded-md pr-1 pl-2.5 text-xs", active ? "provider-header bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/50")}>
+                            <div key={session.id} {...providerThemeProps(session.provider)} {...roleThemeProps(session.role)} className={cn("group flex h-7 shrink-0 items-center gap-1.5 rounded-md pr-1 pl-2.5 text-xs", active ? "provider-header bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/50")}>
                                 <span className={cn("size-1.5 shrink-0 rounded-full", STATE_DOT[session.state])} title={session.state} />
                                 <AgentAvatar session={session} size={20} />
                                 <button type="button" className="max-w-40 truncate" title={[project?.displayName || project?.name, session.branch, session.title].filter(Boolean).join(" · ")} onClick={() => activateSession(session, "agent")}>
@@ -389,6 +390,7 @@ export default function TerminalPanel() {
                         <div
                             key={id}
                             {...(session ? providerThemeProps(session.provider) : undefined)}
+                            {...roleThemeProps(session?.role)}
                             className={cn(
                                 !split && "provider-view",
                                 split

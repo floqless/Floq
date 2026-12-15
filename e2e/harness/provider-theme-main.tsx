@@ -37,12 +37,13 @@ const nodeTypes = { agent: AgentNodeCard };
 function Cards() {
   const { sessions } = useRuntime();
   const [selected] = useState(params.get("selected") ?? "a-codex");
+  const recruits = new Map(sessions.filter((s) => s.role === "orchestrator").map((s) => [s.id, sessions.filter((c) => c.parentSessionId === s.id).length]));
   const nodes: Node[] = sessions.map((session, i) => ({
     id: session.id, type: "agent", data: { session }, selected: session.id === selected,
     position: { x: 24 + (i % 3) * 384, y: 24 + Math.floor(i / 3) * 224 }, width: 360, height: 200,
   }));
   return (
-    <CanvasCtx.Provider value={{ ...ctx, liveIds: new Set(sessions.map((s) => s.id)) }}>
+    <CanvasCtx.Provider value={{ ...ctx, liveIds: new Set(sessions.map((s) => s.id)), recruits }}>
       <ReactFlow nodes={nodes} nodeTypes={nodeTypes} defaultViewport={{ x: 0, y: 0, zoom: 1 }} proOptions={{ hideAttribution: true }} />
     </CanvasCtx.Provider>
   );
@@ -54,7 +55,12 @@ function Dialog() {
 }
 
 function Go() {
-  const { loaded, sessions, openSession } = useRuntime();
+  const { loaded, sessions, openSession, upsertSession } = useRuntime();
+  // The spec changes a role the way a runtime update would reach the store.
+  (window as unknown as { __setRole: (id: string, role: string | null) => void }).__setRole = (id, role) => {
+    const session = sessions.find((s) => s.id === id);
+    if (session) upsertSession({ ...session, role });
+  };
   const done = useRef(false);
   useEffect(() => {
     if (!loaded || done.current || view !== "session") return;
