@@ -157,7 +157,8 @@ export function isAutoModel(requested: unknown, role: object | null): boolean {
 }
 
 /**
- * The model for an "auto" recruit. The role's tier is a floor: advice can raise it, never lower it. Without usable advice this is
+ * The model for an "auto" recruit. The role's tier is a floor: advice can raise it; only a confident "simple" answer lowers an
+ * execution role (standard floor) to the fast tier. Without usable advice this is
  * exactly the deterministic choice (no role: null, the CLI default).
  */
 export async function decideAutoModel(input: AutoModelInput): Promise<AutoModel> {
@@ -190,6 +191,9 @@ export async function decideAutoModel(input: AutoModelInput): Promise<AutoModel>
     // A doubtful answer never downgrades below the default.
     const advised = doubtful ? maxTier(defaultTier, advice.tier) : advice.tier;
     tier = floor ? maxTier(floor, advised) : advised;
+    // Execution roles (standard floor) may go down to the fast tier when the advisor is sure the task is simple: a one-line rename
+    // does not need the standard model. Review and planning floors stay hard.
+    if (!doubtful && floor === "standard" && advice.tier === "fast") tier = "fast";
     if (doubtful) reason = "low-confidence";
   }
   const model = tier ? resolveTierModel(input.provider, tier, await input.catalog()) : null;

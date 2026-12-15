@@ -47,6 +47,14 @@ test("never below the role's floor tier, and a doubtful answer never downgrades"
 
   const sure = setup(async () => advice({ tier: "fast", confidence: 0.9 }));
   assert.equal((await decideAutoModel(input(sure.registry, { role: null }))).model, "haiku");
+
+  // A confident "simple" lowers an execution role to the fast tier; a doubtful one does not.
+  const impl = { role: { id: "implementer", capability: "code-heavy" } };
+  const easy = await decideAutoModel(input(sure.registry, impl as never));
+  assert.equal(easy.decision.finalTier, "fast");
+  assert.equal(easy.model, "haiku");
+  const unsure = await decideAutoModel(input(unroled.registry, impl as never));
+  assert.equal(unsure.decision.finalTier, "standard");
 });
 
 test("off, absent or without a task: exactly the deterministic choice, and nothing is sent", async () => {
