@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
 import type { ITheme } from "@xterm/xterm";
+import { providerTerminalColors } from "@/lib/provider-theme";
 
 /**
  * xterm palettes. The terminal follows the resolved app theme (light / dark / system via next-themes);
@@ -69,8 +70,8 @@ const rgba = (hex: string, alpha: number) => {
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 };
 
-export function terminalTheme(dark: boolean, transparentBackground = false): ITheme {
-    const base: ITheme = dark ? DARK_TERMINAL_THEME : LIGHT_TERMINAL_THEME;
+export function terminalTheme(dark: boolean, transparentBackground = false, provider?: string): ITheme {
+    const base: ITheme = { ...(dark ? DARK_TERMINAL_THEME : LIGHT_TERMINAL_THEME), ...(provider ? providerTerminalColors(provider, dark ? "dark" : "light") : undefined) };
     return transparentBackground ? { ...base, background: rgba(base.background as string, dark ? 0.86 : 0.9) } : base;
 }
 

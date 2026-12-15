@@ -43,6 +43,7 @@ import { resumeHint, sleepReasonText } from "./sleep-copy";
 import { formatDistanceToNowStrict } from "date-fns";
 import { openChangesDialog } from "@/lib/changes-dialog";
 import { minimumContrastRatio, terminalTheme, useTerminalDark } from "@/lib/terminal-theme";
+import { providerThemeProps } from "@/lib/provider-theme";
 
 interface Props {
     sessionId: string;
@@ -290,7 +291,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
             allowProposedApi: true,
             allowTransparency: transparentBackground,
             minimumContrastRatio: minimumContrastRatio(themeRef.current.dark),
-            theme: terminalTheme(themeRef.current.dark, transparentBackground),
+            theme: terminalTheme(themeRef.current.dark, transparentBackground, providerRef.current),
             // OSC 8 links carry a label the agent chooses: show the real target and open only on an explicit click.
             linkHandler: { activate: (_event, uri) => { toast("Open this link?", { description: uri.length > 300 ? `${uri.slice(0, 300)}…` : uri, action: { label: "Open", onClick: () => void openExternal(uri) } }); }, allowNonHttpProtocols: false },
         });
@@ -627,9 +628,9 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         const term = termRef.current;
         if (!term) return;
         term.options.minimumContrastRatio = minimumContrastRatio(dark);
-        term.options.theme = terminalTheme(dark, transparentBackground);
+        term.options.theme = terminalTheme(dark, transparentBackground, session?.provider);
         term.refresh(0, term.rows - 1);
-    }, [dark, transparentBackground, termReady]);
+    }, [dark, transparentBackground, termReady, session?.provider]);
 
     // Refit and focus when the tab becomes visible.
     useEffect(() => {
@@ -681,7 +682,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         session.state === "failed" ? "This agent failed" : session.state === "exited" ? "This agent exited" : "This agent is asleep";
 
     return (
-        <div className={cn("absolute inset-0 flex-col", active ? "flex" : "hidden")}>
+        <div {...providerThemeProps(session.provider)} className={cn("absolute inset-0 flex-col", active ? "flex" : "hidden")}>
             {!embedded && titlebarActions && active && session.provider !== "shell" && slot &&
                 createPortal(
                     <div className="flex min-w-0 flex-1 items-center gap-2">

@@ -8,6 +8,8 @@ import { ActivityIndicator } from "@/components/agents/activity-indicator";
 import { PROVIDER_LABEL } from "@/components/agents/provider";
 import { roleLabel } from "@/lib/role-icons";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
+import { ProviderMark } from "@/components/agents/provider-mark";
+import { providerThemeProps } from "@/lib/provider-theme";
 import SessionTerminal, { STATE_DOT } from "@/components/agents/session-terminal";
 import SessionProviderSwitch from "@/components/agents/session-provider-switch";
 import { FloqSurface } from "@/components/ui/floq-surface";
@@ -38,9 +40,10 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
   return (
     <Dialog open={session !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
+        {...(session ? providerThemeProps(session.provider) : undefined)}
         showCloseButton={false}
         overlayBackdropBlur={false}
-        className="terminal-dialog-shell flex h-[min(780px,88vh)] w-[min(1200px,92vw)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-none"
+        className="provider-frame terminal-dialog-shell flex h-[min(780px,88vh)] w-[min(1200px,92vw)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-none"
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => { event.preventDefault(); onCloseFocus(); }}
         // Esc belongs to the TUI while the terminal has focus.
@@ -48,8 +51,9 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
       >
         {session && (
           <>
-            <FloqSurface className="terminal-dialog-toolbar flex h-12 shrink-0 items-center gap-2 rounded-t-[inherit] rounded-b-none border-b border-border/70 px-3">
+            <FloqSurface className="provider-header terminal-dialog-toolbar flex h-12 shrink-0 items-center gap-2 rounded-t-[inherit] rounded-b-none border-b border-border/70 px-3">
               <AgentAvatar session={session} size={20} />
+              <ProviderMark provider={session.provider} />
               <DialogTitle className="min-w-0 flex-1 truncate text-sm font-medium leading-none" title={session.title}>{session.title}</DialogTitle>
               <DialogDescription className="sr-only">{PROVIDER_LABEL[session.provider]} terminal</DialogDescription>
               <span className={cn("size-2 shrink-0 rounded-full", STATE_DOT[session.state])} title={session.state} />

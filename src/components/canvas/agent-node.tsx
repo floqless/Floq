@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { ActivityIndicator } from "@/components/agents/activity-indicator";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
+import { ProviderMark } from "@/components/agents/provider-mark";
 import SessionProviderSwitch from "@/components/agents/session-provider-switch";
 import { providerThemeProps } from "@/lib/provider-theme";
 import type { SessionState, SessionSummary } from "@/lib/runtime/types";
@@ -88,18 +89,18 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
           data-selected={selected ? "true" : undefined}
           className={cn(
           "canvas-agent-card-material flex size-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-md transition-[border-color,box-shadow]",
-          selected ? "border-(--provider-accent)" : "border-border",
-          isLead && !selected && "border-border",
+          selected ? "border-(--provider-accent)" : "border-(--provider-rim)",
           linkPicking && !isLinkSource && "cursor-connect",
           (inactive || sleeping) && "opacity-70",
         )}
       >
-      <div className="@container/head flex h-10 shrink-0 items-center gap-1 rounded-t-lg border-b bg-muted/40 px-2" style={collapsed ? { borderBottomWidth: 0 } : undefined}>
+      <div className="provider-header @container/head flex h-10 shrink-0 items-center gap-1 rounded-t-lg border-b bg-muted/40 px-2" style={collapsed ? { borderBottomWidth: 0 } : undefined}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button type="button" variant="ghost" size="icon-xs" className="nodrag nopan size-7 shrink-0" aria-label={collapsed ? "Expand" : "Collapse"} title={collapsed ? "Expand mirror" : "Collapse mirror"} onClick={() => ctx.toggleCollapse(id)}>
             {collapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
           </Button>
           <span className="inline-flex shrink-0" title={STATE_LABEL[session.state].text}><AgentAvatar session={session} size={20} /></span>
+          <ProviderMark provider={session.provider} />
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={session.title}>{session.title}</span>
           <ActivityIndicator session={session} />
           {session.state === "failed" && <span data-testid="agent-state" className="shrink-0 text-[10px] font-medium text-destructive">Failed</span>}

@@ -10,8 +10,8 @@ import { keyToSequence } from "./terminal-keys";
 import { cn } from "cn";
 
 /** Read-only mirror: same palettes as the interactive terminal, with the cursor hidden (painted as background). */
-const mirrorTheme = (dark: boolean) => {
-  const t = terminalTheme(dark);
+const mirrorTheme = (dark: boolean, provider: string) => {
+  const t = terminalTheme(dark, false, provider);
   return { ...t, cursor: t.background, cursorAccent: t.background };
 };
 
@@ -55,6 +55,8 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
   const dark = useTerminalDark();
   const darkRef = useRef(dark);
   darkRef.current = dark;
+  const providerRef = useRef(session.provider);
+  providerRef.current = session.provider;
   const termRef = useRef<Terminal | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const wheelRest = useRef(0);
@@ -123,7 +125,7 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
         fontSize: 13,
         fontFamily: MONO_FONT_FAMILY,
         minimumContrastRatio: minimumContrastRatio(darkRef.current),
-        theme: mirrorTheme(darkRef.current),
+        theme: mirrorTheme(darkRef.current, providerRef.current),
         scrollback: 200,
         disableStdin: true,
         cursorBlink: false,
@@ -157,9 +159,9 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
     const term = termRef.current;
     if (!term) return;
     term.options.minimumContrastRatio = minimumContrastRatio(dark);
-    term.options.theme = mirrorTheme(dark);
+    term.options.theme = mirrorTheme(dark, session.provider);
     term.refresh(0, term.rows - 1);
-  }, [dark]);
+  }, [dark, session.provider]);
 
   const sendInput = (data: string) => {
     const ws = wsRef.current;
