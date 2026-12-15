@@ -95,7 +95,7 @@ export function parseManifest(input: unknown): PluginManifest {
 
   const settingKeys = new Set<string>();
   const settings = arr(m.settings, "settings", 64).map((raw, i) => {
-    const s = obj(raw, `settings[${i}]`, ["key", "type", "label", "description", "required", "options"]);
+    const s = obj(raw, `settings[${i}]`, ["key", "type", "label", "description", "required", "default", "options"]);
     const key = str(s.key, `settings[${i}].key`, 64);
     if (!SETTING_KEY.test(key)) fail(`settings[${i}].key has an invalid format`);
     if (settingKeys.has(key)) fail(`settings[${i}]: duplicate key`);
@@ -110,7 +110,30 @@ export function parseManifest(input: unknown): PluginManifest {
       });
       if (!options.length) fail(`settings[${i}].options is required for select`);
     } else if (s.options !== undefined) fail(`settings[${i}].options is only allowed for select`);
-    return { key, type, label: str(s.label, `settings[${i}].label`), description: optStr(s.description, `settings[${i}].description`, 300), required: s.required === undefined ? undefined : bool(s.required, `settings[${i}].required`, false), options };
+    let dflt: string | number | boolean | undefined;
+    const rawDefault = s.default;
+    if (rawDefault !== undefined) {
+      if (type === "boolean") {
+        if (typeof rawDefault !== "boolean") return fail(`settings[${i}].default must be a boolean`);
+        dflt = rawDefault;
+      } else if (type === "number") {
+        if (typeof rawDefault !== "number" || !Number.isFinite(rawDefault)) return fail(`settings[${i}].default must be a number`);
+        dflt = rawDefault;
+      } else {
+        if (typeof rawDefault !== "string") return fail(`settings[${i}].default must be a string`);
+        if (type === "select" && !options?.some((o) => o.value === rawDefault)) return fail(`settings[${i}].default must match one of options`);
+        dflt = rawDefault;
+      }
+    }
+    return {
+      key,
+      type,
+      label: str(s.label, `settings[${i}].label`),
+      description: optStr(s.description, `settings[${i}].description`, 300),
+      required: s.required === undefined ? undefined : bool(s.required, `settings[${i}].required`, false),
+      ...(dflt !== undefined ? { default: dflt } : {}),
+      options,
+    };
   });
 
   const c = m.contributes === undefined ? {} : obj(m.contributes, "contributes", ["views", "taskSources", "rightSidebarTabs", "settingsPanel", "routes", "internalRoutes", "webhooks", "mcpServers", "skills", "migrations", "attention", "modelAdvisor"]);

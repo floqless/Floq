@@ -8,7 +8,11 @@ export function initialDraft(decls: PluginSettingDecl[], values: PluginSettingVa
   const draft: Draft = {};
   for (const d of decls) {
     const v = values[d.key];
-    draft[d.key] = d.type === "boolean" ? String(v === true) : v === undefined || v === null ? "" : String(v);
+    if (d.type === "boolean") {
+      draft[d.key] = String(typeof v === "boolean" ? v : d.default === true);
+    } else {
+      draft[d.key] = v === undefined || v === null ? (d.default === undefined ? "" : String(d.default)) : String(v);
+    }
   }
   return draft;
 }

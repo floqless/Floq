@@ -73,13 +73,15 @@
       "key": "applyEffort",
       "type": "boolean",
       "label": "Apply reasoning effort",
-      "description": "On by default."
+      "description": "On by default.",
+      "default": true
     },
     {
       "key": "sendRole",
       "type": "boolean",
       "label": "Send the role name",
-      "description": "On by default."
+      "description": "On by default.",
+      "default": true
     }
   ],
   "contributes": {

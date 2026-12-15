@@ -88,3 +88,19 @@ test("access: owner is only valid for install scope; the default is everyone", (
   rejects({ ...valid(), scope: "user", access: "owner" }, /access/);
   rejects({ ...valid(), access: "nobody" }, /access/);
 });
+
+test("settings default field is parsed and type-checked", () => {
+  const m = parseManifest({
+    ...valid(),
+    settings: [
+      { key: "applyEffort", type: "boolean", label: "Apply effort", default: true },
+      { key: "floor", type: "number", label: "Floor", default: 0.6 },
+      { key: "mode", type: "select", label: "Mode", default: "a", options: [{ value: "a", label: "A" }] },
+    ],
+  });
+  assert.equal(m.settings[0]?.default, true);
+  assert.equal(m.settings[1]?.default, 0.6);
+  assert.equal(m.settings[2]?.default, "a");
+  rejects({ ...valid(), settings: [{ key: "flag", type: "boolean", label: "Flag", default: "true" }] }, /settings\[0\]\.default must be a boolean/);
+  rejects({ ...valid(), settings: [{ key: "mode", type: "select", label: "Mode", default: "b", options: [{ value: "a", label: "A" }] }] }, /settings\[0\]\.default must match one of options/);
+});

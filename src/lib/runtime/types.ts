@@ -728,6 +728,7 @@ export interface PluginSettingDecl {
   label: string;
   description?: string;
   required?: boolean;
+  default?: string | number | boolean;
   options?: { value: string; label: string }[];
 }
 export interface PluginViewDecl { id: string; label: string; icon?: string }
