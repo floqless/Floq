@@ -1,0 +1,33 @@
+{
+  "id": "gen-dec-fixture",
+  "model": "typesafe/jev-1.14-20261014",
+  "provider": "TypeSafe",
+  "answers": {
+    "tier": {
+      "type": "choice",
+      "choice": "complex",
+      "probabilities": {
+        "simple": 0.01,
+        "medium": 0.09,
+        "complex": 0.85,
+        "reasoning": 0.05
+      },
+      "confidence": 0.85
+    },
+    "effort": {
+      "type": "score",
+      "score": 1.84,
+      "probabilities": {
+        "0": 0.01,
+        "1": 0.14,
+        "2": 0.85
+      },
+      "confidence": 0.85
+    }
+  },
+  "usage": {
+    "input_tokens": 128,
+    "output_tokens": 0,
+    "cost": 0.0000384
+  }
+}
