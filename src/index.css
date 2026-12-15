@@ -128,8 +128,8 @@
 
 /* === PROVIDER THEMES (src/lib/provider-theme.ts mirrors these) ===================================
    Apply with data-provider="claude|codex|opencode|antigravity|shell". Unknown providers inherit the app accent.
-   .provider-header: tint + 2px top strip (role colour when the agent has a role) (background-image only, so the material keeps its surface colour).
-   .provider-frame: dialog rim. .provider-view: 2px strip over a full terminal view. Nothing here changes layout. */
+   Provider identity stays restrained: icons, selected canvas card border, terminal cursor/selection/links,
+   and explicit provider-picker selections. No coloured header strips, tints, or unselected card/dialog borders. */
 :root {
   --provider-accent: var(--primary-text);
   --provider-accent-foreground: var(--primary-foreground);
@@ -155,27 +155,12 @@
   --provider-accent-muted: color-mix(in oklab, var(--provider-accent) 45%, var(--border));
   --provider-rim: var(--provider-accent-muted);
 }
-/* Codex / OpenAI is black and white; green-teal stays on lines and icons. */
-[data-provider="codex"] { --provider-tint: color-mix(in oklab, var(--foreground) 6%, transparent); }
 @media not (forced-colors: active) {
-  /* Specific enough to win over the unlayered material rules further down. */
-  [data-provider].canvas-node-wrap > .canvas-agent-card-material { border-color: var(--provider-rim); }
   /* The card's Send button and drop highlight use the accent, not the app primary. */
   [data-provider].canvas-node-wrap .canvas-node-message-bar { --primary: var(--provider-accent); --primary-foreground: var(--provider-accent-foreground); --primary-hover: color-mix(in oklab, var(--provider-accent) 88%, var(--foreground)); }
+  /* Specific enough to win over the unlayered material rules further down when selected. */
   [data-provider].canvas-node-wrap > .canvas-agent-card-material[data-selected="true"] { border-color: var(--provider-accent); }
-  :root .provider-frame.provider-frame[data-provider] { border: 1px solid var(--provider-rim); }
-  :root .provider-header.provider-header:is([data-provider], [data-provider] *) {
-    background-image: linear-gradient(var(--role-accent, var(--provider-accent)), var(--role-accent, var(--provider-accent))), linear-gradient(var(--role-tint, var(--provider-tint)), var(--role-tint, var(--provider-tint)));
-    background-size: 100% 2px, 100% 100%;
-    background-repeat: no-repeat;
-  }
-  [data-provider].provider-view::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px; z-index: 15; pointer-events: none; background: var(--role-accent, var(--provider-accent)); }
 }
-/* Role colour: data-role + the two hexes come from roleThemeProps() (src/lib/role-icons.tsx). */
-[data-role] { --role-accent: var(--role-light); --role-tint: color-mix(in oklab, var(--role-accent) 10%, transparent); }
-:is(.dark, .canvas-chrome-dark) [data-role] { --role-accent: var(--role-dark); }
-.canvas-chrome-light [data-role] { --role-accent: var(--role-light); }
-.role-chip:is([data-role], [data-role] *) { color: var(--role-accent); border-color: color-mix(in oklab, var(--role-accent) 45%, transparent); background-color: var(--role-tint); }
 /* Hovered terminal links (xterm has no theme colour for them). */
 [data-provider] .xterm-rows span[style*="text-decoration: underline"] { color: var(--provider-accent) !important; }
 /* === END PROVIDER THEMES ======================================================================= */
