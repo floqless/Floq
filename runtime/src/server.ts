@@ -2289,7 +2289,9 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
     };
 
     const replay = session.replaySince(since);
+    let initialResizePending = since === 0 && replay.truncatedBytes > 0 && session.provider === "opencode";
     push({ type: "hello", server: info(), session: session.toSummary(), truncated: replay.truncatedBytes });
+    if (replay.modePrefix && replay.chunks.length > 0) pushOutput(replay.chunks[0].seq, replay.modePrefix, replay.chunks[0].ts);
     for (const chunk of replay.chunks) pushOutput(chunk.seq, chunk.data, chunk.ts);
     flush(); // replay ends on its own frame, so no frame mixes replay and live output
     replaying = false;
@@ -2313,7 +2315,12 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
           break;
         case "resize":
           if (Number.isFinite(frame.cols) && Number.isFinite(frame.rows)) {
-            session.resize(clampInt(frame.cols, 20, 500), clampInt(frame.rows, 5, 200));
+            const cols = clampInt(frame.cols, 20, 500);
+            const rows = clampInt(frame.rows, 5, 200);
+            const needsNudge = initialResizePending && cols === session.cols && rows === session.rows;
+            initialResizePending = false;
+            session.resize(cols, rows);
+            if (needsNudge) session.nudgeRedraw?.();
           }
           break;
         case "interrupt":

@@ -78,6 +78,9 @@ export class Session {
   private readonly chunks: OutputChunk[] = [];
   private _bufferedBytes = 0;
   private _droppedBytes = 0;
+  /** Latest DEC private mode state across output so truncated replays re-enter alt-screen/mouse/paste cleanly. */
+  private readonly decModes = new Set<number>();
+  private modeTail = "";
   /** Preview / DevTools URLs seen in this run's output (app-debug spec 1). */
   private readonly debugLinkTracker = new DebugLinkTracker();
 
@@ -86,6 +89,7 @@ export class Session {
   private exitedPromise: Promise<void>;
   private resolveExited!: () => void;
   private ptyExited = false;
+  private redrawTimer: NodeJS.Timeout | undefined;
   /** Login terminals keep one wide size so tokens are never hard-wrapped. */
   fixedSize = false;
 
@@ -189,12 +193,43 @@ export class Session {
     return this.exitedPromise;
   }
 
+  private trackModes(data: string): void {
+    const combined = this.modeTail + data;
+    if (combined.includes("\x1b[?")) {
+      for (const match of combined.matchAll(/\x1b\[\?(\d+(?:;\d+)*)([hl])/g)) {
+        const enable = match[2] === "h";
+        for (const part of match[1].split(";")) {
+          const code = Number(part);
+          if (code === 1049 || code === 1047 || code === 47) {
+            this.decModes.delete(1049);
+            this.decModes.delete(1047);
+            this.decModes.delete(47);
+            if (enable) this.decModes.add(code);
+          } else if (code === 1000 || code === 1002 || code === 1003 || code === 1006 || code === 2004 || code === 25) {
+            if (enable) this.decModes.add(code);
+            else this.decModes.delete(code);
+          }
+        }
+      }
+    }
+    this.modeTail = combined.length > 24 ? combined.slice(-24) : combined;
+  }
+
+  private modePrefix(): string {
+    const seqs: string[] = [];
+    for (const code of [1049, 1047, 47, 1000, 1002, 1003, 1006, 2004]) {
+      if (this.decModes.has(code)) seqs.push(`\x1b[?${code}h`);
+    }
+    return seqs.join("");
+  }
+
   private handleData(data: string): void {
     if (this.disposed) return;
     this._lastActivity = Date.now();
     const seq = ++this._seq;
     const bytes = Buffer.byteLength(data, "utf8");
 
+    this.trackModes(data);
     this.chunks.push({ seq, data, ts: this._lastActivity });
     this._bufferedBytes += bytes;
 
@@ -248,10 +283,14 @@ export class Session {
   }
 
   /** Output retained in memory, oldest first. */
-  replaySince(sinceSeq: number): { chunks: OutputChunk[]; truncatedBytes: number } {
+  replaySince(sinceSeq: number): { chunks: OutputChunk[]; truncatedBytes: number; modePrefix?: string } {
+    const chunks = this.chunks.filter((chunk) => chunk.seq > sinceSeq);
+    const truncated = this._droppedBytes > 0 && chunks.length > 0 && sinceSeq < chunks[0].seq;
+    const prefix = truncated ? this.modePrefix() : "";
     return {
-      chunks: this.chunks.filter((chunk) => chunk.seq > sinceSeq),
+      chunks,
       truncatedBytes: this._droppedBytes,
+      ...(prefix ? { modePrefix: prefix } : {}),
     };
   }
 
@@ -264,6 +303,9 @@ export class Session {
   resize(cols: number, rows: number): void {
     if (this.fixedSize) return;
     if (!this.isAlive || this.disposed) return;
+    clearTimeout(this.redrawTimer);
+    this.redrawTimer = undefined;
+    const changed = cols !== this._cols || rows !== this._rows;
     this._cols = cols;
     this._rows = rows;
     try {
@@ -274,6 +316,29 @@ export class Session {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+    if (changed) this.emit({ type: "state", session: this.toSummary() });
+  }
+
+  /** Forces full-screen TUIs like OpenCode to emit a fresh repaint when SIGWINCH was skipped (same cols/rows after truncated replay). */
+  nudgeRedraw(): void {
+    if (this.fixedSize || !this.isAlive || this.disposed) return;
+    const cols = this._cols;
+    const rows = this._rows;
+    const nudgeCols = cols > 20 ? cols - 1 : cols + 1;
+    clearTimeout(this.redrawTimer);
+    try {
+      this.pty.resize(nudgeCols, rows);
+    } catch {
+      return;
+    }
+    this.redrawTimer = setTimeout(() => {
+      this.redrawTimer = undefined;
+      if (!this.isAlive || this.disposed || this._cols !== cols || this._rows !== rows) return;
+      try {
+        this.pty.resize(cols, rows);
+      } catch { /* ignore */ }
+    }, 200);
+    this.redrawTimer.unref?.();
   }
 
   interrupt(): void {
@@ -294,6 +359,8 @@ export class Session {
 
   dispose(): void {
     if (this.disposed) return;
+    clearTimeout(this.redrawTimer);
+    this.redrawTimer = undefined;
     this.kill("SIGTERM");
     this.disposed = true;
     this.listeners.clear();
@@ -301,6 +368,8 @@ export class Session {
 
   /** Stop the PTY and wait for its process to exit before a same-ID session is resumed. */
   async disposeAndWait(graceMs = 5_000, killWaitMs = 2_000): Promise<boolean> {
+    clearTimeout(this.redrawTimer);
+    this.redrawTimer = undefined;
     if (!this.disposed) this.kill("SIGTERM");
     let exited = await this.waitForExit(graceMs);
     if (!exited && !this.disposed) {

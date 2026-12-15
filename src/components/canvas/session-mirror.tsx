@@ -2,7 +2,8 @@ import { memo, useEffect, useRef } from "react";
 import { createWriteBatcher } from "@/lib/terminal-write-batcher";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { MONO_FONT_FAMILY, loadMonoFont } from "@/lib/fonts";
+import { MONO_FONT_FAMILY, loadMonoFont, watchMonoFontLoad } from "@/lib/fonts";
+import { registerUnicode11 } from "@/lib/terminal-unicode";
 import { useRuntime } from "@/lib/runtime/store";
 import { minimumContrastRatio, terminalTheme, useTerminalDark } from "@/lib/terminal-theme";
 import type { ServerFrame, SessionSummary } from "@/lib/runtime/types";
@@ -71,6 +72,7 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let observer: ResizeObserver | undefined;
+    let stopFontWatch: (() => void) | undefined;
     let lastSeq = 0;
     let run: string | null = null;
     let attempt = 0;
@@ -117,9 +119,9 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
       };
     };
 
-    void loadMonoFont().catch(() => undefined).then(() => {
+    void loadMonoFont(13).catch(() => undefined).then(() => {
       if (disposed) return;
-      term = new Terminal({
+      const created = new Terminal({
         cols: Math.min(initial.current.cols || 120, 400),
         rows: Math.min(initial.current.rows || 30, 200),
         fontSize: 13,
@@ -132,11 +134,19 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
         cursorInactiveStyle: "none",
         allowProposedApi: true,
       });
-      term.open(stage);
-      termRef.current = term;
+      registerUnicode11(created);
+      created.open(stage);
+      term = created;
+      termRef.current = created;
       snapshots.set(id, () => (term ? bufferText(term) : ""));
       observer = new ResizeObserver(rescale);
       observer.observe(host);
+      observer.observe(stage);
+      stopFontWatch = watchMonoFontLoad(() => {
+        created.options.fontFamily = `${MONO_FONT_FAMILY}, monospace`;
+        created.options.fontFamily = MONO_FONT_FAMILY;
+        requestAnimationFrame(rescale);
+      });
       requestAnimationFrame(rescale);
       connect();
     });
@@ -146,6 +156,7 @@ export default memo(function SessionMirror({ session, interactive = false }: { s
       batch.dispose();
       clearTimeout(timer);
       observer?.disconnect();
+      stopFontWatch?.();
       ws?.close();
       if (term) lastLines.set(id, bufferText(term, 14));
       snapshots.delete(id);

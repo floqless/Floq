@@ -34,7 +34,8 @@ export const STATE_DOT: Record<SessionState, string> = {
     failed: "bg-destructive",
 };
 import { openExternal } from "@/lib/open-external";
-import { MONO_FONT_FAMILY, loadMonoFont } from "@/lib/fonts";
+import { MONO_FONT_FAMILY, loadMonoFont, watchMonoFontLoad } from "@/lib/fonts";
+import { registerUnicode11 } from "@/lib/terminal-unicode";
 import { effectiveScrollback, loadPerformancePrefs, loadTerminalPrefs, usePerformancePrefs, useTerminalPrefs } from "@/lib/prefs";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { ClientFrame, ServerFrame, SessionState, SessionSummary } from "@/lib/runtime/types";
@@ -85,10 +86,12 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
     const hostRef = useRef<HTMLDivElement>(null);
     const termRef = useRef<Terminal | null>(null);
     const fitRef = useRef<FitAddon | null>(null);
+    const doFitRef = useRef<() => void>(() => undefined);
     const searchAddonRef = useRef<SearchAddon | null>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const wsRef = useRef<WebSocket | null>(null);
+    const sentResizeRef = useRef<{ ws: WebSocket; cols: number; rows: number } | null>(null);
     // Keystrokes typed while the stream reconnects; sent, in order, as soon as it is open again.
     const heldInputRef = useRef(new HeldInput());
     const holdInput = (data: string) => {
@@ -270,7 +273,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         let cleanup: (() => void) | undefined;
 
         // xterm measures glyphs on open, so wait for the mono font first.
-        void loadMonoFont().then(() => {
+        void loadMonoFont(loadTerminalPrefs().fontSize).then(() => {
             if (disposed) return;
             cleanup = setup(host);
             setTermReady(true);
@@ -283,11 +286,12 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         };
 
         function setup(host: HTMLDivElement) {
+        const initialPrefs = loadTerminalPrefs();
         const term = new Terminal({
             fontFamily: MONO_FONT_FAMILY,
-            fontSize: loadTerminalPrefs().fontSize,
-            cursorStyle: loadTerminalPrefs().cursorStyle,
-            cursorBlink: loadTerminalPrefs().cursorBlink,
+            fontSize: initialPrefs.fontSize,
+            cursorStyle: initialPrefs.cursorStyle,
+            cursorBlink: initialPrefs.cursorBlink,
             scrollback: effectiveScrollback(loadPerformancePrefs()),
             smoothScrollDuration: 0,
             allowProposedApi: true,
@@ -297,6 +301,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
             // OSC 8 links carry a label the agent chooses: show the real target and open only on an explicit click.
             linkHandler: { activate: (_event, uri) => { toast("Open this link?", { description: uri.length > 300 ? `${uri.slice(0, 300)}…` : uri, action: { label: "Open", onClick: () => void openExternal(uri) } }); }, allowNonHttpProtocols: false },
         });
+        registerUnicode11(term);
         const fit = new FitAddon();
         const search = new SearchAddon();
         term.loadAddon(fit);
@@ -313,6 +318,9 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                 // Reconnecting (runtime restart, network blip): hold keystrokes instead of dropping them.
                 if (frame.type === "input") holdInput(frame.data);
                 return;
+            }
+            if (frame.type === "resize") {
+                sentResizeRef.current = { ws, cols: frame.cols, rows: frame.rows };
             }
             // Keep each frame well under the server's 256 KB cap (UTF-8 can be 3 bytes per char).
             if (frame.type === "input" && frame.data.length > MAX_INPUT_CHARS) {
@@ -446,7 +454,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         host.addEventListener("contextmenu", onContextMenu);
         const doFit = () => {
             // Hidden tabs (display: none) have no size; fitting would collapse the terminal.
-            if (host.clientWidth === 0 || host.clientHeight === 0) return;
+            if (!activeRef.current || host.clientWidth === 0 || host.clientHeight === 0) return;
             try {
                 const dims = fit.proposeDimensions();
                 if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows)) return;
@@ -463,22 +471,34 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                 /* not laid out yet */
             }
         };
-        // Debounced so dragging the right panel's resize handle refits once the size settles.
+        doFitRef.current = doFit;
+        // Debounced so dragging a resize handle or maximizing settles before sending SIGWINCH to TUIs.
         let refitTimer: ReturnType<typeof setTimeout> | undefined;
         const refit = () => {
             clearTimeout(refitTimer);
-            refitTimer = setTimeout(doFit, 80);
+            refitTimer = setTimeout(doFit, 100);
         };
 
-        const data = term.onData((d) => send({ type: "input", data: d }));
+        // Ignore parser-triggered terminal query replies generated while parsing historical replay output.
+        const data = term.onData((d) => { if (!replayingRef.current) send({ type: "input", data: d }); });
         const resize = term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
         const observer = new ResizeObserver(refit);
         observer.observe(host);
+        window.addEventListener("resize", refit);
+        const stopFontWatch = watchMonoFontLoad(() => {
+            // Nudge fontFamily so xterm re-measures CharSizeService + DomRenderer WidthCache after late webfont load.
+            term.options.fontFamily = `${MONO_FONT_FAMILY}, monospace`;
+            term.options.fontFamily = MONO_FONT_FAMILY;
+            doFit();
+        });
         doFit();
 
         return () => {
             clearTimeout(refitTimer);
             observer.disconnect();
+            window.removeEventListener("resize", refit);
+            stopFontWatch();
+            doFitRef.current = () => undefined;
             host.removeEventListener("paste", onPasteCapture, true);
             host.removeEventListener("contextmenu", onContextMenu);
             host.removeEventListener("mousedown", onMouseDown);
@@ -499,15 +519,21 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
     useEffect(() => {
         const term = termRef.current;
         if (!term) return;
+        const fontSizeChanged = term.options.fontSize !== termPrefs.fontSize;
         term.options.fontSize = termPrefs.fontSize;
         term.options.cursorStyle = termPrefs.cursorStyle;
         term.options.cursorBlink = termPrefs.cursorBlink;
         term.options.scrollback = effectiveScrollback(performancePrefs);
         term.options.smoothScrollDuration = performancePrefs.smoothTerminalScrolling && !performancePrefs.reduceMotion ? 100 : 0;
-        try {
-            fitRef.current?.fit();
-        } catch {
-            /* hidden */
+        if (fontSizeChanged) {
+            void loadMonoFont(termPrefs.fontSize).then(() => {
+                if (termRef.current !== term) return;
+                term.options.fontFamily = `${MONO_FONT_FAMILY}, monospace`;
+                term.options.fontFamily = MONO_FONT_FAMILY;
+                doFitRef.current();
+            });
+        } else {
+            doFitRef.current();
         }
     }, [termPrefs, performancePrefs, termReady]);
 
@@ -520,18 +546,25 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         let attempt = 0;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let reloadTimer: ReturnType<typeof setTimeout> | undefined;
-        // One xterm write per animation frame instead of one per websocket frame.
+        // One xterm write per animation frame (and whole DEC 2026 blocks) instead of one per websocket frame.
         const batch = createWriteBatcher(() => termRef.current);
 
         const connect = () => {
             const term = termRef.current;
             if (stopped || !term) return;
+            doFitRef.current();
             const ws = new WebSocket(client.streamUrl(sessionId, lastSeqRef.current));
             wsRef.current = ws;
 
             ws.onopen = () => {
                 attempt = 0;
-                ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows } satisfies ClientFrame));
+                doFitRef.current();
+                const sent = sentResizeRef.current;
+                if (!sent || sent.ws !== ws || sent.cols !== term.cols || sent.rows !== term.rows) {
+                    const frame = { type: "resize", cols: term.cols, rows: term.rows } satisfies ClientFrame;
+                    sentResizeRef.current = { ws, cols: term.cols, rows: term.rows };
+                    ws.send(JSON.stringify(frame));
+                }
                 flushHeldInput(ws);
             };
             ws.onmessage = (event) => {
@@ -550,14 +583,15 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                         // Every output frame with seq <= hello.session.seq is buffered replay; the server
                         // builds hello and the replay in one tick, so later frames are live.
                         replayUntilRef.current = frame.session.seq;
-                        replayingRef.current = true;
-                        replayDoneRef.current = false;
-                        replayBoundaryRef.current = false;
-                        if (lastSeqRef.current < frame.session.seq) {
+                        const hasReplay = lastSeqRef.current < frame.session.seq;
+                        replayingRef.current = hasReplay;
+                        replayDoneRef.current = !hasReplay;
+                        replayBoundaryRef.current = !hasReplay;
+                        if (hasReplay) {
                             setReloading(true);
 
                             clearTimeout(reloadTimer);
-                            reloadTimer = setTimeout(() => { term.scrollToBottom(); setReloading(false); }, 4_000);
+                            reloadTimer = setTimeout(() => { replayingRef.current = false; term.scrollToBottom(); setReloading(false); }, 4_000);
                         }
                         upsertRef.current(frame.session);
                         if (restarted) {
@@ -588,7 +622,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                                 replayDoneRef.current = true;
                                 clearTimeout(reloadTimer);
                                 batch.flush();
-                                term.write("", () => { term.scrollToBottom(); setReloading(false); });
+                                term.write("", () => { replayingRef.current = false; term.scrollToBottom(); setReloading(false); });
                             }
                             outputRef.current?.(frame.data);
                         }
@@ -634,22 +668,21 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         term.refresh(0, term.rows - 1);
     }, [dark, transparentBackground, termReady, session?.provider]);
 
-    // Refit and focus when the tab becomes visible.
+    // Refit and focus when the tab becomes visible or the terminal finishes mounting.
     useEffect(() => {
-        if (!active) return;
+        if (!active || !termReady) return;
         const frame = requestAnimationFrame(() => {
+            doFitRef.current();
             const host = hostRef.current;
-            if (host && host.clientWidth > 0) {
-                try {
-                    fitRef.current?.fit();
-                } catch {
-                    /* ignore */
-                }
-                if (focusOnActive) termRef.current?.focus();
-            }
+            if (host && host.clientWidth > 0 && host.clientHeight > 0 && focusOnActive) termRef.current?.focus();
         });
-        return () => cancelAnimationFrame(frame);
-    }, [active]);
+        // Re-check once dialog/view open transitions settle.
+        const settle = setTimeout(() => { doFitRef.current(); }, 180);
+        return () => {
+            cancelAnimationFrame(frame);
+            clearTimeout(settle);
+        };
+    }, [active, termReady]);
 
     async function resume() {
         if (!client || resumingRef.current) return;

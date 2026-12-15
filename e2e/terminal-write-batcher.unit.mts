@@ -40,3 +40,46 @@ test("a huge backlog flushes without waiting for a frame", () => {
   b.push("abcdef");
   assert.deepEqual(writes, ["abcdef"]);
 });
+
+test("DEC 2026 synchronized update stays buffered across rAF until ESU arrives", () => {
+  const { b, writes, tick } = setup();
+  b.push("\x1b[?2026h\x1b[1;1Hpart1");
+  tick();
+  assert.deepEqual(writes, []);
+  b.push("\x1b[2;1Hpart2\x1b[?2026l");
+  tick();
+  assert.deepEqual(writes, ["\x1b[?2026h\x1b[1;1Hpart1\x1b[2;1Hpart2\x1b[?2026l"]);
+});
+
+test("completed DEC 2026 frame flushes on rAF while trailing unclosed BSU waits", () => {
+  const { b, writes, tick } = setup();
+  b.push("\x1b[?2026hframe1\x1b[?2026l\x1b[?2026hframe2-head");
+  tick();
+  assert.deepEqual(writes, ["\x1b[?2026hframe1\x1b[?2026l"]);
+  b.push("-tail\x1b[?2026l");
+  tick();
+  assert.deepEqual(writes, ["\x1b[?2026hframe1\x1b[?2026l", "\x1b[?2026hframe2-head-tail\x1b[?2026l"]);
+});
+
+test("split DEC 2026 BSU/ESU markers across chunks are still tracked", () => {
+  const { b, writes, tick } = setup();
+  b.push("\x1b[?202");
+  b.push("6hbody");
+  tick();
+  assert.deepEqual(writes, []);
+  b.push("\x1b[?2026");
+  b.push("l");
+  tick();
+  assert.deepEqual(writes, ["\x1b[?2026hbody\x1b[?2026l"]);
+});
+
+test("unclosed DEC 2026 block still flushes at maxSyncChars or explicit flush", () => {
+  const x = setup({ maxChars: 4, maxSyncChars: 20 });
+  x.b.push("\x1b[?2026h1234567890123");
+  assert.deepEqual(x.writes, ["\x1b[?2026h1234567890123"]);
+
+  const y = setup();
+  y.b.push("\x1b[?2026hpartial");
+  y.b.flush();
+  assert.deepEqual(y.writes, ["\x1b[?2026hpartial"]);
+});
