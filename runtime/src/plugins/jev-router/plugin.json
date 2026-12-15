@@ -4,22 +4,44 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "tier": "core",
-  "description": "Picks the model tier and effort of \"auto\" recruits with TypeSafe Jev. Privacy: when on, the role and up to 4 KB of the recruit task (scrubbed of secrets) are sent to OpenRouter/TypeSafe, outside EU in-region routing.",
+  "description": "Picks the model tier and effort of \"auto\" recruits with TypeSafe Jev (direct TypeSafe API or OpenRouter). Privacy: when on, the role and up to 4 KB of the recruit task (scrubbed of secrets) are sent to TypeSafe (US-hosted) or OpenRouter/TypeSafe, outside EU in-region routing.",
   "icon": "Route",
   "scope": "user",
   "secrets": [
     {
+      "name": "JEV_API_KEY",
+      "description": "TypeSafe Jev API key",
+      "required": false
+    },
+    {
       "name": "OPENROUTER_API_KEY",
       "description": "OpenRouter API key, used only for the Decisions API.",
-      "required": true
+      "required": false
     }
   ],
   "network": {
     "allow": [
-      "openrouter.ai"
+      "openrouter.ai",
+      "api.typesafe.ai"
     ]
   },
   "settings": [
+    {
+      "key": "provider",
+      "type": "select",
+      "label": "Provider",
+      "description": "Default: TypeSafe direct when JEV_API_KEY is set, else OpenRouter.",
+      "options": [
+        {
+          "value": "typesafe",
+          "label": "TypeSafe direct"
+        },
+        {
+          "value": "openrouter",
+          "label": "OpenRouter"
+        }
+      ]
+    },
     {
       "key": "model",
       "type": "select",

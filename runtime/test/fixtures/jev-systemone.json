@@ -1,0 +1,35 @@
+{
+  "model": "jev-1.14.0",
+  "answers": {
+    "tier": {
+      "type": "choice",
+      "choice": "complex",
+      "confidence": 0.85,
+      "probabilities": {
+        "simple": 0.01,
+        "medium": 0.09,
+        "complex": 0.85,
+        "reasoning": 0.05
+      }
+    },
+    "effort": {
+      "type": "score",
+      "score": 1.84,
+      "confidence": 0.85,
+      "legend": {
+        "0": "low",
+        "1": "medium",
+        "2": "high"
+      },
+      "probabilities": {
+        "0": 0.01,
+        "1": 0.14,
+        "2": 0.85
+      }
+    }
+  },
+  "usage": {
+    "input_tokens": 128,
+    "output_tokens": 24
+  }
+}

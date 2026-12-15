@@ -1,6 +1,7 @@
 /**
- * Model advice from TypeSafe's Jev through OpenRouter's Decisions API: one call, two typed questions (tier and effort), no completion.
- * The core scrubs and caps the task and owns the deadline; this plugin only asks, parses and caches. The task is never logged or stored.
+ * Model advice from TypeSafe's Jev (directly via System One API or through OpenRouter's Decisions API): one call, two typed questions
+ * (tier and effort), no completion. The core scrubs and caps the task and owns the deadline; this plugin only asks, parses and caches.
+ * The task and API keys are never logged or stored.
  */
 import { createHash } from "node:crypto";
 import { definePlugin, type ModelAdvice, type ModelAdviceRequest, type PluginContext, type ReasoningEffort } from "../sdk.js";
@@ -8,8 +9,10 @@ import type { ModelTier } from "../../modelTiers.js";
 import manifest from "./plugin.json" with { type: "json" };
 
 export const DECISIONS_URL = "https://openrouter.ai/api/v1/decisions";
+export const TYPESAFE_URL = "https://api.typesafe.ai/v1/systemone";
 export const DEFAULT_MODEL = "typesafe/jev-1.14";
-const MODELS = [DEFAULT_MODEL, "~typesafe/jev-latest"];
+export const TYPESAFE_DEFAULT_MODEL = "jev-1.14.0";
+export type JevProvider = "typesafe" | "openrouter";
 export const CACHE_KEY = "advice-cache";
 export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const CACHE_MAX = 500;
@@ -31,6 +34,12 @@ const QUESTIONS = {
   effort: { type: "score", instructions: "How much deliberate reasoning per step does the task need?", criteria: EFFORTS },
 };
 
+export function resolveModel(setting: unknown, provider: JevProvider): string {
+  const latest = setting === "~typesafe/jev-latest" || setting === "jev-latest";
+  if (provider === "typesafe") return latest ? "jev-latest" : TYPESAFE_DEFAULT_MODEL;
+  return latest ? "~typesafe/jev-latest" : DEFAULT_MODEL;
+}
+
 export function requestBody(request: Pick<ModelAdviceRequest, "role" | "capability" | "task">, model: string, sendRole: boolean): Record<string, unknown> {
   const role = sendRole && request.role ? "Role: " + request.role + (request.capability ? " (" + request.capability + ")" : "") + "\n" : "";
   return { model, state: role + "Task:\n" + request.task, questions: QUESTIONS };
@@ -47,7 +56,9 @@ export function parseDecision(body: unknown, model: string): ModelAdvice | null 
   if (!mapped) return null;
   // A score is a probability-weighted position on the 0-based scale: the nearest level counts.
   const effort = reply?.answers?.effort;
-  const level = effort?.type === "score" && typeof effort.score === "number" ? EFFORTS[Math.round(effort.score)] : undefined;
+  const level = effort?.type === "score" && typeof effort.score === "number" && Number.isFinite(effort.score)
+    ? EFFORTS[Math.round(effort.score)]
+    : undefined;
   const cost = reply?.usage?.cost;
   return {
     tier: mapped,
@@ -68,11 +79,31 @@ export function cacheKey(request: Pick<ModelAdviceRequest, "provider" | "role" |
 
 type Cache = Record<string, { at: number; advice: ModelAdvice }>;
 
+async function resolveProviderAndKey(
+  ctx: PluginContext,
+  userId: string,
+  setting: unknown,
+): Promise<{ provider: JevProvider; key: string } | null> {
+  if (setting === "typesafe") {
+    const key = await ctx.secrets.get(userId, "JEV_API_KEY");
+    return key ? { provider: "typesafe", key } : null;
+  }
+  if (setting === "openrouter") {
+    const key = await ctx.secrets.get(userId, "OPENROUTER_API_KEY");
+    return key ? { provider: "openrouter", key } : null;
+  }
+  const jevKey = await ctx.secrets.get(userId, "JEV_API_KEY");
+  if (jevKey) return { provider: "typesafe", key: jevKey };
+  const orKey = await ctx.secrets.get(userId, "OPENROUTER_API_KEY");
+  return orKey ? { provider: "openrouter", key: orKey } : null;
+}
+
 async function advise(ctx: PluginContext, request: ModelAdviceRequest, now: () => number): Promise<ModelAdvice | null> {
-  const key = await ctx.secrets.get(request.userId, "OPENROUTER_API_KEY");
-  if (!key) return null;
   const settings = await ctx.settings.get(request.userId);
-  const model = MODELS.includes(settings.model as string) ? (settings.model as string) : DEFAULT_MODEL;
+  const auth = await resolveProviderAndKey(ctx, request.userId, settings.provider);
+  if (!auth) return null;
+  const model = resolveModel(settings.model, auth.provider);
+  const url = auth.provider === "typesafe" ? TYPESAFE_URL : DECISIONS_URL;
   const sendRole = settings.sendRole !== false;
   const hash = cacheKey(request, model, sendRole);
   const cache = ((await ctx.kv.get(request.userId, CACHE_KEY)) ?? {}) as Cache;
@@ -80,13 +111,13 @@ async function advise(ctx: PluginContext, request: ModelAdviceRequest, now: () =
   if (hit && now() - hit.at < CACHE_TTL_MS) return { ...hit.advice, costUsd: 0, cached: true };
   if (request.signal.aborted) return null;
 
-  const response = await ctx.fetch(DECISIONS_URL, {
+  const response = await ctx.fetch(url, {
     method: "POST",
-    headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+    headers: { authorization: "Bearer " + auth.key, "content-type": "application/json" },
     body: JSON.stringify(requestBody(request, model, sendRole)),
   });
   // No retry, not even on 429: the recruit is waiting. The core's circuit breaker counts the failure.
-  if (!response.ok) throw new Error("decisions request failed: HTTP " + response.status);
+  if (!response.ok) throw new Error((auth.provider === "typesafe" ? "systemone" : "decisions") + " request failed: HTTP " + response.status);
   const advice = parseDecision(response.json(), model);
 
   const floor = typeof settings.confidenceFloor === "number" ? Math.min(0.9, Math.max(0.5, settings.confidenceFloor)) : 0.6;
