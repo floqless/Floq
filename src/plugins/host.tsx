@@ -3,7 +3,7 @@ import { IconAlertTriangle } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { useRuntime } from "@/lib/runtime/store";
-import type { PluginInfo } from "@/lib/runtime/types";
+import type { PluginInfo, PluginSettingValues } from "@/lib/runtime/types";
 import { toast } from "sonner";
 import { updateToast } from "./install-ui";
 import { subscribePluginEvent, subscribePluginToasts } from "./events";
@@ -127,6 +127,15 @@ export function usePluginEvent<T = unknown>(pluginId: string, name: string, call
   const latest = useRef(callback);
   latest.current = callback;
   useEffect(() => subscribePluginEvent(pluginId, name, (data) => latest.current(data as T)), [pluginId, name]);
+}
+
+/** Reads and writes one plugin's settings (`/v1/plugins/<id>/settings`) with the signed-in user's session. */
+export function usePluginSettings(pluginId: string) {
+  const { client } = useRuntime();
+  return useMemo(() => ({
+    get: (): Promise<PluginSettingValues> => (client ? client.getPluginSettings(pluginId) : Promise.reject(new Error("Not signed in"))),
+    save: (settings: PluginSettingValues): Promise<PluginSettingValues> => (client ? client.savePluginSettings(pluginId, settings) : Promise.reject(new Error("Not signed in"))),
+  }), [client, pluginId]);
 }
 
 /** The main-area screen of a plugin view (`<pluginId>/<viewId>`). While the plugin is not active for this user it shows a disabled state, then returns Home. */

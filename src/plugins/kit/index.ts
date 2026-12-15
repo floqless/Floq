@@ -30,6 +30,7 @@ export { PluginPage } from "./plugin-page";
 export { PluginState, type PluginStateKind, type PluginStateProps } from "./plugin-state";
 export { PluginSettingsForm } from "./plugin-settings-form";
 export { ExternalTaskRow, StatusCategoryBadge, STATUS_CATEGORY_LABEL } from "./external-task-row";
-export { PluginBoundary, usePlugins, usePluginEvent, usePluginApi, usePluginUpload } from "@/plugins/host";
+export { PluginBoundary, usePlugins, usePluginEvent, usePluginApi, usePluginSettings, usePluginUpload } from "@/plugins/host";
+export type { PluginSettingValues } from "@/lib/runtime/types";
 export { resolvePluginIcon } from "@/plugins/icons";
 export { usePluginDownload } from "./plugin-download";
