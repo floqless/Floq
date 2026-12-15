@@ -218,6 +218,12 @@ export class Vault {
     return out;
   }
 
+  /** Every value of the user's vault, only for redacting text before it leaves the server: nothing is used, so nothing is audited. */
+  async redactionValues(userId: string): Promise<string[]> {
+    const result = await this.pool.query("SELECT name, value_enc FROM vault_secrets WHERE user_id = $1", [userId]);
+    return result.rows.map((row: { name: string; value_enc: string }) => decryptSecret(this.config.encryptionKey, row.value_enc, this.aad(userId, row.name)));
+  }
+
   /**
    * Server-side `floq-vault run`: the command is launched by the runtime (in the caller's sandbox) with the secrets already in its
    * environment, and only redacted, size-capped output goes back. The cleartext never travels to the agent process.

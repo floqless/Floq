@@ -47,7 +47,7 @@ Commands:
   floq project create --name NAME [--git-url URL]   create an empty named project or import a Git repository
   floq setup [--dry-run] [--agents]                              add Floq's workflow to this project's CLAUDE.md (no-op when already present)
   floq session restart                   restart this agent to reload its current configuration
-  floq models [--provider claude|codex|opencode|antigravity]
+  floq models [--provider claude|codex|opencode|antigravity] [--explain TASK [--role ID]]   (--explain: what an "auto" recruit of this task would pick; with Jev routing on, only the role and the scrubbed task are sent)
   floq roles                             one line per agent role preset (compare, then pick)
   floq role ID                           full description of a role: when to use, handoffs, model advice
   floq ask <UUID|Name> "prompt" [--timeout SECONDS] [--no-wait] [--chars N | --full]
@@ -251,7 +251,7 @@ const usage = (): never => {
 };
 
 const allowedOptions: Record<string, string[]> = {
-  top: ["project", "here", "interval", "once"], list: ["project", "here", "all-projects"], agents: ["project", "here", "all-projects"], link: [], roles: [], role: [], models: ["provider"], ask: ["timeout", "wait", "no-wait", "chars", "full", "file"], inbox: [], progress: ["percent", "status", "file"], "ask-parent": ["file"], watch: ["since", "timeout", "reply"], wait: ["timeout", "chars", "full"], check: ["chars", "full"],
+  top: ["project", "here", "interval", "once"], list: ["project", "here", "all-projects"], agents: ["project", "here", "all-projects"], link: [], roles: [], role: [], models: ["provider", "explain", "role"], ask: ["timeout", "wait", "no-wait", "chars", "full", "file"], inbox: [], progress: ["percent", "status", "file"], "ask-parent": ["file"], watch: ["since", "timeout", "reply"], wait: ["timeout", "chars", "full"], check: ["chars", "full"],
   decision: ["question", "options-json", "detail", "ttl", "wait"],
   notify: ["title", "body", "level", "category", "action-url", "action-canvas", "action-agent", "action-settings", "action-label"],
   session: [], browser: [], port: ["protocol", "reason"], plugin: ["json"], display: [], approval: ["action", "detail", "target", "wait", "timeout", "consume"],
@@ -342,6 +342,12 @@ switch (command) {
   case "models": {
     if (named.provider !== undefined && typeof named.provider !== "string") usage();
     const requestedProvider = typeof named.provider === "string" ? named.provider : undefined;
+    if (named.explain !== undefined) {
+      if (typeof named.explain !== "string") usage();
+      const r = await call<{ decision: string }>("agents/models/explain", { provider: requestedProvider, role: named.role, task: named.explain });
+      console.log(r.decision);
+      break;
+    }
     const providers = requestedProvider ? [requestedProvider] : ["claude", "codex", "opencode", "antigravity"];
     if (providers.some((provider) => !["claude", "codex", "opencode", "antigravity"].includes(provider))) usage();
     const { models } = await call<{ models: Record<string, ModelEntry[]> }>("agents/models", { provider: requestedProvider });
@@ -787,7 +793,7 @@ switch (command) {
   }
   case "recruit": {
     if (positional.length < 1) usage();
-    const r = await call<Pick<AgentEntry, "name" | "id" | "provider" | "model"> & { skills?: string[] }>("agents/recruit", buildRecruitPayload(positional, named));
+    const r = await call<Pick<AgentEntry, "name" | "id" | "provider" | "model"> & { skills?: string[]; decision?: string }>("agents/recruit", buildRecruitPayload(positional, named));
     console.log(formatRecruitment(r));
     break;
   }
@@ -803,7 +809,7 @@ switch (command) {
         task = typeof named["task-file"] === "string" ? readBriefFile(named["task-file"]) : typeof named.task === "string" ? (named.task === "-" ? await readStdinText() : named.task) : rest.join(" ");
       } catch (error) { console.error("floq: " + errorMessage(error)); process.exit(2); }
       if (!task.trim()) { console.error("floq: --task TEXT is required"); process.exit(2); }
-      const r = await call<{ id: string; name: string; role: string; provider: string; model: string; depth: number; wired?: boolean; skills?: string[] }>("agents/subagent/recruit", { name: first, task, role: named.role, provider: named.provider, model: named.model, skills: named.skill, fallback: named.fallback, wire: named["no-wire"] !== true });
+      const r = await call<{ id: string; name: string; role: string; provider: string; model: string; depth: number; wired?: boolean; skills?: string[]; decision?: string }>("agents/subagent/recruit", { name: first, task, role: named.role, provider: named.provider, model: named.model, skills: named.skill, fallback: named.fallback, wire: named["no-wire"] !== true });
       console.log(formatSubagentRecruit(r));
     } else if (sub === "list") {
       if (first) usage();

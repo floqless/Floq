@@ -59,6 +59,9 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS recruit_skills TEXT[];
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS resume_on_boot BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS interrupted_turn BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS effort TEXT;
+    -- How an automatic model was chosen (tier, confidence, reason): never task text.
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS model_decision JSONB;
     -- Pointer history: every provider conversation an agent has had; only deleted together with the agent.
     CREATE TABLE IF NOT EXISTS agent_conversations (
       id BIGSERIAL PRIMARY KEY,

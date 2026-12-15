@@ -263,6 +263,7 @@ plugins.setSecretMigrationPort({
   remove: (userId, name, provider) => skills.removeMcp(userId, { scope: "global", provider, name }),
 });
 await plugins.load();
+manager.modelAdvisors = plugins.modelAdvisors;
 // A dead gocryptfs mount was remounted: live agent sandboxes still hold the dead mount, so restart them (guarded) and tell the user.
 const notifications = new Notifications({ pool });
 const mountStormGuard = new RestartStormGuard();

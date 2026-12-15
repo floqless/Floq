@@ -1,3 +1,5 @@
+import type { ModelDecision } from "./plugins/modelAdvisor.js";
+import type { ReasoningEffort } from "./plugins/sdk.js";
 export type ProviderId = "claude" | "codex" | "opencode" | "antigravity" | "shell";
 
 export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "opencode", "antigravity", "shell"];
@@ -41,6 +43,10 @@ export interface SessionSummary {
   sleepReason: string | null;
   /** Chosen model id, or null for the CLI default. */
   model: string | null;
+  /** Reasoning effort the CLI was started with. */
+  effort?: ReasoningEffort | null;
+  /** Set for an automatic model pick: what was chosen and why ("Auto → …" hint). */
+  modelDecision?: ModelDecision | null;
   /** Role preset id this agent was recruited with, or null (generalist). */
   role?: string | null;
   /** Session that recruited this one via the floq CLI, or null. */
@@ -125,6 +131,8 @@ export interface CreateSessionInput {
   role?: string;
   /** Model id from the provider's list in /v1/info (omit or "default" for the CLI default). */
   model?: string;
+  /** Reasoning effort for CLIs that take one (see providers.ts effortArgs); an "auto" pick may set it. */
+  effort?: ReasoningEffort;
   cols?: number;
   rows?: number;
 }

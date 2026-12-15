@@ -20,7 +20,7 @@ import { PRIMARY_CODEX_ACCOUNT, codexCredentialStamp, validCredential, type Cred
 import { nativeSubagentBlockArgs } from "./nativeSubagentBlock.js";
 import { DisplayAllocator, displayEnv } from "./display.js";
 import { artifactsGuidance, artifactsRel, ensureArtifactsDir } from "./artifacts.js";
-import { buildSessionEnv, detectVersion, forcedSessionEnv, withUserBin, mkcertEnv, getProviderDefinition, resolveModel } from "./providers.js";
+import { buildSessionEnv, detectVersion, forcedSessionEnv, withUserBin, mkcertEnv, getProviderDefinition, resolveModel, effortArgs } from "./providers.js";
 import { CodexModelCatalog, fetchCodexModelList } from "./codexModels.js";
 import { invalidModelMessage, isDefaultModel, judgeModel, modelAction, modelWarning, parseAgyLog, parseAgyModels, parseOpencodeModels, readOpencodeModel, type ModelVerdict } from "./modelCatalog.js";
 import { Session } from "./session.js";
@@ -46,6 +46,8 @@ import { resolveTierModel } from "./modelTiers.js";
 import { codexQuotaFailure, type CodexAccountFallback, type CodexQuotaFailure } from "./codexAccountFallback.js";
 import { agentStatus, analyzeTranscript, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
 import { composeRolePrompt, getAgentRole, parseRoleId, requestedModelFor } from "./roles.js";
+import { REASONING_EFFORTS, decideAutoModel, isAutoModel, type AutoModel, type ModelAdvisorRegistry, type ModelDecision } from "./plugins/modelAdvisor.js";
+import type { ReasoningEffort } from "./plugins/sdk.js";
 import { buildRecruitSkillsBlock, storedRecruitSkills } from "./recruitSkills.js";
 import { MANAGED_FILE, promoteUserPlugins } from "./claudeManagedPlugins.js";
 
@@ -193,6 +195,8 @@ interface Row {
   title_locked: boolean;
   lead: boolean;
   model: string | null;
+  effort?: ReasoningEffort | null;
+  model_decision?: ModelDecision | null;
   role?: string | null;
   parent_session_id?: string | null;
   recruit_skills?: string[] | null;
@@ -233,6 +237,8 @@ function summaryFromRow(row: Row): SessionSummary {
     resumeCount: row.resume_count,
     sleepReason: row.sleep_reason,
     model: row.model ?? null,
+    effort: row.effort ?? null,
+    modelDecision: row.model_decision ?? null,
     role: row.role ?? null,
     parentSessionId: row.parent_session_id ?? null,
     archived: row.archived_at != null,
@@ -1864,9 +1870,9 @@ export class SessionManager {
     const definition = getProviderDefinition(row.provider, this.config);
     // Claude's conversation id is the Floq session id; Codex's is discovered and stored.
     const providerId = row.provider === "claude" ? resolveClaudeConversationId(row) : row.provider_session_id;
-    const resumeArgs = resume ? definition.resumeArgs(profile, providerId, row.model) : null;
+    const resumeArgs = resume ? definition.resumeArgs(profile, providerId, row.model, row.effort) : null;
     const resuming = resumeArgs !== null;
-    const args = resumeArgs ?? definition.buildArgs(profile, row.provider === "claude" ? resolveClaudeConversationId(row) : row.id, row.model);
+    const args = resumeArgs ?? definition.buildArgs(profile, row.provider === "claude" ? resolveClaudeConversationId(row) : row.id, row.model, row.effort);
     if (row.provider === "codex") {
       const trustArgs = codexTrustArgs(
         this.shards.driver.homePath(handle),
@@ -2104,6 +2110,8 @@ export class SessionManager {
       role: row.role ?? null,
       parentSessionId: row.parent_session_id ?? null,
     });
+    session.effort = row.effort ?? null;
+    session.modelDecision = row.model_decision ?? null;
     if (codexStamp) this.codexCredentialStamps.set(session, codexStamp);
     this.live.set(row.id, session);
     try {
@@ -2562,6 +2570,21 @@ export class SessionManager {
     this.scheduleLock(session.userId);
   }
 
+  /** Plugins that advise "auto" model picks (the plugin host's registry, wired at boot). */
+  modelAdvisors: ModelAdvisorRegistry | null = null;
+
+  private autoModel(userId: string, provider: string, role: Parameters<typeof decideAutoModel>[0]["role"], task: string | null, catalog: () => Promise<ModelEntry[]>): Promise<AutoModel> {
+    return decideAutoModel({ registry: this.modelAdvisors, userId, provider, role, task, catalog, secrets: () => this.vault.redactionValues(userId) });
+  }
+
+  /** `floq models --explain`: what an "auto" recruit of this task would pick. Nothing is created. */
+  async explainModel(userId: string, provider: string, roleId: unknown, task: unknown): Promise<ModelDecision> {
+    if (!RECRUIT_PROVIDERS.includes(provider as ProviderId)) throw badRequest("provider must be one of: " + RECRUIT_PROVIDERS.join(", "), "invalid_provider");
+    if (typeof task !== "string" || !task.trim() || task.length > 20000) throw badRequest("--explain needs a task of at most 20000 characters", "invalid_task");
+    const picked = await this.autoModel(userId, provider, parseRoleId(roleId), task, () => this.providerModelList(userId, provider as ProviderId));
+    return picked.decision;
+  }
+
   async create(userId: string, profile: RuntimeProfile, input: CreateSessionInput, options: CreateSessionOptions = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
     if (!PROVIDER_IDS.includes(input.provider)) {
@@ -2580,8 +2603,14 @@ export class SessionManager {
       ? await this.providerModelList(userId, input.provider)
       : undefined;
     const requestedRole = parseRoleId(input.role);
-    // "auto", or a role with no model: the role's capability tier chooses from the catalog (CLI default when unsure).
-    const requestedModel = await requestedModelFor(input.model, requestedRole, input.provider, async () => catalogModels ?? this.providerModelList(userId, input.provider));
+    if (input.effort !== undefined && !REASONING_EFFORTS.includes(input.effort)) throw badRequest("effort must be one of: " + REASONING_EFFORTS.join(", "), "invalid_effort");
+    // "auto", or a role with no model: the role's capability tier chooses from the catalog (CLI default when unsure). A model advisor
+    // the user switched on may raise the tier. An explicit model never reaches it.
+    const catalog = async () => catalogModels ?? this.providerModelList(userId, input.provider);
+    const auto = input.provider !== "shell" && isAutoModel(input.model, requestedRole)
+      ? await this.autoModel(userId, input.provider, requestedRole, typeof input.prompt === "string" ? input.prompt : null, catalog)
+      : null;
+    const requestedModel = auto ? auto.model : await requestedModelFor(input.model, requestedRole, input.provider, catalog);
     const model = resolveModel(this.config, input.provider, requestedModel, catalogModels ?? (requestedModel && requestedModel !== "default" && input.provider !== "shell" ? await this.providerModelList(userId, input.provider) : undefined));
     if (model === "invalid") {
       throw badRequest(invalidModelMessage(input.provider, requestedModel, input.provider === "shell" ? [] : await this.providerModelList(userId, input.provider)), "invalid_model");
@@ -2592,6 +2621,12 @@ export class SessionManager {
         throw badRequest("prompt must be a non-empty string of at most 20000 characters", "invalid_prompt");
       }
       prompt = input.prompt.trim();
+    }
+    const effort = input.provider === "shell" ? null : input.effort ?? auto?.effort ?? null;
+    const decision: ModelDecision | null = auto ? { ...auto.decision, model, effort, ...(effort ? { effortApplied: effortArgs(input.provider, effort, model).length > 0 } : {}) } : null;
+    if (decision) {
+      const { taskHash: _hash, ...fields } = decision;
+      log.info("model.auto_decision", { userId, provider: input.provider, ...fields });
     }
     const role = requestedRole;
     if (role && input.provider === "shell") throw badRequest("role is not supported for shell sessions", "invalid_role");
@@ -2720,9 +2755,9 @@ export class SessionManager {
     const title = input.title?.trim().slice(0, 120) || definition.label;
 
     const inserted = await this.pool.query(
-      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills, codex_account_id)
-       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
-      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId],
+      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills, codex_account_id, effort, model_decision)
+       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
+      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId, effort, decision ? JSON.stringify(decision) : null],
     );
     if (input.provider === "claude") await recordConversation(this.pool, id, "claude", id).catch(() => undefined);
     try {

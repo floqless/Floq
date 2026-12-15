@@ -2,6 +2,8 @@ import type { PtyProcess } from "./pty.js";
 import { log } from "./logger.js";
 import { DebugLinkTracker, type DebugLink } from "./debugLinks.js";
 import type { ProviderId, ServerFrame, SessionState, SessionSummary } from "./types.js";
+import type { ModelDecision } from "./plugins/modelAdvisor.js";
+import type { ReasoningEffort } from "./plugins/sdk.js";
 
 export interface OutputChunk {
   seq: number;
@@ -46,6 +48,8 @@ export class Session {
   readonly projectId: string | null;
   /** Organization of the session's project (personal org for scratch sessions); lets WebSocket clients filter by organization. */
   organizationId: string | null;
+  effort: ReasoningEffort | null = null;
+  modelDecision: ModelDecision | null = null;
   readonly worktreeId: string | null;
   readonly branch: string | null;
   readonly gitUrl: string | null;
@@ -346,6 +350,8 @@ export class Session {
       resumeCount: this.resumeCount,
       sleepReason: null,
       model: this.model,
+      effort: this.effort,
+      modelDecision: this.modelDecision,
       role: this.role,
       parentSessionId: this.parentSessionId,
     };

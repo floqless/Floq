@@ -16,6 +16,7 @@ import type { ProviderId, SessionSummary } from "./types.js";
 import { parseRecruitSkills } from "./recruitSkills.js";
 import { descendantsOf } from "./subagents.js";
 import { AgentProgress, WATCH_MAX_WAIT_SEC, cleanPercent, cleanProgressMessage, cleanStatus, pushLine } from "./progress.js";
+import { formatDecision } from "./plugins/modelAdvisor.js";
 
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 const QUIET_MS = 5_000;
@@ -743,7 +744,7 @@ export class Orchestrator {
       }, 6_000).unref();
     }
     if (input.wire !== false) await this.links?.record(userId, me.id, created.id, "recruit", "none", "recruit", roleText || "Recruited " + name + (provider === "codex" ? " (codex)" : ""));
-    return { id: created.id, name, provider, model: created.model ?? "default", state: created.state, skills };
+    return { id: created.id, name, provider, model: created.model ?? "default", state: created.state, skills, ...(created.modelDecision ? { decision: formatDecision(created.modelDecision) } : {}) };
   }
 
   async dismiss(userId: string, sessionId: string, name: unknown) {

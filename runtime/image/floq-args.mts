@@ -36,14 +36,14 @@ export function formatAgentListEntry(agent: AgentEntry) {
   return (agent.self ? "* " : "  ") + agent.name + "  " + agent.id + where + "  [" + agent.provider + ", configured model: " + (agent.model ?? "default") + (agent.actualModel ? ", ACTUAL MODEL: " + agent.actualModel : "") + ", " + agent.state + (agent.role ? ", role " + agent.role : "") + (agent.lead ? ", lead" : "") + "]";
 }
 
-export function formatRecruitment(agent: Pick<AgentEntry, "name" | "id" | "provider" | "model"> & { skills?: string[] }) {
-  return "recruited " + agent.name + " " + agent.id + " (" + agent.provider + ", configured model: " + (agent.model ?? "default") + (agent.skills?.length ? ", skills: " + agent.skills.join(", ") : "") + ")";
+export function formatRecruitment(agent: Pick<AgentEntry, "name" | "id" | "provider" | "model"> & { skills?: string[]; decision?: string }) {
+  return "recruited " + agent.name + " " + agent.id + " (" + agent.provider + ", configured model: " + (agent.model ?? "default") + (agent.skills?.length ? ", skills: " + agent.skills.join(", ") : "") + ")" + (agent.decision ? "\n" + agent.decision : "");
 }
 
 export interface SubagentEntry { id: string; name: string; role: string; provider: string; model: string; actualModel?: string; modelWarning?: string; state: string; depth: number; parentId?: string | null }
 
-export function formatSubagentRecruit(r: { id: string; name: string; role: string; provider: string; model: string; depth: number; wired?: boolean; skills?: string[] }) {
-  return "recruited subagent " + r.name + " " + r.id + " (role " + r.role + ", " + r.provider + ", model " + r.model + ", depth " + r.depth + (r.skills?.length ? ", skills " + r.skills.join(", ") : "") + (r.wired === false ? ", not wired" : ", wired to you") + "). Read its report with: floq subagent result " + r.id;
+export function formatSubagentRecruit(r: { id: string; name: string; role: string; provider: string; model: string; depth: number; wired?: boolean; skills?: string[]; decision?: string }) {
+  return "recruited subagent " + r.name + " " + r.id + " (role " + r.role + ", " + r.provider + ", model " + r.model + ", depth " + r.depth + (r.skills?.length ? ", skills " + r.skills.join(", ") : "") + (r.wired === false ? ", not wired" : ", wired to you") + "). Read its report with: floq subagent result " + r.id + (r.decision ? "\n" + r.decision : "");
 }
 
 export function formatSubagentLine(s: SubagentEntry) {

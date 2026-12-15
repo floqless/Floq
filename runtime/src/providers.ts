@@ -3,6 +3,7 @@ import type { Config, ModelEntry } from "./config.js";
 import { runtimeTimeZone } from "./timezone.js";
 import type { RuntimeProfile } from "./settings.js";
 import type { ProviderId, ProviderInfo } from "./types.js";
+import type { ReasoningEffort } from "./plugins/sdk.js";
 
 /**
  * Environment variables that are safe and useful to forward into an agent PTY.
@@ -45,12 +46,25 @@ export interface ProviderDefinition {
   label: string;
   bin: string;
   /** Args for a brand new conversation. `sessionId` is the Floq session UUID. */
-  buildArgs(profile: RuntimeProfile, sessionId: string, model?: string | null): string[];
+  buildArgs(profile: RuntimeProfile, sessionId: string, model?: string | null, effort?: ReasoningEffort | null): string[];
   /** Args that continue exactly one known conversation, or null if its id is not known. */
-  resumeArgs(profile: RuntimeProfile, providerSessionId: string | null, model?: string | null): string[] | null;
+  resumeArgs(profile: RuntimeProfile, providerSessionId: string | null, model?: string | null, effort?: ReasoningEffort | null): string[] | null;
   apiKeyEnv: string;
   /** Args that hand an initial prompt to a fresh start (default: `-- <prompt>` as the last argv). */
   promptArgs?(prompt: string): string[];
+}
+
+/**
+ * The CLI flags for a reasoning effort, checked against the installed CLIs (claude 2.1 `--effort`, codex 0.177 config key
+ * `model_reasoning_effort`, agy 1.5 `--effort`). The OpenCode TUI has no such flag, and an Antigravity model id that already
+ * names an effort keeps its own: both return no flags.
+ */
+export function effortArgs(provider: string, effort: ReasoningEffort | null | undefined, model?: string | null): string[] {
+  if (!effort) return [];
+  if (provider === "claude") return ["--effort", effort];
+  if (provider === "codex") return ["-c", "model_reasoning_effort=" + effort];
+  if (provider === "antigravity" && !/-(?:xhigh|high|medium|low)$/i.test(model ?? "")) return ["--effort", effort];
+  return [];
 }
 
 const definitions: Record<ProviderId, ProviderDefinition> = {
@@ -60,24 +74,25 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
     bin: "claude",
     apiKeyEnv: "ANTHROPIC_API_KEY",
     // Claude accepts a chosen conversation id, so resume is exact.
-    buildArgs: (profile, sessionId, model) => [
+    buildArgs: (profile, sessionId, model, effort) => [
       ...(profile.claudeAutoApprove ? ["--dangerously-skip-permissions"] : []),
       ...(model ? ["--model", model] : []),
+      ...effortArgs("claude", effort),
       "--session-id",
       sessionId,
     ],
-    resumeArgs: (profile, id, model) =>
-      id ? [...(profile.claudeAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : []), "--resume", id] : null,
+    resumeArgs: (profile, id, model, effort) =>
+      id ? [...(profile.claudeAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : []), ...effortArgs("claude", effort), "--resume", id] : null,
   },
   codex: {
     id: "codex",
     label: "Codex",
     bin: "codex",
     apiKeyEnv: "OPENAI_API_KEY",
-    buildArgs: (profile, _sessionId, model) => ["--no-daemon", ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : [])],
+    buildArgs: (profile, _sessionId, model, effort) => ["--no-daemon", ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort)],
     // Codex picks its own uuid; the runtime reads it back from the session-private CODEX_HOME.
-    resumeArgs: (profile, id, model) =>
-      id ? ["--no-daemon", ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : []), "resume", id] : null,
+    resumeArgs: (profile, id, model, effort) =>
+      id ? ["--no-daemon", ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort), "resume", id] : null,
   },
   // OpenCode (opencode-ai V1): own session ids (ses_*), found via `opencode session list` and stored for `-s`.
   // Auth is by provider API keys from the vault (OPENROUTER_API_KEY, OPENCODE_API_KEY, ...); no subscription login.
@@ -97,9 +112,9 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
     label: "Antigravity",
     bin: "agy",
     apiKeyEnv: "GEMINI_API_KEY",
-    buildArgs: (profile, _sessionId, model) => [...(profile.antigravityAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : [])],
-    resumeArgs: (profile, id, model) =>
-      id ? [...(profile.antigravityAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : []), "--conversation", id] : null,
+    buildArgs: (profile, _sessionId, model, effort) => [...(profile.antigravityAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : []), ...effortArgs("antigravity", effort, model)],
+    resumeArgs: (profile, id, model, effort) =>
+      id ? [...(profile.antigravityAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : []), ...effortArgs("antigravity", effort, model), "--conversation", id] : null,
     promptArgs: (prompt) => ["-i", prompt],
   },
   // Plain login shell (bash from the image). A "resume" is simply a fresh shell in the same directory.

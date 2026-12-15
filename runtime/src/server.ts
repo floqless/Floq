@@ -22,6 +22,7 @@ import { log } from "./logger.js";
 import type { SessionManager } from "./manager.js";
 import type { GithubLinker } from "./github.js";
 import { AGENT_ROLES, describeRole, getAgentRole, listAgentRoles, markRecommended } from "./roles.js";
+import { formatDecision } from "./plugins/modelAdvisor.js";
 import type { AgentLinks } from "./links.js";
 import type { CanvasNotes } from "./notes.js";
 import { defangMemories, type MemoryService, type MemoryCtx } from "./memories.js";
@@ -666,6 +667,11 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           return send(res, 200, {
             models: markRecommended(await selectableAgentModels(config, (id) => manager.codexModels(id), userId, requested, (id) => manager.cliModels(userId, id))),
           });
+        }
+        case "agents/models/explain": {
+          const own = (await manager.get(sessionId, userId)).provider;
+          const provider = typeof body.provider === "string" ? body.provider : own === "shell" ? "claude" : own;
+          return send(res, 200, { decision: formatDecision(await manager.explainModel(userId, provider, body.role, body.task)) });
         }
         case "agents/roles":
           return send(res, 200, { roles: listAgentRoles() });
