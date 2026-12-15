@@ -74,6 +74,7 @@ function SessionGate({ hasChats, open, onClose, onConnected, children }: { hasCh
   return <>{children}</>;
 }
 const noop = () => undefined;
+const renderRowLabels = (c: Chat) => (c.labels?.length ? <LabelChips ids={c.labels} max={1} /> : null);
 /** The inbox before the accounts are known: the same two panes, so the chat rows stay where they are when the real inbox takes over. */
 function InboxSkeleton() {
   return (
@@ -303,6 +304,13 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
     setSelected(chatId); setPane("chat"); setInfo(false);
   }, []);
   const closeChat = useCallback(() => { setSelected(""); setPane("list"); setInfo(false); }, []);
+  const handleRefreshChats = useCallback(() => { void loadChats(); }, [loadChats]);
+  const handleArchived = useCallback((v: boolean) => { setShowArchived(v); if (v) void loadChats(); }, [loadChats]);
+  const rowMenuActions = useMemo(() => ({
+    onInfo: (c: Chat) => { openChat(c.chatId); setInfo(true); },
+    onGone: (c: Chat) => { if (selectedRef.current === c.chatId) closeChat(); },
+  }), [openChat, closeChat]);
+  const passesLabel = useMemo(() => (label ? (c: Chat) => (c.labels ?? []).includes(label) : undefined), [label]);
   useEffect(() => { if (wanted?.chat) openChat(wanted.chat); }, [wanted?.chat, wanted?.n, openChat]);
   useNotifyFocus(api, selected);
 
@@ -473,11 +481,11 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
         <SessionGate hasChats={(chats?.length ?? 0) + archivedCount > 0} open={connect} onClose={() => setConnect(false)} onConnected={() => { setConnect(false); void loadStatus(); }}>
         <div className="wa-panel">
           <ChatList chats={showArchived ? archived : chats} error={chatsError} selected={selected} query={query} now={now} refreshing={refreshing} archivedCount={archivedCount} showArchived={showArchived}
-            onArchived={(v) => { setShowArchived(v); if (v) void loadChats(); }} onQuery={setQuery} onSelect={(id) => openChat(id)} onRefresh={() => void loadChats()}
-            rowMenu={(c) => <ChatMenu chat={c} onInfo={() => { openChat(c.chatId); setInfo(true); }} onGone={() => { if (selectedRef.current === c.chatId) closeChat(); }} />}
-            rowExtra={(c) => <LabelChips ids={c.labels} max={1} />}
+            onArchived={handleArchived} onQuery={setQuery} onSelect={openChat} onRefresh={handleRefreshChats}
+            rowMenuActions={rowMenuActions}
+            rowExtra={renderRowLabels}
             filterExtra={features.labels ? <LabelFilter value={label} onChange={setLabel} /> : null}
-            passes={label ? (c) => (c.labels ?? []).includes(label) : undefined}
+            passes={passesLabel}
             banner={<><SessionBanner onOpenConnect={() => setConnect(true)} /><HistoryBar /></>}
             overlay={side === "status" ? <StatusView onClose={() => setSide("")} /> : side === "channels" ? <ChannelsView onClose={() => setSide("")} /> : side === "contacts" ? <ContactsView onClose={() => setSide("")} onOpen={(c, info) => { setSide(""); openChat(c.chatId, { kind: "user", name: c.name || c.pushName || c.businessName, phone: c.phone }); if (info) setInfo(true); }} /> : null}
             actions={(<>

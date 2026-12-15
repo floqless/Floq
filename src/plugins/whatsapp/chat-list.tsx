@@ -1,17 +1,25 @@
 import { IconCallMissed, IconPhone, IconVideo } from "./icons-bubbles";
 import { ChatListSkeleton } from "./skeletons";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Button, Input, Tooltip, TooltipContent, TooltipTrigger, cn } from "@/plugins/kit";
-import { chatKind, chatTitle, matchesQuery, previewText, relativeTime, type Chat, type MessageType } from "@whatsapp-shared/chat";
+import { chatKind, chatTitle, displayName, matchesQuery, previewText, relativeTime, type Chat, type MessageType } from "@whatsapp-shared/chat";
 import { Avatar } from "./avatar";
+import { ChatRowMenu, type RowMenuTarget } from "./chat-menu";
 import { IconAlert, IconArchive, IconArrowLeft, IconBan, IconCheck, IconChecks, IconClock, IconFile, IconMuted, IconPinned, IconRefresh, IconSearch } from "./icons";
 import { IconAudio, IconCamera, IconContact, IconImage, IconMic, IconPin, IconPoll } from "./icons-composer";
+import { IconDots } from "./icons-people";
+import { countRender } from "./render-probe";
+
+export interface RowMenuHandlers {
+  onInfo?: (chat: Chat) => void;
+  onGone?: (chat: Chat) => void;
+}
 
 interface Props {
   chats: Chat[] | null; error: string; selected: string; query: string; now: Date; refreshing: boolean; archivedCount: number; showArchived: boolean;
   onQuery: (q: string) => void; onSelect: (id: string) => void; onRefresh: () => void; onArchived: (show: boolean) => void;
   /** Buttons for the header (new chat, status, channels, account menu) and extras for the filter row and each row (labels, row menu). */
-  actions?: ReactNode; banner?: ReactNode; overlay?: ReactNode; filterExtra?: ReactNode; rowMenu?: (chat: Chat) => ReactNode; rowExtra?: (chat: Chat) => ReactNode; passes?: (chat: Chat) => boolean;
+  actions?: ReactNode; banner?: ReactNode; overlay?: ReactNode; filterExtra?: ReactNode; rowMenuActions?: RowMenuHandlers; rowExtra?: (chat: Chat) => ReactNode; passes?: (chat: Chat) => boolean;
 }
 
 type Filter = "all" | "unread" | "groups";
@@ -29,13 +37,27 @@ function PreviewTick({ ack }: { ack: number }) {
   return <IconChecks className={cn("wa-ptick", ack >= 3 && "wa-tick-read")} aria-label={ack >= 3 ? "Read" : "Delivered"} />;
 }
 
-function Row({ chat, selected, now, onSelect, menu, extra }: { chat: Chat; selected: boolean; now: Date; onSelect: () => void; menu?: ReactNode; extra?: ReactNode }) {
+interface RowProps {
+  chat: Chat;
+  selected: boolean;
+  now: Date;
+  onSelect: (id: string) => void;
+  hasMenu: boolean;
+  menuOpen: boolean;
+  onMenuOpen: (chat: Chat, btn: HTMLButtonElement) => void;
+  rowExtra?: (chat: Chat) => ReactNode;
+}
+
+const Row = memo(function Row({ chat, selected, now, onSelect, hasMenu, menuOpen, onMenuOpen, rowExtra }: RowProps) {
+  countRender("chatRow");
   const p = previewText(chat);
   const unread = chat.unread ?? 0;
   const KindIcon = p.kind === "call" ? (p.missed ? IconCallMissed : p.video ? IconVideo : IconPhone) : p.media || p.kind === "deleted" ? KIND_ICON[p.kind] ?? IconFile : null;
+  const pointerOpened = useRef(false);
+  const menuLabel = hasMenu ? `Menu of ${displayName(chat)}` : "";
   return (
-    <li className="wa-rowwrap">
-      <button type="button" className={cn("wa-row", unread > 0 && "wa-unread")} aria-current={selected ? "true" : undefined} onClick={onSelect}>
+    <li className="wa-rowwrap" data-chat-id={chat.chatId}>
+      <button type="button" className={cn("wa-row", unread > 0 && "wa-unread")} aria-current={selected ? "true" : undefined} onClick={() => onSelect(chat.chatId)}>
         <Avatar chat={chat} />
         <span className="wa-body">
           <span className="wa-line"><span className="wa-name">{chatTitle(chat)}</span><span className="wa-time">{relativeTime(chat.lastAt, now)}</span></span>
@@ -45,17 +67,54 @@ function Row({ chat, selected, now, onSelect, menu, extra }: { chat: Chat; selec
               {!chat.lastFromMe && p.prefix && <span className="wa-prefix">{p.prefix}</span>}
               {KindIcon && <KindIcon />}<span>{p.text}</span>
             </span>
-            {extra}
+            {rowExtra?.(chat)}
             {chat.muted && <IconMuted className="wa-rowico" aria-label="Muted" />}
             {chat.pinned && <IconPinned className="wa-rowico" aria-label="Pinned" />}
             {unread > 0 && <span className={cn("wa-pill", chat.muted && "wa-pill-muted")} role="img" aria-label={chat.markedUnread && unread === 1 ? "Marked as unread" : `${unread} unread`}>{chat.markedUnread && unread === 1 ? "" : unread > 99 ? "99+" : unread}</span>}
           </span>
         </span>
       </button>
-      {menu && <span className="wa-rowmenu">{menu}</span>}
+      {hasMenu && (
+        <span className="wa-rowmenu">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="wa-iconbtn"
+            aria-label={menuLabel}
+            title="Menu"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            data-state={menuOpen ? "open" : "closed"}
+            onPointerDown={(e) => {
+              if (e.button === 0 && !e.ctrlKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                pointerOpened.current = true;
+                requestAnimationFrame(() => { pointerOpened.current = false; });
+                onMenuOpen(chat, e.currentTarget);
+              }
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (pointerOpened.current) { pointerOpened.current = false; return; }
+              onMenuOpen(chat, e.currentTarget);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+                e.preventDefault();
+                e.stopPropagation();
+                onMenuOpen(chat, e.currentTarget);
+              }
+            }}
+          >
+            <IconDots />
+          </Button>
+        </span>
+      )}
     </li>
   );
-}
+});
 
 /** The refresh button. Its icon turns at a constant speed while a refresh is pending and stops at the end of a turn, never mid-way:
  *  the class is not tied to `pending` (a refresh often takes a few milliseconds, which would start and cut the animation over and over). */
@@ -86,9 +145,69 @@ function RefreshButton({ pending, onRefresh }: { pending: boolean; onRefresh: ()
 }
 
 /** Left pane: header with actions, search pill, filter chips, the archived entry and the chat rows (or a loading / error / empty state). */
-export function ChatList({ chats, error, selected, query, now, refreshing, archivedCount, showArchived, onQuery, onSelect, onRefresh, onArchived, actions, banner, overlay, filterExtra, rowMenu, rowExtra, passes: extraPass }: Props) {
+export function ChatList({ chats, error, selected, query, now, refreshing, archivedCount, showArchived, onQuery, onSelect, onRefresh, onArchived, actions, banner, overlay, filterExtra, rowMenuActions, rowExtra, passes: extraPass }: Props) {
+  countRender("chatList");
   const [filter, setFilter] = useState<Filter>("all");
-  const shown = chats?.filter((c) => passes(c, filter) && matchesQuery(c, query) && (extraPass ? extraPass(c) : true)) ?? [];
+  const [menuTarget, setMenuTarget] = useState<RowMenuTarget | null>(null);
+  const menuSeq = useRef(0);
+  const touchTimer = useRef(0);
+  const touchFrom = useRef({ x: 0, y: 0 });
+  const hasMenu = Boolean(rowMenuActions);
+
+  useEffect(() => () => window.clearTimeout(touchTimer.current), []);
+
+  const shown = useMemo(
+    () => chats?.filter((c) => passes(c, filter) && matchesQuery(c, query) && (extraPass ? extraPass(c) : true)) ?? [],
+    [chats, filter, query, extraPass],
+  );
+  const shownById = useMemo(() => new Map(shown.map((c) => [c.chatId, c])), [shown]);
+
+  const openRowMenu = useCallback((chat: Chat, btn: HTMLButtonElement) => {
+    const r = btn.getBoundingClientRect();
+    menuSeq.current += 1;
+    setMenuTarget({ chat, rect: { left: r.left, top: r.top, width: r.width, height: r.height }, trigger: btn });
+  }, []);
+
+  const openAtPointer = useCallback((chat: Chat, x: number, y: number) => {
+    menuSeq.current += 1;
+    setMenuTarget({ chat, rect: { left: x, top: y, width: 0, height: 0 }, atPointer: true });
+  }, []);
+
+  const closeMenu = useCallback(() => setMenuTarget(null), []);
+
+  const rowChatFromEvent = (target: EventTarget | null) => {
+    const id = (target as Element | null)?.closest<HTMLElement>("li[data-chat-id]")?.dataset.chatId;
+    return id ? shownById.get(id) : undefined;
+  };
+
+  const onListContextMenu = (e: MouseEvent<HTMLUListElement>) => {
+    if (!hasMenu) return;
+    const chat = rowChatFromEvent(e.target);
+    if (!chat) return;
+    e.preventDefault();
+    openAtPointer(chat, e.clientX, e.clientY);
+  };
+
+  const cancelTouch = () => window.clearTimeout(touchTimer.current);
+  const onListPointerDown = (e: PointerEvent<HTMLUListElement>) => {
+    if (!hasMenu || e.pointerType !== "touch") return;
+    const chat = rowChatFromEvent(e.target);
+    if (!chat) return;
+    const x = e.clientX, y = e.clientY;
+    touchFrom.current = { x, y };
+    cancelTouch();
+    touchTimer.current = window.setTimeout(() => openAtPointer(chat, x, y), 500);
+  };
+  const onListPointerMove = (e: PointerEvent<HTMLUListElement>) => {
+    if (e.pointerType === "touch" && Math.hypot(e.clientX - touchFrom.current.x, e.clientY - touchFrom.current.y) > 8) cancelTouch();
+  };
+
+  const activeTarget = useMemo(
+    () => (menuTarget ? { ...menuTarget, chat: shownById.get(menuTarget.chat.chatId) ?? menuTarget.chat } : null),
+    [menuTarget, shownById],
+  );
+  const openMenuChatId = menuTarget?.chat.chatId ?? "";
+
   return (
     <section className="wa-pane wa-list-pane" aria-label="Chats">
       <div className="wa-head">
@@ -119,8 +238,33 @@ export function ChatList({ chats, error, selected, query, now, refreshing, archi
       ) : shown.length === 0 ? (
         <p className="wa-quiet">{query.trim() ? `No chats match “${query.trim()}”.` : filter === "unread" ? "No unread chats." : filter === "groups" ? "No group chats." : "No chats here."}</p>
       ) : (
-        <div className="wa-scroll"><ul className="wa-list" role="list">{shown.map((c) => <Row key={c.chatId} chat={c} selected={selected === c.chatId} now={now} onSelect={() => onSelect(c.chatId)} menu={rowMenu?.(c)} extra={rowExtra?.(c)} />)}</ul></div>
+        <div className="wa-scroll">
+          <ul
+            className="wa-list"
+            role="list"
+            onContextMenu={hasMenu ? onListContextMenu : undefined}
+            onPointerDown={hasMenu ? onListPointerDown : undefined}
+            onPointerMove={hasMenu ? onListPointerMove : undefined}
+            onPointerUp={hasMenu ? cancelTouch : undefined}
+            onPointerCancel={hasMenu ? cancelTouch : undefined}
+          >
+            {shown.map((c) => (
+              <Row
+                key={c.chatId}
+                chat={c}
+                selected={selected === c.chatId}
+                now={now}
+                onSelect={onSelect}
+                hasMenu={hasMenu}
+                menuOpen={openMenuChatId === c.chatId}
+                onMenuOpen={openRowMenu}
+                rowExtra={rowExtra}
+              />
+            ))}
+          </ul>
+        </div>
       )}
+      {hasMenu && <ChatRowMenu target={activeTarget} menuSeq={menuSeq.current} onClose={closeMenu} onInfo={rowMenuActions?.onInfo} onGone={rowMenuActions?.onGone} />}
       {overlay && <div className="wa-overlay">{overlay}</div>}
     </section>
   );

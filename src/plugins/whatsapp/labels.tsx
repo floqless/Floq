@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState, type CSSProperties } from "react";
+import { memo, useEffect, useReducer, useState, type CSSProperties } from "react";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Tooltip, TooltipContent, TooltipTrigger, cn, toast } from "@/plugins/kit";
 import type { Chat } from "@whatsapp-shared/chat";
 import { errorCode, useWa, useWaEvent, type Api } from "./context";
@@ -44,10 +44,9 @@ export function useLabels(): { labels: Label[]; supported: boolean; loaded: bool
   return { labels: on ? s.labels : [], supported: on, loaded: s.loaded, reload: () => void reload(api) };
 }
 
-/** Small coloured chips for a chat row: the first two labels and "+N". */
-export function LabelChips({ ids, max = 2 }: { ids?: string[]; max?: number }) {
+function LabelChipsInner({ ids, max = 2 }: { ids: string[]; max?: number }) {
   const { labels, supported } = useLabels();
-  if (!supported || !ids?.length) return null;
+  if (!supported) return null;
   const own = ids.map((id) => labels.find((l) => l.id === id)).filter((l): l is Label => !!l);
   if (!own.length) return null;
   return (
@@ -57,6 +56,12 @@ export function LabelChips({ ids, max = 2 }: { ids?: string[]; max?: number }) {
     </span>
   );
 }
+
+/** Small coloured chips for a chat row: the first two labels and "+N". */
+export const LabelChips = memo(function LabelChips({ ids, max = 2 }: { ids?: string[]; max?: number }) {
+  if (!ids?.length) return null;
+  return <LabelChipsInner ids={ids} max={max} />;
+});
 
 /** Chat-list filter: "" is every chat, otherwise a label id (a chat passes when its labels include it). */
 export function LabelFilter({ value, onChange }: { value: string; onChange: (id: string) => void }) {

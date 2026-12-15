@@ -89,6 +89,12 @@ export const PEOPLE_CSS = `
 .wa-menu{width:236px}
 .wa-menu [role=menuitem]{min-height:34px}
 .wa-menu-sub{width:150px}
+:root:not([data-material="solid"]) .floq-frosted-menu.wa-chat-menu,
+:root:not([data-material="solid"]) .floq-frosted-menu.wa-chat-menu-sub,
+.floq-frosted-menu.wa-chat-menu,
+.floq-frosted-menu.wa-chat-menu-sub{left:auto;bottom:auto;padding:4px;background-color:var(--popover,var(--wa-solid));-webkit-backdrop-filter:none;backdrop-filter:none;--tw-duration:90ms;--tw-animation-duration:90ms;animation-duration:90ms}
+@media (prefers-reduced-motion:reduce){.floq-frosted-menu.wa-chat-menu,.floq-frosted-menu.wa-chat-menu-sub{animation:none;transition:none}}
+@media (forced-colors:active){.floq-frosted-menu.wa-chat-menu,.floq-frosted-menu.wa-chat-menu-sub{background-color:Canvas;border-color:CanvasText}}
 
 /* info panel */
 .wa-info{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--wa-bar);border-left:1px solid var(--wa-line);color:var(--wa-text)}

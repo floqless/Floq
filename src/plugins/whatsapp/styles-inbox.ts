@@ -9,7 +9,7 @@ export const INBOX_CSS = `
 .wa-rowico{flex:none;width:16px;height:16px;color:var(--wa-sub)}
 .wa-pill:empty{min-width:12px;width:12px;height:12px;padding:0;align-self:center}
 .wa-pill-muted{background:var(--wa-sub)}
-.wa-rowwrap{position:relative}
+.wa-rowwrap{position:relative;contain:layout style}
 /* The menu button is always laid out (never display:none): a hidden trigger has no box, and its open menu would be placed at the window's top-left corner. It fades in instead. */
 .wa-rowmenu{position:absolute;right:8px;bottom:8px;opacity:0;transform:translateX(4px);pointer-events:none}
 .wa-rowwrap:hover .wa-rowmenu,.wa-rowwrap:focus-within .wa-rowmenu,.wa-rowmenu:has([data-state="open"]){opacity:1;transform:none;pointer-events:auto}
