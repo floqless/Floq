@@ -371,13 +371,14 @@ export interface StorageSenseReport {
   durationMs: number;
   /** The run stopped at its time budget; the rest is picked up next time. */
   partial: boolean;
+  cancelled?: boolean;
   freedBytes: number;
   freePercentBefore: number | null;
   counts: { removed: number; kept: number; failed: number; attention: number };
   /** Everything the run looked at (before the entry list is trimmed). */
   scanned?: number;
   /** Per category: what was (or, in a preview, would be) removed, with sizes. Kept even when the entry list is trimmed. */
-  byCategory?: Partial<Record<Category, { count: number; bytes: number }>>;
+  byCategory?: Partial<Record<Category, { count: number; bytes: number; truncated?: boolean }>>;
   entries: ReportEntry[];
   /** Per category: how far the run got. A category the run never reached is "skipped". */
   progress?: Partial<Record<Category, CategoryProgress>>;
@@ -418,8 +419,8 @@ export function formatBytes(n: number): string {
 }
 
 /** Cap the report so it stays small enough to store and send: keeps every attention entry first, then removals, then the rest. */
-export function trimEntries(entries: ReportEntry[], max = 200): ReportEntry[] {
-  if (entries.length <= max) return entries;
-  const rank = (e: ReportEntry) => (e.attention ? 0 : e.action === "failed" ? 1 : e.action === "removed" || e.action === "would-remove" ? 2 : 3);
-  return [...entries].sort((a, b) => rank(a) - rank(b)).slice(0, max);
+export function trimEntries(entries: ReportEntry[], maxPerCategory = 500): ReportEntry[] {
+  const groups = new Map<Category, ReportEntry[]>();
+  for (const entry of entries) { const group = groups.get(entry.category) ?? []; group.push(entry); groups.set(entry.category, group); }
+  return [...groups.values()].flatMap((group) => [...group].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, maxPerCategory));
 }

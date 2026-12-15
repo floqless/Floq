@@ -56,7 +56,9 @@ async function unmergedPatches(run: RunGit, cwd: string, base: string | null, ti
 
 export class StorageSense {
   private readonly running = new Map<string, symbol>();
+  private readonly cancelRequested = new Set<string>();
   isRunning(userId: string): boolean { return this.running.has(userId); }
+  cancel(userId: string): boolean { if (!this.running.has(userId)) return false; this.cancelRequested.add(userId); return true; }
   constructor(private readonly host: StorageSenseHost) {}
 
   /** One cleanup pass for one user. Never throws for a single bad item; concurrent runs for a user are refused. */
@@ -71,7 +73,7 @@ export class StorageSense {
     const hardMs = options.hardTimeoutMs ?? (options.budgetMs ?? DEFAULT_BUDGET_MS) + 60_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const inner = this.runLocked(userId, home, config, options, () => this.running.get(userId) !== token);
+      const inner = this.runLocked(userId, home, config, options, () => this.running.get(userId) !== token || this.cancelRequested.has(userId));
       inner.catch(() => undefined); // an abandoned run that fails later must not become an unhandled rejection
       return await Promise.race([
         inner,
@@ -79,6 +81,7 @@ export class StorageSense {
       ]);
     } finally {
       if (timer) clearTimeout(timer);
+      this.cancelRequested.delete(userId);
       if (this.running.get(userId) === token) this.running.delete(userId);
     }
   }
@@ -147,7 +150,8 @@ export class StorageSense {
           else counts.kept++;
           if (e.attention) counts.attention++;
         }
-        return { at: new Date(started).toISOString(), dryRun: options.dryRun, trigger: options.trigger, durationMs: Date.now() - started, partial, freedBytes: freed, freePercentBefore: freeBefore, counts, scanned: entries.length, byCategory: summarizeByCategory(entries), progress, entries: trimEntries(entries) };
+        const wasCancelled = cancelled();
+        return { at: new Date(started).toISOString(), dryRun: options.dryRun, trigger: options.trigger, durationMs: Date.now() - started, partial: partial || wasCancelled, cancelled: wasCancelled || undefined, freedBytes: freed, freePercentBefore: freeBefore, counts, scanned: entries.length, byCategory: summarizeByCategory(entries), progress, entries: trimEntries(entries) };
       });
     }
   }

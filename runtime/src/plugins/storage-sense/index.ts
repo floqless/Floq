@@ -44,9 +44,9 @@ export const storageSenseManifest = {
 const timers = new Set<ReturnType<typeof setTimeout>>();
 
 const HISTORY_MAX = 20;
-const ANALYSIS_STALE_MS = 30 * 60_000;
 const USAGE_BUDGET_MS = 45_000;
 const FOLDERS_BUDGET_MS = 40_000;
+const EVENT_INTERVAL_MS = 250;
 
 export interface HistoryItem { at: string; trigger: StorageSenseReport["trigger"]; dryRun: boolean; status: "ok" | "partial" | "failed" | "error"; durationMs: number; scanned: number; removed: number; failed: number; freedBytes: number; freeBefore: number | null; freeAfter: number | null; error?: string }
 interface Activity { kind: "clean" | "preview" | "scan"; trigger: StorageSenseReport["trigger"]; startedAt: number; progress?: StorageSenseReport["progress"] }
@@ -60,6 +60,17 @@ export default definePlugin({
     const activity = new Map<string, Activity>();
     const analyzing = new Map<string, Promise<void>>();
     const scannedAt = new Map<string, number>(); // when this process last scanned a user; stops a scan loop when a scan yields nothing storable
+    const eventPending = new Map<string, { payload: Record<string, unknown>; timer: ReturnType<typeof setTimeout> }>();
+    const eventSentAt = new Map<string, number>();
+    const emitProgress = (userId: string, payload: Record<string, unknown>, immediate = false): void => {
+      const prev = eventPending.get(userId);
+      if (prev) clearTimeout(prev.timer);
+      const publish = (next: Record<string, unknown>) => { eventPending.delete(userId); eventSentAt.set(userId, Date.now()); ctx.events.publish(userId, "report", next); };
+      const wait = Math.max(0, EVENT_INTERVAL_MS - (Date.now() - (eventSentAt.get(userId) ?? 0)));
+      if (immediate || wait === 0) { publish(payload); return; }
+      const timer = setTimeout(() => publish(payload), wait);
+      eventPending.set(userId, { payload, timer });
+    };
 
     // Scheduler state (last attempt, last run, alert days) is kept in memory as well as in the store: if the store ever fails to give back
     // what was written, the process still never repeats a run or an alert within its own lifetime.
@@ -86,10 +97,11 @@ export default definePlugin({
       if (mode === "off" && trigger !== "manual") return null;
       const dryRun = opts.dryRun ?? mode !== "clean";
       const startedAt = Date.now();
+      let wasCancelled = false;
       if (activity.has(userId)) return null;
       activity.set(userId, { kind: dryRun ? "preview" : "clean", trigger, startedAt });
       ctx.log.info("storage sense run started", { trigger, dryRun, mode });
-      ctx.events.publish(userId, "report", { running: true });
+      emitProgress(userId, { running: true, phase: dryRun ? "analyze" : "clean", categoriesDone: 0, categoriesTotal: CATEGORIES.length, items: 0, bytes: 0, startedAt, at: Date.now() }, true);
       const freeBefore = await ctx.storageSense.freePercent(userId).catch(() => null);
       try {
         if (trigger !== "manual") {
@@ -98,14 +110,21 @@ export default definePlugin({
         }
         const report = await ctx.storageSense.run(userId, restrictConfig(config, opts.categories), {
           dryRun, trigger, budgetMs: trigger === "manual" ? MANUAL_BUDGET_MS : undefined,
-          onProgress: (progress) => { const a = activity.get(userId); if (a) { a.progress = progress; ctx.events.publish(userId, "report", { running: true }); } },
+          onProgress: (progress) => { const a = activity.get(userId); if (a) { a.progress = progress; const done = Object.values(progress).filter((x) => x && ["done", "partial", "timeout", "off"].includes(x.status)).length; const entries = Object.values(progress).filter(Boolean); emitProgress(userId, { running: true, phase: dryRun ? "analyze" : "clean", categoriesDone: done, categoriesTotal: CATEGORIES.length, items: entries.reduce((n, x) => n + x.scanned, 0), bytes: entries.reduce((n, x) => n + x.bytes, 0), freedBytes: dryRun ? undefined : entries.reduce((n, x) => n + x.bytes, 0), startedAt, at: Date.now() }); } },
         });
         if (!report) {
           ctx.log.info("storage sense run skipped", { trigger, reason: "home asleep or a run is already in progress" });
           return null;
         }
+        wasCancelled = report.cancelled === true;
         const freeAfter = await ctx.storageSense.freePercent(userId).catch(() => null);
-        const stored = { ...report, entries: trimEntries(report.entries, 120) };
+        const capped = trimEntries(report.entries, 500);
+        const totals = { ...(report.byCategory ?? {}) };
+        for (const category of CATEGORIES) {
+          const count = report.entries.filter((e) => e.category === category).length;
+          if (count) totals[category] = { count, bytes: report.entries.filter((e) => e.category === category).reduce((n, e) => n + (e.bytes ?? 0), 0), truncated: count > 500 };
+        }
+        const stored = { ...report, byCategory: totals, entries: capped };
         // A preview is the analysis (what could be reclaimed); it never counts as the daily run, so pressing Preview cannot postpone cleaning.
         if (dryRun) await ctx.kv.set(userId, "analysis", { at: report.at, report: stored });
         if (!dryRun || trigger !== "manual") {
@@ -128,7 +147,7 @@ export default definePlugin({
         throw error;
       } finally {
         activity.delete(userId);
-        ctx.events.publish(userId, "report", { at: new Date().toISOString() });
+        emitProgress(userId, { running: false, phase: "idle", categoriesDone: CATEGORIES.length, categoriesTotal: CATEGORIES.length, items: 0, bytes: 0, startedAt, at: Date.now(), cancelled: wasCancelled || undefined }, true);
       }
     };
 
@@ -141,7 +160,7 @@ export default definePlugin({
         ctx.log.info("storage sense scan started", {});
         let usageWrites: Promise<unknown> = Promise.resolve(); // partial results are written in order and never after the final one
         const [usage, folders] = await Promise.all([
-          ctx.storageSense.measureUsage?.(userId, USAGE_BUDGET_MS, (partial) => { usageWrites = usageWrites.then(() => ctx.kv.set(userId, "usage", partial)).then(() => ctx.events.publish(userId, "report", { running: true })).catch(() => undefined); }).catch((e) => { ctx.log.warn("storage sense usage failed", { error: shortError(e) }); return null; }) ?? Promise.resolve(null),
+          ctx.storageSense.measureUsage?.(userId, USAGE_BUDGET_MS, (partial) => { usageWrites = usageWrites.then(() => ctx.kv.set(userId, "usage", partial)).then(() => emitProgress(userId, { running: true, phase: "usage", categoriesDone: 0, categoriesTotal: CATEGORIES.length, items: partial.items.length, bytes: partial.totalBytes, startedAt: scannedAt.get(userId) ?? Date.now(), at: Date.now() })).catch(() => undefined); }).catch((e) => { ctx.log.warn("storage sense usage failed", { error: shortError(e) }); return null; }) ?? Promise.resolve(null),
           ctx.storageSense.topFolders?.(userId, FOLDERS_BUDGET_MS).catch((e) => { ctx.log.warn("storage sense folders failed", { error: shortError(e) }); return null; }) ?? Promise.resolve(null),
           runFor(userId, "manual", { dryRun: true }).catch(() => null),
         ]);
@@ -149,7 +168,7 @@ export default definePlugin({
         if (usage) await ctx.kv.set(userId, "usage", usage);
         if (folders) await ctx.kv.set(userId, "folders", folders);
         ctx.log.info("storage sense scan finished", { items: usage?.items.length ?? 0, totalBytes: usage?.totalBytes ?? 0, durationMs: usage?.durationMs ?? 0 });
-      })().catch((e) => ctx.log.warn("storage sense scan failed", { error: shortError(e) })).finally(() => { analyzing.delete(userId); ctx.events.publish(userId, "report", { at: new Date().toISOString() }); });
+      })().catch((e) => ctx.log.warn("storage sense scan failed", { error: shortError(e) })).finally(() => { analyzing.delete(userId); emitProgress(userId, { running: false, phase: "idle", categoriesDone: CATEGORIES.length, categoriesTotal: CATEGORIES.length, items: 0, bytes: 0, startedAt: scannedAt.get(userId) ?? Date.now(), at: Date.now() }, true); });
       analyzing.set(userId, job);
       return job;
     };
@@ -163,11 +182,7 @@ export default definePlugin({
         awake ? ctx.storageSense.freePercent(userId).catch(() => null) : Promise.resolve(null),
         readKv(userId, "lastRunAt"), ctx.kv.get(userId, "report"), ctx.kv.get(userId, "analysis"), ctx.kv.get(userId, "usage"), ctx.kv.get(userId, "lastError"), history(userId), ctx.kv.get(userId, "folders"),
       ]) as [{ totalBytes: number; freeBytes: number } | null, number | null, number | null | undefined, StorageSenseReport | null | undefined, { at: string; report: StorageSenseReport } | null | undefined, { at: number } | null | undefined, unknown, HistoryItem[], unknown];
-      // Keep the analysis fresh without the user asking: first open, or older than half an hour, in the background.
-      const analysisAt = analysis ? Date.parse(analysis.at) : 0;
-      const usageAt = usage?.at ?? 0;
-      const lastScan = Math.max(scannedAt.get(userId) ?? 0, Math.min(analysisAt, usageAt || analysisAt));
-      if (awake && !activity.has(userId) && !analyzing.has(userId) && Date.now() - lastScan > ANALYSIS_STALE_MS) void analyze(userId);
+      // Reads serve the last stored snapshots immediately. Scans start only from explicit actions or the scheduler.
       const current = activity.get(userId);
       const running = current && Date.now() - current.startedAt < ACTIVITY_MAX_MS ? current : analyzing.has(userId) ? { kind: "scan" as const, trigger: "manual" as const, startedAt: Date.now(), progress: undefined } : null;
       const last = (await readKv(userId, "lastResult")) as LastRunSummary | null | undefined;
@@ -194,6 +209,11 @@ export default definePlugin({
       if (!report) throw ctx.httpError(409, "already_running", "A cleanup is already running");
       void analyze(userId); // refresh what is left to reclaim and the sizes
       return report;
+    });
+
+    ctx.routes.post("/cancel", async ({ userId }) => {
+      if (!ctx.storageSense.cancel(userId)) throw ctx.httpError(409, "not_running", "No Storage Sense run is in progress");
+      return { cancelling: true };
     });
 
     // Rescan in the background and return at once; the popover follows the "report" event.

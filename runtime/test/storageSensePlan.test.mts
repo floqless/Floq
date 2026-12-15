@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DAY_MS, DEFAULT_CONFIG, decideBranch, decideFs, decideWorktree, isAllowedFsPath, planCleanup, summarize, type BranchCandidate, type FsCandidate, type StorageSenseReport, type WorktreeCandidate } from "../src/storageSense/plan.js";
+import { DAY_MS, DEFAULT_CONFIG, decideBranch, decideFs, decideWorktree, isAllowedFsPath, planCleanup, summarize, trimEntries, type BranchCandidate, type FsCandidate, type ReportEntry, type StorageSenseReport, type WorktreeCandidate } from "../src/storageSense/plan.js";
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 const ID = "11111111-2222-3333-4444-555555555555";
@@ -15,6 +15,15 @@ const br = (over: Partial<BranchCandidate> = {}): BranchCandidate => ({
 });
 const fsc = (over: Partial<FsCandidate> = {}): FsCandidate => ({
   category: "attachment", path: `.floq/attachments/${ID}`, isSymlink: false, isDirectory: true, sameDevice: true, newestMs: old, hasLock: false, bytes: 10, ...over,
+});
+
+test("trimEntries caps each category and retains the largest entries", () => {
+  const entries: ReportEntry[] = Array.from({ length: 501 }, (_, i) => ({ category: "attachment", label: String(i), action: "kept", reason: "too_recent", detail: "", bytes: i }));
+  entries.push({ category: "tmp", label: "other", action: "kept", reason: "too_recent", detail: "", bytes: 1 });
+  const trimmed = trimEntries(entries);
+  assert.equal(trimmed.filter((e) => e.category === "attachment").length, 500);
+  assert.equal(Math.min(...trimmed.filter((e) => e.category === "attachment").map((e) => e.bytes ?? 0)), 1);
+  assert.ok(trimmed.some((e) => e.category === "tmp"));
 });
 
 test("worktree: clean, merged, idle is removed", () => {

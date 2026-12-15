@@ -16,11 +16,14 @@ export function StorageSenseFooterButton() {
   const plugin = usePlugins().all.find((p) => p.id === ID);
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
-  const [state, setState] = useState<StorageSenseState | null>(null);
-  const onState = useCallback((next: StorageSenseState) => setState(next), []);
+  const [state, setState] = useState<{ lowSpace: boolean; freePercent: number | null; attention: number } | null>(null);
+  const onState = useCallback((next: StorageSenseState) => {
+    const compact = { lowSpace: next.lowSpace, freePercent: next.freePercent, attention: next.report?.counts.attention ?? 0 };
+    setState((old) => old && old.lowSpace === compact.lowSpace && old.freePercent === compact.freePercent && old.attention === compact.attention ? old : compact);
+  }, []);
   if (!plugin || !isActive(plugin)) return null;
   const low = state?.lowSpace === true;
-  const attention = state?.report?.counts.attention ?? 0;
+  const attention = state?.attention ?? 0;
   const review = () => { setOpen(true); requestAnimationFrame(() => document.getElementById("ss-reclaim")?.scrollIntoView({ block: "start" })); };
   return (
     <>

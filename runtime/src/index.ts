@@ -280,6 +280,7 @@ const mountStormGuard = new RestartStormGuard();
   const host = manager.storageSenseHost();
   plugins.setStorageSense({
     awakeUserIds: () => host.awakeUserIds(),
+    cancel: (userId) => storageSense.cancel(userId),
     run: (userId, config, options) => storageSense.run(userId, config, options),
     freePercent: (userId) => host.freePercent(userId),
     disk: (userId) => host.disk(userId),
