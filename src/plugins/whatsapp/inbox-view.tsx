@@ -73,6 +73,19 @@ function SessionGate({ hasChats, open, onClose, onConnected, children }: { hasCh
   }
   return <>{children}</>;
 }
+const noop = () => undefined;
+/** The inbox before the accounts are known: the same two panes, so the chat rows stay where they are when the real inbox takes over. */
+function InboxSkeleton() {
+  return (
+    <div className="wa-root" data-pane="list">
+      <style>{CSS}</style>
+      <div className="wa-panel">
+        <ChatList chats={null} error="" selected="" query="" now={new Date()} refreshing={false} archivedCount={0} showArchived={false} onQuery={noop} onSelect={noop} onRefresh={noop} onArchived={noop} />
+        <section className="wa-pane wa-chat-pane wa-empty" aria-hidden="true" />
+      </div>
+    </div>
+  );
+}
 const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
 /** A plugin event of one account (the inbox itself is above the context its children read). */
 function useWaEventHere<T>(pluginId: string, session: string, name: string, fn: (data: T) => void) {
@@ -111,7 +124,7 @@ export default function InboxView({ plugin, view }: PluginViewProps) {
     setWanted((old) => ({ chat: params.chat, session: params.session ?? "", n: (old?.n ?? 0) + 1 }));
   });
 
-  if (phase.kind === "loading" || (configured && list === null && !error)) return <PluginPage title="WhatsApp"><PluginState state="loading" label="WhatsApp" /></PluginPage>;
+  if (phase.kind === "loading" || (configured && list === null && !error)) return <InboxSkeleton />;
   if (phase.kind === "error") return <PluginPage title="WhatsApp"><PluginState state="error" title="Could not load WhatsApp" description={phase.message} onRetry={() => void loadStatus()} /></PluginPage>;
   if (phase.kind === "forbidden") return <PluginPage title="WhatsApp"><PluginState state="empty" title="Only the administrator who set this up can use the inbox" description="Messages are private to them." /></PluginPage>;
   if (!phase.status.configured) {
@@ -305,6 +318,11 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
    */
   async function deliver(chatId: string, optimistic: Omit<Message, "id" | "fromMe" | "sender" | "sentAt" | "pending">, run: () => Promise<unknown>, failTitle: string, keepFailed = true, id = `pending-${++seq.current}`): Promise<boolean> {
     setReceiptPending(0); // sending reads the chat first (the runtime sends the receipt)
+    // Writing in a chat reads it: the pill goes at once, without waiting for the list to be read again.
+    // Nothing unread: the same array, so the send renders nothing extra.
+    const read = (cs: Chat[]) => (cs.some((c) => c.chatId === chatId && c.unread) ? cs.map((c) => (c.chatId === chatId ? { ...c, unread: 0, markedUnread: false } : c)) : cs);
+    setChats((cs) => cs && read(cs));
+    setArchived(read);
     const message: Message = { ...optimistic, id, localId: id, fromMe: true, sender: "", sentAt: new Date().toISOString(), pending: true };
     const entry: Pending = { chatId, message, known: new Set((selectedRef.current === chatId ? messagesRef.current ?? [] : []).map((m) => m.id)), retry: () => void deliver(chatId, optimistic, run, failTitle, keepFailed, id) };
     const patch = (fn: (p: Pending) => Pending | null) => setPending((list) => list.flatMap((x) => { if (x.message.id !== id) return [x]; const next = fn(x); return next ? [next] : []; }));
@@ -438,7 +456,7 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
     },
   };
 
-  if (phase.kind === "loading") return <PluginPage title="WhatsApp"><PluginState state="loading" label="WhatsApp" /></PluginPage>;
+  if (phase.kind === "loading") return <InboxSkeleton />;
   if (phase.kind === "error") return <PluginPage title="WhatsApp"><PluginState state="error" title="Could not load WhatsApp" description={phase.message} onRetry={() => void loadStatus()} /></PluginPage>;
   if (phase.kind === "forbidden") return <PluginPage title="WhatsApp"><PluginState state="empty" title="Only the administrator who set this up can use the inbox" description="Messages are private to them." /></PluginPage>;
   if (!phase.status.configured) {

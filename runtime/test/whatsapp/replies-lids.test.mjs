@@ -145,11 +145,11 @@ test("a contact seen as @c.us and as @lid becomes one chat once the pair is know
   await h.hook({ from: PN, body: "one", pushName: "Ana" });
   await h.hook({ from: LID, body: "two" });
   await h.hook({ fromMe: true, from: "me@c.us", to: PN, body: "three" });
-  assert.deepEqual((await h.chats()).map((c) => [c.chatId, c.total, c.unread]), [[PN, 2, 1], [LID, 1, 1]]);
+  assert.deepEqual((await h.chats()).map((c) => [c.chatId, c.total, c.unread]), [[PN, 2, 0], [LID, 1, 1]]); // "three", written from the phone, read the PN chat
 
   await h.hook({ from: LID, body: "four", _data: { key: { remoteJidAlt: "5534999990000@s.whatsapp.net" } } });
   const chats = await h.chats();
-  assert.deepEqual(chats.map((c) => [c.chatId, c.kind, c.name, c.phone, c.total, c.unread, c.lastBody]), [[PN, "user", "Ana", "5534999990000", 4, 3, "four"]]);
+  assert.deepEqual(chats.map((c) => [c.chatId, c.kind, c.name, c.phone, c.total, c.unread, c.lastBody]), [[PN, "user", "Ana", "5534999990000", 4, 1, "four"]]); // only what came after the reply
   // The live event names the chat the UI has open.
   assert.equal(h.events.at(-1).chatId, PN);
   // Both ids open the same conversation, in time order.
@@ -170,6 +170,8 @@ test("unread counts and read marks cover both addresses", async () => {
   await new Promise((r) => setTimeout(r, 15));
   await h.hook({ from: LID, body: "d" });
   await h.hook({ fromMe: true, from: "me@c.us", to: LID, body: "mine" });
+  assert.equal((await h.chats())[0].unread, 0, "writing in the chat reads it, whichever address was used");
+  await h.hook({ from: PN, body: "e" });
   assert.equal((await h.chats())[0].unread, 1);
   // Marking the lid id read works just as well.
   await h.routes["POST /read"]({ userId: "u1", body: { chatId: LID } });

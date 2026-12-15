@@ -72,6 +72,11 @@ export interface RevokeOp { stanza: string; chatId?: string; targetFromMe: boole
 
 const iso = (v: unknown) => new Date(v as string).toISOString();
 
+/** SQL: incoming message `m` was answered by `own`, the newest message the user sent in that chat (from Floq, the phone or WhatsApp Web), so it is read:
+ *  it was sent no later than the reply AND reached Floq before it. Both, because WhatsApp times are whole seconds on another clock than ours, and
+ *  webhooks can come late in either direction. No `own`: nothing was answered. */
+const answered = (m: string, own: string) => `COALESCE(${m}.sent_at <= ${own}.sent_at AND ${m}.created_at <= ${own}.created_at, FALSE)`;
+
 export function createStore(core: Core, identity: Identity): Store {
   const { ctx } = core;
   const q = (sql: string, params: unknown[]) => ctx.db.query(sql, params);
@@ -109,6 +114,16 @@ export function createStore(core: Core, identity: Identity): Store {
       } catch { /* shown as "not available" until WAHA can serve it again */ }
       finally { caching.delete(userId + stanza); }
     })());
+  }
+
+  /** The user wrote in this chat: a "marked as unread" flag and its notification go away, unless someone wrote after that message. */
+  async function replied(userId: string, chatId: string, sentAt: Date) {
+    const ids = await identity.aliases(userId, chatId);
+    const newer = await q(`SELECT 1 AS x FROM {{p}}messages WHERE user_id = $1 AND session = $S AND chat_id = ANY($2::text[]) AND from_me = FALSE AND sent_at > $3::timestamptz LIMIT 1`, [userId, ids, sentAt.toISOString()]);
+    if (newer.rows.length) return;
+    const canonical = await identity.canonical(userId, chatId);
+    await q(`UPDATE {{p}}chat_state SET marked_unread = FALSE WHERE user_id = $1 AND session = $S AND chat_id = $2 AND marked_unread`, [userId, canonical]);
+    notifierOf(core, identity).read(userId, canonical);
   }
 
   const store: Store = {
@@ -197,6 +212,7 @@ export function createStore(core: Core, identity: Identity): Store {
       if ((fresh || filled) && m.stanza && !m.revoked) await applyEdits(userId, m.stanza);
       if (filled && opts.history !== true) await touched(userId, m.stanza, "deleted");
       cacheMedia(userId, m.stanza, m.media);
+      if (fresh && m.fromMe && opts.history !== true) await replied(userId, m.chatId, m.sentAt);
       return fresh ? "new" : "known";
     },
 
@@ -210,8 +226,10 @@ export function createStore(core: Core, identity: Identity): Store {
          agg AS (SELECT cid, MAX(sent_at) AS last_at, COUNT(*)::int AS total FROM vis GROUP BY cid),
          -- One pass each instead of a scan per chat: an imported history has thousands of chats.
          lst AS (SELECT DISTINCT ON (cid) cid, body, from_me, has_media, type, ack, deleted_at, sender_name, sender, media, extra FROM vis ORDER BY cid, sent_at DESC, id DESC),
+         own AS (SELECT DISTINCT ON (cid) cid, sent_at, created_at FROM msgs WHERE from_me ORDER BY cid, sent_at DESC, id DESC),
          unr AS (SELECT u.cid, COUNT(*)::int AS n FROM vis u LEFT JOIN {{p}}chat_reads r ON r.user_id = $1 AND r.session = $S AND r.chat_id = u.chat_id
-                  WHERE u.from_me = FALSE AND (r.read_at IS NULL OR u.created_at > r.read_at) GROUP BY u.cid)
+                  LEFT JOIN own o ON o.cid = u.cid
+                  WHERE u.from_me = FALSE AND (r.read_at IS NULL OR u.created_at > r.read_at) AND NOT ${answered("u", "o")} GROUP BY u.cid)
          SELECT a.cid AS chat_id, a.last_at, a.total, l.body AS last_body, l.from_me AS last_from_me, l.has_media AS last_has_media, l.type AS last_type, l.media AS last_media, l.extra AS last_extra, l.ack AS last_ack, l.deleted_at AS last_deleted,
                 COALESCE((SELECT NULLIF(k2.name, '') FROM {{p}}contacts k2 WHERE k2.user_id = $1 AND k2.session = $S AND k2.chat_id = l.sender LIMIT 1), NULLIF(l.sender_name, ''), (SELECT NULLIF(k2.push_name, '') FROM {{p}}contacts k2 WHERE k2.user_id = $1 AND k2.session = $S AND k2.chat_id = l.sender LIMIT 1), '') AS last_sender_name, c.name AS name, c.push_name AS push_name, c.phone AS phone, c.has_picture AS has_picture, c.picture_at AS picture_at, c.blocked AS blocked,
                 COALESCE(st.archived, FALSE) AS archived, COALESCE(st.pinned, FALSE) AS pinned, st.muted_until AS muted_until, COALESCE(st.marked_unread, FALSE) AS marked_unread, COALESCE(st.labels, '[]'::jsonb) AS labels,
@@ -306,7 +324,8 @@ export function createStore(core: Core, identity: Identity): Store {
     async receiptPending(userId, chatId) {
       const ids = await identity.aliases(userId, chatId);
       const r = await q(`SELECT COUNT(*)::int AS n FROM {{p}}messages m LEFT JOIN {{p}}chat_reads r ON r.user_id = $1 AND r.session = $S AND r.chat_id = $3
-        WHERE m.user_id = $1 AND m.session = $S AND m.chat_id = ANY($2::text[]) AND m.from_me = FALSE AND m.deleted_at IS NULL AND (r.receipt_at IS NULL OR m.created_at > r.receipt_at)`, [userId, ids, ids[0]]);
+        LEFT JOIN (SELECT sent_at, created_at FROM {{p}}messages WHERE user_id = $1 AND session = $S AND chat_id = ANY($2::text[]) AND from_me ORDER BY sent_at DESC, id DESC LIMIT 1) o ON TRUE
+        WHERE m.user_id = $1 AND m.session = $S AND m.chat_id = ANY($2::text[]) AND m.from_me = FALSE AND m.deleted_at IS NULL AND (r.receipt_at IS NULL OR m.created_at > r.receipt_at) AND NOT ${answered("m", "o")}`, [userId, ids, ids[0]]);
       return Number(r.rows[0]?.n ?? 0);
     },
 
@@ -428,7 +447,8 @@ export function createStore(core: Core, identity: Identity): Store {
         for (const target of await store.route(userId, chatId)) {
           const list = await core.tryWaha<unknown[]>(userId, "GET", `/api/{session}/chats/${encodeURIComponent(target)}/messages`, { query: { limit: 40, downloadMedia: false } });
           if (!Array.isArray(list)) continue;
-          for (const item of list) {
+          // Oldest first: unread is judged by the order messages were stored (see `answered`).
+          for (const item of [...list].sort((a, b) => Number(rec(a).timestamp) - Number(rec(b).timestamp))) {
             const o = rec(item);
             const m = parseMessage({ ...o, from: o.from ?? (o.fromMe ? undefined : target), to: o.to ?? (o.fromMe ? target : undefined) }, c.session, me);
             if (!m) continue;

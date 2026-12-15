@@ -204,7 +204,7 @@ function createOne(opts: Opts, profile: Profile) {
     await sleep(10);
     const ok = { ok: true };
     switch (path) {
-      case "/status": return state === "unconfigured" ? { configured: false, missingSettings: ["baseUrl"], missingSecrets: ["WAHA_API_KEY"], session: "default" } : { configured: true, missingSettings: [], missingSecrets: [], session: "default", engine, features, me: me.name ? me : null };
+      case "/status": if (state === "connecting") await new Promise(() => undefined); return state === "unconfigured" ? { configured: false, missingSettings: ["baseUrl"], missingSecrets: ["WAHA_API_KEY"], session: "default" } : { configured: true, missingSettings: [], missingSecrets: [], session: "default", engine, features, me: me.name ? me : null };
       case "/session": return { status: session, engine, history: { willImport: !historyError && willImport, error: historyError || null }, me: session === "WORKING" ? me.name ? me : null : null, webhook: { configured: true, events: ["message.any"], missingEvents: state === "webhook" && !hookFixed ? ["message.ack", "message.reaction"] : [] }, webhookHealth: hookHealth() };
       case "/session/qr": if (session !== "SCAN_QR_CODE") throw fail(409, "not_scanning", "Not waiting for a scan."); return { value: "2@Zl3fakeQRvalueForTheHarness1234567890abcdefghijklmnopqrstuvwxyz,AbCdEfGh1234567890==,ZyXwVu9876543210==,QwErTy==" };
       case "/session/pair-code": await sleep(200); return { code: "K7QM-2XWP" };
@@ -214,6 +214,7 @@ function createOne(opts: Opts, profile: Profile) {
       case "/receipts/settings": if (method === "POST") auto = body.auto === true; return { auto };
       case "/phone": return { phone: "+5534988880000", formatted: "+55 (34) 98888-0000" };
       case "/chats": {
+        if (state === "connecting") await new Promise(() => undefined);
         if (state === "loading") await new Promise(() => undefined);
         if (state === "error") throw new Error("WAHA did not answer. Check that your instance is running.");
         if (state === "empty") return { chats: [], archivedCount: 0, me: null };
@@ -231,6 +232,7 @@ function createOne(opts: Opts, profile: Profile) {
         await sleep(250);
         const id = body.chatId ?? "";
         rp.delete(id); // sending reads the chat first
+        { const s = state_.get(id); if (s && !String(body.text).includes("#fail")) { s.unread = 0; s.markedUnread = false; } } // and writing in it reads it
         const original = body.replyTo ? log(id).find((x) => x.id === body.replyTo) : undefined;
         if (body.replyTo && !original) throw fail(400, "invalid_reply", "replyTo is not a message of this chat");
         if (String(body.text).includes("#fail")) throw fail(502, "waha_unavailable", "WAHA could not do that.");
