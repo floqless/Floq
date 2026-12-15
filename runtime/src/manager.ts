@@ -45,7 +45,7 @@ import { fallbackBadge, type FallbackState, type ProviderSwitch } from "./fallba
 import { resolveTierModel, tierFromRole } from "./modelTiers.js";
 import { adaptiveModelFor, recordRecruit } from "./modelOutcomes.js";
 import { codexQuotaFailure, type CodexAccountFallback, type CodexQuotaFailure } from "./codexAccountFallback.js";
-import { agentStatus, analyzeTranscript, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
+import { agentStatus, analyzeTranscript, claudeTerminalStatus, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
 import { composeRolePrompt, getAgentRole, parseRoleId, requestedModelFor } from "./roles.js";
 import { REASONING_EFFORTS, decideAutoModel, isAutoModel, type AutoModel, type ModelAdvisorRegistry, type ModelDecision } from "./plugins/modelAdvisor.js";
 import type { ReasoningEffort } from "./plugins/sdk.js";
@@ -1675,7 +1675,8 @@ export class SessionManager {
       // Turn status only for live agents (not shells); reads a bounded transcript tail.
       if (live.state === "running" && live.provider !== "shell") {
         const turn = this.readAgentTurn(live.id, userId);
-        const status = agentStatus({ alive: live.isAlive, sessionState: live.state, turn, outputQuietMs: Date.now() - live.lastActivity, transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity });
+        const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192)) : null;
+        const status = agentStatus({ alive: live.isAlive, sessionState: live.state, turn, outputQuietMs: Date.now() - live.lastActivity, transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
         if (status === "working" || status === "idle" || status === "waiting-for-input") summary.activity = status;
       }
       return summary;
@@ -3021,8 +3022,9 @@ export class SessionManager {
     const live = this.findLive(id, userId);
     if (!live?.isAlive) return;
     const turn = this.readAgentTurn(id, userId);
-    const status = agentStatus({ alive: true, sessionState: live.state, turn, outputQuietMs: this.outputQuietMs(id), transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity });
-    if (live.state === "starting" || status !== "idle" || Date.now() - live.lastInputAt < 1_000) throw conflict("Wait for this agent to finish its current turn before switching.", "session_busy");
+    const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192)) : null;
+    const status = agentStatus({ alive: true, sessionState: live.state, turn, outputQuietMs: this.outputQuietMs(id), transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
+    if (live.state === "starting" || status === "working") throw conflict("This agent is still working on its current turn. Wait for it to finish before switching.", "session_busy");
   }
 
   private async prepareManualSwitch(previous: Row, provider: ProviderId, model: string | null, account: string | null, fresh: boolean, claudeId: string | null, keepFallback: boolean): Promise<string[]> {

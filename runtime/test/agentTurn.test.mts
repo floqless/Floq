@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentStatus, analyzeTranscript, endsWithAssistantText, truncateReply, truncationNote } from "../dist/turn.js";
+import { agentStatus, analyzeTranscript, claudeTerminalStatus, endsWithAssistantText, truncateReply, truncationNote } from "../dist/turn.js";
 import { formatAgentReply, parseArgs } from "../dist/image/floq-args.mjs";
 
 const jl = (...records: unknown[]) => records.map((r) => JSON.stringify(r)).join("\n") + "\n";
@@ -51,12 +51,22 @@ test("agentStatus combines session state, transcript and terminal quiet", () => 
   const working = { prompts: 1, status: "working" as const, reply: null };
   assert.equal(agentStatus({ ...base, turn: working }), "working");
   assert.equal(agentStatus({ ...base, turn: { ...working, status: "idle" } }), "idle");
-  assert.equal(agentStatus({ ...base, turn: working, outputQuietMs: 61_000 }), "waiting-for-input");
+  assert.equal(agentStatus({ ...base, turn: working, outputQuietMs: 61_000 }), "working");
+  assert.equal(agentStatus({ ...base, turn: working, terminalStatus: "waiting-for-input" }), "waiting-for-input");
+  assert.equal(agentStatus({ ...base, turn: working, terminalStatus: "idle" }), "idle");
   assert.equal(agentStatus({ ...base, turn: { ...working, trailingAssistantText: true }, outputQuietMs: 9_000, transcriptQuietMs: 9_000 }), "idle");
   assert.equal(agentStatus({ ...base, turn: null, outputQuietMs: 1_000 }), "working");
   assert.equal(agentStatus({ ...base, turn: null, outputQuietMs: 6_000 }), "idle");
   assert.equal(agentStatus({ ...base, alive: false, turn: working }), "exited");
   assert.equal(agentStatus({ ...base, sessionState: "sleeping", turn: working }), "asleep");
+});
+
+test("Claude interrupted turn with the normal empty prompt is idle, while actual permission choices are pending", () => {
+  const interrupted = "⎿ Interrupted · What should Claude do instead?\n\n>\n  bypass permissions on";
+  assert.equal(claudeTerminalStatus(interrupted), "idle");
+  assert.equal(claudeTerminalStatus("Do you want to run this command?\n  1. Yes\n  2. No"), "waiting-for-input");
+  assert.equal(claudeTerminalStatus("Choose an option:\n  1. Allow once\n  2. Deny"), "waiting-for-input");
+  assert.equal(claudeTerminalStatus("ordinary terminal output"), null);
 });
 
 test("truncateReply keeps the start and reports how much was cut", () => {

@@ -112,12 +112,25 @@ export function truncationNote(truncated: number): string {
 
 export type AgentStatus = "working" | "idle" | "waiting-for-input" | "exited" | "asleep";
 
-/** A turn that looks open but has had no terminal output this long (the spinner animates while working) is stuck on a prompt. */
-export const WAITING_INPUT_QUIET_MS = 60_000;
 /** Claude may not write stop_reason: a text-only assistant message with an untouched transcript this long is final. */
 export const TRAILING_TEXT_IDLE_MS = 8_000;
 /** Without a transcript, no terminal output for this long counts as idle. */
 export const TERMINAL_QUIET_MS = 5_000;
+
+/** Detect Claude's visible input state so an interrupted open transcript is not mistaken for active work. */
+export function claudeTerminalStatus(text: string): "idle" | "waiting-for-input" | null {
+  const clean = text
+    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\r/g, "\n");
+  const lines = clean.split("\n").map((line) => line.trim()).filter(Boolean).slice(-16);
+  if (!lines.length) return null;
+  const tail = lines.join("\n");
+  if (/Interrupted\s*[·•]\s*What should Claude do instead\?/i.test(tail) && /(?:^|\n)>\s*(?:\n|$)/.test("\n" + tail + "\n")) return "idle";
+  const numberedChoices = lines.filter((line) => /^\d+[.)]\s+\S/.test(line)).length >= 2;
+  if (/Do you want to\b/i.test(tail) || numberedChoices || /\bYes\b.{0,32}\bNo\b|\bNo\b.{0,32}\bYes\b/i.test(tail) || /\[(?:y\/n|Y\/n|yes\/no)\]/i.test(tail)) return "waiting-for-input";
+  return null;
+}
 
 export interface StatusInput {
   alive: boolean;
@@ -127,16 +140,20 @@ export interface StatusInput {
   outputQuietMs: number;
   /** ms since the transcript file was last written (when there is a transcript). */
   transcriptQuietMs: number;
+  /** Claude's recent terminal screen, when available. */
+  terminalStatus?: "idle" | "waiting-for-input" | null;
 }
 
 export function agentStatus(input: StatusInput): AgentStatus {
   if (input.sessionState === "sleeping") return "asleep";
   if (!input.alive || input.sessionState === "exited" || input.sessionState === "failed") return "exited";
+  if (input.terminalStatus === "idle") return "idle";
+  if (input.terminalStatus === "waiting-for-input") return "waiting-for-input";
   const turn = input.turn;
   if (!turn) return input.outputQuietMs >= TERMINAL_QUIET_MS ? "idle" : "working";
   if (turn.status === "idle") return "idle";
   if (turn.trailingAssistantText && input.transcriptQuietMs >= TRAILING_TEXT_IDLE_MS && input.outputQuietMs >= TERMINAL_QUIET_MS) return "idle";
-  return input.outputQuietMs >= WAITING_INPUT_QUIET_MS ? "waiting-for-input" : "working";
+  return "working";
 }
 
 /** A usage-limit block the Claude CLI wrote into the transcript (a synthetic assistant record, never model output). */

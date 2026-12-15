@@ -108,8 +108,10 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
         selectedCodexAccount && selectedCodexAccount.id !== currentCodexAccountId;
     const providerChange = provider !== currentProvider;
     const pendingAction = session.activity === "waiting-for-input";
-    const sessionBusy = session.state === "starting" || session.activity === "working" || pendingAction;
-    const holdMessage = pendingAction ? "Answer the pending prompt before switching." : "Wait for the agent to finish before switching.";
+    const sessionBusy = session.state === "starting" || session.activity === "working";
+    const holdMessage = pendingAction
+        ? "This agent is waiting at a permission or choice prompt. Switching will dismiss it."
+        : "This agent is still working on its current turn.";
     const models = normalizeModels(info?.providers.find((entry) => entry.id === provider)?.models);
 
     function readiness(id: AgentProviderId): { ready: boolean; detail: string; checking?: boolean } {
@@ -257,14 +259,14 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
                             ? "Changing accounts restarts this agent and resumes its Codex conversation when available."
                             : "Choose a different provider to restart this agent in the same workspace."}
                 </p>
-                {sessionBusy && <p className="text-sm text-muted-foreground" role="status">{holdMessage}</p>}
+                {(sessionBusy || pendingAction) && <p className="text-sm text-muted-foreground" role="status">{holdMessage}</p>}
                 {error && <ErrorBanner>{error}</ErrorBanner>}
             </div>
             <DialogFooter>
                 <Button type="button" variant="outline" onClick={close} disabled={switching}>Cancel</Button>
                 <Button type="button" onClick={() => void submit()} disabled={!canSwitch}>
                     {switching ? <Spinner /> : <IconArrowsExchange />}
-                    {switching ? "Switching…" : "Switch and restart"}
+                    {switching ? "Switching…" : pendingAction ? "Switch anyway" : "Switch and restart"}
                 </Button>
             </DialogFooter>
         </>
