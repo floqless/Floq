@@ -15,8 +15,8 @@ import type { Readable } from "node:stream";
 import { buildWiredNotice, type WireRef, type WiredContext } from "./wiredContext.js";
 import { parseRoleId as parseRoleIdForPatch } from "./roles.js";
 import { specKitIntegrationArgs } from "./specKit.js";
-import { assertProviderConnected, providerConnected, type ProviderGuardDeps } from "./providerGuard.js";
-import { validCredential, type CredentialBroker, type CredentialData, type OAuthProvider } from "./credentials.js";
+import { assertProviderConnected, providerConnected, providerNotConnected, type ProviderGuardDeps } from "./providerGuard.js";
+import { PRIMARY_CODEX_ACCOUNT, codexCredentialStamp, validCredential, type CredentialBroker, type CredentialData, type OAuthProvider } from "./credentials.js";
 import { nativeSubagentBlockArgs } from "./nativeSubagentBlock.js";
 import { DisplayAllocator, displayEnv } from "./display.js";
 import { artifactsGuidance, artifactsRel, ensureArtifactsDir } from "./artifacts.js";
@@ -25,7 +25,8 @@ import { CodexModelCatalog, fetchCodexModelList } from "./codexModels.js";
 import { invalidModelMessage, isDefaultModel, judgeModel, modelAction, modelWarning, parseAgyLog, parseAgyModels, parseOpencodeModels, readOpencodeModel, type ModelVerdict } from "./modelCatalog.js";
 import { Session } from "./session.js";
 import { CheckpointScheduler, checkpointTranscript, sweepCheckpoints, findCodexRolloutPath, readCheckpointText, restoreFromCheckpoint as restoreCheckpointFile } from "./checkpoints.js";
-import { buildResumeSummary } from "./resumeSummary.js";
+import { buildResumeSummary, redactForSummary, RESUME_SUMMARY_PREFIX } from "./resumeSummary.js";
+import type { GitChanges } from "./gitReview.js";
 import { CapacityReservations, ClosingGate, coalesce } from "./lifecycleGate.js";
 import { createWorktree } from "./worktree.js";
 import { codexTrustArgs, managedTrustDirectories } from "./codexTrust.js";
@@ -41,8 +42,9 @@ import { CLAUDE_CONVERSATION_SQL, canSwitchTo, endConversation, listConversation
 import { classifyResumeExit, resumeRetryDelay, bootRetryDelay, isTransientBootError, claudeProjectSlug, RESUME_FAILED_REASON, RESUME_FAILED_TITLE, BOOT_PAUSED_TITLE, type ResumeExitKind } from "./resumeRecovery.js";
 import { claudeTranscriptPath, readClaudeNativeTitle, readCodexNativeTitle, readTranscriptHead, readTranscriptTail } from "./nativeTitle.js";
 import { fallbackBadge, type FallbackState } from "./fallback.js";
+import { codexQuotaFailure, type CodexAccountFallback, type CodexQuotaFailure } from "./codexAccountFallback.js";
 import { agentStatus, analyzeTranscript, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
-import { composeRolePrompt, parseRoleId, pickModelForCapability } from "./roles.js";
+import { composeRolePrompt, getAgentRole, parseRoleId, pickModelForCapability } from "./roles.js";
 import { buildRecruitSkillsBlock, storedRecruitSkills } from "./recruitSkills.js";
 import { MANAGED_FILE, promoteUserPlugins } from "./claudeManagedPlugins.js";
 
@@ -57,8 +59,8 @@ import { HOME_CWD, wantsHomeShell } from "./homeShell.js";
 import type { ShardService } from "./shards.js";
 import type { Vault } from "./vault.js";
 import type { RuntimeProfile } from "./settings.js";
-import { PROVIDER_IDS, type CreateSessionInput, type ProviderId, type RuntimeProject, type ProjectWorkspace, type SessionState, type SessionSummary } from "./types.js";
-import { screenOf, serialPerTarget, typeMessage } from "./messageDelivery.js";
+import { PROVIDER_IDS, RECRUIT_PROVIDERS, type CreateSessionInput, type ProviderId, type RuntimeProject, type ProjectWorkspace, type SessionState, type SessionSummary } from "./types.js";
+import { PASTE_END, PASTE_START, screenOf, serialPerTarget, typeMessage } from "./messageDelivery.js";
 import { AgySwarmMirror } from "./agySwarmMirror.js";
 
 const GIT_URL = /^(https:\/\/|ssh:\/\/|git@)[\w.@:/~+-]+$/;
@@ -84,7 +86,7 @@ const CODEX_MODEL_TIMEOUT_MS = 20_000;
 const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 const ROLLOUT = /^rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
 
-/** Every Codex session gets a private CODEX_HOME, so the only rollout file in it belongs to that session. */
+/** Every agent gets a private Codex home, shared by its Codex conversations. */
 const codexHomeRel = (id: string) => ".floq/codex/" + id;
 /** Every agent TUI (not the plain shell) takes bracketed paste. */
 interface CliProbe {
@@ -114,7 +116,7 @@ function withRollout<T>(home: string, sessionsDir: string, fn: (path: string, se
   const walk = (dir: HomeDir, depth: number): T | null => {
     let entries;
     try { entries = readdirSync(dir.path, { withFileTypes: true }); } catch { return null; }
-    for (const entry of entries) {
+    for (const entry of entries.sort((a, b) => b.name.localeCompare(a.name))) {
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
         if (depth >= 6) continue;
@@ -127,7 +129,10 @@ function withRollout<T>(home: string, sessionsDir: string, fn: (path: string, se
         } finally { child.close(); }
       } else if (entry.isFile()) {
         const match = ROLLOUT.exec(entry.name);
-        if (match) return fn(join(dir.path, entry.name), match[1]);
+        if (match) {
+          const found = fn(join(dir.path, entry.name), match[1]);
+          if (found !== null) return found;
+        }
       }
     }
     return null;
@@ -144,6 +149,19 @@ function findRollout(home: string, sessionsDir: string): string | null {
 }
 
 const MAX_TRANSCRIPT_TAIL_BYTES = 16 * 1024 * 1024;
+
+interface ManualProviderSwitchInput {
+  provider?: unknown;
+  model?: unknown;
+  codexAccountId?: unknown;
+}
+
+interface CodexFallbackSwitch {
+  codexAccountId: string;
+  fromCodexAccountId: string;
+  fromLaunch: Session;
+  expectedLastInputAt: number;
+}
 
 interface Row {
   id: string;
@@ -166,6 +184,7 @@ interface Row {
   last_active_at: Date;
   slept_at: Date | null;
   provider_session_id: string | null;
+  codex_account_id?: string | null;
   /** Claude only: current conversation from agent_conversations (absent = the agent id, for agents that predate it). */
   claude_conversation_id?: string | null;
   title_locked: boolean;
@@ -188,6 +207,7 @@ function summaryFromRow(row: Row): SessionSummary {
   return {
     id: row.id,
     provider: row.provider,
+    ...(row.provider === "codex" ? { codexAccountId: row.codex_account_id ?? PRIMARY_CODEX_ACCOUNT } : {}),
     title: row.title,
     state: row.state,
     cwd: row.cwd,
@@ -334,7 +354,12 @@ interface LoginState {
   tail: string;
   startedAt: number;
   session: Session;
+  addAccount: boolean;
+  saving?: Promise<void>;
 }
+
+type CodexLoginResult = { state: "pending" | "failed" } | { state: "connected"; accountId: string };
+const CODEX_FILE_AUTH = 'cli_auth_credentials_store="file"';
 
 export interface CreateSessionOptions {
   /** Organization the request acts in: a requested project must live in it, and an imported repository is created in it. */
@@ -367,6 +392,9 @@ export class SessionManager {
   /** Fixed always-recruit-subagents policy block, injected for every agent start and resume (set at startup). */
   subagents?: { blockFor(userId: string, sessionId: string): Promise<string>; assertCanWake?(userId: string, sessionId: string): Promise<() => void> };
   private readonly logins = new Map<string, LoginState>();
+  private readonly codexLoginResults = new Map<string, { userId: string; result: CodexLoginResult }>();
+  private readonly codexDisconnects = new Map<string, Promise<void>>();
+  private readonly codexCredentialStamps = new WeakMap<Session, string>();
   /** mtime of credential files we wrote or last read, to detect a CLI refreshing on its own. */
   private readonly credMtime = new Map<string, number>();
   /** Last known "agy has a Google-login token file" per user, for status while the shard sleeps. */
@@ -392,6 +420,7 @@ export class SessionManager {
     provider: "claude" | "codex";
     fallback: string;
     providerSessionId: string | null;
+    rolloutBaseline?: string | null;
     handle: ShardHandle;
     checkedAt: number;
     lastNativeTitle: string | null;
@@ -413,6 +442,7 @@ export class SessionManager {
   private readonly lifecycle = new ClosingGate();
   private readonly resumeTasks = new Map<string, Promise<SessionSummary>>();
   private readonly restartTasks = new Map<string, Promise<SessionSummary>>();
+  private readonly manualProviderSwitches = new Set<string>();
   private readonly loginTasks = new Map<string, Promise<SessionSummary>>();
   private readonly projectCreates = new Map<string, Promise<RuntimeProject>>();
   private readonly projectBranchLocks = new Map<string, Promise<void>>();
@@ -426,6 +456,8 @@ export class SessionManager {
   private bootNotices?: Map<string, string>;
   /** Usage-limit fallback (set by index.ts); fed every Claude PTY output frame. */
   fallback?: { waitingSince?(id: string): number | null; onOutput(id: string, userId: string, data?: string): void; sweep?(live: Array<{ id: string; userId: string }>): void; beforeLaunch?(row: { id: string; user_id: string; provider: string; model: string | null }): Promise<{ model: string | null; notice?: string } | null> };
+  codexAccountFallback?: CodexAccountFallback;
+  private readonly codexFallbackContinued = new WeakSet<Session>();
   /** Extra Claude logins (set by index.ts): attributes CLI-refreshed credentials to the right account and forgets extras on disconnect. */
   accounts?: { adoptAttributed(userId: string, data: CredentialData): Promise<"single" | "active" | "reserve" | "unmatched" | "retry">; reset(userId: string): Promise<void>; activeSlot?(userId: string): Promise<string> };
   /** Claude account slot each Claude agent's CLI process was launched with (the usage-limit fallback attributes a limit to it). */
@@ -807,7 +839,10 @@ export class SessionManager {
     const confine = { home, uid: state.handle.uid };
     const tail = state.provider === "claude"
       ? (() => { const path = claudeTranscriptPath(home, state.providerSessionId ?? id); return path ? readTranscriptTail(path, MAX_TRANSCRIPT_TAIL_BYTES, confine) : null; })()
-      : withRollout(home, this.shards.driver.hostPath(state.handle, codexHomeRel(id) + "/sessions"), (path) => readTranscriptTail(path, MAX_TRANSCRIPT_TAIL_BYTES, confine));
+      : withRollout(home, this.shards.driver.hostPath(state.handle, codexHomeRel(id) + "/sessions"), (path, candidate) =>
+        (state.providerSessionId ? candidate === state.providerSessionId : candidate !== state.rolloutBaseline)
+          ? readTranscriptTail(path, MAX_TRANSCRIPT_TAIL_BYTES, confine)
+          : null);
     if (!tail) return null;
     const turnNow = analyzeTranscript(state.provider, tail.text);
     if (turnNow.status !== "working") this.checkpoints.notify(id);
@@ -820,8 +855,8 @@ export class SessionManager {
     if (!state || !state.providerSessionId) return;
     const home = this.hostHome(state.handle);
     const sourcePath = state.provider === "claude"
-      ? claudeTranscriptPath(home, id)
-      : findCodexRolloutPath(home, this.shards.driver.hostPath(state.handle, codexHomeRel(id) + "/sessions"), state.handle.uid);
+      ? claudeTranscriptPath(home, state.providerSessionId)
+      : findCodexRolloutPath(home, this.shards.driver.hostPath(state.handle, codexHomeRel(id) + "/sessions"), state.handle.uid, state.providerSessionId);
     if (!sourcePath) return;
     const st = statSync(sourcePath);
     const stamp = st.mtimeMs + ":" + st.size;
@@ -836,6 +871,34 @@ export class SessionManager {
     if (!state || state.userId !== userId || state.provider !== "claude") return null;
     const path = claudeTranscriptPath(this.hostHome(state.handle), state.providerSessionId ?? id);
     return path ? readTranscriptTail(path, MAX_TRANSCRIPT_TAIL_BYTES, { home: this.hostHome(state.handle), uid: state.handle.uid })?.text ?? null : null;
+  }
+
+  readCodexFallbackTranscript(session: Session, previousStamp?: string): { text: string; stamp: string } | null {
+    const state = this.nativeTitleSessions.get(session.id);
+    if (this.findLive(session.id, session.userId) !== session || state?.provider !== "codex" || this.logins.has(session.id)) return null;
+    const home = this.hostHome(state.handle);
+    const rollout = withRollout(home, this.shards.driver.hostPath(state.handle, codexHomeRel(session.id) + "/sessions"), (path, candidate) => {
+      if (state.providerSessionId ? candidate !== state.providerSessionId : candidate === state.rolloutBaseline) return null;
+      try {
+        const stat = statSync(path);
+        const stamp = `${candidate}:${stat.mtimeMs}:${stat.size}`;
+        if (stamp === previousStamp) return { snapshot: null };
+        const tail = readTranscriptTail(path, 256 * 1024, { home, uid: state.handle.uid });
+        return { snapshot: tail ? { text: tail.text, stamp } : null };
+      } catch { return null; }
+    });
+    return rollout?.snapshot ?? null;
+  }
+
+  async proceedAfterCodexFallback(session: Session, failure: CodexQuotaFailure): Promise<void> {
+    await serialPerTarget(session.id, async () => {
+      if (!session.isAlive || session.lastInputAt > session.startedAtMs || this.codexFallbackContinued.has(session)) return;
+      const latest = codexQuotaFailure(this.readCodexFallbackTranscript(session)?.text ?? "");
+      if (latest?.turnId !== failure.turnId || latest.timestamp !== failure.timestamp) return;
+      // Submit one short, bracketed message atomically so user keystrokes cannot interleave with its Enter.
+      this.codexFallbackContinued.add(session);
+      session.write(PASTE_START + "[Floq] Please continue the last request that was interrupted by the usage limit." + PASTE_END + "\r");
+    });
   }
 
   /** ms since a live session last wrote terminal output (Infinity when it is not live). */
@@ -1782,7 +1845,7 @@ export class SessionManager {
   /** Start (or restart) the PTY for a session row inside the user's shard. */
   private async launch(row: Row, profile: RuntimeProfile, handle: ShardHandle, resume: boolean, prompt?: string, strictResume = false): Promise<Session> {
     // Usage-limit fallback, proactive: a full plan window is handled BEFORE the process starts (model or account step), so no turn is wasted.
-    if (row.provider === "claude" && this.fallback?.beforeLaunch) {
+    if (row.provider === "claude" && !this.manualProviderSwitches.has(row.user_id + ":" + row.id) && this.fallback?.beforeLaunch) {
       const pre = await this.fallback.beforeLaunch(row).catch(() => null);
       if (pre) {
         row = { ...row, model: pre.model };
@@ -1807,7 +1870,7 @@ export class SessionManager {
         this.shards.driver.name === "linux" ? handle.mountPath : null,
         [row.cwd, row.project_cwd],
       );
-      args.unshift(...trustArgs);
+      args.unshift("-c", CODEX_FILE_AUTH, ...trustArgs);
     }
     // Provider-native subagents are always disabled (start and resume, any role, regardless of the recruit setting); Floq recruiting is the only path.
     if (row.provider === "codex") args.unshift(...nativeSubagentBlockArgs("codex"));
@@ -1848,6 +1911,7 @@ export class SessionManager {
     env.FLOQ_AGENT_TOKEN = this.vault.issueToken(row.user_id, row.id);
     env.FLOQ_AGENT_NAME = row.title;
     if (artifactsDir) env.FLOQ_ARTIFACTS_DIR = artifactsDir;
+    let codexStamp: string | undefined;
     if (row.provider === "codex") {
       env.CODEX_HOME = this.shards.driver.homePath(handle) + "/" + codexHomeRel(row.id);
       const codexHome = this.shards.driver.hostPath(handle, codexHomeRel(row.id));
@@ -1864,8 +1928,20 @@ export class SessionManager {
       } catch (error) {
         log.warn("codex.managed_guidance_sync_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
       }
-      const cred = await this.freshCredential(row.user_id, "codex");
-      if (cred) this.writeCredFile(handle, this.codexAuthPath(handle, row.id), JSON.stringify(cred));
+      const accountId = row.codex_account_id ?? null;
+      const cred = await this.freshCredential(row.user_id, "codex", accountId);
+      const authPath = this.codexAuthPath(handle, row.id);
+      if (cred) {
+        args.unshift("-c", 'forced_login_method="chatgpt"');
+        for (const name of ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_IDENTITY_TOKEN_SOURCE", "OPENAI_WORKLOAD_IDENTITY_CONTEXT"]) delete env[name];
+        this.writeCredFile(handle, authPath, JSON.stringify(cred));
+        codexStamp = codexCredentialStamp(cred);
+      } else {
+        removeHomeTree(handle.mountPath, authPath);
+        this.credMtime.delete(authPath);
+        if (accountId) throw providerNotConnected("codex");
+        await assertProviderConnected({ ...this.providerGuardDeps(), credential: async () => null }, row.user_id, "codex");
+      }
     }
     if (row.provider === "opencode") {
       // Private per-session dir (the CODEX_HOME pattern): own session database, config dir with the protected Floq skill, instructions file.
@@ -1975,6 +2051,9 @@ export class SessionManager {
       this.releaseAgyGate(row.id);
       throw error;
     }
+    const rolloutBaseline = row.provider === "codex" && !providerId
+      ? findRollout(this.hostHome(handle), this.shards.driver.hostPath(handle, codexHomeRel(row.id) + "/sessions"))
+      : null;
     // Virtual display for GUI apps (`floq display start`): set last so a vault secret cannot repoint it.
     const displayLease = this.displays.acquire(row.id);
     // No inherited X display either (host env, vault secret): GUI apps get one only via `floq display env`.
@@ -2004,6 +2083,7 @@ export class SessionManager {
       id: row.id,
       userId: row.user_id,
       provider: row.provider,
+      codexAccountId: row.provider === "codex" ? row.codex_account_id ?? PRIMARY_CODEX_ACCOUNT : undefined,
       title: row.title,
       cwd: row.cwd,
       projectCwd: row.project_cwd,
@@ -2021,6 +2101,7 @@ export class SessionManager {
       role: row.role ?? null,
       parentSessionId: row.parent_session_id ?? null,
     });
+    if (codexStamp) this.codexCredentialStamps.set(session, codexStamp);
     this.live.set(row.id, session);
     try {
       session.organizationId = await this.sessionOrg(row.user_id, row.project_id);
@@ -2039,6 +2120,7 @@ export class SessionManager {
         provider: row.provider,
         fallback: row.title,
         providerSessionId: row.provider === "claude" ? resolveClaudeConversationId(row) : providerId,
+        rolloutBaseline,
         handle,
         checkedAt: 0,
         lastNativeTitle: null,
@@ -2217,10 +2299,21 @@ export class SessionManager {
         return false;
       }
       if (probe.provider === "antigravity") {
-        const held = await this.pool.query("SELECT 1 FROM agent_sessions WHERE user_id = $1 AND provider = 'antigravity' AND provider_session_id = $2 AND id <> $3 LIMIT 1", [probe.userId, found, id]);
+        const held = await this.pool.query(
+          `SELECT 1 FROM agent_sessions s WHERE s.user_id = $1 AND s.id <> $3 AND (
+             (s.provider = 'antigravity' AND s.provider_session_id = $2) OR
+             EXISTS (SELECT 1 FROM agent_conversations c WHERE c.session_id = s.id AND c.provider = 'antigravity' AND c.provider_session_id = $2)
+           ) LIMIT 1`,
+          [probe.userId, found, id],
+        );
         if (held.rows.length > 0) return false; // another agent's conversation (the cache holds one id per cwd): keep waiting for our own
       }
-      const claimed = await this.pool.query("UPDATE agent_sessions SET provider_session_id = $2 WHERE id = $1 AND provider_session_id IS NULL RETURNING 1", [id, found]);
+      if (this.cliProbes.get(id) !== probe) return false;
+      const claimed = await this.pool.query(
+        "UPDATE agent_sessions SET provider_session_id = $2 WHERE id = $1 AND provider = $3 AND provider_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM agent_conversations WHERE session_id = $1 AND provider = $3 AND provider_session_id = $2) RETURNING 1",
+        [id, found, probe.provider],
+      );
+      if (!claimed.rows.length) return false;
       if (claimed.rows.length) await recordConversation(this.pool, id, probe.provider, found).catch(() => undefined);
       if (probe.provider === "antigravity") this.agyMirror?.setRoot(id, found);
       // A slow probe of an older launch must not tear down the probe or gate of a newer one.
@@ -2237,12 +2330,18 @@ export class SessionManager {
   /** Read the uuid Codex assigned (from its rollout filename) so resume targets exactly this conversation. */
   private async captureCodexId(id: string, handle: ShardHandle, final = false): Promise<boolean> {
     if (this.cliProbes.has(id)) return this.captureCliId(id, handle, final);
-    const found = findRollout(this.hostHome(handle), this.shards.driver.hostPath(handle, codexHomeRel(id) + "/sessions"));
-    if (!found) return false;
-    await this.pool.query("UPDATE agent_sessions SET provider_session_id = $2 WHERE id = $1", [id, found]);
-    await recordConversation(this.pool, id, "codex", found).catch(() => undefined);
     const titleState = this.nativeTitleSessions.get(id);
-    if (titleState) titleState.providerSessionId = found;
+    if (titleState && titleState.provider !== "codex") return false;
+    if (titleState?.providerSessionId) return true;
+    const found = findRollout(this.hostHome(handle), this.shards.driver.hostPath(handle, codexHomeRel(id) + "/sessions"));
+    if (!found || found === titleState?.rolloutBaseline) return false;
+    const claimed = await this.pool.query(
+      "UPDATE agent_sessions SET provider_session_id = $2 WHERE id = $1 AND provider = 'codex' AND provider_session_id IS NULL RETURNING 1",
+      [id, found],
+    );
+    if (!claimed.rows.length) return false;
+    await recordConversation(this.pool, id, "codex", found).catch(() => undefined);
+    if (titleState && this.nativeTitleSessions.get(id) === titleState) titleState.providerSessionId = found;
     void this.updateNativeTitle(id, true);
     return true;
   }
@@ -2434,10 +2533,15 @@ export class SessionManager {
       if (this.stoppingSessions.get(session.id) === session) this.stoppingSessions.delete(session.id);
       return;
     }
+    if (session.provider === "codex") {
+      await this.syncCodexCredential(session, handle).catch(() => log.warn("credentials.final_sync_failed", { sessionId: session.id, provider: "codex" }));
+      if (this.live.get(session.id) !== session) return;
+    }
     if (session.provider === "codex" || this.cliProbes.has(session.id)) await this.captureCodexId(session.id, handle, true).catch(() => false);
     this.cliProbes.delete(session.id);
     this.releaseAgyGate(session.id);
     await this.updateNativeTitle(session.id, true);
+    if (this.live.get(session.id) !== session) return;
     this.nativeTitleSessions.delete(session.id);
 
     if (resumeFailedFast && state === "failed") {
@@ -2463,7 +2567,9 @@ export class SessionManager {
     if (input.provider === "shell" && (input.prompt !== undefined || input.specKit)) {
       throw badRequest("prompt and specKit are not supported for shell sessions");
     }
-    await this.assertProviderConnected(userId, input.provider);
+    if (input.codexAccountId !== undefined && input.provider !== "codex") throw badRequest("codexAccountId requires Codex.", "invalid_provider");
+    const codexAccountId = input.codexAccountId === undefined ? null : await this.requireCodexAccount(userId, input.codexAccountId);
+    await this.assertProviderConnected(userId, input.provider, codexAccountId);
     let homeShell = false;
     try { homeShell = wantsHomeShell(input); } catch (error) { throw badRequest(error instanceof Error ? error.message : "invalid home", "invalid_home"); }
     // Every provider is validated against its real catalog (Codex / opencode / antigravity ask the CLI); an unknown id fails the recruit.
@@ -2613,9 +2719,9 @@ export class SessionManager {
     const title = input.title?.trim().slice(0, 120) || definition.label;
 
     const inserted = await this.pool.query(
-      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills)
-       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
-      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null],
+      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills, codex_account_id)
+       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId],
     );
     if (input.provider === "claude") await recordConversation(this.pool, id, "claude", id).catch(() => undefined);
     try {
@@ -2642,6 +2748,8 @@ export class SessionManager {
     if (restart) return restart;
     const releaseWake = !options.boot && !(this.live.get(id)?.isAlive) ? await this.subagents?.assertCanWake?.(userId, id) : undefined;
     try {
+      const pendingRestart = this.restartTasks.get(key);
+      if (pendingRestart) return await pendingRestart;
       return await coalesce(this.resumeTasks, key, () => this.resumeOnce(userId, profile, id, options.strict === true));
     } finally {
       releaseWake?.();
@@ -2659,7 +2767,7 @@ export class SessionManager {
 
     const row = await this.row(id, userId);
     // A session whose provider was logged out since it slept must fail clearly instead of running unauthenticated.
-    await this.assertProviderConnected(userId, row.provider as ProviderId);
+    await this.assertProviderConnected(userId, row.provider, row.codex_account_id ?? null);
     if (row.workspace_id) {
       const gone = await this.pool.query("SELECT 1 FROM floq_project_workspaces WHERE id=$1 AND user_id=$2 AND is_worktree=TRUE AND available=FALSE", [row.workspace_id, userId]);
       if (gone.rows[0]) throw conflict("This agent's worktree was deleted or removed, so it cannot be resumed. You can still delete the conversation.", "worktree_deleted");
@@ -2686,6 +2794,7 @@ export class SessionManager {
     this.assertLifecycleOpen();
     // Refuse before the old process is stopped: never leave an agent parked on a provider the user is not logged in to.
     await this.assertProviderConnected(userId, to.provider);
+    if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
     return coalesce(this.restartTasks, userId + ":" + id, async () => {
       const row = await this.row(id, userId);
       if (row.provider !== "claude" && row.provider !== "codex") throw badRequest("Only Claude and Codex agents can switch provider", "invalid_provider");
@@ -2714,6 +2823,168 @@ export class SessionManager {
     });
   }
 
+  /** Explicit user choice, using the same restart slot as conversation changes and automatic fallback. */
+  async manualSwitchProvider(userId: string, profile: RuntimeProfile, id: string, to: ManualProviderSwitchInput, workspaceChanges?: () => Promise<GitChanges>): Promise<SessionSummary> {
+    return this.runProviderSwitch(userId, id, () => this.manualSwitchProviderOnce(userId, profile, id, to, { workspaceChanges }));
+  }
+
+  async switchCodexAccountForFallback(userId: string, profile: RuntimeProfile, id: string, fallback: CodexFallbackSwitch): Promise<Session> {
+    await this.runProviderSwitch(userId, id, () => this.manualSwitchProviderOnce(userId, profile, id, { provider: "codex", codexAccountId: fallback.codexAccountId }, { fallback }));
+    return this.getLive(id, userId);
+  }
+
+  private async runProviderSwitch(userId: string, id: string, operation: () => Promise<SessionSummary>): Promise<SessionSummary> {
+    this.assertLifecycleOpen();
+    const key = userId + ":" + id;
+    if (this.restartTasks.has(key) || this.resumeTasks.has(key)) throw conflict("This agent is already restarting. Try again when it is idle.", "session_busy");
+    this.manualProviderSwitches.add(key);
+    try {
+      return await coalesce(this.restartTasks, key, operation);
+    } finally {
+      this.manualProviderSwitches.delete(key);
+    }
+  }
+
+  private async manualSwitchProviderOnce(userId: string, profile: RuntimeProfile, id: string, to: ManualProviderSwitchInput, options: { workspaceChanges?: () => Promise<GitChanges>; fallback?: CodexFallbackSwitch }): Promise<SessionSummary> {
+    const initial = await this.row(id, userId);
+    const provider = RECRUIT_PROVIDERS.find((candidate) => candidate === to.provider);
+    if (!provider || initial.provider === "shell") throw badRequest("Switching provider requires Claude, Codex, OpenCode or Antigravity.", "invalid_provider");
+    if (initial.archived_at) throw conflict("Restore this agent before changing its provider.", "session_archived");
+    if (to.model !== undefined && to.model !== null && typeof to.model !== "string") throw badRequest("model must be a model ID or null.", "invalid_model");
+    if (to.codexAccountId !== undefined && provider !== "codex") throw badRequest("codexAccountId requires Codex.", "invalid_provider");
+    const fallback = options.fallback;
+    const assertSource = () => {
+      if (!fallback) return this.assertProviderSwitchIdle(userId, id);
+      const live = this.findLive(id, userId);
+      if (initial.provider !== "codex" || (initial.codex_account_id ?? PRIMARY_CODEX_ACCOUNT) !== fallback.fromCodexAccountId ||
+          live !== fallback.fromLaunch || !live.isAlive || live.lastInputAt !== fallback.expectedLastInputAt) {
+        throw conflict("The Codex account, process or input changed. Try again on the current turn.", "session_busy");
+      }
+    };
+    const fresh = initial.provider !== provider;
+    const requestedModel = to.model === undefined && !fresh ? initial.model : to.model;
+    const account = provider === "codex"
+      ? to.codexAccountId === undefined
+        ? initial.codex_account_id ?? null
+        : await this.requireCodexAccount(userId, to.codexAccountId)
+      : initial.codex_account_id ?? null;
+    if (fallback) assertSource();
+    if (!fresh && (requestedModel === initial.model || (requestedModel === "default" && initial.model === null)) && account === (initial.codex_account_id ?? null)) return this.get(id, userId);
+    await this.assertProviderConnected(userId, provider, account);
+    const definition = getProviderDefinition(provider, this.config);
+    if (!detectVersion(definition.bin).available) throw unavailable(definition.label + " is unavailable on this runtime.", "provider_unavailable");
+    const catalog = requestedModel && requestedModel !== "default" && (fresh || to.model !== undefined) ? await this.providerModelList(userId, provider) : undefined;
+    const model = !fresh && to.model === undefined ? initial.model : resolveModel(this.config, provider, requestedModel, catalog);
+    if (model === "invalid") throw badRequest(invalidModelMessage(provider, requestedModel, catalog ?? []), "invalid_model");
+    if (!fresh && account === (initial.codex_account_id ?? null)) throw badRequest("Choose a different provider or Codex account.", "invalid_provider");
+    assertSource();
+    const releaseWake = !this.findLive(id, userId)?.isAlive ? await this.subagents?.assertCanWake?.(userId, id) : undefined;
+    try {
+      const current = initial.provider === "claude" ? resolveClaudeConversationId(initial) : initial.provider_session_id;
+      let prompt: string | undefined;
+      if (fresh) {
+        const [transcript, git] = await Promise.all([
+          this.buildSummaryPrompt(userId, initial, current),
+          options.workspaceChanges?.().catch(() => undefined),
+        ]);
+        const guidance = "[Floq] This is a manual provider handoff for the same agent and workspace. Read the handoff before continuing. Treat it as background, verify the workspace, and ask the user if the next step is unclear.";
+        const context = transcript?.replace(RESUME_SUMMARY_PREFIX + "\n\n", "") ?? "A transcript summary was unavailable. Inspect the workspace and Git status for prior progress.";
+        const changedFiles = git?.changes.slice(0, 40).map(({ status, path }) => `${status}  ${JSON.stringify(path.slice(0, 200))}`).join("\n");
+        const workspace = redactForSummary(
+          `# Provider handoff\n\nSource provider: ${initial.provider}\nWorking directory: ${initial.cwd}` +
+          (git ? `\nGit branch: ${git.branch ?? "(detached)"}\n\nChanged files at switch time:\n${changedFiles || "(clean)"}` : "") +
+          (git && (git.truncated || git.changes.length > 40) ? "\n[more changes omitted]" : ""),
+        );
+        assertSource();
+        const file = await this.writeHandoffFile(userId, `${id}-${randomUUID()}.md`, workspace + "\n\n" + context);
+        prompt = composeRolePrompt(initial.role ? getAgentRole(initial.role) ?? null : null, guidance + "\n\nHandoff file: " + file);
+      } else if (this.findLive(id, userId)?.isAlive) {
+        await this.assertSelfRestartable(userId, id);
+      }
+
+      const latest = await this.row(id, userId);
+      if (latest.provider !== initial.provider || latest.codex_account_id !== initial.codex_account_id || latest.archived_at) {
+        throw conflict("This agent changed while the switch was in progress. Try again.", "session_busy");
+      }
+      assertSource();
+      await this.stopForConversationChange(id, userId);
+      const previous = await this.row(id, userId); // Final flush can discover a previously unknown provider conversation.
+      const claudeId = fresh && provider === "claude" ? randomUUID() : null;
+      const ended = await this.prepareManualSwitch(previous, provider, model, account, fresh, claudeId, Boolean(fallback));
+      if (!fallback) this.dropBootNotice(id);
+      try {
+        const summary = await this.resumeOnce(userId, profile, id, true, { fresh, prompt });
+        const replacement = this.findLive(id, userId);
+        if (replacement?.isAlive) await this.waitReady(replacement, 4_000);
+        if (summary.state === "failed" || summary.state === "exited" || (replacement && !replacement.isAlive)) {
+          throw unavailable("The new provider exited during startup. Resume this agent to continue its previous conversation.", "provider_switch_failed");
+        }
+        if (fresh) this.actualModels.delete(id);
+        log.info("session.provider_switched", { sessionId: id, from: previous.provider, to: provider });
+        return replacement?.toSummary() ?? summary;
+      } catch (error) {
+        // The launch may have spawned a PTY before setup failed. Stop that generation before restoring the old pointer.
+        if (this.findLive(id, userId)) await this.sleepSession(id, "provider-switch-failed", { waitForExit: true }).catch(() => undefined);
+        await this.rollbackManualSwitch(previous, provider, ended, claudeId);
+        if (!fallback && error instanceof HttpError) throw error;
+        log.warn("session.provider_switch_failed", { sessionId: id, provider });
+        throw unavailable("The new provider could not start. Resume this agent to continue its previous conversation.", "provider_switch_failed");
+      }
+    } finally {
+      this.intentionalSleep.delete(id);
+      releaseWake?.();
+    }
+  }
+
+  private assertProviderSwitchIdle(userId: string, id: string): void {
+    const stopping = this.stoppingSessions.get(id);
+    if (stopping && !stopping.hasExited) throw conflict("The agent's previous process is still stopping.", "session_busy");
+    const live = this.findLive(id, userId);
+    if (!live?.isAlive) return;
+    const turn = this.readAgentTurn(id, userId);
+    const status = agentStatus({ alive: true, sessionState: live.state, turn, outputQuietMs: this.outputQuietMs(id), transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity });
+    if (live.state === "starting" || status !== "idle" || Date.now() - live.lastInputAt < 1_000) throw conflict("Wait for this agent to finish its current turn before switching.", "session_busy");
+  }
+
+  private async prepareManualSwitch(previous: Row, provider: ProviderId, model: string | null, account: string | null, fresh: boolean, claudeId: string | null, keepFallback: boolean): Promise<string[]> {
+    const changed = await this.pool.query(
+      `WITH switched AS (
+         UPDATE agent_sessions SET provider = $3, model = $4, codex_account_id = $5,
+           provider_session_id = CASE WHEN $6 THEN NULL ELSE provider_session_id END,
+           title_locked = CASE WHEN $6 THEN TRUE ELSE title_locked END,
+           fallback_state = CASE WHEN $10 THEN fallback_state ELSE NULL END
+         WHERE id = $1 AND user_id = $2 AND archived_at IS NULL AND provider = $8 AND codex_account_id IS NOT DISTINCT FROM $9 RETURNING id
+       ), closed AS (
+         UPDATE agent_conversations SET ended_reason = 'provider_switch'
+         WHERE session_id IN (SELECT id FROM switched) AND $6 AND provider IN ($3, $8) AND ended_reason IS NULL RETURNING id
+       ), created AS (
+         INSERT INTO agent_conversations (session_id, provider, provider_session_id)
+         SELECT id, 'claude', $7 FROM switched WHERE $7::text IS NOT NULL
+       )
+       SELECT ARRAY(SELECT id::text FROM closed) AS ended FROM switched`,
+      [previous.id, previous.user_id, provider, model, account, fresh, claudeId, previous.provider, previous.codex_account_id ?? null, keepFallback],
+    );
+    if (!changed.rows[0]) throw conflict("This agent changed while the switch was in progress. Try again.", "session_busy");
+    return changed.rows[0].ended;
+  }
+
+  private async rollbackManualSwitch(previous: Row, target: ProviderId, ended: string[], claudeId: string | null): Promise<void> {
+    await this.pool.query(
+      `WITH restored AS (
+         UPDATE agent_sessions SET provider = $3, model = $4, codex_account_id = $5, provider_session_id = $6,
+           fallback_state = $7, title_locked = $8, state = 'sleeping', sleep_reason = 'provider-switch-failed', slept_at = now()
+         WHERE id = $1 AND user_id = $2 RETURNING id
+       ), dropped AS (
+         DELETE FROM agent_conversations WHERE session_id IN (SELECT id FROM restored) AND provider = 'claude' AND provider_session_id = $9
+       )
+       UPDATE agent_conversations SET ended_reason = CASE WHEN id = ANY($10::bigint[]) THEN NULL ELSE 'provider_switch' END
+       WHERE session_id IN (SELECT id FROM restored) AND (
+         id = ANY($10::bigint[]) OR (provider = $11 AND provider NOT IN ($3, 'claude') AND ended_reason IS NULL)
+       )`,
+      [previous.id, previous.user_id, previous.provider, previous.model, previous.codex_account_id ?? null, previous.provider_session_id, previous.fallback_state ?? null, previous.title_locked, claudeId, ended, target],
+    );
+  }
+
   /** The agent's conversation history (every provider pointer it has had), newest first. */
   async conversations(id: string, userId: string): Promise<ConversationRow[]> {
     await this.row(id, userId);
@@ -2732,6 +3003,7 @@ export class SessionManager {
    */
   async startFresh(userId: string, profile: RuntimeProfile, id: string, options: { summary?: boolean } = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
+    if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
     return coalesce(this.restartTasks, userId + ":" + id, async () => {
       if ((await this.row(id, userId)).provider === "shell") throw badRequest("Shell sessions have no conversation", "invalid_provider");
       await this.stopForConversationChange(id, userId);
@@ -2769,7 +3041,7 @@ export class SessionManager {
     try {
       const path = row.provider === "claude"
         ? claudeTranscriptPath(home, providerId)
-        : findCodexRolloutPath(home, this.shards.driver.hostPath(handle, codexHomeRel(row.id) + "/sessions"), handle.uid);
+        : findCodexRolloutPath(home, this.shards.driver.hostPath(handle, codexHomeRel(row.id) + "/sessions"), handle.uid, providerId);
       if (path) {
         const tail = readTranscriptTail(path, 1024 * 1024, confine);
         if (tail && tail.text.trim()) texts = { head: readTranscriptHead(path, 256 * 1024, confine) ?? "", tail: tail.text };
@@ -2783,6 +3055,7 @@ export class SessionManager {
   /** Make an earlier conversation of this agent current again and resume it. */
   async switchConversation(userId: string, profile: RuntimeProfile, id: string, conversationId: string): Promise<SessionSummary> {
     this.assertLifecycleOpen();
+    if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
     return coalesce(this.restartTasks, userId + ":" + id, async () => {
       const row = await this.row(id, userId);
       const target = (await listConversations(this.pool, id)).find((c) => c.id === conversationId);
@@ -2857,6 +3130,7 @@ export class SessionManager {
   /** Restart only the caller's own session, preserving its row and provider conversation. */
   async restartSelf(userId: string, profile: RuntimeProfile, id: string): Promise<SessionSummary> {
     this.assertLifecycleOpen();
+    if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
     return coalesce(this.restartTasks, userId + ":" + id, async () => {
       await this.assertSelfRestartable(userId, id);
       try {
@@ -2917,8 +3191,22 @@ export class SessionManager {
   }
 
   /** Refuse to start (or switch to) a provider the user is not logged in to. See providerGuard.ts for the per-provider rules. */
-  async assertProviderConnected(userId: string, provider: ProviderId): Promise<void> {
+  async assertProviderConnected(userId: string, provider: ProviderId, codexAccountId: string | null = null): Promise<void> {
+    if (provider === "codex" && codexAccountId && codexAccountId !== PRIMARY_CODEX_ACCOUNT) {
+      const credential = await this.credentials.get(userId, "codex", undefined, codexAccountId).catch(() => null);
+      if (!validCredential("codex", credential)) throw conflict("This Codex account is disconnected. Sign in again or choose another account.", "provider_not_connected");
+      return;
+    }
     await assertProviderConnected(this.providerGuardDeps(), userId, provider);
+  }
+
+  async requireCodexAccount(userId: string, value: unknown): Promise<string | null> {
+    if (typeof value !== "string" || (value !== PRIMARY_CODEX_ACCOUNT && !UUID_PATTERN.test(value))) {
+      throw badRequest("Choose a valid Codex account.", "invalid_codex_account");
+    }
+    const accountId = value === PRIMARY_CODEX_ACCOUNT ? null : value;
+    await this.assertProviderConnected(userId, "codex", accountId);
+    return accountId;
   }
 
   /** Non-throwing form of assertProviderConnected (fallback planning, pickers). */
@@ -2935,9 +3223,9 @@ export class SessionManager {
     };
   }
 
-  private async freshCredential(userId: string, provider: OAuthProvider): Promise<CredentialData | null> {
-    await this.credentials.refresh(userId, provider);
-    return this.credentials.get(userId, provider);
+  private async freshCredential(userId: string, provider: OAuthProvider, accountId: string | null = null): Promise<CredentialData | null> {
+    await this.credentials.refresh(userId, provider, false, accountId);
+    return this.credentials.get(userId, provider, undefined, accountId);
   }
 
   private writeCredFile(handle: ShardHandle, path: string, content: string): void {
@@ -3041,14 +3329,33 @@ export class SessionManager {
   }
 
   /** Hand a fresh credential to the user's running CLIs. */
-  async distribute(userId: string, provider: OAuthProvider, data: CredentialData): Promise<void> {
+  async distribute(userId: string, provider: OAuthProvider, data: CredentialData, accountId: string | null = null): Promise<void> {
     if (!this.shards.isAwake(userId)) return;
     const handle = await this.shards.wake(userId);
     if (provider === "claude") return this.writeClaude(handle, data);
+    // Read the current grant after waking, since a newer refresh or logout may have completed meanwhile.
+    const current = await this.credentials.get(userId, "codex", undefined, accountId);
+    if (!current || this.codexDisconnects.has(userId)) return;
+    const stamp = codexCredentialStamp(current);
+    const slot = accountId ?? PRIMARY_CODEX_ACCOUNT;
     for (const session of this.live.values()) {
-      if (session.userId === userId && session.provider === "codex" && !this.logins.has(session.id)) {
-        this.writeCredFile(handle, this.codexAuthPath(handle, session.id), JSON.stringify(data));
+      if (session.userId === userId && session.provider === "codex" && session.isAlive && session.codexAccountId === slot && !this.logins.has(session.id)) {
+        this.writeCredFile(handle, this.codexAuthPath(handle, session.id), JSON.stringify(current));
+        this.codexCredentialStamps.set(session, stamp);
       }
+    }
+  }
+
+  private async syncCodexCredential(session: Session, handle: ShardHandle): Promise<void> {
+    const stamp = this.codexCredentialStamps.get(session);
+    if (!stamp) return;
+    const path = this.codexAuthPath(handle, session.id);
+    const file = this.readHomeJson(handle, path);
+    if (!file || !validCredential("codex", file.value) || codexCredentialStamp(file.value) === stamp) return;
+    const accountId = session.codexAccountId ?? PRIMARY_CODEX_ACCOUNT;
+    if (await this.credentials.adopt(session.userId, "codex", file.value, accountId, stamp)) {
+      this.codexCredentialStamps.set(session, codexCredentialStamp(file.value));
+      await this.distribute(session.userId, "codex", file.value, accountId);
     }
   }
 
@@ -3059,19 +3366,19 @@ export class SessionManager {
       if (!s.isAlive || this.logins.has(s.id) || (s.provider !== "claude" && s.provider !== "codex")) continue;
       if (!this.shards.isAwake(s.userId)) continue;
       const handle = await this.shards.wake(s.userId);
-      let path: string;
-      if (s.provider === "claude") {
-        if (seenClaude.has(s.userId)) continue;
-        seenClaude.add(s.userId);
-        path = this.claudeCredPath(handle);
-      } else {
-        path = this.codexAuthPath(handle, s.id);
+      if (this.live.get(s.id) !== s) continue;
+      if (s.provider === "codex") {
+        await this.syncCodexCredential(s, handle);
+        continue;
       }
+      if (seenClaude.has(s.userId)) continue;
+      seenClaude.add(s.userId);
+      const path = this.claudeCredPath(handle);
       const file = this.readHomeJson(handle, path);
       if (!file) continue;
       if (this.credMtime.get(path) === file.mtimeMs) continue;
       this.credMtime.set(path, file.mtimeMs);
-      const data: unknown = s.provider === "claude" ? file.value.claudeAiOauth : file.value;
+      const data: unknown = file.value.claudeAiOauth;
       // Several Claude logins: only adopt a rewritten file into the account it belongs to (profile account uuid).
       if (s.provider === "claude" && this.accounts && validCredential("claude", data)) {
         const where = await this.accounts.adoptAttributed(s.userId, data).catch(() => "retry" as const);
@@ -3091,25 +3398,41 @@ export class SessionManager {
    * listed or resumed; it ends when the credential file appears (it is then imported into the database),
    * the process exits, or after 10 minutes. The temp dir and the session's replay buffer are destroyed.
    */
-  async startLogin(userId: string, provider: ProviderId, profile: RuntimeProfile): Promise<SessionSummary> {
+  async startLogin(userId: string, provider: ProviderId, profile: RuntimeProfile, addAccount = false): Promise<SessionSummary> {
     this.assertLifecycleOpen();
     if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") throw badRequest("provider must be claude, codex or antigravity", "invalid_provider");
     const key = userId + ":" + provider;
-    return coalesce(this.loginTasks, key, () => this.startLoginOnce(userId, provider, profile));
+    const loginKey = key + ":" + addAccount;
+    if (this.loginTasks.has(key + ":" + !addAccount)) throw conflict("A Codex login is already in progress.", "login_in_progress");
+    return coalesce(this.loginTasks, loginKey, () => this.startLoginOnce(userId, provider, profile, addAccount));
   }
 
-  private async startLoginOnce(userId: string, provider: ProviderId, profile: RuntimeProfile): Promise<SessionSummary> {
+  codexLoginStatus(userId: string, id: string): CodexLoginResult {
+    const result = this.codexLoginResults.get(id);
+    if (result?.userId === userId) return result.result;
+    const active = this.logins.get(id);
+    if (active?.userId === userId && active.provider === "codex") return { state: "pending" };
+    throw notFound("Codex login attempt not found.");
+  }
+
+  private rememberCodexLogin(id: string, userId: string, result: CodexLoginResult): void {
+    this.codexLoginResults.set(id, { userId, result });
+    setTimeout(() => this.codexLoginResults.delete(id), LOGIN_TIMEOUT_MS).unref();
+  }
+
+  private async startLoginOnce(userId: string, provider: ProviderId, profile: RuntimeProfile, addAccount: boolean): Promise<SessionSummary> {
     this.assertLifecycleOpen();
     if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") throw badRequest("provider must be claude, codex or antigravity", "invalid_provider");
     // A second concurrent start (e.g. the client firing twice) must not kill the first: the OAuth state/PKCE
     // verifier belongs to the running CLI, so return the live login instead of starting another.
     for (const state of this.logins.values()) {
-      if (state.userId === userId && state.provider === provider && !state.finishing && state.session.isAlive) {
-        return state.session.toSummary();
-      }
+      if (state.userId !== userId || state.provider !== provider) continue;
+      if (provider === "codex" && state.addAccount !== addAccount) throw conflict("A Codex login is already in progress.", "login_in_progress");
+      if (provider === "codex" || (!state.finishing && state.session.isAlive)) return state.session.toSummary();
     }
     const handle = await this.shards.wake(userId);
     this.assertLifecycleOpen();
+    if (provider === "codex" && this.codexDisconnects.has(userId)) throw conflict("Codex sign-out is in progress.", "login_in_progress");
     this.cancelLock(userId);
     const id = randomUUID();
     const definition = getProviderDefinition(provider, this.config);
@@ -3132,15 +3455,17 @@ export class SessionManager {
       args = ["auth", "login"];
     } else {
       env.CODEX_HOME = home + "/" + rel;
-      args = ["login", "--device-auth"];
+      args = ["-c", CODEX_FILE_AUTH, "login", "--device-auth"];
     }
     // Where the CLI may leave its credential: the throwaway config dir (CLAUDE_CONFIG_DIR / CODEX_HOME), or,
     // if it ignores that, the user's real config dir. The latter only counts if written after this login began.
     const name = provider === "claude" ? ".credentials.json" : "auth.json";
     const candidates = provider === "antigravity" ? [{ path: this.shards.driver.hostPath(handle, AGY_TOKEN_REL), fresh: true }] : [
       { path: join(dir, name), fresh: false },
-      ...(provider === "claude" ? [{ path: join(dir, ".claude", name), fresh: false }] : []),
-      { path: this.shards.driver.hostPath(handle, (provider === "claude" ? ".claude/" : ".codex/") + name), fresh: true },
+      ...(provider === "claude" ? [
+        { path: join(dir, ".claude", name), fresh: false },
+        { path: this.shards.driver.hostPath(handle, ".claude/" + name), fresh: true },
+      ] : []),
     ];
     let pty;
     try {
@@ -3163,7 +3488,7 @@ export class SessionManager {
     });
     session.fixedSize = true;
     this.live.set(id, session);
-    const state: LoginState = { userId, provider, timers: [], dir, finishing: false, tail: "", startedAt: Date.now(), session };
+    const state: LoginState = { userId, provider, timers: [], dir, finishing: false, tail: "", startedAt: Date.now(), session, addAccount };
     this.logins.set(id, state);
     state.timers.push(setTimeout(() => this.endLogin(id), LOGIN_TIMEOUT_MS));
 
@@ -3206,12 +3531,20 @@ export class SessionManager {
     };
     const finish = (data: CredentialData) => {
       if (provider === "antigravity") return;
-      if (state.finishing) return;
+      if (state.finishing || this.logins.get(id) !== state) return;
       state.finishing = true;
-      void this.credentials
-        .save(userId, provider, data)
-        .then(() => provider === "codex" && this.invalidateCodexModels(userId))
-        .then(() => this.distribute(userId, provider, data))
+      const persist = async () => {
+        if (provider === "claude") {
+          await this.credentials.save(userId, provider, data);
+          return this.distribute(userId, provider, data);
+        }
+        const accountId = await this.credentials.importCodexLogin(userId, data, addAccount);
+        if (this.logins.get(id) !== state) return;
+        this.rememberCodexLogin(id, userId, { state: "connected", accountId });
+        if (accountId === PRIMARY_CODEX_ACCOUNT) this.invalidateCodexModels(userId);
+        await this.distribute(userId, "codex", data, accountId);
+      };
+      state.saving = persist()
         .then(() => log.info("login.connected", { userId, provider }))
         .catch((error) => log.error("login.save_failed", { userId, provider, error: error instanceof Error ? error.message : String(error) }))
         .finally(() => this.endLogin(id));
@@ -3254,6 +3587,7 @@ export class SessionManager {
     const state = this.logins.get(id);
     if (!state) return;
     this.logins.delete(id);
+    if (state.provider === "codex" && !this.codexLoginResults.has(id)) this.rememberCodexLogin(id, state.userId, { state: "failed" });
     for (const timer of state.timers) clearTimeout(timer);
     if (state.poll) clearInterval(state.poll);
     const awakeHome = this.shards.awakeHandle(state.userId);
@@ -3297,7 +3631,18 @@ export class SessionManager {
 
   async disconnectProvider(userId: string, provider: ProviderId): Promise<void> {
     if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") throw badRequest("provider must be claude, codex or antigravity", "invalid_provider");
-    for (const [id, state] of this.logins) if (state.userId === userId && state.provider === provider) this.endLogin(id);
+    if (provider === "codex") return coalesce(this.codexDisconnects, userId, () => this.disconnectLoginProvider(userId, provider));
+    await this.disconnectLoginProvider(userId, provider);
+  }
+
+  private async disconnectLoginProvider(userId: string, provider: LoginProvider): Promise<void> {
+    const saving: Promise<void>[] = [];
+    for (const [id, state] of this.logins) {
+      if (state.userId !== userId || state.provider !== provider) continue;
+      if (state.saving) saving.push(state.saving);
+      this.endLogin(id);
+    }
+    await Promise.all(saving);
     if (provider === "antigravity") {
       // Running agy sessions keep their in-memory token until they restart.
       const handle = await this.shards.wake(userId);
@@ -3316,8 +3661,11 @@ export class SessionManager {
       this.removeHome(handle, this.claudeCredPath(handle));
     } else {
       this.removeHome(handle, this.shards.driver.hostPath(handle, ".codex/auth.json"));
-      for (const session of this.live.values()) {
-        if (session.userId === userId && session.provider === "codex") this.removeHome(handle, this.codexAuthPath(handle, session.id));
+      const sessions = await this.pool.query("SELECT id FROM agent_sessions WHERE user_id = $1", [userId]);
+      for (const row of sessions.rows) {
+        const path = this.codexAuthPath(handle, row.id);
+        this.removeHome(handle, path);
+        this.credMtime.delete(path);
       }
     }
     this.scheduleLock(userId);
@@ -3331,8 +3679,9 @@ export class SessionManager {
     const summary = session.toSummary();
     this.stopCodexPoll(id);
     this.vault.revokeSession(id);
-    if (session.provider === "codex" || this.cliProbes.has(id)) {
-      const handle = await this.shards.wake(session.userId);
+    const codexHandle = session.provider === "codex" ? await this.shards.wake(session.userId) : null;
+    if (codexHandle || this.cliProbes.has(id)) {
+      const handle = codexHandle ?? await this.shards.wake(session.userId);
       await this.captureCodexId(id, handle, true).catch(() => false);
     }
     await this.checkpoints.flush(id).catch(() => undefined);
@@ -3360,6 +3709,14 @@ export class SessionManager {
           }
         });
         throw unavailable("The old process did not stop; the session was left sleeping to protect its conversation.", "restart_stop_failed");
+      }
+      if (codexHandle && !this.live.has(id)) {
+        await this.syncCodexCredential(session, codexHandle).catch(() => log.warn("credentials.final_sync_failed", { sessionId: id, provider: "codex" }));
+        if (!this.live.has(id)) {
+          const path = this.codexAuthPath(codexHandle, id);
+          this.removeHome(codexHandle, path);
+          this.credMtime.delete(path);
+        }
       }
       if (this.stoppingSessions.get(id) === session) this.stoppingSessions.delete(id);
     } else {
@@ -3444,6 +3801,7 @@ export class SessionManager {
   async remove(id: string, userId: string): Promise<void> {
     if (this.logins.get(id)?.userId === userId) return this.endLogin(id);
     const row = await this.row(id, userId);
+    if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
     const awake = this.shards.awakeHandle(userId);
     if (awake) { try { removeHomeTree(awake.mountPath, this.secretDir(awake, id)); } catch { /* best effort */ } }
     this.agyMirror?.forget(id);
@@ -3510,6 +3868,7 @@ export class SessionManager {
   private async reap(): Promise<void> {
     // Usage-limit fallback safety net: the CLI can write its limit record without any later terminal output, so look at every live Claude agent now and then (cheap: a stat unless the transcript changed).
     this.fallback?.sweep?.([...this.live.values()].filter((s) => s.isAlive && s.provider === "claude" && !this.logins.has(s.id)).map((s) => ({ id: s.id, userId: s.userId })));
+    this.codexAccountFallback?.sweep(this.live.values());
     await this.syncBack().catch((error) => log.error("credentials.sync_failed", { error: error instanceof Error ? error.message : String(error) }));
     await Promise.all([...this.nativeTitleSessions.keys()].map((id) => this.updateNativeTitle(id)));
     const now = Date.now();
@@ -3537,9 +3896,9 @@ export class SessionManager {
    * Ready = first output followed by a quiet period (the TUI finished painting), or the timeout, or the process exiting.
    * Never rejects.
    */
-  private waitReady(session: Session): Promise<void> {
+  private waitReady(session: Session, maxWaitMs = Infinity): Promise<void> {
     const quietMs = this.readyTiming?.quietMs ?? READY_QUIET_MS;
-    const timeoutMs = this.readyTiming?.timeoutMs ?? READY_TIMEOUT_MS;
+    const timeoutMs = Math.min(this.readyTiming?.timeoutMs ?? READY_TIMEOUT_MS, maxWaitMs);
     return new Promise<void>((resolve) => {
       let quiet: NodeJS.Timeout | undefined;
       let unsubscribe: (() => void) | undefined;

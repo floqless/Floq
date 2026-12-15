@@ -1,6 +1,6 @@
 // Pure update-scheduling and display logic. No Tauri imports: unit-tested by scripts/dev/updater-logic.test.mts.
 
-export const REPO_URL = "https://github.com/victorl1m/Floq";
+export const REPO_URL = "https://github.com/floqless/Floq";
 /** First check after launch, so startup is never slowed down. */
 export const INITIAL_CHECK_DELAY_MS = 30_000;
 /** Interval between automatic checks while the app stays open. */

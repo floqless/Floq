@@ -9,6 +9,7 @@ import { PROVIDER_LABEL } from "@/components/agents/provider";
 import { roleLabel } from "@/lib/role-icons";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import SessionTerminal, { STATE_DOT } from "@/components/agents/session-terminal";
+import SessionProviderSwitch from "@/components/agents/session-provider-switch";
 import { FloqSurface } from "@/components/ui/floq-surface";
 import { cn } from "cn";
 import type { SessionSummary } from "@/lib/runtime/types";
@@ -56,6 +57,7 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
               <ActivityIndicator session={session} className="self-center" />
               {session.role && <Badge variant="secondary" className="h-5 shrink-0 text-[10px] font-normal leading-none">{roleLabel(session.role)}</Badge>}
               <div className="ml-auto flex shrink-0 items-center gap-1">
+                <SessionProviderSwitch key={session.id} session={session} compact />
                 {dormant && (
                   <Button type="button" size="xs" variant="secondary" disabled={waking} onClick={() => onWake(session)}>
                     {waking ? <Spinner /> : session.state === "sleeping" ? <IconPlayerPlay size={12} /> : <IconRefresh size={12} />}

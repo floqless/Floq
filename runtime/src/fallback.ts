@@ -21,6 +21,7 @@ export interface UsageFallback {
   enabled: boolean;
   steps: FallbackStep[];
   swapBack: boolean;
+  codexAccounts?: { enabled: boolean; slots: string[] };
 }
 
 export function defaultUsageFallback(): UsageFallback {
@@ -36,6 +37,7 @@ export function defaultUsageFallback(): UsageFallback {
 }
 
 const MODEL_ID = /^[\w.\-[\]]{1,64}$/;
+const CODEX_ACCOUNT_ID = /^(primary|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 /** Strict validation of a settings patch. Each kind exactly once; unknown kinds or ladder ids are rejected. */
 export function parseUsageFallback(raw: unknown): UsageFallback {
@@ -70,7 +72,16 @@ export function parseUsageFallback(raw: unknown): UsageFallback {
       steps.push({ kind, enabled: step.enabled, model });
     }
   }
-  return { enabled: input.enabled, steps, swapBack: input.swapBack };
+  const result: UsageFallback = { enabled: input.enabled, steps, swapBack: input.swapBack };
+  if (input.codexAccounts !== undefined) {
+    const prefs = input.codexAccounts as Record<string, unknown> | null;
+    if (!prefs || typeof prefs !== "object" || typeof prefs.enabled !== "boolean" || !Array.isArray(prefs.slots)
+      || prefs.slots.some((id) => typeof id !== "string" || !CODEX_ACCOUNT_ID.test(id)) || new Set(prefs.slots).size !== prefs.slots.length) {
+      throw badRequest("usageFallback.codexAccounts must provide enabled and unique Codex account ids");
+    }
+    result.codexAccounts = { enabled: prefs.enabled, slots: prefs.slots as string[] };
+  }
+  return result;
 }
 
 /** Stored JSON to a usable value: anything invalid falls back to the defaults. */

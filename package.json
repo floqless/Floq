@@ -1,17 +1,17 @@
 {
   "name": "floq",
   "private": true,
-  "version": "1.0.63",
+  "version": "1.0.64",
   "description": "Desktop workspace for running Claude Code and Codex agents on a server you host",
   "author": "Victor Lima",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/victorl1m/Floq.git"
+    "url": "git+https://github.com/floqless/Floq.git"
   },
-  "homepage": "https://github.com/victorl1m/Floq#readme",
+  "homepage": "https://github.com/floqless/Floq#readme",
   "bugs": {
-    "url": "https://github.com/victorl1m/Floq/issues"
+    "url": "https://github.com/floqless/Floq/issues"
   },
   "keywords": [
     "tauri",

@@ -2,39 +2,30 @@ import { useState } from "react";
 import { IconCheck, IconRobot } from "@tabler/icons-react";
 import { AppDialog, StatusPill } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
-import IconBrandClaude from "@/components/ui/brand/IconBrandClaude";
-import IconBrandCodex from "@/components/ui/brand/IconBrandCodex";
-import IconBrandAntigravity from "@/components/ui/brand/IconBrandAntigravity";
 import { useRuntime } from "@/lib/runtime/store";
-import { Skeleton } from "@/components/ui/skeleton";
 import ConnectProviderDialog from "@/components/settings/connect-provider-dialog";
-import { useProviderStatus } from "@/components/settings/use-provider-status";
 import type { LoginProviderId } from "@/lib/runtime/types";
 import { cn } from "cn";
-
-const CARDS: { id: LoginProviderId; name: string; subtitle: string; Icon: typeof IconBrandClaude }[] = [
-    { id: "claude", name: "Claude", subtitle: "Claude Pro / Max subscription", Icon: IconBrandClaude },
-    { id: "codex", name: "Codex", subtitle: "ChatGPT subscription", Icon: IconBrandCodex },
-    { id: "antigravity", name: "Antigravity", subtitle: "Google account (Gemini subscription)", Icon: IconBrandAntigravity },
-];
+import { PROVIDER_LABEL, ProviderIcon } from "./provider";
+import { AGENT_PROVIDERS, keyedProviderReadiness, providerIsAvailable, useUsableProviders, type AgentProviderId } from "./use-usable-providers";
 
 interface Props {
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    /** The provider the user picked; "Continue" unlocks once it is connected. */
-    preferred: LoginProviderId;
+    preferred: AgentProviderId | "shell";
     onContinue: () => void;
-    /** Called after a provider finishes connecting. */
-    onStatusChange?: () => void;
 }
 
-/** Lists both subscriptions; lets the user connect either before sending. */
-export default function SetupAgentsDialog({ open, onOpenChange, preferred, onContinue, onStatusChange }: Props) {
-    const { status, unsupported, reload } = useProviderStatus();
-    const { info } = useRuntime();
-    const agyAvailable = info?.providers.find((p) => p.id === "antigravity")?.available === true;
+export default function SetupAgentsDialog({ open, onOpenChange, preferred, onContinue }: Props) {
+    const { info, openSettings } = useRuntime();
+    const { status, unsupported, failed, usable, reload } = useUsableProviders();
     const [connecting, setConnecting] = useState<LoginProviderId | null>(null);
-    const ready = status?.[preferred]?.connected === true;
+    const ready = preferred !== "shell" && usable.includes(preferred);
+
+    function manageProviders() {
+        onOpenChange(false);
+        openSettings("accounts");
+    }
 
     return (
         <>
@@ -43,54 +34,48 @@ export default function SetupAgentsDialog({ open, onOpenChange, preferred, onCon
                 onOpenChange={onOpenChange}
                 icon={<IconRobot />}
                 title="Set up your agents"
-                description="Agents sign in with your own subscriptions. Connect the one you want to use."
+                description="Choose a provider to connect or configure."
+                footerStart={<Button variant="link" className="px-0" onClick={manageProviders}>Manage providers</Button>}
                 footer={
                     <>
-                        <Button variant="outline" onClick={() => onOpenChange(false)}>
-                            Cancel
-                        </Button>
-                        <Button
-                            disabled={!ready}
-                            onClick={() => {
-                                onOpenChange(false);
-                                onContinue();
-                            }}
-                        >
-                            Continue
-                        </Button>
+                        <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+                        <Button disabled={!ready} onClick={() => {
+                            onOpenChange(false);
+                            onContinue();
+                        }}>Continue</Button>
                     </>
                 }
             >
-                {unsupported && <p className="text-sm text-muted-foreground">Your runtime doesn't support this yet.</p>}
+                {unsupported && <p className="text-sm text-muted-foreground">Subscription status is unavailable on this runtime.</p>}
+                {failed && (
+                    <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+                        Could not refresh subscription status.
+                        <Button variant="outline" size="sm" onClick={() => void reload()}>Retry</Button>
+                    </div>
+                )}
                 <div className="flex flex-col gap-3">
-                    {CARDS.filter((c) => c.id !== "antigravity" || agyAvailable).map(({ id, name, subtitle, Icon }) => {
-                        const connected = status?.[id]?.connected ?? false;
+                    {AGENT_PROVIDERS.map((id) => {
+                        const installed = info ? providerIsAvailable(info, id) : id === "claude" || id === "codex";
+                        const keyed = id === "opencode" || id === "antigravity" ? keyedProviderReadiness(info, id, status?.antigravity?.connected) : null;
+                        const login = id === "opencode" ? undefined : status?.[id];
+                        const available = usable.includes(id);
+                        const label = keyed?.label ?? (!installed ? "Unavailable on this runtime" : login?.connected
+                            ? "Connected" + (login.plan ? " · " + login.plan : "")
+                            : login ? "Not connected" : failed || unsupported ? "Status unavailable" : "Checking…");
                         return (
-                            <div
-                                key={id}
-                                className={cn(
-                                    "flex items-center gap-3 rounded-xl border p-4 transition-colors",
-                                    id === preferred ? "border-border bg-muted/60" : "border-border hover:bg-muted/40"
-                                )}
-                            >
+                            <div key={id} className={cn("flex items-center gap-3 rounded-xl border border-border p-4", id === preferred && "bg-muted/60")}>
                                 <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-                                    <Icon size={22} />
+                                    <ProviderIcon provider={id} className="size-[22px]" />
                                 </div>
-                                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                                    <span className="text-sm font-medium">{name}</span>
-                                    <span className="text-xs text-muted-foreground">{subtitle}</span>
+                                <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                                    <span className="text-sm font-medium">{PROVIDER_LABEL[id]}</span>
+                                    <StatusPill ok={available}>{label}</StatusPill>
                                 </div>
-                                {status ? (
-                                    <StatusPill ok={connected}>{connected ? "Connected" + (status[id]?.plan ? " · " + status[id]?.plan : "") : "Not connected"}</StatusPill>
-                                ) : (
-                                    <Skeleton className="h-5 w-24 rounded-full" />
-                                )}
-                                {connected ? (
-                                    <IconCheck className="size-4 text-emerald-500" />
-                                ) : (
-                                    <Button size="sm" disabled={!status || unsupported} onClick={() => setConnecting(id)}>
-                                        {id === "antigravity" ? "Sign in with Google" : "Connect"}
-                                    </Button>
+                                {available ? <IconCheck className="size-4 shrink-0 text-emerald-500" /> : installed && (
+                                    id === "opencode" ? <Button size="sm" variant="outline" onClick={manageProviders}>Configure</Button> :
+                                        <Button size="sm" disabled={!status || unsupported} onClick={() => setConnecting(id)}>
+                                            {id === "antigravity" ? "Sign in with Google" : "Connect"}
+                                        </Button>
                                 )}
                             </div>
                         );
@@ -98,16 +83,7 @@ export default function SetupAgentsDialog({ open, onOpenChange, preferred, onCon
                 </div>
             </AppDialog>
             {connecting && (
-                <ConnectProviderDialog
-                    provider={connecting}
-                    open
-                    onOpenChange={(next) => !next && setConnecting(null)}
-                    onConnected={() => {
-                        void reload();
-                        window.dispatchEvent(new Event("floq:vault-changed"));
-                        onStatusChange?.();
-                    }}
-                />
+                <ConnectProviderDialog provider={connecting} open onOpenChange={(next) => !next && setConnecting(null)} />
             )}
         </>
     );

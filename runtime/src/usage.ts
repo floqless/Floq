@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CredentialBroker, CredentialData, OAuthProvider } from "./credentials.js";
+import { validCredential } from "./credentials.js";
 import { log } from "./logger.js";
 
 export interface UsageWindow {
@@ -139,12 +140,29 @@ export class UsageService {
   private readonly tokenRecent = new Map<string, { at: number; windows: UsageWindow[] }>();
   private readonly tokenLimited = new Map<string, number>();
   private readonly inflight = new Map<string, Promise<ProviderUsage | null>>();
+  private readonly codexAccountChecks = new Map<string, Promise<boolean>>();
 
   constructor(private readonly credentials: CredentialBroker) {}
 
   async get(userId: string): Promise<Record<OAuthProvider, ProviderUsage | null>> {
     const [claude, codex] = await Promise.all([this.one(userId, "claude"), this.one(userId, "codex")]);
     return { claude, codex };
+  }
+
+  /** Check the specific login before automatic fallback, without reusing stale footer data. */
+  codexAccountHasRoom(userId: string, accountId: string): Promise<boolean> {
+    const key = `${userId}:${accountId}`;
+    const running = this.codexAccountChecks.get(key);
+    if (running) return running;
+    const check = (async () => {
+      await this.credentials.refresh(userId, "codex", false, accountId);
+      const data = await this.credentials.get(userId, "codex", undefined, accountId);
+      if (!validCredential("codex", data)) return false;
+      const { windows, blocked } = await this.codexLimits(data);
+      return !blocked && windows.length > 0 && windows.every((window) => window.usedPercent < 100);
+    })().finally(() => this.codexAccountChecks.delete(key));
+    this.codexAccountChecks.set(key, check);
+    return check;
   }
 
   private one(userId: string, provider: OAuthProvider): Promise<ProviderUsage | null> {
@@ -266,6 +284,10 @@ export class UsageService {
   }
 
   private async codex(data: CredentialData): Promise<UsageWindow[]> {
+    return (await this.codexLimits(data)).windows;
+  }
+
+  private async codexLimits(data: CredentialData): Promise<{ windows: UsageWindow[]; blocked: boolean }> {
     const tokens = (data.tokens ?? {}) as Record<string, unknown>;
     const headers: Record<string, string> = { Authorization: `Bearer ${String(tokens.access_token)}` };
     if (typeof tokens.account_id === "string") headers["chatgpt-account-id"] = tokens.account_id;
@@ -281,6 +303,6 @@ export class UsageService {
       const resetsAt = isoOf(w.reset_at) ?? (Number.isFinite(Number(w.reset_after_seconds)) ? new Date(Date.now() + Number(w.reset_after_seconds) * 1000).toISOString() : null);
       windows.push({ id: id === "primary_window" ? "primary" : "secondary", label, usedPercent: used, resetsAt });
     }
-    return windows;
+    return { windows, blocked: limits?.allowed === false || limits?.limit_reached === true };
   }
 }

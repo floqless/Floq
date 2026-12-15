@@ -2,6 +2,14 @@
 
 export type ProviderId = "claude" | "codex" | "opencode" | "antigravity" | "shell";
 
+export type AgentProviderId = Exclude<ProviderId, "shell">;
+
+export interface SwitchAgentProviderInput {
+  provider: AgentProviderId;
+  model?: string | null;
+  codexAccountId?: string;
+}
+
 /** Providers authenticated by an API key or env var from the vault (no subscription login flow). */
 export type KeyProviderId = "opencode" | "antigravity";
 
@@ -45,6 +53,8 @@ export interface SessionSummary {
   resumeCount: number;
   sleepReason: string | null;
   model?: string | null;
+  /** The Codex login used by this agent, including the primary account. */
+  codexAccountId?: string | null;
   /** Agent role preset id, or null/absent for a generalist. "orchestrator" = the only role that can recruit. */
   role?: string | null;
   /** Session that recruited this one via the floq CLI, or null. */
@@ -82,11 +92,12 @@ export type FallbackStep =
   | { kind: "account"; enabled: boolean; slots: string[] }
   | { kind: "codex"; enabled: boolean; model: string };
 
-/** What happens when a Claude agent hits its plan usage limit. */
+/** What happens when an agent hits its plan usage limit. */
 export interface UsageFallback {
   enabled: boolean;
   steps: FallbackStep[];
   swapBack: boolean;
+  codexAccounts?: { enabled: boolean; slots: string[] };
 }
 
 export interface AgentRole {
@@ -561,6 +572,19 @@ export interface ClaudeAccount {
   active: boolean;
   status: "connected" | "disconnected";
 }
+
+export interface CodexAccount {
+  id: string;
+  label: string;
+  state: "connected" | "disconnected";
+  plan: string | null;
+  expiresAt: string | null;
+  detail: string | null;
+}
+
+export type CodexLoginAttempt =
+  | { state: "pending" | "failed" }
+  | { state: "connected"; accountId: string };
 
 export interface ClaudeOAuthResult {
   connected: boolean;

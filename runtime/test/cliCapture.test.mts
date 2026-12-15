@@ -28,7 +28,7 @@ test("agy capture refuses an id another agy row of the user already holds", asyn
 test("agy capture ignores the baseline and stores a fresh id", async () => {
   const queries: string[] = [];
   let seen = "BASE";
-  const m = manager({ readAntigravityId: () => seen, pool: { async query(sql: string) { queries.push(sql); return { rows: [] }; } } });
+  const m = manager({ readAntigravityId: () => seen, pool: { async query(sql: string) { queries.push(sql); return { rows: sql.endsWith("RETURNING 1") ? [{}] : [] }; } } });
   m.cliProbes.set("s1", probe());
   assert.equal(await m.captureCliId("s1", handle), false);
   seen = "NEW";
@@ -55,7 +55,7 @@ test("fresh agy starts are serialised per (user, cwd) until captured/released", 
 test("opencode probe: single in flight, backs off after a miss, final probe skips the backoff", async () => {
   let calls = 0;
   let release!: (v: string | null) => void;
-  const m = manager({ probeOpencodeId: () => { calls++; return new Promise((r) => { release = r; }); }, pool: { async query() { return { rows: [] }; } } });
+  const m = manager({ probeOpencodeId: () => { calls++; return new Promise((r) => { release = r; }); }, pool: { async query(sql: string) { return { rows: sql.endsWith("RETURNING 1") ? [{}] : [] }; } } });
   m.cliProbes.set("s1", probe({ provider: "opencode" }));
   const first = m.captureCliId("s1", handle);
   assert.equal(await m.captureCliId("s1", handle), false, "overlapping probe refused");
@@ -71,25 +71,27 @@ test("opencode probe: single in flight, backs off after a miss, final probe skip
   assert.equal(await final, true);
 });
 
-test("resume fallback clears the dead provider id before the fresh launch (codex and others)", async () => {
-  const order: string[] = [];
-  let launched: Any | null = null;
-  const session = { id: "s1", userId: "u1", provider: "codex", resumeCount: 2, toSummary: () => ({ seq: 1 }) };
+test("a missing Codex conversation keeps its pointer when checkpoint recovery fails", async () => {
+  const row = { id: "s1", user_id: "u1", provider: "codex", provider_session_id: "dead-id", resume_count: 2 };
+  const session = {
+    id: row.id, userId: row.user_id, provider: row.provider,
+    replaySince: () => ({ chunks: [{ data: "No conversation found with id dead-id" }] }),
+    toSummary: () => ({ seq: 1 }),
+  };
+  const attempts: unknown[][] = [];
   const m = manager({
-    live: new Map([["s1", session]]),
-    intentionalSleep: new Set(),
-    nativeTitleSessions: new Map(),
-    codexPollers: new Map(),
-    vault: { revokeSession() {} },
-    captureCodexId: async () => false,
-    updateNativeTitle: async () => {},
-    row: async () => ({ id: "s1", user_id: "u1", provider: "codex", provider_session_id: "dead-id", resume_count: 2 }),
-    pool: { async query(sql: string) { order.push(sql.split(" SET ")[0] + (sql.includes("provider_session_id = NULL") ? ":clear" : "")); return { rows: [] }; } },
-    launch: async (row: Any) => { order.push("launch"); launched = row; return { broadcast() {}, toSummary: () => ({}) }; },
+    resumeRetries: new Map(), live: new Map(), row: async () => row, shards: { wake: async () => handle },
+    restoreFromCheckpoint: async (...args) => { attempts.push(args); return false; },
+    pool: { async query(sql: string) {
+      assert.match(sql, /SET state = 'failed'/);
+      assert.doesNotMatch(sql, /provider_session_id/);
+      return { rows: [] };
+    } },
+    notifyUser: () => undefined,
+    launch: async () => assert.fail("recovery must not replace the missing conversation"),
   });
-  await m.onExit(session, "failed", true, {}, handle);
-  assert.deepEqual(order.slice(0, 2), ["UPDATE agent_sessions:clear", "launch"]);
-  assert.equal(launched!.provider_session_id, null);
+  await m.recoverFailedResume(session, {});
+  assert.deepEqual(attempts, [[handle, row.id, row.provider, row.provider_session_id]]);
 });
 
 test("agy first message is capped under the argv limit and points at floq wired", () => {

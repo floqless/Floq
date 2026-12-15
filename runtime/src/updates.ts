@@ -85,10 +85,10 @@ export function parseCommand(raw: string | undefined): string[] | null {
 }
 
 export function updatesConfigFromEnv(env: NodeJS.ProcessEnv, base: { version: string; providers: { claude: string; codex: string } }): UpdatesConfig {
-  const repo = env.FLOQ_UPDATE_REPO?.trim() || "victorl1m/Floq";
+  const repo = env.FLOQ_UPDATE_REPO?.trim() || "floqless/Floq";
   return {
     ...base,
-    repo: /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : "victorl1m/Floq",
+    repo: /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : "floqless/Floq",
     runtimeDir: env.FLOQ_UPDATE_RUNTIME_DIR?.trim() || process.cwd(),
     runtimeCommand: parseCommand(env.FLOQ_UPDATE_RUNTIME_COMMAND),
   };

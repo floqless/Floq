@@ -15,6 +15,7 @@ export interface SessionOptions {
   id: string;
   userId: string;
   provider: ProviderId;
+  codexAccountId?: string;
   title: string;
   cwd: string;
   projectCwd?: string | null;
@@ -38,6 +39,7 @@ export class Session {
   readonly id: string;
   readonly userId: string;
   readonly provider: ProviderId;
+  readonly codexAccountId?: string;
   private _title: string;
   readonly cwd: string;
   readonly projectCwd: string | null;
@@ -88,6 +90,7 @@ export class Session {
     this.id = options.id;
     this.userId = options.userId;
     this.provider = options.provider;
+    this.codexAccountId = options.codexAccountId;
     this._title = options.title;
     this.cwd = options.cwd;
     this.projectCwd = options.projectCwd ?? null;
@@ -319,6 +322,7 @@ export class Session {
     return {
       id: this.id,
       provider: this.provider,
+      ...(this.codexAccountId ? { codexAccountId: this.codexAccountId } : {}),
       title: this.title,
       state: this._state,
       cwd: this.cwd,

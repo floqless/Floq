@@ -7,6 +7,7 @@ import { RuntimeProvider, useRuntime } from "@/lib/runtime/store";
 import { setTitlebarSlot } from "@/lib/titlebar-slot";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import TerminalPanel from "@/components/agents/terminal-panel";
+import TerminalDialog from "@/components/canvas/terminal-dialog";
 import { Terminal } from "@xterm/xterm";
 
 // Instrumentation for the flicker spec: count xterm instances and writes.
@@ -19,17 +20,30 @@ const origResize = Terminal.prototype.resize;
 Terminal.prototype.resize = function (this: Terminal, c: number, r: number) { probe.resizes++; return origResize.call(this, c, r); };
 
 function Go() {
-  const { navigate, loaded } = useRuntime();
+  const { navigate, loaded, sessions, openSession } = useRuntime();
   const done = useRef(false);
-  useEffect(() => { if (loaded && !done.current) { done.current = true; navigate("terminal"); } }, [loaded, navigate]);
+  useEffect(() => {
+    if (!loaded || done.current) return;
+    done.current = true;
+    if (new URLSearchParams(location.search).has("agents")) {
+      for (const session of [...sessions].reverse()) openSession(session);
+    } else {
+      navigate("terminal");
+    }
+  }, [loaded, navigate, sessions, openSession]);
   return null;
+}
+
+function Overlay() {
+  const { sessions } = useRuntime();
+  return <TerminalDialog session={sessions[0] ?? null} waking={false} onClose={() => {}} onFullView={() => {}} onWake={() => {}} onCloseFocus={() => {}} />;
 }
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <RuntimeProvider><TooltipProvider>
     <div className="dark flex h-screen flex-col bg-background text-foreground">
       <div ref={setTitlebarSlot} data-testid="titlebar" className="flex h-9 items-center gap-1 border-b px-2" />
-      <div className="relative min-h-0 flex-1"><TerminalPanel /></div>
+      <div className="relative min-h-0 flex-1">{new URLSearchParams(location.search).has("overlay") ? <Overlay /> : <TerminalPanel />}</div>
     </div>
     <Go />
   </TooltipProvider></RuntimeProvider>,

@@ -12,6 +12,7 @@ import { canReadClipboard, copyText, pasteShortcut, readClipboardText } from "@/
 import { openExternal } from "@/lib/open-external";
 import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { confirmProviderStatus } from "./use-provider-status";
 import type { ClaudeOAuthStart } from "@/lib/runtime/types";
 
 interface Props {
@@ -124,6 +125,7 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
             if (!result.connected) throw new Error("Claude did not connect. Try again.");
             setPlan(result.plan);
             setConnected(true);
+            if (!addAccount) confirmProviderStatus(client, "claude", result);
             toast.success(addAccount ? "Claude account added" : "Claude connected", { description: addAccount ? "It stays in reserve until a usage limit moves your agents to it." : "Claude sessions can now use your account." });
             onConnected?.();
             setTimeout(() => close(false), 1000);

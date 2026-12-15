@@ -18,12 +18,12 @@ test("the feed is never downgraded", () => {
 });
 
 test("installer url stays on github.com", () => {
-  assert.equal(installerUrl("victorl1m/Floq", "v1.0.21", "Floq_1.0.21_x64-setup.exe"), "https://github.com/victorl1m/Floq/releases/download/v1.0.21/Floq_1.0.21_x64-setup.exe");
+  assert.equal(installerUrl("floqless/Floq", "v1.0.21", "Floq_1.0.21_x64-setup.exe"), "https://github.com/floqless/Floq/releases/download/v1.0.21/Floq_1.0.21_x64-setup.exe");
   assert.throws(() => installerUrl("evil.com/x/y", "v1", "a.exe"));
 });
 
 test("latest.json shape", () => {
-  const url = installerUrl("victorl1m/Floq", "v1.0.21", "Floq_1.0.21_x64-setup.exe");
+  const url = installerUrl("floqless/Floq", "v1.0.21", "Floq_1.0.21_x64-setup.exe");
   const feed = buildLatestJson({ version: "1.0.21", notes: "# n", pubDate: "2026-11-18T10:00:00Z", signature: "SIG\n", url });
   assert.deepEqual(feed, {
     version: "1.0.21", notes: "# n", pub_date: "2026-11-18T10:00:00.000Z",

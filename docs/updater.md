@@ -15,7 +15,7 @@ Security: HTTPS endpoint on github.com only (Tauri rejects plain http in release
 
 Releases are pre-releases created with `--latest=false`, so `releases/latest/download/latest.json` does not resolve. The feed lives on a fixed pre-release tagged **`updater`**:
 
-`https://github.com/victorl1m/Floq/releases/download/updater/latest.json`
+`https://github.com/floqless/Floq/releases/download/updater/latest.json`
 
 Each `vX.Y.Z` tag build uploads its installer to the `vX.Y.Z` release first, then replaces `latest.json` (`--clobber`) on `updater`, which points at the versioned installer URL. A guard (`scripts/updater/latest-json.mjs guard`) refuses to replace the feed with an older version (for example when an old tag is re-run). Chosen over a `{{target}}/{{current_version}}` scheme because that needs a server or one file per version; this needs nothing but GitHub. The repository must be public (or the assets reachable without a token), since the app downloads without credentials.
 
@@ -25,7 +25,7 @@ Each `vX.Y.Z` tag build uploads its installer to the `vX.Y.Z` release first, the
 npx tauri signer generate -w ~/.tauri/floq.key
 ```
 
-> **This repo (victorl1m/Floq):** set up on 2026-11-18. The public key is in `tauri.conf.json`; the secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set; the only backup of the private key and its password is at `~/.floq/keys/floq-updater.key` / `.password` (mode 0600) in the maintainer's Floq home: move it to a password manager. Losing it means installed apps can never verify another update.
+> **This repo (floqless/Floq):** set up on 2026-11-18. The public key is in `tauri.conf.json`; the secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set; the only backup of the private key and its password is at `~/.floq/keys/floq-updater.key` / `.password` (mode 0600) in the maintainer's Floq home: move it to a password manager. Losing it means installed apps can never verify another update.
 
 1. Put the **public** key (`floq.key.pub` contents) in `src-tauri/tauri.conf.json` > `plugins.updater.pubkey`, replacing `PUBKEY_PLACEHOLDER` (TODO: until then, update checks fail with "Updates are not configured in this build").
 2. Add repository secrets `TAURI_SIGNING_PRIVATE_KEY` (the key file content) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Never commit the private key.

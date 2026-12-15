@@ -6,6 +6,7 @@ import { ClaudeOAuth } from "./claudeOauth.js";
 import { UsageService } from "./usage.js";
 import { ClaudeConnectors, apiKeyReachesSessions } from "./claudeConnectors.js";
 import { FallbackService } from "./fallback.js";
+import { CodexAccountFallback } from "./codexAccountFallback.js";
 import { NEAR_FULL_PERCENT } from "./limitText.js";
 import { buildHandoff, parseClaudeContext } from "./handoff.js";
 import { ClaudeAccounts } from "./claudeAccounts.js";
@@ -100,7 +101,7 @@ manager.attachBrowser(browser);
 shards.onWake = (userId) => { manager.noteShardAwake(userId); void browser.syncMcpQuietly(userId); };
 const credentials = new CredentialBroker(pool, config);
 manager.credentials = credentials;
-credentials.onChange = (userId, provider, data) => void manager.distribute(userId, provider, data).catch(() => undefined);
+credentials.onChange = (userId, provider, data, accountId) => void manager.distribute(userId, provider, data, accountId).catch(() => undefined);
 const claudeOauth = new ClaudeOAuth(config, credentials);
 const claudeConnectors = new ClaudeConnectors({ credentials, apiKeyInEnv: () => apiKeyReachesSessions(config) });
 claudeOauth.onConnected = (userId, data) => { claudeConnectors.invalidate(userId); void manager.distribute(userId, "claude", data).catch(() => undefined); };
@@ -162,6 +163,20 @@ fallback.usage = {
     return w ? { ...w, fresh: !claude?.error } : null;
   } };
 manager.fallback = fallback;
+manager.codexAccountFallback = new CodexAccountFallback({
+  readTranscript: (session, stamp) => manager.readCodexFallbackTranscript(session, stamp),
+  settings: async (session) => {
+    const { fallbackOverride } = await manager.get(session.id, session.userId);
+    return fallbackOverride ? null : settings.usageFallback(session.userId);
+  },
+  listAccounts: (userId) => credentials.listCodexAccounts(userId),
+  hasRoom: (userId, accountId) => usage.codexAccountHasRoom(userId, accountId),
+  switchAccount: async (session, from, to, expectedLastInputAt) => manager.switchCodexAccountForFallback(
+    session.userId, await settings.profile(session.userId), session.id,
+    { codexAccountId: to, fromCodexAccountId: from, fromLaunch: session, expectedLastInputAt },
+  ),
+  proceed: (session, failure) => manager.proceedAfterCodexFallback(session, failure),
+});
 void fallback.start().catch((error) => log.error("fallback.start_failed", { error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
 const agentLinks = new AgentLinks(pool);
 const browserLinks = new BrowserLinks(pool);

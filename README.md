@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://github.com/victorl1m/Floq">
+<a href="https://github.com/floqless/Floq">
   <img alt="Floq" src="public/floq.svg" width="120" height="120">
 </a>
 
@@ -14,9 +14,9 @@ Agents on a canvas · Encrypted per-user sandboxes · Subagent orchestration<br/
 </p>
 
 <p>
-  <a href="https://github.com/victorl1m/Floq/releases"><img alt="Releases" src="https://img.shields.io/github/v/release/victorl1m/Floq?include_prereleases&style=for-the-badge&color=ff8a08&logo=github&logoColor=white"></a>
+  <a href="https://github.com/floqless/Floq/releases"><img alt="Releases" src="https://img.shields.io/github/v/release/floqless/Floq?include_prereleases&style=for-the-badge&color=ff8a08&logo=github&logoColor=white"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-18181b?style=for-the-badge"></a>
-  <a href="https://github.com/victorl1m/Floq/actions/workflows/build-windows.yml"><img alt="Build Windows" src="https://github.com/victorl1m/Floq/actions/workflows/build-windows.yml/badge.svg"></a>
+  <a href="https://github.com/floqless/Floq/actions/workflows/build-windows.yml"><img alt="Build Windows" src="https://github.com/floqless/Floq/actions/workflows/build-windows.yml/badge.svg"></a>
 </p>
 
 <p>
@@ -94,7 +94,7 @@ Also included:
 Prerequisites: [Node.js 22](https://nodejs.org), [Rust (stable)](https://rustup.rs) and the [Tauri 2 prerequisites](https://tauri.app/start/prerequisites/) for your platform.
 
 ```bash
-git clone https://github.com/victorl1m/Floq.git
+git clone https://github.com/floqless/Floq.git
 cd Floq
 npm ci
 

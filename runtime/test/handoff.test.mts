@@ -88,6 +88,7 @@ test("T-6 switchProvider: stops the old process, flips provider+model in the sam
     restartTasks: new Map(),
     intentionalSleep: new Set(),
     bootNotices: new Map(),
+    assertProviderConnected: async () => undefined,
     pool: { async query(sql: string, v: unknown[] = []) {
       if (sql.startsWith("SELECT")) return { rows: [{ ...row }] };
       if (sql.includes("SET provider = $3, model = $4 WHERE")) { order.push(`row:${v[2]}:${v[3]}`); row.provider = v[2] as string; row.model = v[3] as string; return { rows: [] }; }
@@ -130,6 +131,7 @@ test("review2-5 switchProvider: when the old process could not be stopped the ro
   const manager = Object.create(SessionManager.prototype) as SessionManager;
   Object.assign(manager, {
     lifecycle: { assertOpen() {} }, restartTasks: new Map(), intentionalSleep: new Set(), bootNotices: new Map(),
+    assertProviderConnected: async () => undefined,
     pool: { async query(sql: string) { queries.push(sql); if (sql.startsWith("SELECT")) return { rows: [{ id, user_id: "u1", provider: "claude", model: "opus" }] }; return { rows: [] }; } },
     sleepSession: async () => { throw new Error("old process did not stop"); },
   });
@@ -159,7 +161,7 @@ test("review2-6 syncClaudeNow: adopts what the CLI wrote; an account that could 
     const result = { value: "active" as string };
     const manager = Object.create(SessionManager.prototype) as SessionManager;
     Object.assign(manager, {
-      shards: { isAwake: () => true, wake: async () => ({ mountPath: root, uid: 0 }), driver: { hostPath: (_h: unknown, rel: string) => join(root, rel) } },
+      shards: { isAwake: () => true, wake: async () => ({ mountPath: root, uid: process.getuid!() }), driver: { hostPath: (_h: unknown, rel: string) => join(root, rel) } },
       credMtime: new Map<string, number>(),
       credentials: { adopt: async (_u: string, _p: string, data: { refreshToken: string }) => { adopted.push(data.refreshToken); return true; } },
       accounts: { adoptAttributed: async () => result.value },

@@ -49,8 +49,8 @@ test("none and error", () => {
 });
 
 test("notes url and error text", () => {
-  assert.equal(releaseNotesUrl("1.2.3"), "https://github.com/victorl1m/Floq/releases/tag/v1.2.3");
-  assert.equal(releaseNotesUrl("v1.2.3"), "https://github.com/victorl1m/Floq/releases/tag/v1.2.3");
+  assert.equal(releaseNotesUrl("1.2.3"), "https://github.com/floqless/Floq/releases/tag/v1.2.3");
+  assert.equal(releaseNotesUrl("v1.2.3"), "https://github.com/floqless/Floq/releases/tag/v1.2.3");
   assert.match(describeUpdateError(new Error("the public key is not valid base64")), /not configured/);
   assert.match(describeUpdateError("Signature verification failed"), /signature check/);
   assert.match(describeUpdateError("error sending request: connect timed out"), /reach/);

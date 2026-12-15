@@ -40,9 +40,9 @@ export default function NewAgentDialog() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [setupOpen, setSetupOpen] = useState(false);
-    const { loading, usable, hasMissing, reload: reloadStatus } = useUsableProviders();
+    const { loading, usable } = useUsableProviders();
     // A remembered provider that is no longer connected falls back to the first connected one.
-    const provider: ProviderId = usable.includes(chosen) ? chosen : (usable[0] ?? chosen);
+    const provider: ProviderId = usable.find((id) => id === chosen) ?? usable[0] ?? chosen;
     const modelOptions = normalizeModels(info?.providers.find((p) => p.id === provider)?.models);
     const model = modelOptions.some((m) => m.value === modelByProvider[provider]) ? modelByProvider[provider] : "";
 
@@ -144,9 +144,9 @@ export default function NewAgentDialog() {
                     </div>
                 ) : usable.length === 0 ? (
                     <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border p-5 text-center">
-                        <p className="text-sm text-muted-foreground">No agent is connected yet.</p>
+                        <p className="text-sm text-muted-foreground">No provider is ready to start an agent.</p>
                         <Button type="button" onClick={() => setSetupOpen(true)}>
-                            Connect Claude or Codex
+                            Set up providers
                         </Button>
                     </div>
                 ) : (
@@ -174,15 +174,15 @@ export default function NewAgentDialog() {
                                 );
                             })}
                         </div>
-                        {hasMissing && (
-                            <Button variant="link" size="xs"
-                                type="button"
-                                className="self-start px-0 text-muted-foreground"
-                                onClick={() => setSetupOpen(true)}
-                            >
-                                + Connect another provider
-                            </Button>
-                        )}
+                        <Button
+                            variant="link"
+                            size="xs"
+                            type="button"
+                            className="self-start px-0 text-muted-foreground"
+                            onClick={() => setSetupOpen(true)}
+                        >
+                            Set up providers
+                        </Button>
                     </div>
                 )}
 
@@ -280,13 +280,9 @@ export default function NewAgentDialog() {
         </AppDialog>
         <SetupAgentsDialog
             open={setupOpen}
-            onOpenChange={(open) => {
-                setSetupOpen(open);
-                if (!open) void reloadStatus();
-            }}
-            preferred={provider === "codex" ? "codex" : "claude"}
+            onOpenChange={setSetupOpen}
+            preferred={provider}
             onContinue={() => void create()}
-            onStatusChange={() => void reloadStatus()}
         />
         <CloneDialog
             open={cloneOpen}

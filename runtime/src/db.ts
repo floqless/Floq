@@ -45,6 +45,7 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
       slept_at TIMESTAMPTZ
     );
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS provider_session_id TEXT;
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS codex_account_id TEXT;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS title_locked BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE INDEX IF NOT EXISTS agent_sessions_user_idx ON agent_sessions (user_id, last_active_at DESC);
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS lead BOOLEAN NOT NULL DEFAULT FALSE;
@@ -348,6 +349,20 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     ALTER TABLE provider_credentials ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ;
     ALTER TABLE provider_credentials ADD COLUMN IF NOT EXISTS plan TEXT;
     ALTER TABLE provider_credentials ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+    CREATE TABLE IF NOT EXISTS codex_accounts (
+      user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      account_id TEXT NOT NULL,
+      data_enc TEXT NOT NULL,
+      expires_at TIMESTAMPTZ,
+      status TEXT NOT NULL DEFAULT 'connected',
+      detail TEXT,
+      fail_count INTEGER NOT NULL DEFAULT 0,
+      next_attempt_at TIMESTAMPTZ,
+      plan TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, account_id)
+    );
     ALTER TABLE github_credentials ADD COLUMN IF NOT EXISTS gh_id BIGINT;
     ALTER TABLE github_credentials ADD COLUMN IF NOT EXISTS gh_name TEXT;
     CREATE TABLE IF NOT EXISTS canvas_notes (

@@ -13,6 +13,7 @@ export type SessionState = "starting" | "running" | "sleeping" | "exited" | "fai
 export interface SessionSummary {
   id: string;
   provider: ProviderId;
+  codexAccountId?: string;
   title: string;
   state: SessionState;
   cwd: string;
@@ -104,6 +105,7 @@ export interface ProviderInfo {
 
 export interface CreateSessionInput {
   provider: ProviderId;
+  codexAccountId?: string;
   title?: string;
   cwd?: string;
   /** Shell sessions only: start in the user's own home directory (no project). Mutually exclusive with cwd/project/workspace. */

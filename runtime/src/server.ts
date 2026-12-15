@@ -1346,10 +1346,16 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         return send(res, 200, { accounts: await claudeAccounts.list(userId) });
       }
     }
+    if (method === "GET" && url.pathname === "/v1/providers/codex/accounts") {
+      return send(res, 200, { accounts: await credentials.listCodexAccounts(userId) });
+    }
+    const codexLogin = /^\/v1\/providers\/codex\/login\/([\w-]+)$/.exec(url.pathname);
+    if (codexLogin && method === "GET") return send(res, 200, manager.codexLoginStatus(userId, codexLogin[1]!));
     const login = /^\/v1\/providers\/(claude|codex|antigravity)\/login$/.exec(url.pathname);
     if (login) {
       if (method === "POST") {
-        const session = await manager.startLogin(userId, login[1] as ProviderId, await settings.profile(userId));
+        const body = login[1] === "codex" ? await readJson<{ addAccount?: unknown } | null>(req) : null;
+        const session = await manager.startLogin(userId, login[1] as ProviderId, await settings.profile(userId), body?.addAccount === true);
         return send(res, 201, { session });
       }
       if (method === "DELETE") {
@@ -1836,6 +1842,16 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     if (attachmentMatch && method === "POST") {
       const body = await readJson<{ name?: unknown; data?: unknown }>(req, 6 * 1024 * 1024);
       return send(res, 201, await manager.uploadSessionAttachment(attachmentMatch[1], userId, body.name, body.data));
+    }
+
+    const providerSwitch = /^\/v1\/sessions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/provider$/i.exec(url.pathname);
+    if (providerSwitch) {
+      if (method !== "POST") throw new HttpError(405, "method_not_allowed", "Unsupported method");
+      const body = await readJson<{ provider?: unknown; model?: unknown; codexAccountId?: unknown } | null>(req);
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw badRequest("Body must be an object", "invalid_json");
+      const id = providerSwitch[1]!.toLowerCase();
+      const session = await manager.manualSwitchProvider(userId, await settings.profile(userId), id, body, () => gitReview.changes(userId, id));
+      return send(res, 200, { session });
     }
 
     const convMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/(conversations|start-fresh)(?:\/(\d{1,18})\/switch)?$/i.exec(url.pathname);

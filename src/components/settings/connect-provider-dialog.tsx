@@ -17,6 +17,7 @@ import SessionTerminal from "@/components/agents/session-terminal";
 import { openExternal } from "@/lib/open-external";
 import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { confirmProviderStatus } from "./use-provider-status";
 import type { LoginProviderId, SessionSummary } from "@/lib/runtime/types";
 
 const NAME: Record<LoginProviderId, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
@@ -30,9 +31,10 @@ interface Props {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onConnected?: () => void;
+    addAccount?: boolean;
 }
 
-function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnected }: Props) {
+function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnected, addAccount = false }: Props) {
     const { client } = useRuntime();
     const [session, setSession] = useState<SessionSummary | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -44,7 +46,9 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
     sessionRef.current = session;
     const doneRef = useRef(false);
     const codeInput = useRef<HTMLInputElement>(null);
-    const startRef = useRef<{ key: string; promise: Promise<SessionSummary> } | null>(null);
+    const callbacks = useRef({ onConnected, onOpenChange });
+    callbacks.current = { onConnected, onOpenChange };
+    const startRef = useRef<{ key: string; client: NonNullable<typeof client>; promise: Promise<SessionSummary> } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const [gotOutput, setGotOutput] = useState(false);
     const [slow, setSlow] = useState(false);
@@ -85,8 +89,10 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
         setCode("");
         setCodeError(null);
         // One login session per dialog open/attempt: StrictMode's mount, unmount, mount reuses the in-flight request.
-        const key = provider + ":" + attempt;
-        if (startRef.current?.key !== key) startRef.current = { key, promise: client.providerLogin(provider) };
+        const key = provider + ":" + addAccount + ":" + attempt;
+        if (startRef.current?.key !== key || startRef.current.client !== client) {
+            startRef.current = { key, client, promise: client.providerLogin(provider, addAccount ? { addAccount: true } : undefined) };
+        }
         const started = startRef.current;
         started.promise
             .then((s) => {
@@ -104,7 +110,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
         return () => {
             cancelled = true;
         };
-    }, [isOpen, client, provider, attempt]);
+    }, [isOpen, client, provider, addAccount, attempt]);
 
     // No output: hint after 20s, treat as failed after 60s. Exited/failed session: stopped.
     useEffect(() => {
@@ -120,36 +126,80 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
     useEffect(() => {
         if (!session || connected || finishing) return;
         // Exit code 0 means the CLI finished its login; credentials are imported a moment later.
-        if (session.state === "exited" && session.exitCode === 0) setFinishing(true);
+        if (session.state === "exited" && (isCodex || session.exitCode === 0)) setFinishing(true);
         else if (session.state === "exited" || session.state === "failed") setStopped(true);
-    }, [session, connected, finishing]);
+    }, [session, connected, finishing, isCodex]);
 
-    // Signed in but not yet reported connected: give the runtime up to 20s to import the credentials.
+    // Give the runtime time to import credentials after the CLI exits.
     useEffect(() => {
         if (!finishing || connected) return;
-        const timer = setTimeout(() => setFinishFailed(true), 20_000);
+        const timer = setTimeout(() => setFinishFailed(true), isCodex ? 60_000 : 20_000);
         return () => clearTimeout(timer);
-    }, [finishing, connected]);
+    }, [finishing, connected, isCodex]);
 
-    // Poll the login status while open.
+    const sessionId = session?.id;
     useEffect(() => {
-        if (!isOpen || !client || !session || stopped || finishFailed) return;
-        const timer = setInterval(async () => {
+        if (!isOpen || !client || !sessionId || finishFailed || connected || (stopped && !isCodex)) return;
+        const started = startRef.current;
+        let cancelled = false;
+        let timer: ReturnType<typeof setTimeout>;
+        let checkAttempt = isCodex;
+        const current = () => !cancelled && startRef.current === started;
+
+        function complete() {
+            doneRef.current = true;
+            setConnected(true);
+            toast.success(addAccount ? "Codex account linked" : NAME[provider] + " connected");
+            window.dispatchEvent(new Event("floq:vault-changed"));
+            callbacks.current.onConnected?.();
+        }
+
+        async function poll(runtime: NonNullable<typeof client>, id: string) {
             try {
-                const status = await client.providersStatus();
-                if (status[provider]?.connected && !doneRef.current) {
-                    doneRef.current = true;
-                    setConnected(true);
-                    toast.success(NAME[provider] + " connected", { description: "Sessions can now use your account." });
-                    onConnected?.();
-                    setTimeout(() => onOpenChange(false), 1200);
+                if (checkAttempt) {
+                    const result = await runtime.codexLoginStatus(id).catch((error: unknown) => {
+                        if (error instanceof RuntimeError && (error.status === 404 || error.status === 405)) return null;
+                        throw error;
+                    });
+                    if (!current()) return;
+                    if (result?.state === "connected") {
+                        if (result.accountId === "primary") confirmProviderStatus(runtime, "codex", { connected: true });
+                        complete();
+                        return;
+                    }
+                    if (result?.state === "failed" || (result === null && addAccount)) {
+                        setLoginFailed(result === null ? "This runtime doesn't support linking another Codex account." : "Codex sign-in did not complete. Try again.");
+                        return;
+                    }
+                    checkAttempt = result !== null;
+                }
+                if (!checkAttempt) {
+                    const status = await runtime.providersStatus();
+                    if (!current()) return;
+                    if (status[provider]?.connected) {
+                        confirmProviderStatus(runtime, provider, status[provider], status);
+                        complete();
+                        return;
+                    }
                 }
             } catch {
-                /* keep polling */
+                // An unavailable status check can be retried while this attempt is open.
             }
-        }, finishing ? 1000 : 2000);
-        return () => clearInterval(timer);
-    }, [isOpen, client, session, stopped, finishFailed, finishing, provider, onConnected, onOpenChange]);
+            if (current()) timer = setTimeout(() => void poll(runtime, id), 1500);
+        }
+
+        void poll(client, sessionId);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [isOpen, client, sessionId, stopped, finishFailed, connected, provider, isCodex, addAccount]);
+
+    useEffect(() => {
+        if (!connected || !isOpen) return;
+        const timer = setTimeout(() => callbacks.current.onOpenChange(false), 1200);
+        return () => clearTimeout(timer);
+    }, [connected, isOpen]);
 
     const onOutput = useCallback((data: string) => {
         setGotOutput(true);
@@ -179,8 +229,8 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
     function discardLogin() {
         const started = startRef.current;
         startRef.current = null;
-        if (!started || doneRef.current || !client) return;
-        void started.promise.then((s) => client.deleteSession(s.id)).catch(() => {});
+        if (!started || doneRef.current) return;
+        void started.promise.then((s) => started.client.deleteSession(s.id)).catch(() => {});
     }
 
     function close(next: boolean) {
@@ -214,7 +264,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
     }
 
     const BrandIcon = provider === "claude" ? IconBrandClaude : provider === "antigravity" ? IconBrandAntigravity : IconBrandCodex;
-    const failed = error !== null || stopped || loginFailed !== null || finishFailed;
+    const failed = !connected && (error !== null || stopped || loginFailed !== null || finishFailed);
     const lastLines = tail.current
         .split(/\r?\n/)
         .map((l) => l.trim())
@@ -283,8 +333,8 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
             onOpenChange={close}
             size="lg"
             icon={<BrandIcon />}
-            title={"Connect " + NAME[provider]}
-            description="Sign in with your subscription. No API key needed."
+            title={addAccount ? "Add Codex account" : "Connect " + NAME[provider]}
+            description={addAccount ? "Sign in with the ChatGPT account you want to link." : "Sign in with your subscription."}
             footer={
                 <Button variant="outline" onClick={() => close(false)}>
                     {connected ? "Close" : "Cancel"}
@@ -311,7 +361,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
             ) : connected ? (
                 <p className="flex items-center gap-2 text-sm">
                     <IconCheck className="size-4 text-emerald-500" />
-                    {NAME[provider]} is connected.
+                    {addAccount ? "Codex account linked." : NAME[provider] + " is connected."}
                 </p>
             ) : (
                 <div className="flex flex-col gap-3">

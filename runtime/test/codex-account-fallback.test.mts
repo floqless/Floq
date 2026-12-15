@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CodexAccountFallback, codexQuotaFailure } from "../dist/codexAccountFallback.js";
+import { HttpError } from "../dist/errors.js";
+import { defaultUsageFallback, parseUsageFallback } from "../dist/fallback.js";
+import { SessionManager } from "../dist/manager.js";
+import { PASTE_END, PASTE_START } from "../dist/messageDelivery.js";
+import type { Session } from "../dist/session.js";
+import { UsageService } from "../dist/usage.js";
+
+const now = Date.parse("2026-12-14T10:30:00Z");
+const second = "a1234567-0000-4000-8000-000000000001";
+const third = "a1234567-0000-4000-8000-000000000002";
+
+function failedTurn(turnId = "turn-1", timestamp = now, code = "usage_limit_exceeded") {
+  return JSON.stringify({ timestamp: new Date(timestamp).toISOString(), type: "event_msg", payload: {
+    type: "task_complete", turn_id: turnId, error: { codex_error_info: code },
+  } });
+}
+
+test("recognizes only the latest turn's structured usage-limit error", () => {
+  const event = failedTurn();
+  const record = (type: string, data = {}) => JSON.stringify({ type: "event_msg", payload: { type, ...data } });
+  assert.deepEqual(codexQuotaFailure(`partial row\n${event}\n${record("token_count")}\n`), { turnId: "turn-1", timestamp: now });
+  assert.equal(codexQuotaFailure(failedTurn("turn-2", now, "response_too_many_failed_attempts")), null);
+  assert.equal(codexQuotaFailure(record("agent_message", { message: event })), null);
+  for (const type of ["task_started", "task_complete", "turn_aborted", "user_message"]) {
+    assert.equal(codexQuotaFailure(`${event}\n${record(type)}`), null);
+  }
+});
+
+test("accepts independent Codex account preferences and preserves legacy settings", () => {
+  const legacy = defaultUsageFallback();
+  assert.deepEqual(parseUsageFallback(legacy), legacy);
+  const ordered = { ...legacy, codexAccounts: { enabled: false, slots: [second, "primary"] } };
+  assert.deepEqual(parseUsageFallback(ordered), ordered);
+  for (const slots of [[second, second], ["acct_12345678"], ["unknown"]]) {
+    assert.throws(() => parseUsageFallback({ ...legacy, codexAccounts: { enabled: true, slots } }));
+  }
+});
+
+function fixture() {
+  const calls = { checked: [] as string[], switches: [] as string[], proceeded: [] as string[] };
+  const source = { id: "same-agent", userId: "user", provider: "codex", codexAccountId: "primary", startedAtMs: now - 1_000, lastInputAt: now - 100, isAlive: true };
+  const started = source as unknown as Session;
+  const settings = defaultUsageFallback();
+  const transcript = { stamp: "1", text: failedTurn() };
+  const accounts = ["primary", second, third].map((id) => ({ id, state: "connected" }));
+  const host: ConstructorParameters<typeof CodexAccountFallback>[0] = {
+    readTranscript: (_session, previous) => transcript.stamp === previous ? null : transcript,
+    settings: async () => settings,
+    listAccounts: async () => accounts,
+    hasRoom: async (_user, id) => { calls.checked.push(id); return true; },
+    switchAccount: async (session, _from, id, input) => {
+      assert.equal(session.id, source.id);
+      assert.equal(input, session.lastInputAt);
+      calls.switches.push(id);
+      return { ...source, codexAccountId: id, startedAtMs: now + 1 } as unknown as Session;
+    },
+    proceed: async (session, failure) => {
+      assert.equal(session.id, source.id);
+      assert.ok(session.codexAccountId);
+      assert.equal(failure.turnId, "turn-1");
+      calls.proceeded.push(session.codexAccountId);
+    },
+  };
+  return { calls, source, started, settings, transcript, accounts, host, service: new CodexAccountFallback(host, () => now + 500) };
+}
+
+test("skips stale and disconnected preferences and resumes on the first eligible account once", async () => {
+  const { service, calls, started, accounts, settings, transcript } = fixture();
+  settings.codexAccounts = { enabled: true, slots: ["missing", third, second, "primary"] };
+  accounts[2]!.state = "disconnected";
+  await Promise.all([service.inspect(started), service.inspect(started)]);
+  transcript.stamp = "2";
+  await service.inspect(started);
+  assert.deepEqual(calls, { checked: [second], switches: [second], proceeded: [second] });
+});
+
+test("skips exhausted, unreadable and disconnected candidates without retrying a restart", async () => {
+  const { service, calls, started, host, accounts } = fixture();
+  accounts.push({ id: "unreadable", state: "connected" }, { id: "available", state: "connected" });
+  host.hasRoom = async (_user, id) => {
+    calls.checked.push(id);
+    if (id === "unreadable") throw new Error("Usage unavailable");
+    return id !== second;
+  };
+  const originalSwitch = host.switchAccount;
+  host.switchAccount = async (session, from, id, input) => {
+    if (id === third) throw new HttpError(409, "provider_not_connected", "Disconnected since the lookup");
+    return originalSwitch(session, from, id, input);
+  };
+  await service.inspect(started);
+  assert.deepEqual(calls, { checked: [second, third, "unreadable", "available"], switches: ["available"], proceeded: ["available"] });
+});
+
+test("honors global disable, account disable, allowlist and per-agent override", async () => {
+  for (const configure of [
+    (f: ReturnType<typeof fixture>) => { f.settings.enabled = false; },
+    (f: ReturnType<typeof fixture>) => { f.settings.codexAccounts = { enabled: false, slots: [] }; },
+    (f: ReturnType<typeof fixture>) => { f.settings.codexAccounts = { enabled: true, slots: ["primary"] }; },
+    (f: ReturnType<typeof fixture>) => { f.host.settings = async () => null; },
+  ]) {
+    const f = fixture();
+    configure(f);
+    await f.service.inspect(f.started);
+    assert.deepEqual(f.calls.checked, []);
+  }
+});
+
+test("ignores an earlier launch's quota error and yields to new input during the usage fetch", async () => {
+  const { service, calls, started, source, transcript, host } = fixture();
+  transcript.text = failedTurn("old-turn", now - 2_000);
+  await service.inspect(started);
+  assert.deepEqual(calls.checked, []);
+  transcript.text = failedTurn();
+  transcript.stamp = "2";
+  host.hasRoom = async () => { source.lastInputAt = now + 1; return true; };
+  await service.inspect(started);
+  assert.deepEqual(calls.switches, []);
+});
+
+test("does not rotate back to an account that just hit a confirmed limit", async () => {
+  const { service, calls, started, source, host, transcript } = fixture();
+  host.proceed = async () => {};
+  await service.inspect(started);
+  transcript.text = failedTurn("turn-2", now + 200);
+  transcript.stamp = "2";
+  await service.inspect({ ...source, codexAccountId: second, startedAtMs: now + 100, lastInputAt: now + 110 } as unknown as Session);
+  assert.deepEqual(calls.switches, [second, third]);
+});
+
+test("proceed writes once to the resumed, idle Codex process and yields to manual input or a newer turn", async () => {
+  const { source } = fixture();
+  const writes: string[] = [];
+  const replacement = { ...source, codexAccountId: second, startedAtMs: now + 100, lastInputAt: now + 100, write: (data: string) => writes.push(data) };
+  let text = failedTurn();
+  const manager = Object.assign(Object.create(SessionManager.prototype) as SessionManager, {
+    codexFallbackContinued: new WeakSet(),
+    readCodexFallbackTranscript: () => ({ text, stamp: "stamp" }),
+  });
+  const failure = { turnId: "turn-1", timestamp: now };
+  const send = (target = replacement) => manager.proceedAfterCodexFallback(target as unknown as Session, failure);
+  await send({ ...replacement, lastInputAt: now + 101 });
+  await send({ ...replacement, isAlive: false });
+  text += '\n{"type":"event_msg","payload":{"type":"task_started","turn_id":"new"}}';
+  await send();
+  assert.deepEqual(writes, []);
+  text = failedTurn();
+  await Promise.all([send(), send()]);
+  assert.deepEqual(writes, [PASTE_START + "[Floq] Please continue the last request that was interrupted by the usage limit." + PASTE_END + "\r"]);
+});
+
+test("usage checks the requested linked credential and respects the provider's limit flags", async (t) => {
+  const reads: Array<string | undefined> = [];
+  const broker = {
+    refresh: async (_user, _provider, _force, accountId) => reads.push(accountId),
+    get: async (_user, _provider, _db, accountId) => {
+      reads.push(accountId);
+      return accountId === second ? { tokens: { access_token: "linked-fixture", refresh_token: "refresh-fixture", account_id: "linked-provider-id" } } : null;
+    },
+  };
+  let limits: Record<string, unknown> = { allowed: true, primary_window: { used_percent: 25 } };
+  const fetch = t.mock.method(globalThis, "fetch", async (_url, init) => {
+    assert.equal(init?.headers?.Authorization, "Bearer linked-fixture");
+    assert.equal(init?.headers?.["chatgpt-account-id"], "linked-provider-id");
+    return new Response(JSON.stringify({ rate_limit: limits }));
+  });
+  const usage = new UsageService(broker as never);
+  assert.deepEqual(await Promise.all([usage.codexAccountHasRoom("user", second), usage.codexAccountHasRoom("user", second)]), [true, true]);
+  assert.deepEqual(reads, [second, second]);
+  assert.equal(fetch.mock.callCount(), 1);
+  limits = { ...limits, limit_reached: true };
+  assert.equal(await usage.codexAccountHasRoom("user", second), false);
+  limits = { ...limits, limit_reached: false, secondary_window: { used_percent: 100 } };
+  assert.equal(await usage.codexAccountHasRoom("user", second), false);
+  limits = { allowed: true };
+  assert.equal(await usage.codexAccountHasRoom("user", second), false);
+  assert.equal(await usage.codexAccountHasRoom("user", third), false);
+  assert.equal(fetch.mock.callCount(), 4);
+});

@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { ActivityIndicator } from "@/components/agents/activity-indicator";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
+import SessionProviderSwitch from "@/components/agents/session-provider-switch";
 import { providerThemeProps } from "@/lib/provider-theme";
 import type { SessionState, SessionSummary } from "@/lib/runtime/types";
 import { useRuntime } from "@/lib/runtime/store";
@@ -132,6 +133,7 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
             </span>
           )}
           {session.provider !== "shell" && (selected || session.sleepReason === "resume_failed") && <ConversationHistoryMenu session={session} />}
+          {selected && <SessionProviderSwitch session={session} compact />}
           {session.provider === "claude" && (selected || session.fallbackOverride) && <FallbackPolicyMenu sessionId={session.id} value={session.fallbackOverride} />}
           <Button type="button" variant="ghost" size="icon-xs" className="nodrag nopan size-7" aria-label={`Open ${session.title}`} title="Open terminal" onClick={() => ctx.focus(session)}>
             <IconWindowMaximize size={14} />

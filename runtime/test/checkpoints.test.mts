@@ -194,6 +194,7 @@ test("codex rollout discovery picks the newest rollout without following links",
     utimesSync(a, 1000, 1000); utimesSync(b, 2000, 2000);
     const found = findCodexRolloutPath(home, join(home, ".floq", "codex", SID, "sessions"), uid);
     assert.equal(found, b);
+    assert.equal(findCodexRolloutPath(home, join(home, ".floq", "codex", SID, "sessions"), uid, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), a);
     assert.equal(findCodexRolloutPath(home, join(home, "nope"), uid), null);
   } finally { cleanup(); }
 });

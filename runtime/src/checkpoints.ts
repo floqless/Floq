@@ -495,7 +495,7 @@ export function sweepCheckpoints(target: CheckpointHome, existingSessionIds: Rea
 }
 
 /** Newest Codex rollout transcript under a session's CODEX_HOME sessions tree (host path), found without following any link. */
-export function findCodexRolloutPath(home: string, sessionsDir: string, uid: number | null): string | null {
+export function findCodexRolloutPath(home: string, sessionsDir: string, uid: number | null, providerSessionId?: string): string | null {
   const ROLLOUT = /^rollout-.*\.jsonl$/;
   let best: { path: string; mtimeMs: number } | null = null;
   const walk = (dir: HomeDir, rel: string, depth: number): void => {
@@ -509,7 +509,7 @@ export function findCodexRolloutPath(home: string, sessionsDir: string, uid: num
         try { child = openChildDir(dir, entry.name); } catch { continue; }
         if (!child) continue;
         try { walk(child, join(rel, entry.name), depth + 1); } finally { child.close(); }
-      } else if (entry.isFile() && ROLLOUT.test(entry.name)) {
+      } else if (entry.isFile() && ROLLOUT.test(entry.name) && (!providerSessionId || entry.name.endsWith("-" + providerSessionId + ".jsonl"))) {
         try {
           const st = lstatSync(join(dir.path, entry.name));
           if (!st.isFile() || (uid !== null && st.uid !== uid)) continue;

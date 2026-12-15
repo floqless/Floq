@@ -55,8 +55,11 @@ import type {
   SessionDisplay,
   SessionDebugLink,
   SessionSummary,
+  SwitchAgentProviderInput,
   SettingsPatch,
   ClaudeAccount,
+  CodexAccount,
+  CodexLoginAttempt,
   FallbackActionResult,
   SubagentPolicy,
   UserSettings,
@@ -787,6 +790,10 @@ export class RuntimeClient {
     return (await this.call<{ session: SessionSummary }>("POST", `/v1/sessions/${id}/resume`, {})).session;
   }
 
+  async switchAgentProvider(id: string, input: SwitchAgentProviderInput): Promise<SessionSummary> {
+    return (await this.call<{ session: SessionSummary }>("POST", `/v1/sessions/${encodeURIComponent(id)}/provider`, input)).session;
+  }
+
   /** Every provider conversation this agent has had (pointer history), newest first. */
   async listConversations(id: string): Promise<AgentConversation[]> {
     return (await this.call<{ conversations: AgentConversation[] }>("GET", `/v1/sessions/${id}/conversations`)).conversations;
@@ -958,9 +965,15 @@ export class RuntimeClient {
 
   providersStatus = () => this.call<ProvidersStatus>("GET", "/v1/providers/status");
 
-  async providerLogin(id: LoginProviderId): Promise<SessionSummary> {
-    return (await this.call<{ session: SessionSummary }>("POST", `/v1/providers/${id}/login`, {})).session;
+  async providerLogin(id: LoginProviderId, options?: { addAccount?: boolean }): Promise<SessionSummary> {
+    return (await this.call<{ session: SessionSummary }>("POST", `/v1/providers/${id}/login`, options ?? {})).session;
   }
+
+  codexLoginStatus = (sessionId: string) =>
+    this.call<CodexLoginAttempt>("GET", `/v1/providers/codex/login/${encodeURIComponent(sessionId)}`);
+
+  codexAccounts = async () =>
+    (await this.call<{ accounts: CodexAccount[] }>("GET", "/v1/providers/codex/accounts")).accounts;
 
   claudeConnectors = (refresh = false) => this.call<ClaudeConnectors>("GET", "/v1/claude/connectors" + (refresh ? "?refresh=1" : ""));
 

@@ -5,6 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/runtime/store";
 import type { FallbackStep, SettingsPatch, UsageFallback, UserSettings } from "@/lib/runtime/types";
 import { SettingRow, SettingsGroup } from "./ui";
+import { useProviderStatus } from "./use-provider-status";
 
 export const DEFAULT_USAGE_FALLBACK: UsageFallback = {
     enabled: true,
@@ -28,12 +29,12 @@ export function UsageFallbackGroup({ settings, patch }: { settings: UserSettings
     const value = settings.usageFallback ?? DEFAULT_USAGE_FALLBACK;
     // What the account and Codex steps could actually use right now (best effort: an older runtime just shows no hint).
     const [accountCount, setAccountCount] = useState<number | null>(null);
-    const [codexConnected, setCodexConnected] = useState<boolean | null>(null);
+    const { status } = useProviderStatus();
+    const codexConnected = status?.codex?.connected;
     useEffect(() => {
         let cancelled = false;
         void (async () => {
             try { const accounts = await client.claudeAccounts(); if (!cancelled) setAccountCount(accounts.length); } catch { /* older runtime */ }
-            try { const status = await client.providersStatus(); if (!cancelled) setCodexConnected(status.codex.connected); } catch { /* older runtime */ }
         })();
         return () => { cancelled = true; };
     }, [client]);

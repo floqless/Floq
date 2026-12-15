@@ -1,18 +1,18 @@
 {
   "name": "floq-runtime",
   "private": true,
-  "version": "1.0.63",
+  "version": "1.0.64",
   "description": "Self-hosted runtime for Floq: hosts Claude Code and Codex agent sessions in sandboxed per-user terminals",
   "author": "Victor Lima",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/victorl1m/Floq.git",
+    "url": "git+https://github.com/floqless/Floq.git",
     "directory": "runtime"
   },
-  "homepage": "https://github.com/victorl1m/Floq#readme",
+  "homepage": "https://github.com/floqless/Floq#readme",
   "bugs": {
-    "url": "https://github.com/victorl1m/Floq/issues"
+    "url": "https://github.com/floqless/Floq/issues"
   },
   "keywords": [
     "ai-agents",

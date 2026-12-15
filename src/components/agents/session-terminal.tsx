@@ -37,6 +37,7 @@ import { effectiveScrollback, loadPerformancePrefs, loadTerminalPrefs, usePerfor
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { ClientFrame, ServerFrame, SessionState, SessionSummary } from "@/lib/runtime/types";
 import { isLive } from "./provider";
+import SessionProviderSwitch from "./session-provider-switch";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { resumeHint, sleepReasonText } from "./sleep-copy";
 import { formatDistanceToNowStrict } from "date-fns";
@@ -694,6 +695,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                             />
                         </>}
                         <div className="ml-auto flex shrink-0 items-center">
+                            <SessionProviderSwitch key={session.id} session={session} />
                             <Tooltip>
                                 <TooltipTrigger asChild>
                                     <Button

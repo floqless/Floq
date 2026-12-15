@@ -91,8 +91,8 @@ test('recent agents and projects open the canvas; provider and model pickers wor
 
 test('no connected provider: connect actions are offered', async ({ page }) => {
   await open(page, '?data=filled&providers=none');
-  await expect(page.getByRole('button', { name: 'Connect Claude or Codex', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Connect Claude or Codex to start' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Set up providers', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Set up a provider to start' })).toBeVisible();
 });
 
 test('attachments: picked files show as chips and can be removed', async ({ page }) => {

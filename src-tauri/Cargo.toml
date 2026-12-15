@@ -1,11 +1,11 @@
 [package]
 name = "floq"
-version = "1.0.63"
+version = "1.0.64"
 description = "Desktop workspace for running Claude Code and Codex agents on a server you host"
 authors = ["Victor Lima"]
 license = "MIT"
-repository = "https://github.com/victorl1m/Floq"
-homepage = "https://github.com/victorl1m/Floq"
+repository = "https://github.com/floqless/Floq"
+homepage = "https://github.com/floqless/Floq"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

@@ -688,11 +688,13 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!client || !signedIn) return;
     let cancelled = false;
+    let latestInfoRequest = 0;
     const refreshInfo = () => {
+      const request = ++latestInfoRequest;
       void client
         .info()
         .then((value) => {
-          if (!cancelled) setInfo(value);
+          if (!cancelled && request === latestInfoRequest) setInfo(value);
         })
         .catch(() => {});
     };

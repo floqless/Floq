@@ -25,13 +25,13 @@ Floq points to review: the repository is currently private (the program needs it
 
 ## Steps for you
 
-1. Make `victorl1m/Floq` public (the repo is OSS-ready: gitleaks over the full history found only test fixtures and a public GPG key pin; see below). Do this yourself in GitHub settings.
+1. Make `floqless/Floq` public (the repo is OSS-ready: gitleaks over the full history found only test fixtures and a public GPG key pin; see below). Do this yourself in GitHub settings.
 2. Turn on MFA for your GitHub and SignPath accounts.
 3. Apply at <https://signpath.org/apply> with the repository URL, license, download page (GitHub Releases) and the Code signing policy section from `README.md`. Wait for approval.
 4. In the SignPath web app (organization created by the program):
    - Add the trusted build system **GitHub.com** to the organization and link it to the project.
    - Create the project (slug e.g. `floq`) and an artifact configuration whose root element is `<pe-file>` with Authenticode signing, product name `Floq` and the product version restriction (`<pe-file product-name="Floq" ...>`). Use the same configuration for the exe and the installer, or make it a default one.
-   - Signing policy `release-signing`: require approval by you (approver), allow only the origin repo `victorl1m/Floq` and the tag refs `refs/tags/v*`.
+   - Signing policy `release-signing`: require approval by you (approver), allow only the origin repo `floqless/Floq` and the tag refs `refs/tags/v*`.
    - Create a CI user with submitter permission on that policy and generate its API token.
 5. In GitHub: Settings > Secrets and variables > Actions.
    - Secret `SIGNPATH_API_TOKEN` = the CI user token.

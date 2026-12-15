@@ -122,11 +122,10 @@ export default function HomeView() {
     };
     // Starters stay clickable while a starter's own text is in the input; text the user typed is protected.
     const promptIsStarter = !prompt.trim() || promptStarters.some((s) => s.prompt.startsWith(prompt));
-    const { loading, usable, hasMissing, reload: reloadStatus } = useUsableProviders();
+    const { loading, usable } = useUsableProviders();
     const [connecting, setConnecting] = useState(false);
     // A remembered provider that is no longer connected falls back to the first connected one.
-    const provider: ProviderId = usable.includes(prefs.provider) ? prefs.provider : (usable[0] ?? prefs.provider);
-    const loginProvider = provider === "codex" ? "codex" : "claude";
+    const provider: ProviderId = usable.find((id) => id === prefs.provider) ?? usable[0] ?? prefs.provider;
     const needsConnect = !loading && usable.length === 0;
     const modelOptions = normalizeModels(info?.providers.find((p) => p.id === provider)?.models);
     // Only trust a remembered model that still exists for this provider ("" = default).
@@ -166,7 +165,7 @@ export default function HomeView() {
     const disabledReason = busy || canSend ? null
         : !selectedProject ? (projectsLoading ? "Loading projects…" : projects.length ? "Choose a project" : "Add a project first")
             : loading ? "Checking connected providers…"
-                : usable.length === 0 ? "Connect Claude or Codex to start an agent"
+                : usable.length === 0 ? "Set up a provider to start an agent"
                     : "Describe your task first";
 
     /** Attachments live in the new agent's own storage: upload once it exists, then paste the task with the saved paths. */
@@ -312,7 +311,7 @@ export default function HomeView() {
                                     <Skeleton className="h-7 w-28" />
                                 ) : usable.length === 0 ? (
                                     <Button variant="outline" size="sm" onClick={() => setConnecting(true)}>
-                                        Connect Claude or Codex
+                                        Set up providers
                                     </Button>
                                 ) : (
                                     <DropdownMenu>
@@ -329,15 +328,11 @@ export default function HomeView() {
                                                     {PROVIDER_LABEL[id]}
                                                 </DropdownMenuItem>
                                             ))}
-                                            {hasMissing && (
-                                                <>
-                                                    <DropdownMenuSeparator />
-                                                    <DropdownMenuItem onClick={() => setConnecting(true)}>
-                                                        <IconPlus className="text-muted-foreground" />
-                                                        Connect another provider
-                                                    </DropdownMenuItem>
-                                                </>
-                                            )}
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuItem onClick={() => setConnecting(true)}>
+                                                <IconPlus className="text-muted-foreground" />
+                                                Set up providers
+                                            </DropdownMenuItem>
                                         </DropdownMenuContent>
                                     </DropdownMenu>
                                 )}
@@ -383,27 +378,20 @@ export default function HomeView() {
                     <p id="home-help" role="status" aria-live="polite" className="sr-only">
                         {busy
                             ? selectedProject ? `Starting an agent in ${selectedProject.displayName || selectedProject.name}…` : "Starting your agent…"
-                            : needsConnect ? "Connect Claude or Codex to start an agent."
+                            : needsConnect ? "Set up a provider to start an agent."
                                 : "Describe the work for your agent. Press Enter to send, or Shift+Enter for a new line."}
                     </p>
                     <div className="home-hint mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2 text-xs">
                         {needsConnect ? (
                             <button type="button" className="font-medium text-foreground underline underline-offset-2" onClick={() => setConnecting(true)}>
-                                Connect Claude or Codex to start
+                                Set up a provider to start
                             </button>
                         ) : (
                             <>
                                 <Kbd>{enter}</Kbd><span>to send</span>
                                 <span aria-hidden="true" className="opacity-50">·</span>
                                 <KbdGroup><Kbd>{isMac ? "⇧" : "Shift"}</Kbd><Kbd>{enter}</Kbd></KbdGroup><span>new line</span>
-                                {hasMissing && (
-                                    <>
-                                        <span aria-hidden="true" className="opacity-50">·</span>
-                                        <button type="button" className="underline-offset-2 hover:text-foreground hover:underline" onClick={() => setConnecting(true)}>
-                                            Connect another provider
-                                        </button>
-                                    </>
-                                )}
+
                             </>
                         )}
                     </div>
@@ -514,13 +502,9 @@ export default function HomeView() {
             />
             <SetupAgentsDialog
                 open={connecting}
-                onOpenChange={(open) => {
-                    setConnecting(open);
-                    if (!open) void reloadStatus();
-                }}
-                preferred={loginProvider}
+                onOpenChange={setConnecting}
+                preferred={provider}
                 onContinue={() => void send()}
-                onStatusChange={() => void reloadStatus()}
             />
         </div>
     );
