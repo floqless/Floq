@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
 import { cn } from "cn";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import { PROVIDER_LABEL, ProviderIcon } from "@/components/agents/provider";
@@ -12,7 +11,7 @@ import type { CodexAccount, LoginProviderId, UserSettings } from "@/lib/runtime/
 import ConnectProviderDialog from "./connect-provider-dialog";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import { ClaudeAccountsGroup } from "./claude-accounts-group";
-import { DEFAULT_USAGE_FALLBACK, UsageFallbackGroup } from "./usage-fallback-group";
+import { UsageFallbackGroup } from "./usage-fallback-group";
 import { useSettingsPatch } from "./use-settings-patch";
 import { confirmProviderStatus, useProviderStatus } from "./use-provider-status";
 
@@ -34,8 +33,6 @@ export default function AccountsSection({ settings, onChange }: { settings: User
     const [accountsRevision, setAccountsRevision] = useState(0);
     const [confirmCodexLogout, setConfirmCodexLogout] = useState(false);
     const codexConnected = status?.codex?.connected;
-    const fallback = settings.usageFallback ?? DEFAULT_USAGE_FALLBACK;
-    const codexFallback = fallback.codexAccounts ?? { enabled: true, slots: [] };
 
     useEffect(() => {
         let current = true;
@@ -156,13 +153,9 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                     <SettingRow settingId="accounts-add-codex" label="Link another ChatGPT login" description="Sign in to add an account or renew a linked account.">
                         <Button size="sm" onClick={() => setConnecting({ id: "codex", addAccount: true })}>Add Codex account</Button>
                     </SettingRow>
-                    <SettingRow settingId="accounts-codex-fallback" htmlFor="codex-account-fallback" label="Switch Codex accounts when limits are reached"
-                        description={fallback.enabled ? "Codex agents can continue on another connected account with available usage. By default, linked accounts are tried in the order shown." : "Enable Keep agents working under Usage limits to use Codex account fallback."}>
-                        <Switch id="codex-account-fallback" checked={codexFallback.enabled} disabled={!fallback.enabled} onCheckedChange={(enabled) => void patch({ usageFallback: { ...fallback, codexAccounts: { ...codexFallback, enabled } } })} />
-                    </SettingRow>
                 </SettingsGroup>
             )}
-            <UsageFallbackGroup settings={settings} patch={patch} />
+            <UsageFallbackGroup settings={settings} patch={patch} codexAccounts={codexAccounts} />
             {connecting && (
                 <ConnectProviderDialog
                     provider={connecting.id}

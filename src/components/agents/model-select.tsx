@@ -88,9 +88,11 @@ interface Props {
     variant?: "field" | "compact";
     provider: ProviderId;
     disabled?: boolean;
+    /** Accessible name, when a page has several pickers. */
+    label?: string;
 }
 
-export default function ModelSelect({ options, value, onChange, variant = "field", provider, disabled = false }: Props) {
+export default function ModelSelect({ options, value, onChange, variant = "field", provider, disabled = false, label = "Model" }: Props) {
     const selected = options.find((o) => o.value === value) ?? options[0];
     const compact = variant === "compact";
     const BrandIcon = provider === "claude" ? IconBrandClaude : provider === "opencode" ? IconBrandOpencode : provider === "antigravity" ? IconBrandAntigravity : IconBrandCodex;
@@ -99,7 +101,7 @@ export default function ModelSelect({ options, value, onChange, variant = "field
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 {compact ? (
-                    <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label="Model" disabled={disabled}>
+                    <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={label} disabled={disabled}>
                         <BrandIcon {...providerThemeProps(provider)} className="size-3.5 text-(--provider-accent)" />
                         {selected?.label}
                         <IconChevronDown className="size-3" />
@@ -112,7 +114,7 @@ export default function ModelSelect({ options, value, onChange, variant = "field
                         variant="outline"
                         material={false}
                         className="h-8 w-full justify-between rounded-lg border-input bg-transparent pr-2 pl-2.5 font-normal text-foreground transition-colors hover:bg-muted/70 active:bg-muted aria-expanded:border-ring dark:focus-visible:border-ring dark:aria-expanded:border-ring aria-expanded:bg-transparent dark:bg-input/30 dark:hover:bg-input/50 dark:active:bg-input/60 dark:aria-expanded:bg-input/30"
-                        aria-label="Model"
+                        aria-label={label}
                         disabled={disabled}
                     >
                         <span className="flex min-w-0 items-center gap-2"><BrandIcon {...providerThemeProps(provider)} className="size-4 shrink-0 text-(--provider-accent)" /><span className="truncate">{selected?.label}</span></span>

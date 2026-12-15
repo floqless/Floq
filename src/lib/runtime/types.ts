@@ -70,13 +70,18 @@ export interface SessionSummary {
 }
 
 export interface SessionFallback {
-  kind: "model" | "account" | "codex" | "paused";
+  /** Where the agent was routed, or "paused". */
+  kind: "model" | "account" | "codex" | "claude" | "opencode" | "antigravity" | "paused";
+  /** The agent's origin provider. Absent on older runtimes (Claude). */
+  from?: "claude" | "codex";
   label: string;
   originLabel: string;
   resetsAt: string | null;
   keep: boolean;
   /** Paused only: why the agent is paused. */
   reason?: "no_step" | "pause_override" | "fallback_loop" | "steps_unavailable";
+  /** Paused only: label of the Claude account the agent waits for. */
+  account?: string;
 }
 
 /** Result of a badge action: `applied: false` says it changed nothing (no fallback any more, or the limit is still on). */
@@ -87,17 +92,29 @@ export interface FallbackActionResult {
   resetsAt?: string;
 }
 
+export type ProviderStepKind = "opencode" | "antigravity";
+
+/** A step of the chain for Claude agents. `model` is "auto" or a model id. */
 export type FallbackStep =
   | { kind: "model"; enabled: boolean; ladder: string[] }
   | { kind: "account"; enabled: boolean; slots: string[] }
-  | { kind: "codex"; enabled: boolean; model: string };
+  | { kind: "codex" | ProviderStepKind; enabled: boolean; model: string };
+
+/** A step of the chain for Codex agents. `slots` are Codex account ids, `ladder` Codex model ids (high to low). */
+export type CodexStep =
+  | { kind: "account"; enabled: boolean; slots: string[] }
+  | { kind: "model"; enabled: boolean; ladder: string[] }
+  | { kind: "claude" | ProviderStepKind; enabled: boolean; model: string };
 
 /** What happens when an agent hits its plan usage limit. */
 export interface UsageFallback {
   enabled: boolean;
   steps: FallbackStep[];
   swapBack: boolean;
+  /** Mirrors the account step of `codexChain`, for older clients. */
   codexAccounts?: { enabled: boolean; slots: string[] };
+  /** Absent on older runtimes and in settings never saved with it. */
+  codexChain?: { steps: CodexStep[] };
 }
 
 export interface AgentRole {

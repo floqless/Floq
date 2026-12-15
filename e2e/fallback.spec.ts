@@ -5,16 +5,17 @@ const open = async (page: Page, query = '') => {
   await expect(page.getByText('Usage limits')).toBeVisible();
 };
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: Array<{ name: string; args: Record<string, unknown> | unknown[] }> }).__calls);
-const switchOf = (page: Page, name: string) => page.getByRole('switch', { name: new RegExp(name) });
+// The Codex agents' chain has switches with similar names: look at the Claude one and the rows above both.
+const switchOf = (page: Page, name: string) => page.getByRole('switch', { name: new RegExp(`^(\\d\\. )?${name}`) }).first();
 
 test('T-13 defaults: master on, model downgrade and other accounts on, Codex off, swap-back on', async ({ page }) => {
   await open(page);
   await expect(switchOf(page, 'Keep agents working')).toBeChecked();
   await expect(switchOf(page, 'Smaller Claude model')).toBeChecked();
   await expect(switchOf(page, 'Another Claude account')).toBeChecked();
-  await expect(switchOf(page, 'Codex')).not.toBeChecked();
+  await expect(page.locator('#usage-fallback-codex')).not.toBeChecked();
   await expect(switchOf(page, 'Switch back after the reset')).toBeChecked();
-  const items = page.getByRole('list', { name: 'Fallback order' }).getByRole('listitem');
+  const items = page.getByRole('list', { name: 'Claude fallback order' }).getByRole('listitem');
   await expect(items.nth(0)).toContainText('Smaller Claude model');
 });
 
@@ -25,8 +26,8 @@ test('T-13 reorder with the keyboard-accessible buttons persists the new order t
   const patches = (await calls(page)).filter((c) => c.name === 'patch');
   expect(patches).toHaveLength(1);
   const steps = ((patches[0]!.args as { usageFallback: { steps: Array<{ kind: string }> } }).usageFallback).steps.map((s) => s.kind);
-  expect(steps).toEqual(['model', 'codex', 'account']);
-  const items = page.getByRole('list', { name: 'Fallback order' }).getByRole('listitem');
+  expect(steps).toEqual(['model', 'codex', 'account', 'opencode', 'antigravity']);
+  const items = page.getByRole('list', { name: 'Claude fallback order' }).getByRole('listitem');
   await expect(items.nth(1)).toContainText('Codex');
   await expect(page.getByRole('button', { name: 'Move Smaller Claude model up' })).toBeDisabled();
 });
