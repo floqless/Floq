@@ -192,8 +192,8 @@ export class CodexAccountFallback {
         const accounts = await this.host.listAccounts(userId);
         if (!accounts.some((entry) => entry.id === from)) continue;
         const connected = new Set(accounts.filter((entry) => entry.state === "connected").map((entry) => entry.id));
-        // The listed logins first, in the user's order; a login linked (or left out) since then is tried after them.
-        const order = [...step.slots, ...[...connected].filter((entry) => !step.slots.includes(entry))];
+        // The listed logins first, in the user's order; then any other one (e.g. linked since) that the user did not uncheck.
+        const order = [...step.slots, ...[...connected].filter((entry) => !step.slots.includes(entry) && !step.excluded?.includes(entry))];
         for (const candidate of order) {
           if (!current.isAlive || current.lastInputAt !== input) return;
           if (candidate === from || !connected.has(candidate) || (this.limitedUntil.get(key(candidate)) ?? 0) > this.now()) continue;

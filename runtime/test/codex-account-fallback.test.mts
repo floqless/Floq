@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CodexAccountFallback, codexActiveModel, codexQuotaFailure, nextCodexModel } from "../dist/codexAccountFallback.js";
 import { HttpError } from "../dist/errors.js";
-import { codexChainOf, DEFAULT_CODEX_LADDER, defaultUsageFallback, parseUsageFallback, type CodexStep, type FallbackState, type ProviderSwitch } from "../dist/fallback.js";
+import { codexChainOf, DEFAULT_CODEX_LADDER, defaultUsageFallback, parseUsageFallback, reconcileCodexAccounts, type CodexStep, type FallbackState, type ProviderSwitch } from "../dist/fallback.js";
 import { SessionManager } from "../dist/manager.js";
 import { PASTE_END, PASTE_START } from "../dist/messageDelivery.js";
 import type { Session } from "../dist/session.js";
@@ -101,6 +101,26 @@ test("connected accounts missing from the user's order are still tried, after th
   await service.inspect(started);
   assert.deepEqual(calls.checked, [third, second]);
   assert.deepEqual(calls.switches, [second]);
+});
+
+test("unchecked accounts are never tried; a login in neither list still is", async () => {
+  const { service, calls, started, settings, host } = fixture();
+  settings.codexChain = { steps: [{ kind: "account", enabled: true, slots: ["primary"], excluded: [second] }] };
+  host.hasRoom = async (_user, id) => { calls.checked.push(id); return true; };
+  await service.inspect(started);
+  assert.deepEqual(calls.checked, [third]);
+  assert.deepEqual(calls.switches, [third]);
+});
+
+test("excluded accounts are parsed, survive an older client's edit and never contradict the order", () => {
+  const base = defaultUsageFallback();
+  const account = (value: ReturnType<typeof parseUsageFallback>) => value.codexChain!.steps.find((step) => step.kind === "account");
+  const parsed = parseUsageFallback({ ...base, codexChain: { steps: [{ kind: "account", enabled: true, slots: [third], excluded: [second, third] }] } });
+  assert.deepEqual(account(parsed), { kind: "account", enabled: true, slots: [third], excluded: [second] });
+  assert.ok(!("excluded" in account(parseUsageFallback({ ...base, codexChain: { steps: [] } }))!));
+  assert.throws(() => parseUsageFallback({ ...base, codexChain: { steps: [{ kind: "account", enabled: true, slots: [], excluded: ["x"] }] } }), /excluded/);
+  const older = reconcileCodexAccounts({ ...parsed, codexAccounts: { enabled: false, slots: [third] } }, parsed);
+  assert.deepEqual(account(parseUsageFallback(older)), { kind: "account", enabled: false, slots: [third], excluded: [second] });
 });
 
 test("honors global disable, account disable and per-agent override", async () => {

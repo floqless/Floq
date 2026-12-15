@@ -20,7 +20,8 @@ export const DEFAULT_LADDER = ["fable", "opus", "sonnet", "haiku"] as const;
 export const DEFAULT_CODEX_LADDER = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] as const;
 
 export type CodexStep =
-  | { kind: "account"; enabled: boolean; slots: string[] }
+  /** `slots` = the user's order; `excluded` = unchecked logins. A login in neither is tried after `slots`. */
+  | { kind: "account"; enabled: boolean; slots: string[]; excluded?: string[] }
   | { kind: "model"; enabled: boolean; ladder: string[] }
   | { kind: "claude"; enabled: boolean; model: string }
   | { kind: ProviderStepKind; enabled: boolean; model: string };
@@ -104,8 +105,12 @@ function parseCodexChain(raw: unknown): { steps: CodexStep[] } {
     if (!CODEX_STEP_KINDS.includes(kind) || seen.has(kind) || typeof step.enabled !== "boolean") throw badRequest("usageFallback.codexChain step is invalid");
     seen.add(kind);
     const enabled = step.enabled;
-    if (kind === "account") steps.push({ kind, enabled, slots: parseCodexSlots(step.slots, "usageFallback.codexChain account slots are invalid") });
-    else if (kind === "model") steps.push({ kind, enabled, ladder: parseLadder(step.ladder, "usageFallback.codexChain model ladder is invalid") });
+    if (kind === "account") {
+      const slots = parseCodexSlots(step.slots, "usageFallback.codexChain account slots are invalid");
+      // A login listed in the order is in use, whatever the excluded list says.
+      const excluded = step.excluded === undefined ? undefined : parseCodexSlots(step.excluded, "usageFallback.codexChain excluded accounts are invalid").filter((id) => !slots.includes(id));
+      steps.push({ kind, enabled, slots, ...(excluded ? { excluded } : {}) });
+    } else if (kind === "model") steps.push({ kind, enabled, ladder: parseLadder(step.ladder, "usageFallback.codexChain model ladder is invalid") });
     else steps.push({ kind, enabled, model: parseStepModel(step.model, "usageFallback.codexChain " + kind + " model is invalid") });
   }
   for (const kind of CODEX_STEP_KINDS) if (!seen.has(kind)) steps.push(defaultCodexStep(kind));

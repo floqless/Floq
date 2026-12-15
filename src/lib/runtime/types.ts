@@ -100,9 +100,12 @@ export type FallbackStep =
   | { kind: "account"; enabled: boolean; slots: string[] }
   | { kind: "codex" | ProviderStepKind; enabled: boolean; model: string };
 
-/** A step of the chain for Codex agents. `slots` are Codex account ids, `ladder` Codex model ids (high to low). */
+/**
+ * A step of the chain for Codex agents. `slots` are Codex account ids in the user's order, `excluded` the ones the user unchecked
+ * (an account in neither list is tried after `slots`), `ladder` Codex model ids (high to low).
+ */
 export type CodexStep =
-  | { kind: "account"; enabled: boolean; slots: string[] }
+  | { kind: "account"; enabled: boolean; slots: string[]; excluded?: string[] }
   | { kind: "model"; enabled: boolean; ladder: string[] }
   | { kind: "claude" | ProviderStepKind; enabled: boolean; model: string };
 

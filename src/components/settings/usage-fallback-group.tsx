@@ -49,8 +49,18 @@ function MoveButtons({ label, index, count, onMove }: { label: string; index: nu
 }
 
 /**
+ * The Codex accounts the runtime would try, in order: the saved ones, then every other account the user did not uncheck (so a newly
+ * linked one is included). An older runtime reads a saved order as the whole list.
+ */
+function usedAccounts(step: Extract<CodexStep, { kind: "account" }>, linked: string[], legacy: boolean): string[] {
+    const listed = step.slots.filter((id) => linked.includes(id));
+    if (legacy && step.slots.length) return listed;
+    return [...listed, ...linked.filter((id) => !listed.includes(id) && !step.excluded?.includes(id))];
+}
+
+/**
  * An ordered pick from a list: the chosen items come first, in order, and can be moved; the rest can be added.
- * At least one stays chosen (an empty account list would mean "all" again).
+ * At least one stays chosen (turning the step off is how to use none).
  */
 function OrderedPick({ name, items, chosen, max = Infinity, onChange }: {
     name: string;
@@ -246,9 +256,13 @@ export function UsageFallbackGroup({ settings, patch, codexAccounts }: {
                                     {step.kind === "account" && step.enabled && codexAccounts && codexAccounts.length > 1 && (
                                         <OrderedPick name="Codex account order"
                                             items={codexAccounts.map((a) => ({ id: a.id, label: a.label, detail: a.state === "connected" ? a.plan ?? undefined : "Sign in again" }))}
-                                            // No saved order means every linked account, as listed.
-                                            chosen={step.slots.length ? step.slots.filter((slot) => codexAccounts.some((a) => a.id === slot)) : codexAccounts.map((a) => a.id)}
-                                            onChange={(slots) => editCodex({ ...step, slots })} />
+                                            chosen={usedAccounts(step, codexAccounts.map((a) => a.id), legacy)}
+                                            onChange={(slots) => editCodex(legacy ? { ...step, slots } : {
+                                                ...step,
+                                                slots,
+                                                // Exclusions of accounts not listed right now are kept.
+                                                excluded: [...(step.excluded ?? []), ...codexAccounts.map((a) => a.id)].filter((id, i, all) => !slots.includes(id) && all.indexOf(id) === i),
+                                            })} />
                                     )}
                                     {step.kind === "model" && step.enabled && (
                                         <OrderedPick name="Codex model ladder" max={MAX_LADDER}

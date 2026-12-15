@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 720, height: 1000 } });
 
-type Step = { kind: string; enabled: boolean; model?: string; slots?: string[]; ladder?: string[] };
+type Step = { kind: string; enabled: boolean; model?: string; slots?: string[]; excluded?: string[]; ladder?: string[] };
 type Sent = { enabled: boolean; swapBack: boolean; steps: Step[]; codexAccounts?: { enabled: boolean; slots: string[] }; codexChain?: { steps: Step[] } };
 
 const open = async (page: Page, query = '') => {
@@ -60,8 +60,12 @@ test('Codex account order and model ladder', async ({ page }) => {
   await page.getByRole('button', { name: 'Move Work account up' }).click();
   expect((await sent(page)).codexAccounts).toEqual({ enabled: true, slots: [WORK, 'primary'] });
   await page.getByRole('checkbox', { name: 'Use Primary account' }).click();
-  expect((await sent(page)).codexChain!.steps[0]!.slots).toEqual([WORK]);
+  expect((await sent(page)).codexChain!.steps[0]).toEqual({ kind: 'account', enabled: true, slots: [WORK], excluded: ['primary'] });
+  await expect(page.getByRole('checkbox', { name: 'Use Primary account' })).not.toBeChecked(); // unchecked stays unchecked
   await expect(page.getByRole('checkbox', { name: 'Use Work account' })).toBeDisabled(); // at least one stays
+  await page.getByRole('checkbox', { name: 'Use Primary account' }).click();
+  expect((await sent(page)).codexChain!.steps[0]).toEqual({ kind: 'account', enabled: true, slots: [WORK, 'primary'], excluded: [] });
+  await page.getByRole('checkbox', { name: 'Use Primary account' }).click();
   await page.locator('#codex-fallback-account').click();
   expect((await sent(page)).codexAccounts).toEqual({ enabled: false, slots: [WORK] });
 

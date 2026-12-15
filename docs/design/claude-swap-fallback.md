@@ -340,7 +340,7 @@ All four rollout phases are built; this section records where the code differs f
 ## 13. Chains across providers (Dec 2026)
 
 - **Claude chain** gains `opencode` and `antigravity` steps (off by default, appended to stored three-step chains).
-- **Codex chain** (`usageFallback.codexChain`, walked by `codexAccountFallback.ts`): `account` (another login; listed ones first, then every other connected one), `model` (next lower ladder model on the same login and conversation), `claude`, `opencode`, `antigravity`. Only the account step is on by default; `codexAccounts` mirrors it for older clients.
+- **Codex chain** (`usageFallback.codexChain`, walked by `codexAccountFallback.ts`): `account` (another login: `slots` in the user's order, then every other connected one not in `excluded`, the unchecked ones), `model` (next lower ladder model on the same login and conversation), `claude`, `opencode`, `antigravity`. Only the account step is on by default; `codexAccounts` mirrors it for older clients.
 - **Destinations** on another provider are opt-in, need the CLI installed and signed in (Claude also needs readable usage with room), and start a new conversation from a handoff file. An "auto" model resolves to the standard capability tier (`modelTiers.ts`). A destination that fails to start is marked ineffective and the next step is tried.
 - **A fallback never changes chains:** a Claude agent on Codex only rotates Codex logins and then takes the Claude steps after Codex; a Codex agent on Claude only takes the Codex chain's OpenCode/Antigravity steps.
 - **Swap-back** to a Codex origin happens after its reset, on fresh usage with room, at an idle moment (same login, model and conversation).
