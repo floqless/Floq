@@ -116,6 +116,19 @@ floq connect "$BUILDER_UUID" "$REVIEWER_UUID"
 floq dismiss "$BUILDER_UUID"
 ```
 
+### Invoke another orchestrator (`floq orchestrator spawn`)
+
+An **orchestrator** (or lead) can spawn another top-level lead orchestrator (`parent_session_id = NULL`, with its own depth-0 subagent budget) in the current project or in another project of the same user (`--project NAME|UUID`, subject to the cross-project setting):
+
+```sh
+floq orchestrator spawn "Backend Orch" --task "Audit and fix auth rate limits" --project "Backend" [--provider claude|codex|opencode|antigravity] [--model ID] [--no-wire]
+floq orchestrator spawn "Release Orch" --task-file brief.md
+floq orchestrator list                 # UUID, project, state of orchestrators this session spawned
+```
+
+- Wired to the caller on the canvas by default (`--no-wire` skips wiring) and receives the task as its first message with a header telling it which orchestrator invoked it and to report back via `floq ask <caller UUID> "..." --no-wait`.
+- Guards: max 3 live spawned orchestrators per invoking orchestrator, hop limit 2 (an orchestrator spawned by a spawned orchestrator cannot spawn further), plus cross-project rate/repeat protection. Follow progress with `floq ask`/`check`/`watch`, and clean up with `floq dismiss <UUID>` (the invoker may dismiss orchestrators it spawned, including cross-project).
+
 ## Recruit by role
 
 If your own task depends on a skill (for example `artifact-design` when the user wants an Artifact, or a docs skill), pass it with `--skill NAME[,NAME]` on `floq recruit` / `floq subagent recruit` (max 8). A recruit starts with none of your context and otherwise will not load it, and will produce a plain file instead.

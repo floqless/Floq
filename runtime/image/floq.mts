@@ -16,6 +16,7 @@
 //   floq memory add "TEXT"|- [--title T] [--type fact|decision|procedure|episode] [--user] [--pin] | search "QUERY" [--type T] [--k N] | list [--type T] [--pinned] | read ID | update ID [--text T|-] [--title T] [--type T] [--pin|--unpin] | forget ID [--reason R]   long-term project memory
 //   floq sticky list | read ID | write ID TEXT|- | append ID TEXT|- | delete ID | new [TEXT|-] [--color C] [--kind note|memory|system]   canvas notes: wired to this agent, plus the project's memory/system notes
 //   floq recruit "Name" [--provider claude|codex|opencode|antigravity] [--model ID] [--cwd DIR] [--role ID|TEXT] [--isolated] [--skill NAME[,NAME]]   (orchestrator only)
+//   floq orchestrator spawn|list             (orchestrator/lead only) invoke another top-level lead orchestrator in this or another project
 //   floq subagent recruit|list|ask|result|dismiss   always-available Floq subagents (limits enforced by the runtime)
 //   floq connect <UUID|Name> <UUID|Name>       (lead agents only)
 //   floq dismiss <UUID|Name>                   (lead agents only)
@@ -31,7 +32,7 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync
 import { spawn, spawnSync } from "node:child_process";
 import { runSetup, SETUP_BLOCK } from "./floq-setup.mjs";
 import { abstractSocketProblems, formatBrowserStatus, type BrowserStatusReply, type BrowserVersion, DISPLAY_PATHS, displayEnvExports, displayFromEnv, parseAbstractListeners, xpraStartArgs, xpraStopArgs } from "./floq-args.mjs";
-import { buildRecruitPayload, checkProvider, cleanSecretInput, formatAgentListEntry, renderTop, formatAgentReply, formatDelivery, messageSource, formatMcpReview, formatMcpServer, formatModel, formatRecruitment, formatRoleLine, formatSubagentLine, formatSubagentRecruit, type SubagentEntry, type RoleEntry, formatSkill, parseArgs, readSkillDirectory, scopeFields, scopeLabel, splitDashDash, type AgentEntry, type AgentReply, type McpReview, type McpServer, type ModelEntry, type NamedArgs, type ScopeResult, type SkillSummary } from "./floq-args.mjs";
+import { buildRecruitPayload, checkProvider, cleanSecretInput, formatAgentListEntry, renderTop, formatAgentReply, formatDelivery, messageSource, formatMcpReview, formatMcpServer, formatModel, formatOrchestratorLine, formatOrchestratorSpawn, formatRecruitment, formatRoleLine, formatSubagentLine, formatSubagentRecruit, type SpawnedOrchestratorEntry, type SubagentEntry, type RoleEntry, formatSkill, parseArgs, readSkillDirectory, scopeFields, scopeLabel, splitDashDash, type AgentEntry, type AgentReply, type McpReview, type McpServer, type ModelEntry, type NamedArgs, type ScopeResult, type SkillSummary } from "./floq-args.mjs";
 
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);
 type SkillResponse = { skill: { source: string; skillId: string; name: string; provider: string; location: string; description: string }; files: { path: string; size: number }[]; markdown?: string; dryRun?: boolean; scope?: string; projectId?: string };
@@ -60,6 +61,8 @@ Commands:
   floq ask-parent "question" [--file PATH]   (for subagents) ask the agent that recruited you; it gets a notification (long text as a preview plus "floq inbox read ID") and answers with "floq ask <your UUID> ..."
   floq watch <UUID|Name> [--since CURSOR] [--timeout SECONDS] [--reply]   (for orchestrators) only NEW progress/questions of an agent since CURSOR plus its status; waits up to 30s for news (no long timeouts needed); prints "cursor: N" to pass as --since next time; messages are printed in full
   floq recruit "Name" [--provider claude|codex|opencode|antigravity] [--model ID] [--cwd DIR] [--role ID|TEXT] [--isolated] [--skill NAME[,NAME]] [--fallback default|model|pause]   (orchestrator only; other agents ask the orchestrator with "floq ask")
+  floq orchestrator spawn "Name" --task TEXT|--task-file PATH [--project NAME|UUID] [--provider claude|codex|opencode|antigravity] [--model ID] [--no-wire]   (orchestrator/lead only) start a top-level lead orchestrator in this project or another (--project), wired to you by default; max 3 live, hop limit 2
+  floq orchestrator list                 orchestrators this session spawned (UUID, project, state)
   floq subagent recruit "Name" --task TEXT|--task-file PATH [--role ID] [--provider claude|codex|opencode|antigravity] [--model ID] [--skill NAME[,NAME]] [--fallback default|model|pause] [--no-wire]   start a subagent on the canvas (any agent; depth/count limits apply)
   floq subagent list | result ID [--full] | ask ID "message"|--file PATH [--no-wait] | dismiss ID   (--task-file/--file send the file's TEXT: a subagent cannot read your scratchpad, never pass it a path there)
   floq connect <UUID|Name> <UUID|Name>
@@ -123,7 +126,7 @@ Use immutable Floq UUIDs printed by list/recruit for agent references. Names are
 for compatibility, but duplicate names are ambiguous. --isolated recruits into a managed
 Git worktree in a registered Git project; --cwd selects an allowed directory in this project.
 Check models with "floq models" before recruiting with --model. The name/role do not select a model: read "floq roles" / "floq role ID", then choose a provider and a --model matching the role's capability. --role ID applies a preset prompt; other --role text is a free-form first message.
-Only the orchestrator can recruit. Connect requires a lead session and user authorization; dismiss works for a lead, or for any agent on the agents it recruited itself. If you are not the orchestrator and need another agent, message the orchestrator ("floq ask <orchestrator> \"Please recruit a <role> agent to <task>\"") instead of recruiting.
+Only the orchestrator can recruit. Orchestrators/leads can invoke another top-level orchestrator with "floq orchestrator spawn" (and manage it with ask/check/watch/dismiss). Connect requires a lead session and user authorization; dismiss works for a lead, for an invoker on orchestrators it spawned, or for any agent on the agents it recruited itself. If you are not the orchestrator and need another agent, message the orchestrator ("floq ask <orchestrator> \"Please recruit a <role> agent to <task>\"") instead of recruiting.
 
 Skills, MCP servers and secrets: list/search/preview and "mcp add --dry-run" work in any agent session. Installing or removing
 skills and MCP servers requires a lead session. ALWAYS show the user what you are about to install
@@ -140,7 +143,9 @@ if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
 const [command, ...allRest] = argv;
 // Everything after a bare "--" in "mcp add" is the server command; it is never parsed as options.
 const [rest, dashed] = command === "mcp" ? splitDashDash(allRest) : [allRest, null];
-const { positional, named } = parseArgs(rest);
+const { positional, named } = parseArgs(rest, {
+  projectTakesValue: command === "orchestrator" || command === "list" || command === "agents" || command === "top",
+});
 
 const url = process.env.FLOQ_API_URL;
 const token = process.env.FLOQ_AGENT_TOKEN;
@@ -256,7 +261,7 @@ const allowedOptions: Record<string, string[]> = {
   decision: ["question", "options-json", "detail", "ttl", "wait"],
   notify: ["title", "body", "level", "category", "action-url", "action-canvas", "action-agent", "action-settings", "action-label"],
   session: [], browser: [], port: ["protocol", "reason"], plugin: ["json"], display: [], approval: ["action", "detail", "target", "wait", "timeout", "consume"],
-  recruit: ["provider", "model", "cwd", "role", "isolated", "skill", "fallback"], subagent: ["task", "task-file", "file", "role", "provider", "model", "skill", "fallback", "no-wire", "no-wait", "timeout", "chars", "full"], connect: [], dismiss: [], note: [],
+  recruit: ["provider", "model", "cwd", "role", "isolated", "skill", "fallback"], orchestrator: ["task", "task-file", "project", "provider", "model", "no-wire"], subagent: ["task", "task-file", "file", "role", "provider", "model", "skill", "fallback", "no-wire", "no-wait", "timeout", "chars", "full"], connect: [], dismiss: [], note: [],
   skills: ["provider", "project", "global", "description", "from", "instructions", "dry-run"],
   project: ["name", "git-url"], setup: ["dry-run", "agents"],
   mcp: ["provider", "project", "global", "json", "name", "dry-run", "url", "allow-plaintext"],
@@ -800,6 +805,30 @@ switch (command) {
     if (positional.length < 1) usage();
     const r = await call<Pick<AgentEntry, "name" | "id" | "provider" | "model"> & { skills?: string[]; decision?: string }>("agents/recruit", buildRecruitPayload(positional, named));
     console.log(formatRecruitment(r));
+    break;
+  }
+  case "orchestrator": {
+    const [sub, first, ...rest] = positional;
+    if (sub === "spawn") {
+      if (!first) usage();
+      if (named["task-file"] !== undefined && (typeof named["task-file"] !== "string" || named.task !== undefined || rest.length)) { console.error("floq: use either --task TEXT or --task-file PATH, not both"); process.exit(2); }
+      if (named.project !== undefined && typeof named.project !== "string") { console.error("floq: --project requires a project name or UUID"); process.exit(2); }
+      if (named.provider !== undefined && typeof named.provider !== "string") usage();
+      if (named.model !== undefined && typeof named.model !== "string") usage();
+      let task: string;
+      try {
+        task = typeof named["task-file"] === "string" ? readBriefFile(named["task-file"]) : typeof named.task === "string" ? (named.task === "-" ? await readStdinText() : named.task) : rest.join(" ");
+      } catch (error) { console.error("floq: " + errorMessage(error)); process.exit(2); }
+      if (!task.trim()) { console.error("floq: --task TEXT or --task-file PATH is required"); process.exit(2); }
+      const r = await call<{ id: string; name: string; provider: string; model: string; hop: number; project: { id: string | null; name: string; same: boolean }; wired?: boolean; decision?: string }>("agents/orchestrator/spawn", { name: first, task, project: named.project, provider: named.provider, model: named.model, wire: named["no-wire"] !== true });
+      console.log(formatOrchestratorSpawn(r));
+    } else if (sub === "list") {
+      if (first !== undefined || Object.keys(named).length) usage();
+      const r = await call<{ orchestrators: SpawnedOrchestratorEntry[]; hop: number; maxHop: number; liveCount: number; maxLive: number; canSpawn: boolean }>("agents/orchestrator/list");
+      for (const o of r.orchestrators) console.log(formatOrchestratorLine(o));
+      if (!r.orchestrators.length) console.log("no spawned orchestrators yet");
+      console.log("you are at hop " + r.hop + " (max " + r.maxHop + "); " + r.liveCount + "/" + r.maxLive + " live spawned orchestrators" + (r.canSpawn ? "" : " (cannot spawn now)"));
+    } else usage();
     break;
   }
   case "subagent": {

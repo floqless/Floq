@@ -48,8 +48,8 @@ function taskSectionFirst(text: string): string {
 }
 
 export function scrubTask(task: string, secrets: Iterable<string> = [], maxChars = TASK_MAX_CHARS): string {
-  // The subagent preamble names the recruiting agent and says nothing about the work.
-  let text = task.replace(/^\[Floq subagent\] .*$/gm, "");
+  // The subagent/orchestrator preamble names the recruiting agent and says nothing about the work.
+  let text = task.replace(/^\[Floq (?:subagent|orchestrator)\] .*$/gm, "");
   for (const form of secretForms(secrets)) text = text.split(form).join(REDACTED);
   for (const [pattern, replacement] of PATTERNS) text = text.replace(pattern, replacement as string);
   return taskSectionFirst(text.trim()).slice(0, maxChars);

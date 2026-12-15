@@ -86,9 +86,9 @@ export function modelCostRank(provider: string, model: string): number | null {
   return tiers.length ? TIERS.indexOf(tiers[tiers.length - 1]!) : null;
 }
 
-/** Hash of the task alone: the subagent wrapper line names the parent, which can be renamed between two recruits. */
+/** Hash of the task alone: the wrapper line names the parent/invoker, which can be renamed between two recruits. */
 export function outcomeTaskHash(task: string | null | undefined): string | null {
-  const text = (task ?? "").replace(/^\[Floq subagent\].*$/gm, "").replace(/\s+/g, " ").trim();
+  const text = (task ?? "").replace(/^\[Floq (?:subagent|orchestrator)\].*$/gm, "").replace(/\s+/g, " ").trim();
   return text ? createHash("sha256").update(text).digest("hex") : null;
 }
 

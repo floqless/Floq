@@ -8,13 +8,13 @@ import { agentStatus, DEFAULT_REPLY_CHARS, truncateReply, type AgentStatus, type
 import type { SettingsStore } from "./settings.js";
 import { getAgentRole, GENERALIST_ID, ORCHESTRATOR_ROLE_ID } from "./roles.js";
 import type { AgentLinks } from "./links.js";
-import { CrossProjectGuard, buildProvenance, buildReplyHint } from "./crossProject.js";
+import { CrossProjectGuard, CROSS_DEDUPE_MS, CROSS_MAX_PER_MINUTE, buildProvenance, buildReplyHint } from "./crossProject.js";
 import { log } from "./logger.js";
 import { neutralizeApprovalMarker } from "./approvalText.js";
 import { AgentOutbox, MessageInbox, OUTBOX_APPROVAL_MAX_AGE_MS, OUTBOX_MESSAGE_MAX_AGE_MS, bracketedPasteState, inboxPointer, needsInbox, serialPerTarget, screenOf, sha256Prefix, typeMessage } from "./messageDelivery.js";
-import type { ProviderId, SessionSummary } from "./types.js";
+import { RECRUIT_PROVIDERS, type ProviderId, type SessionSummary } from "./types.js";
 import { parseRecruitSkills } from "./recruitSkills.js";
-import { descendantsOf } from "./subagents.js";
+import { descendantsOf, uniqueName } from "./subagents.js";
 import { AgentProgress, WATCH_MAX_WAIT_SEC, cleanPercent, cleanProgressMessage, cleanStatus, pushLine } from "./progress.js";
 import { formatDecision } from "./plugins/modelAdvisor.js";
 
@@ -109,7 +109,87 @@ export function agentProjectIdentity(agent: { cwd: string | null; git_url?: stri
   return "legacy:scratch";
 }
 
-type RecruitRow = { id: string; title: string; role: string | null; cwd: string | null; git_url?: string | null; project_cwd?: string | null };
+type RecruitRow = { id: string; title: string; role: string | null; lead?: boolean; cwd: string | null; git_url?: string | null; project_cwd?: string | null; invoked_by_session_id?: string | null };
+
+export const ORCHESTRATOR_SPAWN_MAX_LIVE = 3;
+export const ORCHESTRATOR_SPAWN_MAX_HOP = 2;
+export const ORCHESTRATOR_SPAWN_MAX_PER_MINUTE = CROSS_MAX_PER_MINUTE;
+export const ORCHESTRATOR_SPAWN_DEDUPE_MS = CROSS_DEDUPE_MS;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const oneLine = (text: string, max: number) => text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+
+/** How many orchestrator-spawn hops deep a session is (0 = user-created, 1 = spawned by hop-0, 2 = spawned by hop-1). Cycle-safe. */
+export function orchestratorHopOf(rows: Array<{ id: string; invoked_by_session_id?: string | null }>, id: string): number {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const seen = new Set<string>([id]);
+  let hop = 0;
+  let invoker = byId.get(id)?.invoked_by_session_id ?? null;
+  while (invoker && !seen.has(invoker) && hop < 16) {
+    seen.add(invoker);
+    hop++;
+    invoker = byId.get(invoker)?.invoked_by_session_id ?? null;
+  }
+  return hop;
+}
+
+/** Only an orchestrator or a lead session may spawn another top-level orchestrator. */
+export function assertCanSpawnOrchestrator(me: RecruitRow, all: RecruitRow[], sameProject: (a: RecruitRow, b: RecruitRow) => boolean): void {
+  if (me.role === ORCHESTRATOR_ROLE_ID || me.lead) return;
+  const orchestrators = all.filter((r) => (r.role === ORCHESTRATOR_ROLE_ID || r.lead) && r.id !== me.id && sameProject(me, r));
+  const base = "Only an orchestrator or lead can spawn another orchestrator. ";
+  if (!orchestrators.length) {
+    throw new HttpError(403, "not_orchestrator", base + "This project has no orchestrator yet: ask the user to mark one (right-click an agent > Set as orchestrator), then ask it to spawn one.");
+  }
+  const first = orchestrators[0];
+  const others = orchestrators.slice(1).map((o) => o.title + " (" + o.id + ")");
+  throw new HttpError(
+    403,
+    "not_orchestrator",
+    base + "Ask " + first.title + " (" + first.id + ") to spawn one for you: floq ask " + first.id + ' "Please spawn an orchestrator for <task>"' + (others.length ? ". Other orchestrators: " + others.join(", ") : "") + ".",
+  );
+}
+
+/** First message for a spawned top-level orchestrator: who invoked it and how to report back. */
+export function buildSpawnedOrchestratorBrief(
+  invoker: { id: string; title: string; projectName?: string | null },
+  hop: number,
+  task: string,
+): string {
+  const proj = invoker.projectName ? ` in project "${oneLine(invoker.projectName, 60)}"` : "";
+  return [
+    `[Floq orchestrator] You were invoked by orchestrator "${oneLine(invoker.title, 60)}"${proj} (session ${invoker.id}, hop ${hop}). You are a top-level lead orchestrator with your own subagent budget. Report back when done or blocked with: floq ask ${invoker.id} "<summary>" --no-wait`,
+    "",
+    "Task:",
+    task,
+  ].join("\n");
+}
+
+/** Rate-limit and duplicate/loop guard for `floq orchestrator spawn`. */
+export class OrchestratorSpawnGuard {
+  private readonly spawns = new Map<string, number[]>();
+  private readonly recent = new Map<string, number>();
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly limits = { perMinute: ORCHESTRATOR_SPAWN_MAX_PER_MINUTE, dedupeMs: ORCHESTRATOR_SPAWN_DEDUPE_MS },
+  ) {}
+
+  admit(fromId: string, targetProjectKey: string, task: string): void {
+    const t = this.now();
+    const key = fromId + ">" + targetProjectKey + ":" + task.trim();
+    for (const [k, at] of this.recent) if (t - at >= this.limits.dedupeMs) this.recent.delete(k);
+    if (this.recent.has(key)) {
+      throw new HttpError(429, "orchestrator_spawn_duplicate", "Refused: you already spawned an orchestrator in that project with this exact task a moment ago. Wait for it or check it with `floq check`.");
+    }
+    const window = (this.spawns.get(fromId) ?? []).filter((at) => t - at < 60_000);
+    if (window.length >= this.limits.perMinute) {
+      throw new HttpError(429, "orchestrator_spawn_rate", `Rate limit: at most ${this.limits.perMinute} orchestrator spawns per minute per orchestrator. Wait a bit.`);
+    }
+    window.push(t);
+    this.spawns.set(fromId, window);
+    this.recent.set(key, t);
+  }
+}
 
 /** Only an orchestrator may recruit. Pure so it can be tested; `sameProject` scopes the orchestrator list to the caller's project. */
 export function assertCanRecruit(me: RecruitRow, all: RecruitRow[], sameProject: (a: RecruitRow, b: RecruitRow) => boolean): void {
@@ -129,6 +209,7 @@ export function assertCanRecruit(me: RecruitRow, all: RecruitRow[], sameProject:
 }
 
 export class Orchestrator {
+  private readonly spawnQueues = new Map<string, Promise<unknown>>();
   constructor(
     private readonly pool: pg.Pool,
     private readonly manager: SessionManager,
@@ -139,6 +220,7 @@ export class Orchestrator {
     private readonly readiness: { quietMs: number; timeoutMs: number; pollMs: number } = { quietMs: READY_QUIET_MS, timeoutMs: READY_TIMEOUT_MS, pollMs: 250 },
     readonly outbox: AgentOutbox = new AgentOutbox(pool),
     readonly progressLog: AgentProgress = new AgentProgress(pool),
+    private readonly spawnGuard: OrchestratorSpawnGuard = new OrchestratorSpawnGuard(),
   ) {}
 
   /**
@@ -270,7 +352,7 @@ export class Orchestrator {
   }
 
   private async rows(userId: string) {
-    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, p.name AS project_name, p.organization_id AS org_id FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL", [userId])).rows as Array<{
+    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, s.invoked_by_session_id, p.name AS project_name, p.organization_id AS org_id FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL", [userId])).rows as Array<{
       id: string;
       title: string;
       provider: ProviderId;
@@ -285,6 +367,7 @@ export class Orchestrator {
       workspace_id: string | null;
       project_name: string | null;
       parent_session_id?: string | null;
+      invoked_by_session_id?: string | null;
       org_id?: string | null;
     }>;
     // Scratch sessions (no project) live in the owner's personal organization.
@@ -747,16 +830,214 @@ export class Orchestrator {
     return { id: created.id, name, provider, model: created.model ?? "default", state: created.state, skills, ...(created.modelDecision ? { decision: formatDecision(created.modelDecision) } : {}) };
   }
 
+  private serialSpawn<T>(userId: string, work: () => Promise<T>): Promise<T> {
+    const run = (this.spawnQueues.get(userId) ?? Promise.resolve()).catch(() => undefined).then(work);
+    this.spawnQueues.set(userId, run);
+    void run.finally(() => { if (this.spawnQueues.get(userId) === run) this.spawnQueues.delete(userId); }).catch(() => undefined);
+    return run;
+  }
+
+  private async resolveSpawnProject(
+    userId: string,
+    me: { project_id: string | null; project_name: string | null; org_id?: string | null },
+    selector: string | undefined,
+  ): Promise<{ projectId: string | null; projectName: string | null; cross: boolean }> {
+    if (!selector) {
+      return { projectId: me.project_id, projectName: me.project_id ? this.projectName(me) : null, cross: false };
+    }
+    const projects = (await this.pool.query(
+      "SELECT id, name, display_name, cwd, organization_id FROM floq_projects WHERE user_id = $1",
+      [userId],
+    )).rows as Array<{ id: string; name: string; display_name?: string | null; cwd?: string | null; organization_id?: string | null }>;
+    let matched: { id: string; name: string; display_name?: string | null; organization_id?: string | null } | undefined;
+    if (UUID_RE.test(selector)) {
+      matched = projects.find((p) => p.id.toLowerCase() === selector.toLowerCase());
+      if (!matched) throw notFound('Project "' + selector + '" not found');
+    } else {
+      const needle = selector.toLowerCase();
+      const sameOrg = (p: { organization_id?: string | null }) => !me.org_id || !p.organization_id || p.organization_id === me.org_id;
+      const exactAll = projects.filter((p) => p.name.toLowerCase() === needle || (p.display_name ?? "").toLowerCase() === needle);
+      const exactMine = exactAll.filter(sameOrg);
+      const exact = exactMine.length ? exactMine : exactAll;
+      if (exact.length === 1) matched = exact[0];
+      else if (exact.length > 1) throw conflict('More than one project is named "' + selector + '"; pass its project UUID');
+      else {
+        const partialAll = projects.filter((p) => p.name.toLowerCase().includes(needle) || (p.display_name ?? "").toLowerCase().includes(needle));
+        const partialMine = partialAll.filter(sameOrg);
+        const partial = partialMine.length ? partialMine : partialAll;
+        if (partial.length === 0) throw notFound('Project "' + selector + '" not found');
+        if (partial.length > 1) throw conflict('More than one project matches "' + selector + '"; pass its project UUID');
+        matched = partial[0];
+      }
+    }
+    if (me.org_id && matched.organization_id && matched.organization_id !== me.org_id) {
+      throw new HttpError(403, "cross_org_disabled", '"' + (matched.display_name || matched.name) + '" is in a different organization');
+    }
+    const cross = matched.id !== me.project_id;
+    if (cross && !(await this.crossAllowed(userId))) {
+      throw new HttpError(403, "cross_project_disabled", 'Cannot spawn an orchestrator in project "' + (matched.display_name || matched.name) + '" because the user turned off "Allow agents to talk across projects" in Settings > Agents');
+    }
+    return { projectId: matched.id, projectName: matched.display_name || matched.name, cross };
+  }
+
+  /**
+   * `floq orchestrator spawn`: starts a new top-level lead orchestrator (parent_session_id = NULL, own depth-0 subagent
+   * budget) in the caller's project or another project of the same user, wires it to the caller unless --no-wire, and
+   * delivers the task with a header explaining who invoked it and how to report back.
+   */
+  async spawnOrchestrator(
+    userId: string,
+    sessionId: string,
+    input: { name?: unknown; task?: unknown; project?: unknown; provider?: unknown; model?: unknown; wire?: unknown },
+  ) {
+    if (typeof input.task !== "string" || !input.task.trim() || input.task.length > 20_000 || input.task.includes("\u0000")) {
+      throw badRequest("task required (max 20000 chars)", "invalid_task");
+    }
+    const task = input.task.trim();
+    const rawName = typeof input.name === "string" ? oneLine(input.name, 60) : "";
+    if (!rawName) throw badRequest("name required (max 60 chars)");
+    if (input.provider !== undefined && (typeof input.provider !== "string" || !RECRUIT_PROVIDERS.includes(input.provider as ProviderId))) {
+      throw badRequest("provider must be claude, codex, opencode or antigravity");
+    }
+    if (input.model !== undefined && typeof input.model !== "string") {
+      throw badRequest("model must be a configured model id");
+    }
+    if (input.project !== undefined && (typeof input.project !== "string" || !input.project.trim())) {
+      throw badRequest("project must be a project name or UUID", "invalid_project");
+    }
+
+    return this.serialSpawn(userId, async () => {
+      const rows = await this.rows(userId);
+      const me = rows.find((r) => r.id === sessionId);
+      if (!me) throw notFound("Calling session not found");
+      assertCanSpawnOrchestrator(me, rows, (a, b) => this.sameProject(a, b));
+
+      const lineage = (await this.pool.query(
+        "SELECT id, invoked_by_session_id FROM agent_sessions WHERE user_id = $1 AND provider <> 'shell'",
+        [userId],
+      )).rows as Array<{ id: string; invoked_by_session_id?: string | null }>;
+      const callerHop = orchestratorHopOf(lineage.length ? lineage : rows, me.id);
+      if (callerHop >= ORCHESTRATOR_SPAWN_MAX_HOP) {
+        throw new HttpError(
+          403,
+          "orchestrator_hop_limit",
+          `Orchestrator spawn hop limit reached (max ${ORCHESTRATOR_SPAWN_MAX_HOP}); an orchestrator spawned by a spawned orchestrator cannot spawn further.`,
+        );
+      }
+
+      const target = await this.resolveSpawnProject(userId, me, typeof input.project === "string" ? input.project.trim() : undefined);
+
+      const liveSpawned = rows.filter((r) => (r.invoked_by_session_id ?? null) === me.id && (r.state === "running" || r.state === "starting"));
+      if (liveSpawned.length >= ORCHESTRATOR_SPAWN_MAX_LIVE) {
+        throw new HttpError(
+          429,
+          "orchestrator_spawn_limit",
+          `You already have ${liveSpawned.length} live spawned orchestrators (max ${ORCHESTRATOR_SPAWN_MAX_LIVE}). Wait for one to finish or dismiss one first.`,
+        );
+      }
+
+      const brief = buildSpawnedOrchestratorBrief({ id: me.id, title: me.title, projectName: me.project_id ? this.projectName(me) : null }, callerHop + 1, task);
+      if (brief.length > 20_000) throw badRequest("task is too long with header (max 20000 chars total)", "invalid_task");
+
+      const targetProjectKey = target.projectId ? "project:" + target.projectId : "caller:" + this.projectIdentity(me);
+      this.spawnGuard.admit(me.id, targetProjectKey, task);
+
+      const name = uniqueName(rawName, rows.map((r) => r.title));
+      const provider: ProviderId = (typeof input.provider === "string" ? (input.provider as ProviderId) : undefined) ?? (me.provider !== "shell" ? me.provider : "claude");
+
+      const created: SessionSummary = await this.manager.create(userId, await this.settings.profile(userId), {
+        provider,
+        model: input.model as string | undefined,
+        role: ORCHESTRATOR_ROLE_ID,
+        lead: true,
+        prompt: brief,
+        title: name,
+        ...(target.projectId ? { projectId: target.projectId } : { cwd: me.cwd ?? undefined }),
+      }, {
+        ...(target.projectId
+          ? { orgId: me.org_id ?? undefined }
+          : {
+              projectCwd: me.project_cwd ?? (me.git_url ? me.cwd : projectOf(me.cwd) === "(scratch)" ? null : me.cwd),
+              projectGitUrl: me.git_url,
+            }),
+        parentSessionId: null,
+        invokedBySessionId: me.id,
+      });
+
+      if (input.wire !== false) {
+        await this.links?.record(
+          userId,
+          me.id,
+          created.id,
+          "recruit",
+          "none",
+          "recruit",
+          "Spawned orchestrator " + name + (target.projectName ? " in " + target.projectName : ""),
+          target.cross ? { fromTitle: me.title, toTitle: name, fromProject: this.projectName(me), toProject: target.projectName ?? "(scratch)", toProjectId: target.projectId } : undefined,
+        );
+      }
+
+      log.info("orchestrator.spawn", { userId, invokerId: me.id, id: created.id, hop: callerHop + 1, projectId: target.projectId, cross: target.cross });
+      return {
+        id: created.id,
+        name,
+        provider,
+        model: created.model ?? "default",
+        state: created.state,
+        role: ORCHESTRATOR_ROLE_ID,
+        lead: true,
+        parentId: null,
+        invokedBy: me.id,
+        hop: callerHop + 1,
+        project: { id: target.projectId, name: target.projectName ?? "(scratch)", same: !target.cross },
+        wired: input.wire !== false,
+        ...(created.modelDecision ? { decision: formatDecision(created.modelDecision) } : {}),
+      };
+    });
+  }
+
+  /** Orchestrators spawned by this session (`floq orchestrator list`). */
+  async listSpawnedOrchestrators(userId: string, sessionId: string) {
+    const rows = await this.rows(userId);
+    const me = rows.find((r) => r.id === sessionId);
+    if (!me) throw notFound("Calling session not found");
+    const lineage = (await this.pool.query(
+      "SELECT id, invoked_by_session_id FROM agent_sessions WHERE user_id = $1 AND provider <> 'shell'",
+      [userId],
+    )).rows as Array<{ id: string; invoked_by_session_id?: string | null }>;
+    const hop = orchestratorHopOf(lineage.length ? lineage : rows, me.id);
+    const spawned = rows.filter((r) => (r.invoked_by_session_id ?? null) === me.id);
+    const liveCount = spawned.filter((r) => r.state === "running" || r.state === "starting").length;
+    return {
+      orchestrators: spawned.map((r) => ({
+        id: r.id,
+        name: r.title,
+        provider: r.provider,
+        model: r.model ?? "default",
+        ...this.actualFields(r.id),
+        state: r.state,
+        project: { id: r.project_id, name: this.projectName(r), same: this.sameProject(me, r) },
+        hop: orchestratorHopOf(lineage.length ? lineage : rows, r.id),
+      })),
+      hop,
+      maxHop: ORCHESTRATOR_SPAWN_MAX_HOP,
+      liveCount,
+      maxLive: ORCHESTRATOR_SPAWN_MAX_LIVE,
+      canSpawn: (me.role === ORCHESTRATOR_ROLE_ID || me.lead) && hop < ORCHESTRATOR_SPAWN_MAX_HOP && liveCount < ORCHESTRATOR_SPAWN_MAX_LIVE,
+    };
+  }
+
   async dismiss(userId: string, sessionId: string, name: unknown) {
     const me = await this.caller(userId, sessionId);
     const other = await this.resolve(userId, name, me);
     if (other.id === me.id) throw badRequest("An agent cannot dismiss itself");
-    if (!this.sameProject(me, other)) throw new HttpError(403, "other_project", "That agent is in a different project");
-    // A lead may dismiss any agent of its project; any other agent (e.g. an orchestrator the lead recruited) only the
-    // agents it recruited itself, directly or through its own recruits.
-    if (!me.lead) {
+    const spawnedByMe = (other.invoked_by_session_id ?? null) === me.id;
+    if (!spawnedByMe && !this.sameProject(me, other)) throw new HttpError(403, "other_project", "That agent is in a different project");
+    // A lead may dismiss any agent of its project; an invoker may dismiss orchestrators it spawned (including cross-project)
+    // along with their subagents; any other agent only the agents it recruited itself, directly or through its own recruits.
+    if (!me.lead || spawnedByMe) {
       const tree = (await this.pool.query("SELECT id, parent_session_id FROM agent_sessions WHERE user_id = $1", [userId])).rows as { id: string; parent_session_id: string | null }[];
-      if (!descendantsOf(tree, me.id).includes(other.id)) {
+      if (!me.lead && !spawnedByMe && !descendantsOf(tree, me.id).includes(other.id)) {
         throw new HttpError(403, "not_recruiter", "You can only dismiss agents you recruited; ask your lead to dismiss others");
       }
       // Like `floq subagent dismiss`: its own recruits go too, deepest first, so none is left without a recruiter.

@@ -53,6 +53,8 @@ export interface SessionSummary {
   /** True once the agent was removed: the conversation is kept and listed under Conversations, not on the canvas. */
   archived?: boolean;
   parentSessionId?: string | null;
+  /** Orchestrator session that spawned this top-level orchestrator (`floq orchestrator spawn`), or null. */
+  invokedBySessionId?: string | null;
   /** Turn status of a running agent; only set on the session list (polled), absent otherwise. */
   activity?: "working" | "idle" | "waiting-for-input";
   /** Set while the agent runs on a usage-limit fallback (or is paused until the limit resets). */

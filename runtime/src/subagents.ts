@@ -116,6 +116,7 @@ export function buildSubagentInstruction(options: { enabled: boolean; depth: num
     lines.push(
       "The user turned off automatic subagents. Work in this session. Recruit only when the user explicitly asks, and then use Floq (`floq subagent recruit \"Name\" --task \"...\"`). " + (agy ? AGY_NATIVE_LINE : "Provider-native subagents (Agent/Task tool, background agents) are disabled in Floq and will be refused."),
     );
+    if (depth === 0) lines.push("Orchestrators/leads can invoke another top-level orchestrator (in this project or another with --project) via `floq orchestrator spawn \"Name\" --task \"...\"` and list them with `floq orchestrator list`.");
     if (options.crossProject !== false) lines.push(...CROSS_PROJECT_LINES);
     lines.push(...workflowLines(options.memoryOn), ...APPROVAL_LINES, SUBAGENT_END);
     return lines.join("\n");
@@ -140,6 +141,7 @@ export function buildSubagentInstruction(options: { enabled: boolean; depth: num
       "Model: with --role, omitting --model takes the recommended one; `floq role ID` and `floq models` show the recommended id per provider. Execution (implementer, tester) goes to the small models (claude sonnet/haiku, codex the newest gpt-*-luna such as gpt-6-luna); the largest ones are for specifying, planning, orchestrating and review.",
       "Authority: subagents inherit your workspace and project and never get more permission than you have (if you are read-only, so are they). You stay responsible for the result: read each report, verify important claims, and integrate the work.",
     );
+    if (depth === 0) lines.push("Orchestrators/leads can invoke another top-level orchestrator (in this project or another with --project) via `floq orchestrator spawn \"Name\" --task \"...\"` and list them with `floq orchestrator list`.");
   }
   lines.push("Never put secret values in task text, messages or reports; refer to secret names only.", SUBAGENT_END);
   return lines.join("\n");

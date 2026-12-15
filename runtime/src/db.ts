@@ -57,6 +57,7 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS branch TEXT;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS role TEXT;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS parent_session_id UUID;
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS invoked_by_session_id UUID;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS recruit_skills TEXT[];
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS resume_on_boot BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS interrupted_turn BOOLEAN NOT NULL DEFAULT FALSE;

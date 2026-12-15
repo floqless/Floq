@@ -200,6 +200,7 @@ interface Row {
   model_decision?: ModelDecision | null;
   role?: string | null;
   parent_session_id?: string | null;
+  invoked_by_session_id?: string | null;
   recruit_skills?: string[] | null;
   archived_at?: Date | null;
   fallback_state?: FallbackState | null;
@@ -242,6 +243,7 @@ function summaryFromRow(row: Row): SessionSummary {
     modelDecision: row.model_decision ?? null,
     role: row.role ?? null,
     parentSessionId: row.parent_session_id ?? null,
+    ...(row.invoked_by_session_id ? { invokedBySessionId: row.invoked_by_session_id } : {}),
     archived: row.archived_at != null,
     fallback: fallbackBadge(row.fallback_state),
     fallbackOverride: overrideOf(row),
@@ -379,8 +381,10 @@ export interface CreateSessionOptions {
   /** Source repository metadata; used for grouping but never to clone this session again. */
   projectGitUrl?: string | null;
   isolated?: boolean;
-  /** Session that recruited this one (floq CLI orchestration); drives the canvas edges. */
+  /** Session that recruited this one via the floq CLI, or null. */
   parentSessionId?: string | null;
+  /** Top-level orchestrator that spawned this orchestrator (`floq orchestrator spawn`), or null. */
+  invokedBySessionId?: string | null;
   /** Skills the recruiter asked this agent to use (`--skill`); repeated in its system-level instructions on every start. */
   skills?: string[];
 }
@@ -2110,6 +2114,7 @@ export class SessionManager {
       model: row.model ?? null,
       role: row.role ?? null,
       parentSessionId: row.parent_session_id ?? null,
+      invokedBySessionId: row.invoked_by_session_id ?? null,
     });
     session.effort = row.effort ?? null;
     session.modelDecision = row.model_decision ?? null;
@@ -2764,9 +2769,9 @@ export class SessionManager {
     const title = input.title?.trim().slice(0, 120) || definition.label;
 
     const inserted = await this.pool.query(
-      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills, codex_account_id, effort, model_decision)
-       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
-      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId, effort, decision ? JSON.stringify(decision) : null],
+      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills, codex_account_id, effort, model_decision, invoked_by_session_id)
+       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
+      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId, effort, decision ? JSON.stringify(decision) : null, options.invokedBySessionId ?? null],
     );
     if (input.provider === "claude") await recordConversation(this.pool, id, "claude", id).catch(() => undefined);
     try {

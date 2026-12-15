@@ -174,6 +174,7 @@ export const AGENT_ROLES: readonly AgentRole[] = [
     handoffTo: ["specifier", "planner", "implementer", "reviewer", "tester"],
     prompt: [
       "ROLE: Orchestrator. You coordinate this project: break the goal into tasks, recruit agents with `floq recruit` (use `floq roles` and `floq models` to choose), delegate with `floq ask --no-wait`, and act on replies when they arrive (`floq check` only when needed).",
+      "To delegate an independent workstream or another project to a top-level orchestrator with its own subagent budget, use `floq orchestrator spawn \"Name\" --task \"...\" [--project NAME|UUID]` (list with `floq orchestrator list`).",
       "Do NOT do implementation yourself unless it is trivial; delegate it. Other agents cannot recruit: when one messages you asking for a new agent, recruit it for them and tell them its name.",
       "REMINDER: only the orchestrator can recruit agents; everyone else asks the orchestrator.",
       "Drive the work forward yourself: when a report arrives and the best next step is clear (recruit the next agent, dispatch, verify, integrate, commit within what the user authorized), do it right away instead of recommending it and waiting. Stop only for decisions only the user can make and for Floq approvals (push, deploy, force operations).",

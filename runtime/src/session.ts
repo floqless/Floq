@@ -35,6 +35,7 @@ export interface SessionOptions {
   model?: string | null;
   role?: string | null;
   parentSessionId?: string | null;
+  invokedBySessionId?: string | null;
 }
 
 export class Session {
@@ -58,6 +59,7 @@ export class Session {
   readonly model: string | null;
   role: string | null;
   readonly parentSessionId: string | null;
+  readonly invokedBySessionId: string | null;
 
   private _state: SessionState = "starting";
   private _cols: number;
@@ -105,6 +107,7 @@ export class Session {
     this.gitUrl = options.gitUrl ?? null;
     this.role = options.role ?? null;
     this.parentSessionId = options.parentSessionId ?? null;
+    this.invokedBySessionId = options.invokedBySessionId ?? null;
     this._cols = options.cols;
     this._rows = options.rows;
     this.outputBufferBytes = options.outputBufferBytes;
@@ -354,6 +357,7 @@ export class Session {
       modelDecision: this.modelDecision,
       role: this.role,
       parentSessionId: this.parentSessionId,
+      ...(this.invokedBySessionId ? { invokedBySessionId: this.invokedBySessionId } : {}),
     };
   }
 }

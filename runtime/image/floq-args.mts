@@ -9,7 +9,7 @@ export interface McpReview { name: string; type: "stdio" | "http"; summary: stri
 export interface McpServer { provider: string; name: string; transport: string; command?: string; urlHost?: string; usesSecrets?: boolean; secretNames?: string[]; protected?: boolean; source?: string }
 export interface SkillSummary { provider: string; name: string; source: string; description?: string }
 
-export function parseArgs(args: string[]): { positional: string[]; named: NamedArgs } {
+export function parseArgs(args: string[], options?: { projectTakesValue?: boolean }): { positional: string[]; named: NamedArgs } {
   const positional = [];
   const named: NamedArgs = {};
   const booleanFlags = new Set(["isolated", "global", "dry-run", "agents", "allow-plaintext", "wait", "no-wait", "full", "no-wire", "all-projects", "here", "consume", "once", "user", "pin", "unpin", "pinned", "mine", "scorecard"]);
@@ -20,8 +20,12 @@ export function parseArgs(args: string[]): { positional: string[]; named: NamedA
     }
     const name = args[i].slice(2);
     if (name === "project") {
-      // Optional value: a project UUID, otherwise "this session's project".
-      named.project = i + 1 < args.length && PROJECT_ID.test(args[i + 1]) ? args[++i] : true;
+      // Optional value: a project UUID for toolkit commands, or any NAME|UUID when projectTakesValue is enabled.
+      if (options?.projectTakesValue) {
+        named.project = i + 1 < args.length && !args[i + 1].startsWith("--") ? args[++i] : true;
+      } else {
+        named.project = i + 1 < args.length && PROJECT_ID.test(args[i + 1]) ? args[++i] : true;
+      }
       continue;
     }
     if (booleanFlags.has(name)) named[name] = true;
@@ -48,6 +52,71 @@ export function formatSubagentRecruit(r: { id: string; name: string; role: strin
 
 export function formatSubagentLine(s: SubagentEntry) {
   return "  ".repeat(Math.max(0, s.depth - 1)) + s.name + "  " + s.id + "  [" + s.role + ", " + s.provider + ", " + s.state + ", depth " + s.depth + (s.actualModel ? ", model " + s.model + " but running " + s.actualModel + " - WARNING" : "") + "]";
+}
+
+export interface SpawnedOrchestratorEntry {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  actualModel?: string;
+  modelWarning?: string;
+  state: string;
+  hop?: number;
+  project: { id: string | null; name: string; same: boolean };
+}
+
+export function formatOrchestratorSpawn(r: {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  hop: number;
+  project: { id: string | null; name: string; same: boolean };
+  wired?: boolean;
+  decision?: string;
+}) {
+  const where = "project " + JSON.stringify(r.project.name) + (r.project.same ? " (this project)" : "");
+  return (
+    "spawned orchestrator " +
+    r.name +
+    " " +
+    r.id +
+    " (" +
+    where +
+    ", " +
+    r.provider +
+    ", model " +
+    r.model +
+    ", hop " +
+    r.hop +
+    (r.wired === false ? ", not wired" : ", wired to you") +
+    "). Check or message with: floq check " +
+    r.id +
+    " | floq ask " +
+    r.id +
+    (r.decision ? "\n" + r.decision : "")
+  );
+}
+
+export function formatOrchestratorLine(o: SpawnedOrchestratorEntry) {
+  const where = "project " + JSON.stringify(o.project.name) + (o.project.same ? " (this project)" : "");
+  return (
+    o.name +
+    "  " +
+    o.id +
+    "  " +
+    where +
+    "  [" +
+    o.provider +
+    ", model " +
+    (o.model ?? "default") +
+    (o.actualModel ? " (runs " + o.actualModel + "!)" : "") +
+    ", " +
+    o.state +
+    (o.hop !== undefined ? ", hop " + o.hop : "") +
+    "]"
+  );
 }
 
 export interface RoleEntry { id: string; label: string; summary: string; capability: string; readOnly: boolean }

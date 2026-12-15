@@ -707,6 +707,24 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           await applyRecruitFallback(userId, recruited, policy);
           return send(res, 200, recruited);
         }
+        case "agents/orchestrator/spawn": {
+          const policy = recruitFallbackPolicy(body.fallback);
+          const spawned = await orchestrator.spawnOrchestrator(userId, sessionId, body);
+          await applyRecruitFallback(userId, spawned, policy);
+          if (wired && spawned.wired) {
+            for (const id of [sessionId, spawned.id]) {
+              try {
+                const w = await wired.sync(userId, id);
+                if (id === sessionId && (w.added.length || w.removed.length)) await manager.notifyWired(userId, id, w.added, w.removed, w.block);
+              } catch (error) {
+                log.warn("wired.touch_failed", { sessionId: id, error: error instanceof Error ? error.message.slice(0, 120) : "unknown" });
+              }
+            }
+          }
+          return send(res, 200, spawned);
+        }
+        case "agents/orchestrator/list":
+          return send(res, 200, await orchestrator.listSpawnedOrchestrators(userId, sessionId));
         // Always-recruit subagents (`floq subagent ...`): any agent session may use them; limits are enforced in SubagentService.
         case "agents/subagent/recruit": {
           const policy = recruitFallbackPolicy(body.fallback);
