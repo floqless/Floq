@@ -17,6 +17,7 @@ import {
   routineThreadTitle,
   sortThreads,
   threadMovePatch,
+  threadMovePatches,
   toggleReaction,
 } from "../src/lib/channels.ts";
 import type { Channel, ChannelMessage, ChannelThreadInfo } from "../src/lib/runtime/types.ts";
@@ -68,6 +69,19 @@ test("drop position: between neighbours, at the ends and into an empty column", 
   // Moving inside a column ignores the moved card itself.
   assert.deepEqual(threadMovePatch(all, { id: "a" }, "open", 2), { status: "open", position: 5 });
   assert.deepEqual(threadMovePatch(all, { id: "c" }, "open", 99), { status: "open", position: 3 });
+});
+
+test("all-threads drop keeps placement between equal-position cards from different channels", () => {
+  const all = [
+    thread({ id: "left", channelId: "c1", position: 1, createdAt: "2026-12-16T09:00:00.000Z" }),
+    thread({ id: "right", channelId: "c2", position: 1, createdAt: "2026-12-16T11:00:00.000Z" }),
+    thread({ id: "moving", channelId: "c3", status: "in_progress", position: 1 }),
+  ];
+  assert.deepEqual(threadMovePatches(all, { id: "moving" }, "open", 1), [
+    { threadId: "left", channelId: "c1", status: "open", position: 0 },
+    { threadId: "moving", channelId: "c3", status: "open", position: 1 },
+    { threadId: "right", channelId: "c2", status: "open", position: 2 },
+  ]);
 });
 
 test("reactions: toggling adds and removes the user without touching others or mutating the input", () => {

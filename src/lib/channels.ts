@@ -289,6 +289,28 @@ export function threadMovePatch(
   return { status, position: dropPosition(column.map((t) => ({ position: t.position ?? 0 })), at) };
 }
 
+/** Position updates for a board drop. Reindexes the destination column so equal positions from separate channels
+ * cannot defeat the user's requested insertion order through the priority/date tie-breakers. */
+export function threadMovePatches(
+  threads: readonly ChannelThreadInfo[],
+  thread: Pick<ChannelThreadInfo, "id">,
+  status: ThreadStatus,
+  index?: number,
+): Array<{ threadId: string; channelId: string; status: ThreadStatus; position: number }> {
+  const column = sortThreads(threads).filter((t) => t.status === status && t.id !== thread.id);
+  const moving = threads.find((t) => t.id === thread.id);
+  if (!moving) return [];
+  const at = index === undefined ? column.length : Math.max(0, Math.min(index, column.length));
+  const ordered = [...column];
+  ordered.splice(at, 0, moving);
+  return ordered.map((item, position) => ({
+    threadId: item.id,
+    channelId: item.channelId,
+    status: item.id === moving.id ? status : item.status,
+    position,
+  }));
+}
+
 export function isThreadClosed(status: ThreadStatus): boolean {
   return status === "done" || status === "cancelled";
 }

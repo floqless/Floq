@@ -41,7 +41,7 @@ import {
   isThreadClosed,
   newThreadTarget,
   sortChannels,
-  threadMovePatch,
+  threadMovePatches,
 } from "@/lib/channels";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type {
@@ -268,10 +268,17 @@ export default function ChannelsPage() {
   async function handleMoveThread(thread: ChannelThreadInfo, status: ThreadStatus, index?: number) {
     if (!client) return;
     const source = section === "all" ? allThreads : channelThreads;
-    const patch = threadMovePatch(source.threads, thread, status, index);
-    applyThread({ ...thread, ...patch });
+    const patches = threadMovePatches(source.threads, thread, status, index);
+    const updated: ChannelThreadInfo[] = patches.flatMap((patch) => {
+      const current = source.threads.find((item) => item.id === patch.threadId);
+      return current ? [{ ...current, status: patch.status, position: patch.position }] : [];
+    });
+    updated.forEach(applyThread);
     try {
-      applyThread(await client.updateThread(thread.channelId, thread.id, patch));
+      for (const patch of patches) {
+        const saved = await client.updateThread(patch.channelId, patch.threadId, { status: patch.status, position: patch.position });
+        applyThread(saved);
+      }
     } catch (err) {
       toast.error("Could not move the thread", { description: errorMessage(err) });
       void source.reload();
@@ -817,6 +824,7 @@ export default function ChannelsPage() {
             onChanged={applyThread}
             onUnavailable={markUnavailable}
             onOpenAgent={handleOpenAgent}
+            onUnarchive={() => handleToggleArchive(panelChannel)}
             fullWidth={!wide}
           />
         </div>

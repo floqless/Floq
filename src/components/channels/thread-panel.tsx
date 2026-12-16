@@ -26,6 +26,7 @@ interface Props {
   onChanged: (thread: ChannelThreadInfo) => void;
   onUnavailable: () => void;
   onOpenAgent: (session: SessionSummary) => void;
+  onUnarchive: () => void;
   /** True when the panel fills the pane (narrow windows): the close button then reads "Back". */
   fullWidth: boolean;
 }
@@ -40,7 +41,7 @@ function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; 
 }
 
 /** Right-hand panel: one thread with its properties, messages and composer. */
-export default function ThreadPanel({ thread, channel, channelPaused, sessionsById, members, onClose, onChanged, onUnavailable, onOpenAgent, fullWidth }: Props) {
+export default function ThreadPanel({ thread, channel, channelPaused, sessionsById, members, onClose, onChanged, onUnavailable, onOpenAgent, onUnarchive, fullWidth }: Props) {
   const { client } = useRuntime();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [detailsOpen, setDetailsOpen] = useState(readDetails);
@@ -268,10 +269,10 @@ export default function ThreadPanel({ thread, channel, channelPaused, sessionsBy
         owner={ownerSession}
         defaultTarget={assigneeSession}
         members={members}
-        archived={false}
+        archived={channel.archived}
         sending={sending}
         onSend={send}
-        onUnarchive={() => undefined}
+        onUnarchive={onUnarchive}
         noTargetHint="No assignee or owner: @mention an agent to deliver this"
       />
     </section>
