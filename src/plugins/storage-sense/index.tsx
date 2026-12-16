@@ -37,10 +37,14 @@ export function StorageSensePanel({
   pluginId,
   onState,
   expanded,
+  compact,
+  onOpenFull,
 }: {
   pluginId: string;
   onState?: (state: StorageSenseState) => void;
   expanded?: boolean;
+  compact?: boolean;
+  onOpenFull?: () => void;
 }) {
   const api = usePluginApi(pluginId);
   const pluginSettings = usePluginSettings(pluginId);
@@ -352,6 +356,8 @@ export function StorageSensePanel({
       state={state}
       busy={busy}
       expanded={expanded}
+      compact={compact}
+      onOpenFull={onOpenFull}
       liveEvent={liveEvent}
       cancelling={cancelling}
       savedSettings={savedSettings}

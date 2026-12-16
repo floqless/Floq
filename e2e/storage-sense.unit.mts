@@ -3,6 +3,8 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildCategoryRows,
+  compactStatusLine,
+  topReclaimable,
   computeDiskSummary,
   computeVirtualRange,
   createThrottle,
@@ -243,4 +245,21 @@ test("createThrottle coalesces bursts to ~4 updates/sec (250ms)", () => {
   } finally {
     mock.timers.reset();
   }
+});
+
+test("topReclaimable keeps the largest three and counts the rest", () => {
+  const row = (key: string, b: number) => ({ key, reclaimableBytes: b }) as never;
+  const r = topReclaimable([row("a", 5), row("b", 0), row("c", 50), row("d", 20), row("e", 9)], 3);
+  assert.deepEqual(r.top.map((x: { key: string }) => x.key), ["c", "d", "e"]);
+  assert.equal(r.more, 1);
+  assert.deepEqual(topReclaimable([row("z", 0)]), { top: [], more: 0 });
+});
+
+test("compactStatusLine gives one sentence per state", () => {
+  const base = { awake: true, lowSpace: false, lowSpaceUnfixable: false, hasAnalysis: false, selectedBytes: 0, previewOnlyBytes: 0 };
+  assert.equal(compactStatusLine(base), "Analyze to see what can be freed.");
+  assert.equal(compactStatusLine({ ...base, hasAnalysis: true }), "Nothing to clean right now.");
+  assert.equal(compactStatusLine({ ...base, lowSpace: true, selectedBytes: 2 * GB }), "Low on space. 2.0 GB can be freed.");
+  assert.match(compactStatusLine({ ...base, lowSpace: true, lowSpaceUnfixable: true }), /nothing of yours/);
+  assert.match(compactStatusLine({ ...base, awake: false }), /asleep/);
 });

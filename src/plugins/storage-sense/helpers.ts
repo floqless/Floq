@@ -531,6 +531,32 @@ export interface CategoryRowModel {
   entries: Entry[];
 }
 
+/** The biggest reclaimable categories first, for the compact popover summary. */
+export function topReclaimable(rows: CategoryRowModel[], limit = 3): { top: CategoryRowModel[]; more: number } {
+  const withBytes = rows.filter((r) => r.reclaimableBytes > 0).sort((a, b) => b.reclaimableBytes - a.reclaimableBytes);
+  return { top: withBytes.slice(0, limit), more: Math.max(0, withBytes.length - limit) };
+}
+
+/** One short status sentence for the compact popover. */
+export function compactStatusLine(input: {
+  awake: boolean;
+  lowSpace: boolean;
+  lowSpaceUnfixable: boolean;
+  hasAnalysis: boolean;
+  selectedBytes: number;
+  previewOnlyBytes: number;
+}): string {
+  const low = input.lowSpace ? "Low on space. " : "";
+  if (!input.awake) return "Workspace is asleep. Showing cached data.";
+  if (input.lowSpaceUnfixable) return "Low on space, and nothing of yours is safe to remove.";
+  if (input.selectedBytes > 0) return `${low}${formatBytes(input.selectedBytes)} can be freed.`;
+  if (input.hasAnalysis) {
+    if (input.previewOnlyBytes > 0) return `${low}${formatBytes(input.previewOnlyBytes)} found, preview only.`;
+    return `${low}Nothing to clean right now.`;
+  }
+  return `${low}Analyze to see what can be freed.`;
+}
+
 export function sortEntriesLargestFirst(entries: Entry[]): Entry[] {
   return [...entries].sort((a, b) => {
     const bytesA = typeof a.bytes === "number" && Number.isFinite(a.bytes) ? a.bytes : -1;

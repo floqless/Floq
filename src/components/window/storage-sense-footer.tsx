@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { IconAlertTriangle, IconArrowsMaximize, IconTrash } from "@tabler/icons-react";
+import { IconAlertTriangle, IconTrash } from "@tabler/icons-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,7 +24,8 @@ export function StorageSenseFooterButton() {
   if (!plugin || !isActive(plugin)) return null;
   const low = state?.lowSpace === true;
   const attention = state?.attention ?? 0;
-  const review = () => { setOpen(true); requestAnimationFrame(() => document.getElementById("ss-reclaim")?.scrollIntoView({ block: "start" })); };
+  const review = () => setOpen(true);
+  const openFull = () => { setOpen(false); setFull(true); };
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
@@ -37,9 +38,8 @@ export function StorageSenseFooterButton() {
             {!low && attention > 0 && <span className="size-1.5 rounded-full bg-destructive" aria-label={`${attention} item(s) need attention`} />}
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" side="top" className="w-[440px] p-0" data-testid="storage-sense-popover">
-          <div className="flex justify-end px-2 pt-2"><Button variant="ghost" size="xs" onClick={() => { setOpen(false); setFull(true); }}><IconArrowsMaximize size={12} /> Full view</Button></div>
-          <ScrollArea className="max-h-[68vh]"><div className="px-3 pb-3"><StorageSensePanel pluginId={ID} onState={onState} /></div></ScrollArea>
+        <PopoverContent align="end" side="top" className="w-80 max-w-[calc(100vw-1rem)] overflow-hidden p-3" data-testid="storage-sense-popover">
+          <StorageSensePanel pluginId={ID} onState={onState} compact onOpenFull={openFull} />
         </PopoverContent>
         {/* Loads the state once while closed, so the button can show free space. */}
         {!open && !state && <span hidden><StorageSensePanel pluginId={ID} onState={onState} /></span>}

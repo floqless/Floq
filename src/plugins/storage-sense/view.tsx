@@ -31,7 +31,9 @@ import {
   CATEGORY_BY_KEY,
   ago,
   buildCategoryRows,
+  compactStatusLine,
   computeDiskSummary,
+  topReclaimable,
   computeVirtualRange,
   explainEntryReason,
   explainError,
@@ -86,6 +88,9 @@ export interface ViewProps {
   state: StorageSenseState;
   busy: "preview" | "clean" | null;
   expanded?: boolean;
+  /** Compact summary for the footer popover; the full manager is rendered otherwise. */
+  compact?: boolean;
+  onOpenFull?: () => void;
   onScan: () => void;
   onClean: (categories: string[]) => void;
   onCancel?: () => void;
@@ -299,7 +304,7 @@ const DiskSummaryCard = memo(function DiskSummaryCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-sm font-medium text-foreground">Storage</h2>
-          <p className="text-xs text-muted-foreground">
+          <p className="break-words text-xs text-muted-foreground">
             Safely removes leftover agent data. Active sessions, unsaved git work, and Artifacts are never touched.
           </p>
         </div>
@@ -319,7 +324,7 @@ const DiskSummaryCard = memo(function DiskSummaryCard({
       {disk ? (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <div className="flex items-baseline gap-2">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
               <span className="text-2xl font-semibold tracking-tight tabular-nums text-foreground" data-testid="ss-free">
                 {formatBytes(disk.freeBytes > 0 ? disk.freeBytes : undefined)}
                 {disk.totalBytes > 0 ? " free" : `${disk.freePercent}% free`}
@@ -389,7 +394,7 @@ const DiskSummaryCard = memo(function DiskSummaryCard({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground" data-testid="ss-schedule">
-        <span data-testid="ss-last">{lastRunLine}</span>
+        <span className="min-w-0 break-words" data-testid="ss-last">{lastRunLine}</span>
         <span className="tabular-nums">
           {modeLabel}
           {nextSchedule ? ` · ${nextSchedule}` : ""}
@@ -448,7 +453,7 @@ const DiskSummaryCard = memo(function DiskSummaryCard({
         )}
 
         {!running && hasAnalysis && selectedBytes === 0 && (
-          <span className="text-xs text-muted-foreground" data-testid="ss-nothing">
+          <span className="min-w-0 break-words text-xs text-muted-foreground" data-testid="ss-nothing">
             {previewOnlyBytes > 0
               ? `${formatBytes(previewOnlyBytes)} found in preview-only categories`
               : "Nothing to clean right now"}
@@ -778,8 +783,8 @@ const DiskUsageSection = memo(function DiskUsageSection({
 
   return (
     <section className="space-y-2" aria-label="What uses your disk">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-baseline gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <h3 className="text-xs font-medium text-muted-foreground">What uses your disk</h3>
           {asOf && <span className="text-[11px] text-muted-foreground">{asOf}</span>}
         </div>
@@ -953,7 +958,7 @@ const HistorySection = memo(function HistorySection({
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl"
       >
-        <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+        <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
           {open ? (
             <IconChevronDown size={14} className="text-muted-foreground" aria-hidden="true" />
           ) : (
@@ -1013,6 +1018,145 @@ const HistorySection = memo(function HistorySection({
   );
 });
 
+/** Glanceable summary for the footer popover: free space, one status line, one action, top 3 categories. */
+const CompactSummary = memo(function CompactSummary({
+  state,
+  rows,
+  running,
+  runningPhase,
+  liveEvent,
+  cancelling,
+  selectedBytes,
+  previewOnlyBytes,
+  hasAnalysis,
+  onScan,
+  onRequestClean,
+  onCancel,
+  onOpenFull,
+}: {
+  state: StorageSenseState;
+  rows: CategoryRowModel[];
+  running: boolean;
+  runningPhase: "usage" | "analyze" | "clean" | "idle";
+  liveEvent?: ReportEventPayload | null;
+  cancelling?: boolean;
+  selectedBytes: number;
+  previewOnlyBytes: number;
+  hasAnalysis: boolean;
+  onScan: () => void;
+  onRequestClean: () => void;
+  onCancel?: () => void;
+  onOpenFull?: () => void;
+}) {
+  const disk = computeDiskSummary(state);
+  const { top, more } = topReclaimable(rows, 3);
+  const status = compactStatusLine({
+    awake: state.awake,
+    lowSpace: state.lowSpace,
+    lowSpaceUnfixable: state.lowSpaceUnfixable === true,
+    hasAnalysis,
+    selectedBytes,
+    previewOnlyBytes,
+  });
+  const canClean = !running && state.awake && selectedBytes > 0;
+  const barTone = disk?.level === "critical" ? "bg-destructive" : disk?.level === "warning" ? "bg-amber-500" : "bg-primary";
+
+  return (
+    <div className="min-w-0 space-y-3" data-testid="storage-sense-compact">
+      <div className="space-y-1.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="min-w-0 truncate text-base font-semibold tabular-nums text-foreground" data-testid="ss-free">
+            {disk
+              ? disk.totalBytes > 0
+                ? `${formatBytes(disk.freeBytes)} free`
+                : `${disk.freePercent}% free`
+              : "Disk usage unavailable"}
+          </p>
+          {disk && (
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {disk.totalBytes > 0 ? `of ${formatBytes(disk.totalBytes)}` : `${disk.usedPercent}% used`}
+            </span>
+          )}
+        </div>
+        {disk && (
+          <div
+            role="progressbar"
+            aria-label="Disk used"
+            aria-valuenow={disk.usedPercent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-1 w-full overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              data-level={disk.level === "critical" ? "error" : disk.level === "warning" ? "warning" : "ok"}
+              className={cn("h-full rounded-full", barTone)}
+              style={{ width: `${Math.min(100, Math.max(0, disk.usedPercent))}%` }}
+            />
+          </div>
+        )}
+        <p
+          role="status"
+          className="break-words text-xs text-muted-foreground"
+          data-testid={state.lowSpace ? (state.lowSpaceUnfixable ? "ss-unfixable" : "ss-low-space") : undefined}
+        >
+          {status}
+        </p>
+      </div>
+
+      {running && (
+        <RunningStrip
+          phase={runningPhase}
+          category={liveEvent?.category}
+          categoriesDone={liveEvent?.categoriesDone}
+          categoriesTotal={liveEvent?.categoriesTotal}
+          items={liveEvent?.items}
+          bytes={liveEvent?.bytes}
+          freedBytes={liveEvent?.freedBytes}
+          cancelling={cancelling}
+          onCancel={onCancel}
+        />
+      )}
+
+      {selectedBytes > 0 ? (
+        <Button type="button" size="sm" className="w-full" disabled={!canClean} onClick={onRequestClean}>
+          <IconTrash size={14} aria-hidden="true" />
+          Clean up {formatBytes(selectedBytes)}
+        </Button>
+      ) : (
+        <Button type="button" size="sm" className="w-full" disabled={running || !state.awake} onClick={onScan}>
+          <IconRefresh size={14} aria-hidden="true" />
+          {running ? "Analyzing…" : hasAnalysis ? "Analyze again" : "Analyze"}
+        </Button>
+      )}
+
+      {top.length > 0 && (
+        <ul className="divide-y divide-border border-y border-border text-xs" aria-label="Largest reclaimable categories">
+          {top.map((r) => (
+            <li key={r.key} className="flex items-baseline justify-between gap-3 py-1.5" data-category={r.key}>
+              <span className="min-w-0 truncate text-foreground">{r.label}</span>
+              <span className="shrink-0 tabular-nums text-muted-foreground">{formatBytes(r.reclaimableBytes)}</span>
+            </li>
+          ))}
+          {more > 0 && (
+            <li className="py-1.5 text-muted-foreground">
+              {more} more {more === 1 ? "category" : "categories"} in the full view
+            </li>
+          )}
+        </ul>
+      )}
+
+      {onOpenFull && (
+        <div className="flex justify-end">
+          <Button type="button" variant="ghost" size="xs" onClick={onOpenFull} className="-mr-1.5 text-muted-foreground hover:text-foreground">
+            Open full view
+            <IconChevronRight size={12} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+});
+
 /**
  * Storage Sense manager: disk summary + primary Analyze/Clean actions, expandable per-category list with auto-clean switches,
  * disk usage breakdown, collapsed run history, and secondary Settings dialog.
@@ -1021,6 +1165,8 @@ export function StorageSenseView({
   state,
   busy,
   expanded = false,
+  compact = false,
+  onOpenFull,
   onScan,
   onClean,
   onCancel,
@@ -1112,7 +1258,24 @@ export function StorageSenseView({
   );
 
   return (
-    <div className="space-y-4" data-testid="storage-sense-panel">
+    <div className={cn("min-w-0", !compact && "space-y-4")} data-testid="storage-sense-panel">
+      {compact ? (
+        <CompactSummary
+          state={state}
+          rows={categoryRows}
+          running={running}
+          runningPhase={runningPhase}
+          liveEvent={liveEvent}
+          cancelling={cancelling}
+          selectedBytes={selectedBytes}
+          previewOnlyBytes={previewOnlyBytes}
+          hasAnalysis={hasAnalysis}
+          onScan={onScan}
+          onRequestClean={() => setConfirmOpen(true)}
+          onCancel={onCancel}
+          onOpenFull={onOpenFull}
+        />
+      ) : (<>
       <DiskSummaryCard
         state={state}
         running={running}
@@ -1170,6 +1333,7 @@ export function StorageSenseView({
       <DiskUsageSection state={state} running={running} expanded={expanded} now={now} />
 
       <HistorySection history={state.history} now={now} />
+      </>)}
 
       <StorageSettingsDialog
         open={settingsOpen}
