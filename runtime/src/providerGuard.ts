@@ -32,7 +32,7 @@ export function providerNotConnected(provider: ProviderId): HttpError {
  * - shell: always. opencode: authenticates with any of many provider API keys, so there is no reliable signal and it is not gated.
  */
 export async function providerConnected(deps: ProviderGuardDeps, userId: string, provider: ProviderId): Promise<boolean> {
-  if (provider === "shell" || provider === "opencode") return true;
+  if (provider === "shell" || provider === "opencode" || provider === "acp") return true;
   if (provider === "antigravity") {
     if (await deps.antigravityLogin(userId).catch(() => false)) return true;
     return (await deps.vaultEnvNames(userId).catch(() => new Set<string>())).has("GEMINI_API_KEY");

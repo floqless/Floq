@@ -100,6 +100,7 @@ export interface ProviderBinConfig {
   opencode: string;
   antigravity: string;
   shell: string;
+  acp?: string;
 }
 
 export type CacheTtl = "auto" | "5m" | "1h";

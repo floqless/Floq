@@ -3,6 +3,7 @@ import type { Config } from "./config.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
 import { badRequest } from "./errors.js";
 import { parseUsageFallback, readUsageFallback, reconcileCodexAccounts, type UsageFallback } from "./fallback.js";
+import { BUILTIN_ACP_AGENTS } from "./acp/agents.js";
 
 /** Hard bounds for the user-configurable subagent limits (defaults live in subagents.ts DEFAULT_LIMITS). */
 export const SUBAGENT_CHILDREN_RANGE = { min: 1, max: 32 } as const;
@@ -36,6 +37,8 @@ export interface PublicSettings {
   codexAutoApprove: boolean;
   opencodeAutoApprove: boolean;
   antigravityAutoApprove: boolean;
+  acpAutoApprove: boolean;
+  acpAgents: Array<{ id: string; label: string; command: string; args: string[] }>;
   gitName: string | null;
   gitEmail: string | null;
   /** Add the Floq "Co-authored-by" trailer to commits made in sessions. */
@@ -76,6 +79,8 @@ export interface SettingsPatch {
   codexAutoApprove?: boolean;
   opencodeAutoApprove?: boolean;
   antigravityAutoApprove?: boolean;
+  acpAutoApprove?: boolean;
+  acpAgents?: Array<{ id: string; label: string; command: string; args?: string[] }>;
   gitName?: string | null;
   gitEmail?: string | null;
   gitCoauthor?: boolean;
@@ -101,6 +106,8 @@ export interface RuntimeProfile {
   codexAutoApprove: boolean;
   opencodeAutoApprove: boolean;
   antigravityAutoApprove: boolean;
+  acpAutoApprove?: boolean;
+  acpAgents?: Array<{ id: string; label: string; command: string; args?: string[] }>;
   /** Commit identity: the user's settings, else their GitHub identity, else their Floq account. */
   gitName: string | null;
   gitEmail: string | null;
@@ -144,6 +151,8 @@ export class SettingsStore {
       codexAutoApprove: row?.codex_auto_approve ?? true,
       opencodeAutoApprove: row?.opencode_auto_approve ?? true,
       antigravityAutoApprove: row?.antigravity_auto_approve ?? true,
+      acpAutoApprove: row?.acp_auto_approve ?? false,
+      acpAgents: Array.isArray(row?.acp_agents) ? row.acp_agents : [],
       gitName: row?.git_name ?? null,
       gitEmail: row?.git_email ?? null,
       gitCoauthor: row?.git_coauthor ?? true,
@@ -186,6 +195,26 @@ export class SettingsStore {
     if (patch.antigravityAutoApprove !== undefined) {
       if (typeof patch.antigravityAutoApprove !== "boolean") throw badRequest("antigravityAutoApprove must be boolean");
       push("antigravity_auto_approve", patch.antigravityAutoApprove);
+    }
+    if (patch.acpAutoApprove !== undefined) {
+      if (typeof patch.acpAutoApprove !== "boolean") throw badRequest("acpAutoApprove must be boolean");
+      push("acp_auto_approve", patch.acpAutoApprove);
+    }
+    if (patch.acpAgents !== undefined) {
+      if (!Array.isArray(patch.acpAgents) || patch.acpAgents.length > 32) throw badRequest("acpAgents must contain at most 32 agents");
+      const ids = new Set<string>();
+      const agents = patch.acpAgents.map((agent) => {
+        if (!agent || typeof agent !== "object" || typeof agent.id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(agent.id)) throw badRequest("acpAgents contains an invalid id");
+        if (ids.has(agent.id)) throw badRequest("acpAgents ids must be unique");
+        if (BUILTIN_ACP_AGENTS.some((builtin) => builtin.id === agent.id)) throw badRequest("acpAgents id conflicts with a built-in agent");
+        ids.add(agent.id);
+        if (typeof agent.label !== "string" || !agent.label.trim() || agent.label.length > 80 || /[\r\n\0]/.test(agent.label)) throw badRequest("acpAgents labels must be 1-80 characters");
+        if (typeof agent.command !== "string" || !agent.command.trim() || agent.command.length > 256 || /[\r\n\0]/.test(agent.command)) throw badRequest("acpAgents commands must be 1-256 characters");
+        const args = agent.args ?? [];
+        if (!Array.isArray(args) || args.length > 64 || args.some((arg) => typeof arg !== "string" || arg.length > 1024 || /\0/.test(arg))) throw badRequest("acpAgents args must be strings (maximum 64)");
+        return { id: agent.id, label: agent.label.trim(), command: agent.command.trim(), args };
+      });
+      push("acp_agents", JSON.stringify(agents));
     }
     if (patch.gitCoauthor !== undefined) {
       if (typeof patch.gitCoauthor !== "boolean") throw badRequest("gitCoauthor must be boolean");
@@ -296,6 +325,8 @@ export class SettingsStore {
       codexAutoApprove: row?.codex_auto_approve ?? true,
       opencodeAutoApprove: row?.opencode_auto_approve ?? true,
       antigravityAutoApprove: row?.antigravity_auto_approve ?? true,
+      acpAutoApprove: row?.acp_auto_approve ?? false,
+      acpAgents: Array.isArray(row?.acp_agents) ? row.acp_agents : [],
       gitName: row?.git_name ?? ghIdentity?.name ?? me?.name ?? null,
       gitEmail: row?.git_email ?? ghIdentity?.email ?? me?.email ?? null,
       gitCoauthor: (row?.git_coauthor ?? true) ? this.config.gitCoauthor : "",

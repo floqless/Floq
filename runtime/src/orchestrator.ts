@@ -68,9 +68,10 @@ export async function selectableAgentModels(
   config: { models: { claude: ModelEntry[]; codex: ModelEntry[]; opencode: ModelEntry[]; antigravity: ModelEntry[] }; codexModelsOverridden: boolean },
   discoverCodexModels: (userId: string) => Promise<ModelEntry[]>,
   userId: string,
-  provider?: "claude" | "codex" | "opencode" | "antigravity",
+  provider?: "claude" | "codex" | "opencode" | "antigravity" | "acp",
   /** The provider CLI's own catalog (opencode / antigravity); absent = the configured list. */
   discoverCli?: (id: "opencode" | "antigravity") => Promise<ModelEntry[]>,
+  discoverAcp?: () => Promise<ModelEntry[]>,
 ): Promise<Record<string, Array<ModelEntry & { default?: boolean }>>> {
   const result: Record<string, Array<ModelEntry & { default?: boolean }>> = {};
   if (!provider || provider === "claude") result.claude = [{ id: "default", label: "Default", default: true }, ...config.models.claude];
@@ -81,6 +82,7 @@ export async function selectableAgentModels(
   for (const id of ["opencode", "antigravity"] as const) {
     if (!provider || provider === id) result[id] = [{ id: "default", label: "Default", default: true }, ...(discoverCli ? await discoverCli(id) : config.models[id])];
   }
+  if (!provider || provider === "acp") result.acp = (discoverAcp ? await discoverAcp() : []).map((agent) => ({ ...agent, default: false }));
   return result;
 }
 
@@ -767,7 +769,7 @@ export class Orchestrator {
     const name = typeof input.name === "string" ? input.name.trim() : "";
     if (!name || name.length > 60) throw badRequest("name required (max 60 chars)");
     if ((await this.rows(userId)).some((r) => r.title.toLowerCase() === name.toLowerCase())) throw conflict('An agent named "' + name + '" already exists');
-    const provider: ProviderId = input.provider === "codex" || input.provider === "opencode" || input.provider === "antigravity" ? input.provider : "claude";
+    const provider: ProviderId = input.provider === "codex" || input.provider === "opencode" || input.provider === "antigravity" || input.provider === "acp" ? input.provider : "claude";
     if (input.model !== undefined && typeof input.model !== "string") throw badRequest("model must be a configured model id");
     // `--role` is a preset id (see `floq roles`); any other value is the older free-text brief typed into the terminal.
     const roleText = typeof input.role === "string" ? input.role.trim() : "";

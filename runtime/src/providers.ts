@@ -1,6 +1,8 @@
 import { execFile, spawnSync } from "node:child_process";
 import type { Config, ModelEntry } from "./config.js";
 import { runtimeTimeZone } from "./timezone.js";
+import { fileURLToPath } from "node:url";
+import { resolveAcpAgent } from "./acp/agents.js";
 import type { RuntimeProfile } from "./settings.js";
 import type { ProviderId, ProviderInfo } from "./types.js";
 import type { ReasoningEffort } from "./plugins/sdk.js";
@@ -123,6 +125,20 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
       id ? [...(profile.antigravityAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : []), ...effortArgs("antigravity", effort, model), "--conversation", id] : null,
     promptArgs: (prompt) => ["-i", prompt],
   },
+  acp: {
+    id: "acp",
+    label: "ACP agents",
+    bin: process.execPath,
+    apiKeyEnv: "",
+    buildArgs: (profile, _sessionId, model) => {
+      const agent = resolveAcpAgent(profile, model);
+      return [fileURLToPath(new URL("./acp/bridge.js", import.meta.url)), "--", agent.command, ...agent.args];
+    },
+    resumeArgs: (profile, id, model) => {
+      const agent = resolveAcpAgent(profile, model);
+      return id ? [fileURLToPath(new URL("./acp/bridge.js", import.meta.url)), "--", agent.command, ...agent.args] : null;
+    },
+  },
   // Plain login shell (bash from the image). A "resume" is simply a fresh shell in the same directory.
   shell: {
     id: "shell",
@@ -136,7 +152,7 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
 
 export function getProviderDefinition(id: ProviderId, config: Config): ProviderDefinition {
   const base = definitions[id];
-  return { ...base, bin: config.providers[id] };
+  return { ...base, bin: id === "acp" ? process.execPath : config.providers[id as Exclude<ProviderId, "acp">] };
 }
 
 const versionCache = new Map<string, { version: string | null; checkedAt: number }>();
@@ -182,7 +198,7 @@ export function detectVersion(bin: string): { available: boolean; version: strin
 
 /** Fill the version cache at startup, before any client is connected, so no request ever pays the synchronous first check. */
 export function warmProviderVersions(config: Config): void {
-  for (const id of Object.keys(definitions) as ProviderId[]) detectVersion(config.providers[id]);
+  for (const id of Object.keys(definitions) as ProviderId[]) detectVersion(id === "acp" ? process.execPath : config.providers[id as Exclude<ProviderId, "acp">]!);
 }
 
 export function listProviders(config: Config): ProviderInfo[] {
@@ -199,6 +215,8 @@ export function listProviders(config: Config): ProviderInfo[] {
       models:
         id === "shell"
           ? []
+          : id === "acp"
+            ? []
           : [{ id: "default", label: "Default", description: "Uses the CLI's default model", default: true }, ...config.models[id]],
     };
   });
@@ -208,6 +226,7 @@ export function listProviders(config: Config): ProviderInfo[] {
 export function resolveModel(config: Config, provider: ProviderId, requested: unknown, availableModels?: ModelEntry[]): string | null {
   if (requested === undefined || requested === null || requested === "" || requested === "default") return null;
   if (provider === "shell") return "invalid";
+  if (provider === "acp") return typeof requested === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(requested) && (!availableModels || availableModels.some((model) => model.id === requested)) ? requested : "invalid";
   if (typeof requested !== "string" || !(availableModels ?? config.models[provider]).some((m) => m.id === requested)) return "invalid";
   return requested;
 }

@@ -73,6 +73,12 @@ test("typeMessage: small text is one plain write, then a separate Enter", async 
   assert.deepEqual(writes, ["x".repeat(PLAIN_WRITE_MAX), "\r"]);
 });
 
+test("typeMessage: sanitizes a short multiline message into one prompt", async () => {
+  const writes: string[] = [];
+  await typeMessage((d) => writes.push(d), "first line\nsecond line", { bracketed: true, sleep: noSleep });
+  assert.deepEqual(writes, ["first line second line", "\r"]);
+});
+
 test("typeMessage: long text is ESC[200~ + ordered chunks + ESC[201~, then Enter as its own write after a pause", async () => {
   const writes: string[] = [];
   const events: string[] = [];

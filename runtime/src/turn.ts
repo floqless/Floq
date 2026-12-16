@@ -132,6 +132,12 @@ export function claudeTerminalStatus(text: string): "idle" | "waiting-for-input"
   return null;
 }
 
+export function acpTerminalStatus(text: string): "working" | "idle" | null {
+  const matches = [...text.matchAll(/\x1b\]0;FLOQ_ACP_STATUS=(working|idle)(?:\x07|\x1b\\)/g)];
+  const latest = matches.at(-1)?.[1];
+  return latest === "idle" || latest === "working" ? latest : null;
+}
+
 export interface StatusInput {
   alive: boolean;
   sessionState: string;
@@ -141,7 +147,7 @@ export interface StatusInput {
   /** ms since the transcript file was last written (when there is a transcript). */
   transcriptQuietMs: number;
   /** Claude's recent terminal screen, when available. */
-  terminalStatus?: "idle" | "waiting-for-input" | null;
+  terminalStatus?: "working" | "idle" | "waiting-for-input" | null;
 }
 
 export function agentStatus(input: StatusInput): AgentStatus {
@@ -149,6 +155,7 @@ export function agentStatus(input: StatusInput): AgentStatus {
   if (!input.alive || input.sessionState === "exited" || input.sessionState === "failed") return "exited";
   if (input.terminalStatus === "idle") return "idle";
   if (input.terminalStatus === "waiting-for-input") return "waiting-for-input";
+  if (input.terminalStatus === "working") return "working";
   const turn = input.turn;
   if (!turn) return input.outputQuietMs >= TERMINAL_QUIET_MS ? "idle" : "working";
   if (turn.status === "idle") return "idle";

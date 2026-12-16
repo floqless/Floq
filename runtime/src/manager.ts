@@ -21,6 +21,7 @@ import { nativeSubagentBlockArgs } from "./nativeSubagentBlock.js";
 import { DisplayAllocator, displayEnv } from "./display.js";
 import { artifactsGuidance, artifactsRel, ensureArtifactsDir } from "./artifacts.js";
 import { buildSessionEnv, detectVersion, forcedSessionEnv, withUserBin, mkcertEnv, getProviderDefinition, resolveModel, effortArgs } from "./providers.js";
+import { acpAgents, BUILTIN_ACP_AGENTS } from "./acp/agents.js";
 import { CodexModelCatalog, fetchCodexModelList } from "./codexModels.js";
 import { invalidModelMessage, isDefaultModel, judgeModel, modelAction, modelWarning, parseAgyLog, parseAgyModels, parseOpencodeModels, readOpencodeModel, type ModelVerdict } from "./modelCatalog.js";
 import { Session } from "./session.js";
@@ -45,7 +46,7 @@ import { fallbackBadge, type FallbackState, type ProviderSwitch } from "./fallba
 import { resolveTierModel, tierFromRole } from "./modelTiers.js";
 import { adaptiveModelFor, recordRecruit } from "./modelOutcomes.js";
 import { codexQuotaFailure, type CodexAccountFallback, type CodexQuotaFailure } from "./codexAccountFallback.js";
-import { agentStatus, analyzeTranscript, claudeTerminalStatus, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
+import { agentStatus, analyzeTranscript, claudeTerminalStatus, acpTerminalStatus, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
 import { composeRolePrompt, getAgentRole, parseRoleId, requestedModelFor } from "./roles.js";
 import { REASONING_EFFORTS, decideAutoModel, isAutoModel, type AutoModel, type ModelAdvisorRegistry, type ModelDecision } from "./plugins/modelAdvisor.js";
 import type { ReasoningEffort } from "./plugins/sdk.js";
@@ -486,7 +487,7 @@ export class SessionManager {
   /** Agent browser (set by index.ts): its daemon holds the shard awake and is stopped before the home locks. */
   browser?: { stop(userId: string, reason?: string): Promise<void>; onActivity?: (userId: string, running: boolean) => void };
   /** Per-user toggles the manager reads at launch (set by index.ts); absent = defaults. */
-  settings?: { claudeAiConnectors(userId: string): Promise<boolean> };
+  settings?: { claudeAiConnectors(userId: string): Promise<boolean>; profile?(userId: string): Promise<RuntimeProfile> };
   private readonly browserRunning = new Set<string>();
   private readonly reaper: NodeJS.Timeout;
   private readonly checkpointSweepTimers: NodeJS.Timeout[] = [];
@@ -614,6 +615,11 @@ export class SessionManager {
   /** The model list a requested id is validated against (shell has none). */
   private async providerModelList(userId: string, provider: ProviderId): Promise<ModelEntry[]> {
     if (provider === "shell") return [];
+    if (provider === "acp") {
+      const profile = await this.settings?.profile?.(userId);
+      return (profile ? acpAgents(profile) : BUILTIN_ACP_AGENTS.map((agent) => ({ ...agent, installed: true })))
+        .filter((agent) => agent.installed).map((agent) => ({ id: agent.id, label: agent.label }));
+    }
     if (provider === "codex") return this.codexModels(userId);
     if (provider === "opencode" || provider === "antigravity") return this.cliModels(userId, provider);
     return this.config.models[provider];
@@ -1675,7 +1681,8 @@ export class SessionManager {
       // Turn status only for live agents (not shells); reads a bounded transcript tail.
       if (live.state === "running" && live.provider !== "shell") {
         const turn = this.readAgentTurn(live.id, userId);
-        const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192)) : null;
+        const terminalText = live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192);
+        const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(terminalText) : live.provider === "acp" ? acpTerminalStatus(terminalText) : null;
         const status = agentStatus({ alive: live.isAlive, sessionState: live.state, turn, outputQuietMs: Date.now() - live.lastActivity, transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
         if (status === "working" || status === "idle" || status === "waiting-for-input") summary.activity = status;
       }
@@ -1909,8 +1916,13 @@ export class SessionManager {
     if (row.provider === "antigravity") {
       const text = antigravityPrompt(wiredBlock, resuming ? undefined : prompt, resuming);
       if (text) args.push(...(definition.promptArgs?.(text) ?? ["--", text]));
-    } else if (!resuming && prompt) args.push(...(definition.promptArgs?.(prompt) ?? ["--", prompt]));
+    } else if (!resuming && prompt && row.provider !== "acp") args.push(...(definition.promptArgs?.(prompt) ?? ["--", prompt]));
     const env = buildSessionEnv(this.config, row.provider, profile, row.id);
+    if (row.provider === "acp") {
+      env.FLOQ_ACP_AUTO_APPROVE = profile.acpAutoApprove ? "1" : "0";
+      env.FLOQ_ACP_SESSION_ID = resume ? providerId ?? "" : "";
+      if (!resume && prompt) env.FLOQ_ACP_INITIAL_PROMPT = prompt;
+    }
     // ~/.local/bin first: user-installed tools, including the launchers `apt install` (image/floq-apt) writes there.
     if (this.shards.driver.name === "linux") {
       env.PATH = withUserBin(this.shards.driver.homePath(handle), env.PATH);
@@ -2152,8 +2164,18 @@ export class SessionManager {
     // A resume that outlives the fast-exit window succeeded: the retry counter starts over.
     if (resuming) setTimeout(() => { if (this.live.get(row.id) === session) this.resumeRetries.delete(row.id); }, RESUME_FALLBACK_MS + 1_000).unref();
     let agyTail = "";
+    let acpIdTail = "";
+    const captureAcpSessionId = (text: string) => {
+      if (row.provider !== "acp") return;
+      acpIdTail = (acpIdTail + text).slice(-4096);
+      const match = /\x1b\]0;FLOQ_ACP_SESSION_ID=([^\x07\x1b]+)(?:\x07|\x1b\\)/.exec(acpIdTail);
+      if (!match?.[1]) return;
+      acpIdTail = "";
+      void this.pool.query("UPDATE agent_sessions SET provider_session_id = $2 WHERE id = $1 AND provider = 'acp' AND provider_session_id IS NULL", [row.id, match[1]]).then(() => recordConversation(this.pool, row.id, "acp", match[1]!)).catch(() => undefined);
+    };
     session.subscribe((frame) => {
       if (frame.type === "output") {
+        captureAcpSessionId(frame.data);
         if (row.provider === "antigravity" && agyUsedOauth) {
           // The login picker / an expiry notice means the Google login is dead: stop trusting it, so the next start keeps GEMINI_API_KEY.
           agyTail = stripAnsi(agyTail + frame.data).slice(-400);
@@ -2165,6 +2187,7 @@ export class SessionManager {
       }
       if (frame.type === "exit") void this.onExit(session, frame.session.state, !strictResume && resuming && Date.now() - launchedAt < RESUME_FALLBACK_MS, profile, handle);
     });
+    if (row.provider === "acp") captureAcpSessionId(session.replaySince(0).chunks.map((chunk) => chunk.data).join(""));
 
     if (cliProbe) this.cliProbes.set(row.id, cliProbe);
     await this.pool.query(
@@ -3023,7 +3046,8 @@ export class SessionManager {
     if (!live?.isAlive) return;
     const turn = this.readAgentTurn(id, userId);
     const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192)) : null;
-    const status = agentStatus({ alive: true, sessionState: live.state, turn, outputQuietMs: this.outputQuietMs(id), transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
+    const terminalText = live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192);
+    const status = agentStatus({ alive: true, sessionState: live.state, turn, outputQuietMs: this.outputQuietMs(id), transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus: live.provider === "acp" ? acpTerminalStatus(terminalText) : terminalStatus });
     if (live.state === "starting" || status === "working") throw conflict("This agent is still working on its current turn. Wait for it to finish before switching.", "session_busy");
   }
 

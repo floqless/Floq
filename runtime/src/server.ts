@@ -33,6 +33,7 @@ import type { PatchSecret, PutSecret, Vault } from "./vault.js";
 import { listProviders } from "./providers.js";
 import { IdempotencyCache } from "./idempotency.js";
 import type { SettingsPatch, SettingsStore } from "./settings.js";
+import { acpAgents } from "./acp/agents.js";
 import type { Session } from "./session.js";
 import type { GitReview } from "./gitReview.js";
 import type { Artifacts } from "./artifacts.js";
@@ -664,9 +665,9 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         }
         case "agents/models": {
           const requested = body.provider;
-          if (requested !== undefined && requested !== "claude" && requested !== "codex" && requested !== "opencode" && requested !== "antigravity") throw badRequest("provider must be claude, codex, opencode or antigravity");
+          if (requested !== undefined && requested !== "claude" && requested !== "codex" && requested !== "opencode" && requested !== "antigravity" && requested !== "acp") throw badRequest("provider must be claude, codex, opencode, antigravity or acp");
           return send(res, 200, {
-            models: markRecommended(await selectableAgentModels(config, (id) => manager.codexModels(id), userId, requested, (id) => manager.cliModels(userId, id))),
+            models: markRecommended(await selectableAgentModels(config, (id) => manager.codexModels(id), userId, requested, (id) => manager.cliModels(userId, id), async () => acpAgents(await settings.profile(userId)).filter((agent) => agent.installed).map((agent) => ({ id: agent.id, label: agent.label })))),
           });
         }
         case "agents/models/explain": {
@@ -1081,6 +1082,12 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         const entry = providers.find((provider) => provider.id === id);
         if (entry) entry.models = [{ id: "default", label: "Default", description: "Uses the CLI's default model", default: true }, ...(await manager.cliModels(userId, id))];
       }
+      const acp = providers.find((provider) => provider.id === "acp");
+      if (acp) {
+        const agents = acpAgents(await settings.profile(userId));
+        acp.available = agents.some((agent) => agent.installed);
+        acp.models = agents.filter((agent) => agent.installed).map((agent) => ({ id: agent.id, label: agent.label }));
+      }
       // Antigravity authenticates with a Google login (token file agy keeps in the home) or GEMINI_API_KEY from the vault: tell the UI.
       const antigravity = providers.find((provider) => provider.id === "antigravity");
       if (antigravity) {
@@ -1090,7 +1097,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         antigravity.oauthConnected = await agyConnected(userId);
       }
       return send(res, 200, {
-        server: info(),
+        server: { ...info(), providers: providers.filter((provider) => provider.available).map((provider) => provider.id) },
         providers,
         githubConfigured: Boolean(config.githubClientId),
       });
@@ -1145,6 +1152,9 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         if (browser && (body.agentBrowser !== undefined || body.agentBrowserEgress !== undefined)) void browser.onToggle(userId).catch((error) => log.warn("browser.toggle_failed", { userId, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
         return send(res, 200, { settings: updated });
       }
+    }
+    if (url.pathname === "/v1/acp/agents" && method === "GET") {
+      return send(res, 200, { agents: acpAgents(await settings.profile(userId)) });
     }
 
     const organizationRoute = await routeOrganizations({

@@ -161,6 +161,8 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
         ));
     ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS opencode_auto_approve BOOLEAN NOT NULL DEFAULT TRUE;
     ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS antigravity_auto_approve BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS acp_auto_approve BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS acp_agents JSONB NOT NULL DEFAULT '[]'::jsonb;
     ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS git_coauthor BOOLEAN NOT NULL DEFAULT TRUE;
     ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS always_recruit_subagents BOOLEAN NOT NULL DEFAULT TRUE;
     ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS allow_cross_project_agents BOOLEAN NOT NULL DEFAULT TRUE;

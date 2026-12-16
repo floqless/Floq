@@ -1,13 +1,13 @@
 import type { ModelDecision } from "./plugins/modelAdvisor.js";
 import type { ReasoningEffort } from "./plugins/sdk.js";
-export type ProviderId = "claude" | "codex" | "opencode" | "antigravity" | "shell";
+export type ProviderId = "claude" | "codex" | "opencode" | "antigravity" | "acp" | "shell";
 
-export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "opencode", "antigravity", "shell"];
+export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp", "shell"];
 
 /** Providers authenticated by an API key / env var from the vault (no subscription login broker). */
 export type KeyProviderId = "opencode" | "antigravity";
 /** Providers `floq recruit` / `floq subagent recruit` may start (never the plain shell). */
-export const RECRUIT_PROVIDERS: readonly ProviderId[] = ["claude", "codex", "opencode", "antigravity"];
+export const RECRUIT_PROVIDERS: readonly ProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp"];
 export const KEY_PROVIDER_IDS: readonly KeyProviderId[] = ["opencode", "antigravity"];
 
 export type SessionState = "starting" | "running" | "sleeping" | "exited" | "failed";
