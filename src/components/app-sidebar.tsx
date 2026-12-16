@@ -35,6 +35,30 @@ export function AppSidebar() {
     const pluginViews = usePlugins().views;
     const { setOpenMobile } = useSidebar();
     const inboxUnread = useInboxBadge();
+    // Inbox leads the navigation; the other plugin views stay below the separator.
+    const inboxView = pluginViews.find((item) => item.label === "Inbox");
+    const otherPluginViews = pluginViews.filter((item) => item !== inboxView);
+    const renderPluginItem = (item: (typeof pluginViews)[number]) => {
+        const id = `${item.pluginId}/${item.viewId}`;
+        const active = view === "plugin" && pluginViewId === id;
+        const Icon = resolvePluginIcon(item.icon);
+        return (
+            <SidebarMenuItem key={id}>
+                <SidebarMenuButton
+                    tooltip={item.label}
+                    isActive={active}
+                    aria-current={active ? "page" : undefined}
+                    data-plugin-nav={id}
+                    className="h-8 text-[13px]"
+                    onClick={() => { navigate("plugin", id); setOpenMobile(false); }}
+                >
+                    <Icon stroke={1.5} />
+                    <span>{item.label}</span>
+                    {item === inboxView && inboxUnread > 0 && <span className="ml-auto text-[11px] tabular-nums text-muted-foreground" aria-label={`${inboxUnread} unread`}>{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
+                </SidebarMenuButton>
+            </SidebarMenuItem>
+        );
+    };
 
     return (
         <>
@@ -65,6 +89,7 @@ export function AppSidebar() {
                     <SidebarGroup>
                         <SidebarGroupContent>
                             <SidebarMenu className="sidebar-nav gap-0.5 group-data-[collapsible=icon]:gap-0">
+                                {inboxView && renderPluginItem(inboxView)}
                                 {NAV.map((item) => (
                                     <SidebarMenuItem key={item.view}>
                                         <SidebarMenuButton
@@ -80,31 +105,11 @@ export function AppSidebar() {
                                     </SidebarMenuItem>
                                 ))}
                             </SidebarMenu>
-                            {pluginViews.length > 0 && (
+                            {otherPluginViews.length > 0 && (
                                 <>
                                     <SidebarSeparator className="mx-0 my-1.5" />
                                     <SidebarMenu aria-label="Plugins" className="sidebar-nav gap-0.5 group-data-[collapsible=icon]:gap-0">
-                                        {pluginViews.map((item) => {
-                                            const id = `${item.pluginId}/${item.viewId}`;
-                                            const active = view === "plugin" && pluginViewId === id;
-                                            const Icon = resolvePluginIcon(item.icon);
-                                            return (
-                                                <SidebarMenuItem key={id}>
-                                                    <SidebarMenuButton
-                                                        tooltip={item.label}
-                                                        isActive={active}
-                                                        aria-current={active ? "page" : undefined}
-                                                        data-plugin-nav={id}
-                                                        className="h-8 text-[13px]"
-                                                        onClick={() => { navigate("plugin", id); setOpenMobile(false); }}
-                                                    >
-                                                        <Icon stroke={1.5} />
-                                                        <span>{item.label}</span>
-                                                        {item.label === "Inbox" && inboxUnread > 0 && <span className="ml-auto text-[11px] tabular-nums text-muted-foreground" aria-label={`${inboxUnread} unread`}>{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
-                                                    </SidebarMenuButton>
-                                                </SidebarMenuItem>
-                                            );
-                                        })}
+                                        {otherPluginViews.map(renderPluginItem)}
                                     </SidebarMenu>
                                 </>
                             )}
