@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   IconAlertTriangle,
   IconChevronDown,
@@ -33,17 +33,20 @@ import {
   buildCategoryRows,
   compactStatusLine,
   computeDiskSummary,
-  topReclaimable,
   computeVirtualRange,
   explainEntryReason,
   explainError,
   formatAbsoluteDate,
   formatBytes,
   formatDuration,
+  formatLastRunLine,
   formatRelativeTime,
   formatWhen,
+  fullViewStatusLine,
+  partitionCategoryRows,
   rule,
   size,
+  topReclaimable,
   triggerLabel,
   type CategoryId,
   type CategoryProgress,
@@ -90,6 +93,8 @@ export interface ViewProps {
   expanded?: boolean;
   /** Compact summary for the footer popover; the full manager is rendered otherwise. */
   compact?: boolean;
+  /** True when hosted inside the Dialog shell that already provides the "Storage" header. */
+  inDialog?: boolean;
   onOpenFull?: () => void;
   onScan: () => void;
   onClean: (categories: string[]) => void;
@@ -106,23 +111,26 @@ export interface ViewProps {
 export function StorageSenseSkeleton() {
   return (
     <div className="space-y-4" aria-busy="true" aria-label="Loading Storage Sense">
-      <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+      <div className="space-y-3 border-b border-border pb-4">
         <div className="flex items-center justify-between gap-2">
-          <Skeleton className="h-5 w-24" rows={1} />
-          <Skeleton className="h-7 w-20" rows={1} />
+          <Skeleton className="h-7 w-40" rows={1} />
+          <Skeleton className="h-4 w-36" rows={1} />
         </div>
-        <Skeleton className="h-7 w-48" rows={1} />
         <Skeleton className="h-2 w-full rounded-full" rows={1} />
-        <Skeleton className="h-4 w-56" rows={1} />
+        <Skeleton className="h-4 w-64" rows={1} />
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <Skeleton className="h-8 w-36" rows={1} />
+          <Skeleton className="h-8 w-20" rows={1} />
+        </div>
       </div>
-      <div className="rounded-xl border border-border bg-card divide-y divide-border">
+      <div className="divide-y divide-border rounded-xl border border-border bg-card">
         {[0, 1, 2, 3, 4].map((i) => (
-          <div key={i} className="flex items-center justify-between gap-3 px-3.5 py-3">
-            <div className="space-y-1.5 flex-1">
+          <div key={i} className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="flex-1 space-y-1.5">
               <Skeleton className="h-4 w-36" rows={1} />
-              <Skeleton className="h-3 w-56" rows={1} />
+              <Skeleton className="h-3 w-64" rows={1} />
             </div>
-            <Skeleton className="h-5 w-16" rows={1} />
+            <Skeleton className="h-5 w-20" rows={1} />
           </div>
         ))}
       </div>
@@ -140,6 +148,7 @@ const RunningStrip = memo(function RunningStrip({
   freedBytes,
   cancelling,
   onCancel,
+  inline = false,
 }: {
   phase: "usage" | "analyze" | "clean" | "idle";
   category?: string;
@@ -150,6 +159,7 @@ const RunningStrip = memo(function RunningStrip({
   freedBytes?: number;
   cancelling?: boolean;
   onCancel?: () => void;
+  inline?: boolean;
 }) {
   const phaseTitle =
     phase === "clean"
@@ -181,18 +191,24 @@ const RunningStrip = memo(function RunningStrip({
       role="status"
       aria-live="polite"
       data-testid="ss-running"
-      className="rounded-lg border border-border bg-muted/40 px-3 py-2.5 space-y-2"
+      className={cn(
+        "space-y-1.5",
+        !inline && "rounded-lg border border-border bg-muted/40 px-3 py-2.5",
+      )}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-foreground">{phaseTitle}</p>
-          {details.length > 0 && (
-            <p className="truncate text-xs text-muted-foreground tabular-nums">
-              {details.join(" · ")}
-            </p>
-          )}
+          <p className="text-xs font-medium text-foreground">
+            {phaseTitle}
+            {details.length > 0 && (
+              <span className="font-normal text-muted-foreground tabular-nums">
+                {" · "}
+                {details.join(" · ")}
+              </span>
+            )}
+          </p>
         </div>
-        {onCancel && (
+        {!inline && onCancel && (
           <Button
             type="button"
             variant="ghost"
@@ -218,14 +234,16 @@ const RunningStrip = memo(function RunningStrip({
   );
 });
 
-const DiskSummaryCard = memo(function DiskSummaryCard({
+const DiskSummarySection = memo(function DiskSummarySection({
   state,
+  inDialog,
   running,
   runningPhase,
   liveEvent,
   cancelling,
   selectedBytes,
   selectedCount,
+  selectedCategories,
   previewOnlyBytes,
   hasAnalysis,
   onScan,
@@ -235,12 +253,14 @@ const DiskSummaryCard = memo(function DiskSummaryCard({
   now,
 }: {
   state: StorageSenseState;
+  inDialog: boolean;
   running: boolean;
   runningPhase: "usage" | "analyze" | "clean" | "idle";
   liveEvent?: ReportEventPayload | null;
   cancelling?: boolean;
   selectedBytes: number;
   selectedCount: number;
+  selectedCategories: number;
   previewOnlyBytes: number;
   hasAnalysis: boolean;
   onScan: () => void;
@@ -250,32 +270,7 @@ const DiskSummaryCard = memo(function DiskSummaryCard({
   now: number;
 }) {
   const disk = computeDiskSummary(state);
-  const lastReport = state.report;
-  const lastHistory = state.history.find((h) => !h.dryRun) ?? state.history[0] ?? null;
-
-  let lastRunLine: string;
-  if (lastReport) {
-    const freed = lastReport.freedBytes > 0 ? `freed ${formatBytes(lastReport.freedBytes)}` : "nothing needed removing";
-    const statusNote = lastReport.cancelled
-      ? "cancelled"
-      : lastReport.partial
-        ? "partial"
-        : lastReport.counts.failed > 0
-          ? `${lastReport.counts.failed} failed`
-          : freed;
-    lastRunLine = `Last run ${formatRelativeTime(Date.parse(lastReport.at), now)} (${statusNote})`;
-  } else if (lastHistory) {
-    if (lastHistory.status === "error") {
-      lastRunLine = `Last run failed ${formatRelativeTime(Date.parse(lastHistory.at), now)}`;
-    } else if (lastHistory.cancelled) {
-      lastRunLine = `Last run cancelled ${formatRelativeTime(Date.parse(lastHistory.at), now)}`;
-    } else {
-      const freed = lastHistory.freedBytes > 0 ? `freed ${formatBytes(lastHistory.freedBytes)}` : "nothing removed";
-      lastRunLine = `Last run ${formatRelativeTime(Date.parse(lastHistory.at), now)} (${freed})`;
-    }
-  } else {
-    lastRunLine = "No cleanup has run yet";
-  }
+  const lastRunLine = formatLastRunLine(state, now);
 
   const modeLabel =
     state.mode === "clean"
@@ -291,57 +286,52 @@ const DiskSummaryCard = memo(function DiskSummaryCard({
         : "runs when awake"
       : null;
 
+  const scheduleSummary = `${modeLabel}${nextSchedule ? ` · ${nextSchedule}` : ""}`;
+  const status = fullViewStatusLine({
+    awake: state.awake,
+    lowSpace: state.lowSpace,
+    lowSpaceUnfixable: state.lowSpaceUnfixable === true,
+    hasAnalysis,
+    selectedBytes,
+    selectedCategories,
+    previewOnlyBytes,
+    lastError: state.lastError,
+    now,
+  });
+
   const canClean = !running && state.awake && selectedCount > 0 && selectedBytes > 0;
-  const barTone =
-    disk?.level === "critical"
-      ? "bg-destructive"
-      : disk?.level === "warning"
-        ? "bg-amber-500"
-        : "bg-primary";
+  // Red appears at most once: on the critical disk bar, or on the error/critical text when no red bar is shown.
+  const showRedBar = disk?.level === "critical" && !status.isError;
+  const barTone = showRedBar
+    ? "bg-destructive"
+    : disk?.level === "warning"
+      ? "bg-amber-500"
+      : "bg-primary";
 
   return (
-    <section className="rounded-xl border border-border bg-card p-4 space-y-3.5" aria-label="Disk summary">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-sm font-medium text-foreground">Storage</h2>
-          <p className="break-words text-xs text-muted-foreground">
+    <section className="space-y-3 border-b border-border pb-4" aria-label="Disk summary">
+      {!inDialog && (
+        <div className="space-y-1">
+          <h2 className="text-base font-medium leading-none text-foreground">Storage</h2>
+          <p className="text-xs leading-relaxed text-muted-foreground">
             Safely removes leftover agent data. Active sessions, unsaved git work, and Artifacts are never touched.
           </p>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={onOpenSettings}
-          aria-label="Storage Sense settings"
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-        >
-          <IconSettings size={14} aria-hidden="true" />
-          Settings
-        </Button>
-      </div>
+      )}
 
       {disk ? (
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span className="text-2xl font-semibold tracking-tight tabular-nums text-foreground" data-testid="ss-free">
-                {formatBytes(disk.freeBytes > 0 ? disk.freeBytes : undefined)}
-                {disk.totalBytes > 0 ? " free" : `${disk.freePercent}% free`}
-              </span>
-              {disk.totalBytes > 0 && (
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {formatBytes(disk.usedBytes)} used of {formatBytes(disk.totalBytes)}
-                </span>
-              )}
-            </div>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <span
-              className={cn(
-                "text-xs font-medium tabular-nums",
-                disk.level === "critical" ? "text-destructive" : "text-muted-foreground",
-              )}
+              className="text-2xl font-semibold tracking-tight tabular-nums text-foreground"
+              data-testid="ss-free"
             >
-              {disk.usedPercent}% used
+              {disk.totalBytes > 0 ? `${formatBytes(disk.freeBytes)} free` : `${disk.freePercent}% free`}
+            </span>
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {disk.totalBytes > 0
+                ? `${formatBytes(disk.usedBytes)} used of ${formatBytes(disk.totalBytes)} · ${disk.usedPercent}% used`
+                : `${disk.usedPercent}% used`}
             </span>
           </div>
 
@@ -355,7 +345,10 @@ const DiskSummaryCard = memo(function DiskSummaryCard({
           >
             <div
               data-level={disk.level === "critical" ? "error" : disk.level === "warning" ? "warning" : "ok"}
-              className={cn("h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none", barTone)}
+              className={cn(
+                "h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none",
+                barTone,
+              )}
               style={{ width: `${Math.min(100, Math.max(0, disk.usedPercent))}%` }}
             />
           </div>
@@ -366,148 +359,158 @@ const DiskSummaryCard = memo(function DiskSummaryCard({
         </p>
       )}
 
-      {state.lowSpace && (
-        <div
-          role="status"
-          data-testid={state.lowSpaceUnfixable ? "ss-unfixable" : "ss-low-space"}
-          className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-        >
-          <IconAlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <p className="min-w-0 leading-relaxed">
-            {state.lowSpaceUnfixable
-              ? "Disk space is low, and nothing of yours is safe to remove. Space is held by protected folders (Projects, Artifacts) or other users sharing this disk."
-              : "Disk space is running low. Analyze and clean up unused agent data below."}
+      <div className="space-y-1">
+        {running ? (
+          <RunningStrip
+            inline
+            phase={runningPhase}
+            category={liveEvent?.category}
+            categoriesDone={liveEvent?.categoriesDone}
+            categoriesTotal={liveEvent?.categoriesTotal}
+            items={liveEvent?.items}
+            bytes={liveEvent?.bytes}
+            freedBytes={liveEvent?.freedBytes}
+          />
+        ) : status.isError ? (
+          <div
+            role="alert"
+            data-testid="ss-error"
+            className="flex items-start gap-2 text-xs text-destructive"
+          >
+            <IconAlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <p className="min-w-0 leading-relaxed">{status.text}</p>
+          </div>
+        ) : status.tone === "critical" ? (
+          <div
+            role="status"
+            data-testid={state.lowSpaceUnfixable ? "ss-unfixable" : "ss-low-space"}
+            className={cn(
+              "flex items-start gap-2 text-xs font-medium",
+              showRedBar ? "text-foreground" : "text-destructive",
+            )}
+          >
+            <IconAlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <p className="min-w-0 leading-relaxed">{status.text}</p>
+          </div>
+        ) : !state.awake ? (
+          <div
+            role="status"
+            data-testid="ss-asleep"
+            className="flex items-start gap-2 text-xs text-muted-foreground"
+          >
+            <IconLock size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <p className="min-w-0 leading-relaxed">{status.text}</p>
+          </div>
+        ) : (
+          <p
+            role="status"
+            data-testid={hasAnalysis && selectedBytes === 0 ? "ss-nothing" : undefined}
+            className={cn(
+              "min-w-0 text-xs leading-relaxed",
+              status.tone === "normal" ? "font-medium text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {status.text}
           </p>
-        </div>
-      )}
+        )}
 
-      {!state.awake && (
-        <div
-          data-testid="ss-asleep"
-          className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+        <p
+          className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-muted-foreground"
+          data-testid="ss-schedule"
         >
-          <IconLock size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <p className="min-w-0 leading-relaxed">
-            Your workspace is asleep or locked. Showing cached results until it wakes up.
-          </p>
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground" data-testid="ss-schedule">
-        <span className="min-w-0 break-words" data-testid="ss-last">{lastRunLine}</span>
-        <span className="tabular-nums">
-          {modeLabel}
-          {nextSchedule ? ` · ${nextSchedule}` : ""}
-        </span>
+          {lastRunLine && (
+            <>
+              <span data-testid="ss-last">{lastRunLine}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
+          <span>{scheduleSummary}</span>
+        </p>
       </div>
 
-      {running && (
-        <RunningStrip
-          phase={runningPhase}
-          category={liveEvent?.category}
-          categoriesDone={liveEvent?.categoriesDone}
-          categoriesTotal={liveEvent?.categoriesTotal}
-          items={liveEvent?.items}
-          bytes={liveEvent?.bytes}
-          freedBytes={liveEvent?.freedBytes}
-          cancelling={cancelling}
-          onCancel={onCancel}
-        />
-      )}
-
-      <div className="flex flex-wrap items-center gap-2 pt-0.5">
-        {selectedCount > 0 && selectedBytes > 0 ? (
-          <>
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {running ? (
+            onCancel && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={cancelling}
+                onClick={onCancel}
+              >
+                <IconX size={14} aria-hidden="true" />
+                {cancelling ? "Cancelling…" : "Cancel"}
+              </Button>
+            )
+          ) : selectedCount > 0 && selectedBytes > 0 ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canClean}
+                onClick={onRequestClean}
+              >
+                <IconTrash size={14} aria-hidden="true" />
+                Clean up {formatBytes(selectedBytes)}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!state.awake}
+                onClick={onScan}
+              >
+                <IconRefresh size={14} aria-hidden="true" />
+                {status.isError ? "Retry" : "Analyze"}
+              </Button>
+            </>
+          ) : status.isError ? (
             <Button
               type="button"
               size="sm"
-              className="flex-1 sm:flex-none"
-              disabled={!canClean}
-              onClick={onRequestClean}
-            >
-              <IconTrash size={14} aria-hidden="true" />
-              Clean up {formatBytes(selectedBytes)}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={running || !state.awake}
+              disabled={!state.awake}
               onClick={onScan}
             >
               <IconRefresh size={14} aria-hidden="true" />
-              Analyze
+              Retry
             </Button>
-          </>
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            className="flex-1 sm:flex-none"
-            disabled={running || !state.awake}
-            onClick={onScan}
-          >
-            <IconRefresh size={14} aria-hidden="true" />
-            {running ? "Analyzing…" : hasAnalysis ? "Analyze again" : "Analyze"}
-          </Button>
-        )}
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              disabled={!state.awake}
+              onClick={onScan}
+            >
+              <IconRefresh size={14} aria-hidden="true" />
+              {hasAnalysis ? "Analyze again" : "Analyze"}
+            </Button>
+          )}
+        </div>
 
-        {!running && hasAnalysis && selectedBytes === 0 && (
-          <span className="min-w-0 break-words text-xs text-muted-foreground" data-testid="ss-nothing">
-            {previewOnlyBytes > 0
-              ? `${formatBytes(previewOnlyBytes)} found in preview-only categories`
-              : "Nothing to clean right now"}
-          </span>
-        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onOpenSettings}
+          aria-label="Storage Sense settings"
+          className="text-muted-foreground hover:text-foreground"
+        >
+          <IconSettings size={14} aria-hidden="true" />
+          Settings
+        </Button>
       </div>
     </section>
   );
 });
 
-const ErrorBanner = memo(function ErrorBanner({
-  error,
-  awake,
-  running,
-  onRetry,
-  now,
+const CategoryItemRow = memo(function CategoryItemRow({
+  entry,
+  virtualize,
 }: {
-  error: { at: string; trigger: string; message: string };
-  awake: boolean;
-  running: boolean;
-  onRetry: () => void;
-  now: number;
+  entry: Entry;
+  virtualize: boolean;
 }) {
-  const explained = explainError(error.message);
-  return (
-    <div
-      role="alert"
-      data-testid="ss-error"
-      className="flex items-start justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
-    >
-      <div className="flex min-w-0 items-start gap-2">
-        <IconAlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-        <div className="min-w-0 space-y-0.5">
-          <p className="font-medium">
-            {triggerLabel(error.trigger)} failed ({formatRelativeTime(Date.parse(error.at), now)})
-          </p>
-          <p className="break-words opacity-90">{explained.summary}</p>
-        </div>
-      </div>
-      <Button
-        type="button"
-        variant="outline"
-        size="xs"
-        disabled={running || !awake}
-        onClick={onRetry}
-        className="shrink-0 border-destructive/40 text-destructive hover:bg-destructive/15"
-      >
-        Retry
-      </Button>
-    </div>
-  );
-});
-
-const CategoryItemRow = memo(function CategoryItemRow({ entry }: { entry: Entry }) {
   const reasonText = explainEntryReason(entry);
   const sizeLabel = entry.bytes
     ? `${entry.bytesApprox ? "≥ " : ""}${formatBytes(entry.bytes)}`
@@ -517,16 +520,23 @@ const CategoryItemRow = memo(function CategoryItemRow({ entry }: { entry: Entry 
 
   return (
     <div
-      className="flex items-start justify-between gap-3 px-3 py-2 text-xs"
+      className="flex items-start justify-between gap-3 px-4 py-2 text-xs"
       style={{ minHeight: ITEM_ROW_HEIGHT }}
     >
       <div className="min-w-0 flex-1 space-y-0.5">
-        <div className="truncate font-mono text-[11px] text-foreground" title={entry.label}>
+        <div
+          className={cn(
+            "font-mono text-[11px] text-foreground",
+            virtualize ? "truncate" : "break-all",
+          )}
+          title={entry.label}
+        >
           {entry.label}
         </div>
         <div
           className={cn(
-            "truncate text-[11px]",
+            "text-[11px] leading-relaxed",
+            virtualize ? "truncate" : "break-words",
             entry.attention ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground",
           )}
           title={reasonText}
@@ -555,7 +565,7 @@ const CategoryItemsList = memo(function CategoryItemsList({
 
   if (entries.length === 0) {
     return (
-      <div className="border-t border-border bg-muted/20 px-3.5 py-2.5 text-xs text-muted-foreground">
+      <div className="border-t border-border bg-muted/25 px-4 py-2.5 text-xs text-muted-foreground">
         {hasAnalysis
           ? "No items found in this category during the last analysis."
           : "Run Analyze to scan items in this category."}
@@ -577,7 +587,7 @@ const CategoryItemsList = memo(function CategoryItemsList({
   const visibleEntries = entries.slice(range.start, range.end);
 
   return (
-    <div className="border-t border-border bg-muted/20">
+    <div className="border-t border-border bg-muted/25">
       <div
         ref={containerRef}
         onScroll={virtualize ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
@@ -591,18 +601,26 @@ const CategoryItemsList = memo(function CategoryItemsList({
               style={{ transform: `translateY(${range.offsetTop}px)` }}
             >
               {visibleEntries.map((entry) => (
-                <CategoryItemRow key={`${entry.category}:${entry.label}`} entry={entry} />
+                <CategoryItemRow
+                  key={`${entry.category}:${entry.label}`}
+                  entry={entry}
+                  virtualize
+                />
               ))}
             </div>
           </div>
         ) : (
           visibleEntries.map((entry) => (
-            <CategoryItemRow key={`${entry.category}:${entry.label}`} entry={entry} />
+            <CategoryItemRow
+              key={`${entry.category}:${entry.label}`}
+              entry={entry}
+              virtualize={false}
+            />
           ))
         )}
       </div>
       {truncated && (
-        <p className="border-t border-border/70 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <p className="border-t border-border/70 px-4 py-1.5 text-[11px] text-muted-foreground">
           Showing the top {entries.length} largest items in this category.
         </p>
       )}
@@ -615,6 +633,7 @@ const CategoryRow = memo(function CategoryRow({
   checked,
   expanded,
   hasAnalysis,
+  showSelectionSlot,
   toggling,
   onTogglePick,
   onToggleExpand,
@@ -624,16 +643,19 @@ const CategoryRow = memo(function CategoryRow({
   checked: boolean;
   expanded: boolean;
   hasAnalysis: boolean;
+  showSelectionSlot: boolean;
   toggling: boolean;
   onTogglePick: (key: string) => void;
   onToggleExpand: (key: string) => void;
   onToggleAutoClean?: (key: CategoryId, enabled: boolean) => void;
 }) {
   const detailsId = `ss-cat-items-${row.key}`;
+  const switchId = `ss-auto-${row.key}`;
   const totalCount = row.reclaimableCount + row.keptCount;
+  const hasItemsToInspect = row.entries.length > 0;
 
   let metricPrimary = "—";
-  let metricSecondary = row.ruleText ?? "";
+  let metricSecondary = "Not analyzed";
   if (hasAnalysis) {
     if (row.reclaimableCount > 0) {
       metricPrimary = formatBytes(row.reclaimableBytes);
@@ -645,89 +667,115 @@ const CategoryRow = memo(function CategoryRow({
       metricSecondary = `${row.keptCount} kept`;
     } else {
       metricPrimary = "0 B";
-      metricSecondary = row.autoCleanEnabled ? "Clean" : "Off";
+      metricSecondary = "Empty";
     }
   } else if (!row.autoCleanEnabled) {
-    metricPrimary = "Off";
-    metricSecondary = row.key === "idleCheckout" ? "Preview only" : "Disabled";
-  } else if (row.ruleText) {
-    metricPrimary = row.ruleText;
-    metricSecondary = "";
+    metricSecondary = row.key === "idleCheckout" ? "Preview only" : "Auto-clean off";
   }
+
+  const ruleSummary = row.autoCleanEnabled
+    ? row.ruleText ?? "Enabled"
+    : row.key === "idleCheckout"
+      ? "Auto-clean off · preview only"
+      : "Auto-clean off";
 
   return (
     <div data-category={row.key}>
-      <div className="flex items-center gap-2.5 px-3 py-2.5">
-        {row.canCleanNow ? (
-          <Checkbox
-            checked={checked}
-            onCheckedChange={() => onTogglePick(row.key)}
-            aria-label={`Include ${row.label} in cleanup`}
-          />
-        ) : (
-          <span className="w-4 shrink-0" aria-hidden="true" />
-        )}
-
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={detailsId}
-          onClick={() => onToggleExpand(row.key)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="shrink-0 text-muted-foreground">
-            {expanded ? (
-              <IconChevronDown size={14} aria-hidden="true" />
+      <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          {showSelectionSlot && (
+            row.canCleanNow ? (
+              <Checkbox
+                checked={checked}
+                onCheckedChange={() => onTogglePick(row.key)}
+                aria-label={`Include ${row.label} in cleanup`}
+                className="mt-0.5"
+              />
             ) : (
-              <IconChevronRight size={14} aria-hidden="true" />
-            )}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-[13px] font-medium text-foreground">{row.label}</span>
+              <span className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            )
+          )}
+
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-[13px] font-medium text-foreground">{row.label}</span>
               {row.attentionCount > 0 && (
-                <IconAlertTriangle
-                  size={12}
-                  className="shrink-0 text-amber-600 dark:text-amber-400"
-                  aria-label={`${row.attentionCount} kept item(s) need attention`}
-                />
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+                  <IconAlertTriangle size={12} aria-hidden="true" />
+                  {row.attentionCount} kept needs attention
+                </span>
               )}
             </div>
-            <p className="truncate text-xs text-muted-foreground">{row.description}</p>
+
+            <p className="text-xs leading-relaxed text-muted-foreground">{row.description}</p>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] text-muted-foreground">
+              <span>{ruleSummary}</span>
+              {hasItemsToInspect ? (
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  aria-controls={detailsId}
+                  onClick={() => onToggleExpand(row.key)}
+                  className="-mx-1.5 inline-flex min-h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-foreground/85 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {expanded ? (
+                    <IconChevronDown size={13} aria-hidden="true" />
+                  ) : (
+                    <IconChevronRight size={13} aria-hidden="true" />
+                  )}
+                  {expanded
+                    ? "Hide items"
+                    : `View ${row.entries.length} ${row.entries.length === 1 ? "item" : "items"}`}
+                </button>
+              ) : (
+                hasAnalysis && totalCount > 0 && (
+                  <span className="tabular-nums">
+                    {totalCount} {totalCount === 1 ? "item" : "items"}
+                  </span>
+                )
+              )}
+            </div>
           </div>
-          <div className="shrink-0 text-right tabular-nums">
+        </div>
+
+        <div
+          className={cn(
+            "flex shrink-0 items-center justify-between gap-4 sm:justify-end",
+            showSelectionSlot ? "pl-7 sm:pl-0" : "pl-0",
+          )}
+        >
+          <div className="text-left tabular-nums sm:min-w-20 sm:text-right">
             <div
               className={cn(
-                "text-[13px] font-medium",
-                row.canCleanNow
-                  ? "text-foreground"
-                  : row.previewOnly
-                    ? "text-muted-foreground"
-                    : "text-muted-foreground",
+                "text-[13px] font-semibold",
+                row.reclaimableBytes > 0 ? "text-foreground" : "text-muted-foreground",
               )}
             >
               {metricPrimary}
             </div>
-            {metricSecondary && (
-              <div className="text-[11px] text-muted-foreground">{metricSecondary}</div>
-            )}
+            <div className="text-[11px] text-muted-foreground">{metricSecondary}</div>
           </div>
-        </button>
 
-        {onToggleAutoClean && (
-          <div className="shrink-0 pl-1" title={row.ruleText ?? "Auto-clean"}>
-            <Switch
-              size="sm"
-              checked={row.autoCleanEnabled}
-              disabled={toggling}
-              aria-label={`Auto-clean ${row.label}`}
-              onCheckedChange={(next) => onToggleAutoClean(row.key, next)}
-            />
-          </div>
-        )}
+          {onToggleAutoClean && (
+            <label
+              htmlFor={switchId}
+              className="inline-flex min-h-6 cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none"
+            >
+              <span>Auto-clean</span>
+              <Switch
+                id={switchId}
+                size="sm"
+                checked={row.autoCleanEnabled}
+                disabled={toggling}
+                onCheckedChange={(next) => onToggleAutoClean(row.key, next)}
+              />
+            </label>
+          )}
+        </div>
       </div>
 
-      {expanded && (
+      {expanded && hasItemsToInspect && (
         <div id={detailsId}>
           <CategoryItemsList
             entries={row.entries}
@@ -781,6 +829,15 @@ const DiskUsageSection = memo(function DiskUsageSection({
         ? `as of ${formatRelativeTime(state.folders.at, now)}${state.folders.partial ? " · partial" : ""}`
         : null;
 
+  const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const next = tab === "areas" ? "folders" : "areas";
+      setTab(next);
+      document.getElementById(`ss-tab-${next}`)?.focus();
+    }
+  };
+
   return (
     <section className="space-y-2" aria-label="What uses your disk">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -794,12 +851,16 @@ const DiskUsageSection = memo(function DiskUsageSection({
           className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-[11px]"
         >
           <button
+            id="ss-tab-areas"
             type="button"
             role="tab"
             aria-selected={tab === "areas"}
+            aria-controls="ss-tabpanel-areas"
+            tabIndex={tab === "areas" ? 0 : -1}
             onClick={() => setTab("areas")}
+            onKeyDown={onTabKeyDown}
             className={cn(
-              "rounded-md px-2 py-0.5 font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "min-h-6 rounded-md px-2.5 py-0.5 font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
               tab === "areas"
                 ? "bg-card text-foreground shadow-xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -808,12 +869,16 @@ const DiskUsageSection = memo(function DiskUsageSection({
             Areas
           </button>
           <button
+            id="ss-tab-folders"
             type="button"
             role="tab"
             aria-selected={tab === "folders"}
+            aria-controls="ss-tabpanel-folders"
+            tabIndex={tab === "folders" ? 0 : -1}
             onClick={() => setTab("folders")}
+            onKeyDown={onTabKeyDown}
             className={cn(
-              "rounded-md px-2 py-0.5 font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "min-h-6 rounded-md px-2.5 py-0.5 font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
               tab === "folders"
                 ? "bg-card text-foreground shadow-xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -824,7 +889,12 @@ const DiskUsageSection = memo(function DiskUsageSection({
         </div>
       </div>
 
-      <div className="rounded-xl border border-border bg-card p-3">
+      <div
+        id={tab === "areas" ? "ss-tabpanel-areas" : "ss-tabpanel-folders"}
+        role="tabpanel"
+        aria-labelledby={tab === "areas" ? "ss-tab-areas" : "ss-tab-folders"}
+        className="rounded-xl border border-border bg-card p-3.5"
+      >
         {tab === "areas" ? (
           usageItems.length === 0 ? (
             <p className="text-xs text-muted-foreground">
@@ -887,7 +957,10 @@ const DiskUsageSection = memo(function DiskUsageSection({
                 return (
                   <li key={f.root + f.path} className="space-y-1 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 truncate font-mono text-[11px] text-foreground" title={f.label}>
+                      <span
+                        className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground"
+                        title={f.label}
+                      >
                         {f.label}
                       </span>
                       <span className="shrink-0 tabular-nums text-muted-foreground">
@@ -956,13 +1029,13 @@ const HistorySection = memo(function HistorySection({
         aria-expanded={open}
         aria-controls="ss-history-list"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl"
+        className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
           {open ? (
-            <IconChevronDown size={14} className="text-muted-foreground" aria-hidden="true" />
+            <IconChevronDown size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
           ) : (
-            <IconChevronRight size={14} className="text-muted-foreground" aria-hidden="true" />
+            <IconChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
           )}
           Run history
           <span className="font-normal text-muted-foreground tabular-nums">({history.length})</span>
@@ -990,15 +1063,15 @@ const HistorySection = memo(function HistorySection({
                       : "Nothing needed removing";
 
             return (
-              <li key={h.at + h.trigger} className="flex items-start justify-between gap-3 px-3.5 py-2 text-xs">
+              <li key={h.at + h.trigger} className="flex items-start justify-between gap-3 px-4 py-2.5 text-xs">
                 <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     <span className="font-medium text-foreground">{triggerLabel(h.trigger)}</span>
                     <span className="text-muted-foreground tabular-nums">{formatDuration(h.durationMs)}</span>
                   </div>
                   <p
                     className={cn(
-                      "truncate",
+                      "break-words",
                       h.status === "error" || h.status === "failed" ? "text-destructive" : "text-muted-foreground",
                     )}
                     title={h.error ?? statusText}
@@ -1166,6 +1239,7 @@ export function StorageSenseView({
   busy,
   expanded = false,
   compact = false,
+  inDialog = false,
   onOpenFull,
   onScan,
   onClean,
@@ -1180,6 +1254,7 @@ export function StorageSenseView({
 }: ViewProps) {
   const [unticked, setUnticked] = useState<Set<string>>(() => new Set());
   const [expandedCats, setExpandedCats] = useState<Set<string>>(() => new Set());
+  const [showEmptyCats, setShowEmptyCats] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
@@ -1204,6 +1279,12 @@ export function StorageSenseView({
     [state, progressMap],
   );
 
+  const hasAnalysis = state.analysis?.report != null;
+  const { active: activeRows, empty: emptyRows } = useMemo(
+    () => partitionCategoryRows(categoryRows, hasAnalysis),
+    [categoryRows, hasAnalysis],
+  );
+
   const pickedRows = useMemo(
     () => categoryRows.filter((r) => r.canCleanNow && !unticked.has(r.key)),
     [categoryRows, unticked],
@@ -1224,7 +1305,10 @@ export function StorageSenseView({
     [categoryRows],
   );
 
-  const hasAnalysis = state.analysis?.report != null;
+  const activeHasSelectionSlot = useMemo(
+    () => activeRows.some((r) => r.canCleanNow),
+    [activeRows],
+  );
 
   const togglePick = useCallback((key: string) => {
     setUnticked((prev) => {
@@ -1258,7 +1342,7 @@ export function StorageSenseView({
   );
 
   return (
-    <div className={cn("min-w-0", !compact && "space-y-4")} data-testid="storage-sense-panel">
+    <div className={cn("min-w-0", !compact && "space-y-5")} data-testid="storage-sense-panel">
       {compact ? (
         <CompactSummary
           state={state}
@@ -1275,65 +1359,114 @@ export function StorageSenseView({
           onCancel={onCancel}
           onOpenFull={onOpenFull}
         />
-      ) : (<>
-      <DiskSummaryCard
-        state={state}
-        running={running}
-        runningPhase={runningPhase}
-        liveEvent={liveEvent}
-        cancelling={cancelling}
-        selectedBytes={selectedBytes}
-        selectedCount={selectedCount}
-        previewOnlyBytes={previewOnlyBytes}
-        hasAnalysis={hasAnalysis}
-        onScan={onScan}
-        onRequestClean={() => setConfirmOpen(true)}
-        onCancel={onCancel}
-        onOpenSettings={() => setSettingsOpen(true)}
-        now={now}
-      />
+      ) : (
+        <>
+          <DiskSummarySection
+            state={state}
+            inDialog={inDialog}
+            running={running}
+            runningPhase={runningPhase}
+            liveEvent={liveEvent}
+            cancelling={cancelling}
+            selectedBytes={selectedBytes}
+            selectedCount={selectedCount}
+            selectedCategories={pickedRows.length}
+            previewOnlyBytes={previewOnlyBytes}
+            hasAnalysis={hasAnalysis}
+            onScan={onScan}
+            onRequestClean={() => setConfirmOpen(true)}
+            onCancel={onCancel}
+            onOpenSettings={() => setSettingsOpen(true)}
+            now={now}
+          />
 
-      {state.lastError && (
-        <ErrorBanner
-          error={state.lastError}
-          awake={state.awake}
-          running={running}
-          onRetry={onScan}
-          now={now}
-        />
+          <section className="space-y-2.5" aria-label="Cleanup categories">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-xs font-medium text-muted-foreground">Cleanup categories</h3>
+              {state.analysis && (
+                <span className="text-[11px] tabular-nums text-muted-foreground">
+                  Analyzed {formatRelativeTime(Date.parse(state.analysis.at), now)}
+                </span>
+              )}
+            </div>
+
+            {activeRows.length > 0 && (
+              <div
+                className="divide-y divide-border rounded-xl border border-border bg-card"
+                data-testid="ss-reclaim-list"
+              >
+                {activeRows.map((row) => (
+                  <CategoryRow
+                    key={row.key}
+                    row={row}
+                    checked={!unticked.has(row.key)}
+                    expanded={expandedCats.has(row.key)}
+                    hasAnalysis={hasAnalysis}
+                    showSelectionSlot={activeHasSelectionSlot}
+                    toggling={togglingKey === row.key}
+                    onTogglePick={togglePick}
+                    onToggleExpand={toggleExpand}
+                    onToggleAutoClean={onToggleCategory ? handleToggleAutoClean : undefined}
+                  />
+                ))}
+              </div>
+            )}
+
+            {emptyRows.length > 0 && (
+              <div
+                className="rounded-xl border border-border bg-card"
+                data-testid="ss-empty-categories"
+              >
+                <button
+                  type="button"
+                  aria-expanded={showEmptyCats}
+                  aria-controls="ss-empty-categories-list"
+                  onClick={() => setShowEmptyCats((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                    {showEmptyCats ? (
+                      <IconChevronDown size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                    ) : (
+                      <IconChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                    )}
+                    Nothing to clean
+                  </span>
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {emptyRows.length} {emptyRows.length === 1 ? "category" : "categories"}
+                  </span>
+                </button>
+
+                {showEmptyCats && (
+                  <div
+                    id="ss-empty-categories-list"
+                    className="divide-y divide-border border-t border-border"
+                  >
+                    {emptyRows.map((row) => (
+                      <CategoryRow
+                        key={row.key}
+                        row={row}
+                        checked={!unticked.has(row.key)}
+                        expanded={expandedCats.has(row.key)}
+                        hasAnalysis={hasAnalysis}
+                        showSelectionSlot={false}
+                        toggling={togglingKey === row.key}
+                        onTogglePick={togglePick}
+                        onToggleExpand={toggleExpand}
+                        onToggleAutoClean={onToggleCategory ? handleToggleAutoClean : undefined}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          <DiskUsageSection state={state} running={running} expanded={expanded} now={now} />
+
+          <HistorySection history={state.history} now={now} />
+        </>
       )}
-
-      <section className="space-y-2" aria-label="Cleanup categories">
-        <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-xs font-medium text-muted-foreground">Categories</h3>
-          {state.analysis && (
-            <span className="text-[11px] text-muted-foreground">
-              Analyzed {formatRelativeTime(Date.parse(state.analysis.at), now)}
-            </span>
-          )}
-        </div>
-
-        <div className="divide-y divide-border rounded-xl border border-border bg-card" data-testid="ss-reclaim-list">
-          {categoryRows.map((row) => (
-            <CategoryRow
-              key={row.key}
-              row={row}
-              checked={!unticked.has(row.key)}
-              expanded={expandedCats.has(row.key)}
-              hasAnalysis={hasAnalysis}
-              toggling={togglingKey === row.key}
-              onTogglePick={togglePick}
-              onToggleExpand={toggleExpand}
-              onToggleAutoClean={onToggleCategory ? handleToggleAutoClean : undefined}
-            />
-          ))}
-        </div>
-      </section>
-
-      <DiskUsageSection state={state} running={running} expanded={expanded} now={now} />
-
-      <HistorySection history={state.history} now={now} />
-      </>)}
 
       <StorageSettingsDialog
         open={settingsOpen}

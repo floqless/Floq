@@ -135,16 +135,16 @@ export const StorageSettingsDialog = memo(function StorageSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-lg overflow-hidden p-0">
-        <form onSubmit={handleSubmit} className="flex max-h-[85vh] flex-col">
-          <DialogHeader className="border-b border-border px-5 py-4">
+      <DialogContent className="flex max-h-[85vh] w-[min(560px,92vw)] max-w-[min(560px,92vw)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(560px,92vw)]">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
             <DialogTitle>Storage Sense settings</DialogTitle>
             <DialogDescription>
               Choose when automatic cleanup runs and how long files wait before they are eligible.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
             <section className="space-y-3">
               <h3 className="text-xs font-medium text-muted-foreground">Schedule & alerts</h3>
               <div className="divide-y divide-border rounded-xl border border-border bg-card">

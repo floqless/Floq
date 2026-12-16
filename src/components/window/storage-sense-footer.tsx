@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { IconAlertTriangle, IconTrash } from "@tabler/icons-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { usePlugins } from "@/plugins/host";
@@ -45,9 +45,18 @@ export function StorageSenseFooterButton() {
         {!open && !state && <span hidden><StorageSensePanel pluginId={ID} onState={onState} /></span>}
       </Popover>
       <Dialog open={full} onOpenChange={setFull}>
-        <DialogContent className="max-h-[85vh] max-w-2xl overflow-hidden p-0">
-          <DialogHeader className="px-4 pt-4"><DialogTitle>Storage</DialogTitle></DialogHeader>
-          <ScrollArea className="max-h-[calc(85vh-3.5rem)]"><div className="px-4 pb-4"><StorageSensePanel pluginId={ID} onState={onState} expanded /></div></ScrollArea>
+        <DialogContent className="flex max-h-[85vh] w-[min(880px,92vw)] max-w-[min(880px,92vw)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(880px,92vw)]">
+          <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
+            <DialogTitle>Storage</DialogTitle>
+            <DialogDescription className="text-xs">
+              Safely removes leftover agent data. Active sessions, unsaved git work, and Artifacts are never touched.
+            </DialogDescription>
+          </DialogHeader>
+          <ScrollArea className="min-h-0 flex-1 max-h-[calc(85vh-5.25rem)]">
+            <div className="min-w-0 px-5 py-4">
+              <StorageSensePanel pluginId={ID} onState={onState} expanded inDialog />
+            </div>
+          </ScrollArea>
         </DialogContent>
       </Dialog>
     </>

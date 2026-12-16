@@ -13,7 +13,10 @@ import {
   formatAbsoluteDate,
   formatBytes,
   formatDuration,
+  formatLastRunLine,
   formatRelativeTime,
+  fullViewStatusLine,
+  partitionCategoryRows,
   rule,
   sortEntriesLargestFirst,
   type Entry,
@@ -262,4 +265,112 @@ test("compactStatusLine gives one sentence per state", () => {
   assert.equal(compactStatusLine({ ...base, lowSpace: true, selectedBytes: 2 * GB }), "Low on space. 2.0 GB can be freed.");
   assert.match(compactStatusLine({ ...base, lowSpace: true, lowSpaceUnfixable: true }), /nothing of yours/);
   assert.match(compactStatusLine({ ...base, awake: false }), /asleep/);
+});
+
+test("partitionCategoryRows keeps all rows active before analysis and splits empty ones after analysis", () => {
+  const mk = (key: string, reclaimableCount: number, reclaimableBytes: number, entriesCount = 0) =>
+    ({
+      key,
+      reclaimableCount,
+      reclaimableBytes,
+      entries: Array.from({ length: entriesCount }, (_, i) => ({ label: `item-${i}` })),
+    }) as never;
+
+  const sample = [
+    mk("build", 2, 3 * GB, 2),
+    mk("orphan", 0, 0, 1),
+    mk("tmp", 0, 0, 0),
+    mk("gradle", 0, 0, 0),
+  ];
+
+  const beforeScan = partitionCategoryRows(sample, false);
+  assert.equal(beforeScan.active.length, 4);
+  assert.equal(beforeScan.empty.length, 0);
+
+  const afterScan = partitionCategoryRows(sample, true);
+  assert.deepEqual(
+    afterScan.active.map((r: { key: string }) => r.key),
+    ["build", "orphan"],
+  );
+  assert.deepEqual(
+    afterScan.empty.map((r: { key: string }) => r.key),
+    ["tmp", "gradle"],
+  );
+});
+
+test("fullViewStatusLine prioritizes error, asleep, unfixable, lowSpace, and reclaimable states", () => {
+  const now = Date.parse("2026-12-16T12:00:00.000Z");
+  const base = {
+    awake: true,
+    lowSpace: false,
+    lowSpaceUnfixable: false,
+    hasAnalysis: false,
+    selectedBytes: 0,
+    selectedCategories: 0,
+    previewOnlyBytes: 0,
+    lastError: null,
+    now,
+  };
+
+  assert.equal(fullViewStatusLine(base).tone, "muted");
+  assert.match(fullViewStatusLine(base).text, /Run Analyze/);
+
+  const ready = fullViewStatusLine({ ...base, hasAnalysis: true, selectedBytes: 3 * GB, selectedCategories: 2 });
+  assert.equal(ready.tone, "normal");
+  assert.equal(ready.text, "3.0 GB ready to clean across 2 categories.");
+
+  const low = fullViewStatusLine({ ...base, lowSpace: true, hasAnalysis: true, selectedBytes: 3 * GB, selectedCategories: 2 });
+  assert.equal(low.tone, "critical");
+  assert.match(low.text, /Disk space is low — 3\.0 GB can be freed/);
+
+  const unfixable = fullViewStatusLine({ ...base, lowSpace: true, lowSpaceUnfixable: true });
+  assert.equal(unfixable.tone, "critical");
+  assert.match(unfixable.text, /protected folders/);
+
+  const err = fullViewStatusLine({
+    ...base,
+    lowSpace: true,
+    lastError: { at: "2026-12-16T11:50:00.000Z", trigger: "schedule", message: "timed out" },
+  });
+  assert.equal(err.tone, "error");
+  assert.equal(err.isError, true);
+  assert.match(err.text, /Daily run failed \(10 min ago\)/);
+});
+
+test("formatLastRunLine handles partial reports, history fallback, and errors without duplicating", () => {
+  const now = Date.parse("2026-12-16T12:00:00.000Z");
+  const partial = makeState({
+    report: {
+      at: "2026-12-16T11:04:00.000Z",
+      dryRun: false,
+      trigger: "schedule",
+      durationMs: 5000,
+      partial: true,
+      freedBytes: 1 * GB,
+      counts: { removed: 2, kept: 1, failed: 0, attention: 0 },
+      entries: [],
+    },
+  });
+  assert.equal(formatLastRunLine(partial, now), "Last run 56 min ago (partial)");
+
+  const errored = makeState({
+    lastError: { at: "2026-12-16T11:46:00.000Z", trigger: "schedule", message: "timeout" },
+    history: [
+      {
+        at: "2026-12-16T11:46:00.000Z",
+        trigger: "schedule",
+        dryRun: false,
+        status: "error",
+        durationMs: 150000,
+        scanned: 0,
+        removed: 0,
+        failed: 0,
+        freedBytes: 0,
+        freeBefore: 19.8,
+        freeAfter: null,
+        error: "timeout",
+      },
+    ],
+  });
+  assert.equal(formatLastRunLine(errored, now), null);
 });

@@ -1,8 +1,11 @@
-// Renders the Storage Sense storage manager from fixture states (the shape GET /state returns), in a popover-like frame.
-import React from "react";
+// Renders the Storage Sense storage manager from fixture states (the shape GET /state returns), in compact popover, standalone, or full dialog mode.
+import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
 import "@/index.css";
 import "./font-shim";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { CATEGORY_BY_KEY, type CategoryId } from "@/plugins/storage-sense/helpers";
 import { StorageSenseView, type Report, type StorageSenseState } from "@/plugins/storage-sense/view";
 
 const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -58,9 +61,8 @@ const cases: Record<string, StorageSenseState> = {
   error: { ...base, lowSpace: false, lastRunAt: null, report: null, nextRunAt: now + 40 * 60_000, lastError: { at: iso(14 * 60_000), trigger: "schedule", message: "Storage Sense stopped after 150 s without finishing (a git command or the filesystem is not responding)" }, history: [{ at: iso(14 * 60_000), trigger: "schedule", dryRun: false, status: "error", durationMs: 150000, scanned: 0, removed: 0, failed: 0, freedBytes: 0, freeBefore: 19.8, freeAfter: null, error: "Storage Sense stopped after 150 s without finishing (a git command or the filesystem is not responding)" }] },
   partial: { ...base, folders: { ...base.folders!, partial: true, unreadable: 2 } },
   runningCleaning: { ...base, activity: { kind: "clean", trigger: "schedule", startedAt: now - 40_000, progress: { tmp: { status: "done", scanned: 12, removed: 5, kept: 7, bytes: 2.5 * GB, ms: 8000 }, checkpoint: { status: "done", scanned: 40, removed: 30, kept: 10, bytes: 2.3 * GB, ms: 6000 } } }, usage: { at: now, totalBytes: 9 * GB, pending: ["projects", "caches"], items: [{ key: "transcripts", label: "Transcripts and agent history", bytes: 4.3 * GB, protected: false }, { key: "projects", label: "Projects and checkouts", bytes: 4.7 * GB, protected: true, partial: true }, { key: "caches", label: "Caches and package stores", bytes: 0, protected: false, partial: true }] } },
-  // a stale activity (the run ended long ago without clearing it) must not keep the panel on "Cleaning…"
   staleActivity: { ...base, activity: { kind: "clean", trigger: "schedule", startedAt: now - 3 * 3600_000 } },
-  partialRun: { ...base, lowSpace: true, lowSpaceUnfixable: true, report: { ...report(false, 20 * 60_000), partial: true, freedBytes: 2.5 * GB, progress: { tmp: { status: "done", scanned: 12, removed: 5, kept: 7, bytes: 2.5 * GB, ms: 8000 }, checkpoint: { status: "partial", scanned: 40, removed: 30, kept: 10, bytes: 2.3 * GB, ms: 20000 }, sibling: { status: "timeout", scanned: 0, removed: 0, kept: 0, bytes: 0, ms: 60000 }, gradle: { status: "skipped", scanned: 0, removed: 0, kept: 0, bytes: 0, ms: 0 }, build: { status: "off", scanned: 0, removed: 0, kept: 0, bytes: 0, ms: 0 } } } },
+  partialRun: { ...base, lowSpace: true, lowSpaceUnfixable: true, report: { ...report(false, 56 * 60_000), partial: true, freedBytes: 2.5 * GB, progress: { tmp: { status: "done", scanned: 12, removed: 5, kept: 7, bytes: 2.5 * GB, ms: 8000 }, checkpoint: { status: "partial", scanned: 40, removed: 30, kept: 10, bytes: 2.3 * GB, ms: 20000 }, sibling: { status: "timeout", scanned: 0, removed: 0, kept: 0, bytes: 0, ms: 60000 }, gradle: { status: "skipped", scanned: 0, removed: 0, kept: 0, bytes: 0, ms: 0 }, build: { status: "off", scanned: 0, removed: 0, kept: 0, bytes: 0, ms: 0 } } } },
   failedOnly: { ...base, lowSpace: false, report: null, lastRunAt: null, history: [{ at: iso(14 * 60_000), trigger: "schedule", dryRun: false, status: "partial", durationMs: 90000, scanned: 16, removed: 0, failed: 0, freedBytes: 0, freeBefore: 5.5, freeAfter: 5.4 }] },
   running: { ...base, activity: { kind: "scan", trigger: "manual", startedAt: now - 8000 } },
   asleep: { ...base, awake: false, freePercent: null, disk: null, lowSpace: false },
@@ -68,15 +70,70 @@ const cases: Record<string, StorageSenseState> = {
 };
 const params = new URLSearchParams(location.search);
 const key = params.get("case") ?? "rich";
+const isExpanded = params.get("expanded") === "1" || params.get("dialog") === "1";
+const isCompact = params.get("compact") === "1";
 (window as unknown as { __cleaned: string[][] }).__cleaned = [];
 (window as unknown as { __scans: number }).__scans = 0;
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <div style={{ padding: 16 }}>
-    <div className="w-[440px] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md" data-testid="frame">
-      <StorageSenseView state={cases[key]} busy={null} expanded={params.get("expanded") === "1"} now={now}
-        onScan={() => { (window as unknown as { __scans: number }).__scans++; }}
-        onClean={(c) => { (window as unknown as { __cleaned: string[][] }).__cleaned.push(c); }} />
+function Harness() {
+  const [state, setState] = useState<StorageSenseState>(() => cases[key] ?? base);
+  const handleToggle = (cat: CategoryId, enabled: boolean) => {
+    const meta = CATEGORY_BY_KEY[cat];
+    if (!meta || !state.config) return;
+    setState((s) => ({
+      ...s,
+      config: s.config ? { ...s.config, [meta.settingKey]: enabled ? meta.defaultValue : 0 } : s.config,
+    }));
+  };
+  const view = (
+    <StorageSenseView
+      state={state}
+      busy={null}
+      expanded={isExpanded}
+      compact={isCompact}
+      inDialog={isExpanded}
+      now={now}
+      onScan={() => { (window as unknown as { __scans: number }).__scans++; }}
+      onClean={(c) => { (window as unknown as { __cleaned: string[][] }).__cleaned.push(c); }}
+      onCancel={() => {}}
+      onToggleCategory={handleToggle}
+    />
+  );
+
+  if (isExpanded) {
+    return (
+      <div className="min-h-screen bg-background">
+        <Dialog open onOpenChange={() => {}}>
+          <DialogContent className="flex max-h-[85vh] w-[min(880px,92vw)] max-w-[min(880px,92vw)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(880px,92vw)]">
+            <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
+              <DialogTitle>Storage</DialogTitle>
+              <DialogDescription className="text-xs">
+                Safely removes leftover agent data. Active sessions, unsaved git work, and Artifacts are never touched.
+              </DialogDescription>
+            </DialogHeader>
+            <ScrollArea className="min-h-0 flex-1 max-h-[calc(85vh-5.25rem)]">
+              <div className="min-w-0 px-5 py-4">{view}</div>
+            </ScrollArea>
+          </DialogContent>
+        </Dialog>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ padding: 16 }}>
+      <div
+        className={
+          isCompact
+            ? "w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md"
+            : "w-[440px] max-w-full rounded-lg border border-border bg-popover p-4 text-popover-foreground shadow-md"
+        }
+        data-testid="frame"
+      >
+        {view}
+      </div>
     </div>
-  </div>,
-);
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")!).render(<Harness />);

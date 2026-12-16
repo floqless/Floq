@@ -672,6 +672,140 @@ export function computeVirtualRange(input: {
   };
 }
 
+export function partitionCategoryRows(
+  rows: CategoryRowModel[],
+  hasAnalysis: boolean,
+): { active: CategoryRowModel[]; empty: CategoryRowModel[] } {
+  if (!hasAnalysis) {
+    return { active: rows, empty: [] };
+  }
+  const active: CategoryRowModel[] = [];
+  const empty: CategoryRowModel[] = [];
+  for (const row of rows) {
+    if (row.reclaimableCount > 0 || row.reclaimableBytes > 0 || row.entries.length > 0) {
+      active.push(row);
+    } else {
+      empty.push(row);
+    }
+  }
+  return { active, empty };
+}
+
+export interface FullStatusMessage {
+  tone: "critical" | "warning" | "error" | "muted" | "normal";
+  text: string;
+  isError?: boolean;
+}
+
+export function fullViewStatusLine(input: {
+  awake: boolean;
+  lowSpace: boolean;
+  lowSpaceUnfixable: boolean;
+  hasAnalysis: boolean;
+  selectedBytes: number;
+  selectedCategories: number;
+  previewOnlyBytes: number;
+  lastError: { at: string; trigger: string; message: string } | null;
+  now?: number;
+}): FullStatusMessage {
+  if (input.lastError) {
+    const explained = explainError(input.lastError.message);
+    const when = formatRelativeTime(Date.parse(input.lastError.at), input.now);
+    return {
+      tone: "error",
+      isError: true,
+      text: `${triggerLabel(input.lastError.trigger)} failed (${when}): ${explained.summary}`,
+    };
+  }
+  if (!input.awake) {
+    return {
+      tone: "muted",
+      text: "Your workspace is asleep or locked. Showing cached results until it wakes up.",
+    };
+  }
+  if (input.lowSpaceUnfixable) {
+    return {
+      tone: "critical",
+      text: "Disk space is low, and nothing of yours is safe to remove. Space is held by protected folders (Projects, Artifacts) or other users sharing this disk.",
+    };
+  }
+  if (input.lowSpace) {
+    if (input.selectedBytes > 0) {
+      return {
+        tone: "critical",
+        text: `Disk space is low — ${formatBytes(input.selectedBytes)} can be freed safely below.`,
+      };
+    }
+    if (input.previewOnlyBytes > 0) {
+      return {
+        tone: "critical",
+        text: `Disk space is low — ${formatBytes(input.previewOnlyBytes)} found in preview-only categories. Enable auto-clean on a category to include it.`,
+      };
+    }
+    return {
+      tone: "critical",
+      text: "Disk space is low. Run Analyze to see what unused agent data can be freed.",
+    };
+  }
+  if (input.selectedBytes > 0) {
+    const catCount = input.selectedCategories;
+    return {
+      tone: "normal",
+      text: `${formatBytes(input.selectedBytes)} ready to clean across ${catCount} ${catCount === 1 ? "category" : "categories"}.`,
+    };
+  }
+  if (input.hasAnalysis) {
+    if (input.previewOnlyBytes > 0) {
+      return {
+        tone: "muted",
+        text: `Nothing auto-cleanable right now — ${formatBytes(input.previewOnlyBytes)} found in preview-only categories.`,
+      };
+    }
+    return {
+      tone: "muted",
+      text: "Nothing to clean right now.",
+    };
+  }
+  return {
+    tone: "muted",
+    text: "Run Analyze to find safe-to-remove agent leftovers.",
+  };
+}
+
+export function formatLastRunLine(state: StorageSenseState, now = Date.now()): string | null {
+  const lastReport = state.report;
+  const lastHistory = state.history.find((h) => !h.dryRun) ?? state.history[0] ?? null;
+  if (lastReport) {
+    const freed =
+      lastReport.freedBytes > 0 ? `freed ${formatBytes(lastReport.freedBytes)}` : "nothing needed removing";
+    const statusNote = lastReport.cancelled
+      ? "cancelled"
+      : lastReport.partial
+        ? "partial"
+        : lastReport.counts.failed > 0
+          ? `${lastReport.counts.failed} failed`
+          : freed;
+    return `Last run ${formatRelativeTime(Date.parse(lastReport.at), now)} (${statusNote})`;
+  }
+  if (lastHistory) {
+    if (lastHistory.status === "error") {
+      if (state.lastError) return null;
+      return `Last run failed ${formatRelativeTime(Date.parse(lastHistory.at), now)}`;
+    }
+    if (lastHistory.cancelled) {
+      return `Last run cancelled ${formatRelativeTime(Date.parse(lastHistory.at), now)}`;
+    }
+    if (lastHistory.status === "partial") {
+      return `Last run ${formatRelativeTime(Date.parse(lastHistory.at), now)} (partial)`;
+    }
+    const freed =
+      lastHistory.freedBytes > 0 ? `freed ${formatBytes(lastHistory.freedBytes)}` : "nothing removed";
+    return `Last run ${formatRelativeTime(Date.parse(lastHistory.at), now)} (${freed})`;
+  }
+  if (state.lastError) return null;
+  return "No cleanup has run yet";
+}
+
 export interface ThrottledFn<T extends (...args: never[]) => void> {
   (...args: Parameters<T>): void;
   cancel: () => void;
