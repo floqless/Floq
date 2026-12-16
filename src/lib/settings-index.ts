@@ -22,7 +22,7 @@ export type SettingsEntry = {
 const SECTIONS: { section: string; label: string; keywords: string; admin?: boolean; windowsDesktop?: boolean }[] = [
     { section: "account", label: "Account", keywords: "profile name email password sign out logout" },
     { section: "organization", label: "Organization", keywords: "team workspace members role invite owner" },
-    { section: "accounts", label: "LLM Providers", keywords: "claude codex openai anthropic opencode antigravity agy gemini google login accounts api key vault connections usage limit fallback" },
+    { section: "accounts", label: "LLM Providers", keywords: "claude codex openai anthropic opencode antigravity agy gemini google acp login accounts api key vault connections usage limit fallback" },
     { section: "appearance", label: "Appearance", keywords: "theme dark light material acrylic avatars cursor font" },
     { section: "performance", label: "Performance", keywords: "terminal memory scrollback motion animation speed" },
     { section: "plugins", label: "Plugins", keywords: "extensions install catalog" },
@@ -82,6 +82,8 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "accounts", id: "accounts-add-codex", label: "Link another ChatGPT login", description: "Add a Codex account or renew a linked account.", keywords: "openai codex account add link multiple subscription" },
     { section: "accounts", id: "accounts-antigravity-google", label: "Sign in to Antigravity with Google", description: "Use your Google account (Gemini subscription) instead of an API key.", keywords: "antigravity agy gemini google oauth sign in login account disconnect api key" },
     { section: "accounts", id: "accounts-add-claude", label: "Add another Claude account", description: "A second login stays in reserve for usage limits.", keywords: "second account login switch" },
+    { section: "accounts", id: "accounts-acp", label: "ACP agents", description: "Built-in and custom ACP-compatible agent commands.", keywords: "acp agents cursor cline kimi copilot devin vibe hermes" },
+    { section: "accounts", id: "accounts-acp-custom", label: "Custom ACP agents", description: "Add, edit or remove custom ACP-compatible agent commands.", keywords: "acp agents custom command args" },
     { section: "git", id: "git-github", label: "GitHub", description: "Connect GitHub so agents can clone private repositories and push.", keywords: "git login oauth device token" },
     { section: "advanced", id: "advanced-auto-resume", label: "Resume sleeping agents when opened", description: "Clicking a sleeping agent resumes it right away.", keywords: "wake sleep click" },
     { section: "about", id: "about-app-update", label: "Check for updates", description: "Current app version, check for updates and restart into a new version.", keywords: "update upgrade version release restart app desktop" },

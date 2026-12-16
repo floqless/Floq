@@ -35,7 +35,7 @@ const EMPTY_DRAFT: AcpAgentDraft = { id: "", label: "", command: "", argsText: "
 
 type EditState = { mode: "add" } | { mode: "edit"; originalId: string } | null;
 
-export function AcpAgentsGroup({ settings, onChange }: { settings: UserSettings; onChange: (settings: UserSettings) => void }) {
+export function AcpAgentsGroup({ settings, onChange, settingId }: { settings: UserSettings; onChange: (settings: UserSettings) => void; settingId?: string }) {
     const client = useClient();
     const { refresh } = useRuntime();
     const { agents: runtimeAgents } = useAcpAgents(true);
@@ -259,7 +259,7 @@ export function AcpAgentsGroup({ settings, onChange }: { settings: UserSettings;
             )}
 
             <SettingRow
-                settingId="agents-acp-agents"
+                settingId={settingId ?? "agents-acp-agents"}
                 label="Custom ACP agents"
                 description={`Add custom ACP-compatible agent commands (${customAgents.length}/${MAX_ACP_AGENTS}). Built-in ACP agents are detected automatically.`}
             >
