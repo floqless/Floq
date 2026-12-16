@@ -13,6 +13,9 @@ export const INBOX_CSS = `
 .wa-floq-av:not(.wa-floq-av-agent) svg{width:22px;height:22px}
 .wa-floq-av-pending{background:color-mix(in oklab,var(--wa-text) 7%,var(--wa-solid));color:var(--wa-sub)}
 .wa-floq-av-agent{background:transparent}
+.wa-row>.wa-av-src{position:relative;flex:none;align-self:center;margin-right:13px}
+.wa-av-badge{position:absolute;right:-1px;bottom:-1px;display:grid;place-items:center;width:19px;height:19px;border-radius:50%;background:#25d366;color:#fff;box-shadow:0 0 0 2px var(--wa-solid)}
+.wa-av-badge svg{width:13px;height:13px;stroke-width:2}
 .wa-floq-av-agent>*{width:48px!important;height:48px!important}
 .wa-floq-needs-you{flex:none;display:inline-flex;align-items:center;min-height:20px;padding:0 8px;border-radius:10px;background:var(--wa-badge);color:var(--wa-on-accent);font-size:11px;font-weight:600;line-height:20px;white-space:nowrap}
 .wa-floq-state{flex:none;color:var(--wa-sub);font-size:12px;line-height:20px;white-space:nowrap}

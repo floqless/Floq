@@ -68,12 +68,17 @@ const Row = memo(function Row({ chat, selected, now, onSelect, hasMenu, menuOpen
   return (
     <li className="wa-rowwrap" data-chat-id={chat.chatId}>
       <button type="button" className={cn("wa-row", unread > 0 && "wa-unread")} aria-current={selected ? "true" : undefined} onClick={() => onSelect(chat.chatId)}>
-        <Avatar chat={chat} />
+        {showSourceTag ? (
+          // Source badge on the photo, like the provider badge on agent avatars.
+          <span className="wa-av-src">
+            <Avatar chat={chat} />
+            <span className="wa-av-badge" role="img" aria-label="WhatsApp"><IconBrandWhatsapp /></span>
+          </span>
+        ) : <Avatar chat={chat} />}
         <span className="wa-body">
           <span className="wa-line"><span className="wa-name">{chatTitle(chat)}</span><span className="wa-time">{relativeTime(chat.lastAt, now)}</span></span>
           <span className="wa-line">
             <span className={cn("wa-preview", p.kind === "deleted" && "wa-preview-quiet", p.missed && "wa-preview-missed")}>
-              {showSourceTag && <IconBrandWhatsapp className="wa-src-ico" aria-label="WhatsApp" />}
               {chat.lastFromMe && !chat.lastDeleted && <PreviewTick ack={chat.lastAck ?? 1} />}
               {!chat.lastFromMe && p.prefix && <span className="wa-prefix">{p.prefix}</span>}
               {KindIcon && <KindIcon />}<span>{p.text}</span>
@@ -156,7 +161,7 @@ const FloqRow = memo(function FloqRow({
   const avatar =
     item.kind === "agent-message" ? (
       <span className="wa-floq-av wa-floq-av-agent" aria-hidden="true">
-        {session ? <AgentAvatar session={session} size={48} badge={false} /> : <ProviderIcon provider="codex" className="size-6" />}
+        {session ? <AgentAvatar session={session} size={48} /> : <ProviderIcon provider="codex" className="size-6" />}
       </span>
     ) : item.kind === "decision" ? (
       <span className={cn("wa-floq-av", item.pending && "wa-floq-av-pending")} aria-hidden="true">
@@ -172,16 +177,6 @@ const FloqRow = memo(function FloqRow({
       </span>
     );
 
-  const smallIcon =
-    item.kind === "agent-message" ? (
-      session ? <ProviderIcon provider={session.provider} className="wa-src-ico" /> : <ProviderIcon provider="codex" className="wa-src-ico" />
-    ) : item.kind === "decision" ? (
-      <IconGavel className="wa-src-ico" aria-hidden="true" />
-    ) : item.kind === "approval" ? (
-      <IconShieldLock className="wa-src-ico" aria-hidden="true" />
-    ) : (
-      <LevelIcon className={cn("wa-src-ico", meta.tone)} aria-hidden="true" />
-    );
 
   return (
     <li className="wa-rowwrap" data-inbox-id={item.id} data-inbox-kind={item.kind}>
@@ -199,7 +194,6 @@ const FloqRow = memo(function FloqRow({
           </span>
           <span className="wa-line">
             <span className="wa-preview">
-              {smallIcon}
               <span>{preview}</span>
             </span>
             {(item.kind === "decision" || item.kind === "approval") ? (item.pending ? (
