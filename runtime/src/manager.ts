@@ -1504,7 +1504,7 @@ export class SessionManager {
     return {
       awakeUserIds: () => [...this.shards.awakeUserIds()],
       homeOf: (userId) => { const handle = this.shards.awakeHandle(userId); return handle ? this.hostHome(handle) : null; },
-      sessions: async (userId) => (await this.pool.query("SELECT id, workspace_id, state, cwd, last_active_at, dismissed_at, provider_session_id, (SELECT COALESCE(array_agg(c.provider_session_id::text), '{}') FROM agent_conversations c WHERE c.session_id = agent_sessions.id) AS conversation_ids FROM agent_sessions WHERE user_id = $1", [userId])).rows.map((r: Record<string, unknown>) => ({
+      sessions: async (userId) => (await this.pool.query("SELECT id, workspace_id, state, cwd, last_active_at, archived_at AS dismissed_at, provider_session_id, (SELECT COALESCE(array_agg(c.provider_session_id::text), '{}') FROM agent_conversations c WHERE c.session_id = agent_sessions.id) AS conversation_ids FROM agent_sessions WHERE user_id = $1", [userId])).rows.map((r: Record<string, unknown>) => ({
         id: String(r.id), workspaceId: r.workspace_id ? String(r.workspace_id) : null,
         cwd: typeof r.cwd === "string" ? r.cwd : undefined,
         providerIds: [r.provider_session_id, ...(Array.isArray(r.conversation_ids) ? r.conversation_ids : [])].filter((x): x is string => typeof x === "string" && x.length > 0),

@@ -763,6 +763,7 @@ export type DecisionFrame = { type: 'decision-request' | 'decision-updated'; dec
 export interface InboxItem {
   id: string; kind: 'agent-message' | 'decision' | 'approval' | 'notification'; title: string; body: string | null;
   createdAt: string; read: boolean; pending: boolean; sessionId: string | null; sessionTitle: string | null;
+  /** Agent provider, also for agents no longer on the canvas (older runtimes omit it). */ provider?: ProviderId | null;
   projectId: string | null; level: 'info' | 'success' | 'warning' | 'error' | null; category: string | null; refId: string;
 }
 

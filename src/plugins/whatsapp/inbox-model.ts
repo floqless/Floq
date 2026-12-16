@@ -14,6 +14,8 @@ export interface InboxItem {
   pending: boolean;
   sessionId: string | null;
   sessionTitle: string | null;
+  /** Agent provider, also for agents no longer on the canvas (older runtimes omit it). */
+  provider?: "claude" | "codex" | "opencode" | "antigravity" | "acp" | "shell" | null;
   projectId: string | null;
   level: InboxItemLevel | null;
   category: string | null;

@@ -1,8 +1,8 @@
 import { IconCallMissed, IconPhone, IconVideo } from "./icons-bubbles";
 import { ChatListSkeleton } from "./skeletons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import { IconBrandWhatsapp, IconGavel, IconInfoCircle, IconShieldLock } from "@tabler/icons-react";
-import { AgentAvatar, Button, Input, ProviderIcon, Tooltip, TooltipContent, TooltipTrigger, cn, levelMeta, type SessionSummary } from "@/plugins/kit";
+import { IconBrandWhatsapp, IconGavel, IconInfoCircle, IconRobot, IconShieldLock } from "@tabler/icons-react";
+import { AgentAvatar, Button, Input, Tooltip, TooltipContent, TooltipTrigger, cn, levelMeta, type SessionSummary } from "@/plugins/kit";
 import { chatTitle, displayName, matchesQuery, previewText, relativeTime, type Chat, type MessageType } from "@whatsapp-shared/chat";
 import { Avatar } from "./avatar";
 import { ChatRowMenu, type RowMenuTarget } from "./chat-menu";
@@ -161,7 +161,9 @@ const FloqRow = memo(function FloqRow({
   const avatar =
     item.kind === "agent-message" ? (
       <span className="wa-floq-av wa-floq-av-agent" aria-hidden="true">
-        {session ? <AgentAvatar session={session} size={48} /> : <ProviderIcon provider="codex" className="size-6" />}
+        {session ? <AgentAvatar session={session} size={48} />
+          : item.sessionId ? <AgentAvatar session={{ id: item.sessionId, provider: item.provider ?? "claude" }} size={48} badge={!!item.provider} />
+          : <IconRobot size={22} />}
       </span>
     ) : item.kind === "decision" ? (
       <span className={cn("wa-floq-av", item.pending && "wa-floq-av-pending")} aria-hidden="true">

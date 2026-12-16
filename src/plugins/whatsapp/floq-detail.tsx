@@ -10,12 +10,12 @@ import {
   IconInfoCircle,
   IconShieldLock,
   IconTerminal2,
+  IconRobot,
   IconX,
 } from "@tabler/icons-react";
 import {
   AgentAvatar,
   Button,
-  ProviderIcon,
   RISK_LABEL,
   actorLabel,
   cn,
@@ -60,7 +60,7 @@ function AgentIdentity({
   if (sessionTitle) {
     return (
       <span className="wa-floq-agent">
-        <ProviderIcon provider="codex" className="size-4" />
+        {sessionId ? <AgentAvatar session={{ id: sessionId, provider: "claude" }} size={size} badge={false} /> : <IconRobot size={size} aria-hidden="true" />}
         <span className="wa-floq-agent-name">{sessionTitle}</span>
       </span>
     );
@@ -660,7 +660,7 @@ export function FloqItemDetail({ item, now, onBack }: Props) {
         </Button>
         <span className="wa-floq-head-ico" data-kind={item.kind} data-pending={item.pending ? "true" : undefined} style={{ "--wa-h": "24" } as CSSProperties}>
           {item.kind === "agent-message" ? (
-            session ? <AgentAvatar session={session} size={32} /> : <ProviderIcon provider="codex" className="size-5" />
+            session ? <AgentAvatar session={session} size={32} /> : item.sessionId ? <AgentAvatar session={{ id: item.sessionId, provider: item.provider ?? "claude" }} size={32} badge={!!item.provider} /> : <IconRobot size={18} aria-hidden="true" />
           ) : item.kind === "decision" ? (
             <IconGavel size={18} aria-hidden="true" />
           ) : item.kind === "approval" ? (
