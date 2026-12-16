@@ -419,11 +419,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           if (result.status === "busy") write({ type: "RUN_ERROR", threadId: input.threadId, runId: input.runId, code: "busy", message: "This agent is busy with another turn." });
           else if (result.status === "timeout") write({ type: "RUN_ERROR", threadId: input.threadId, runId: input.runId, code: "timeout", message: "The agent turn exceeded the 10 minute limit." });
           else if (result.status === "waiting-for-input") {
-            const mid = randomBytes(16).toString("hex");
-            write({ type: "TEXT_MESSAGE_START", messageId: mid, role: "assistant" });
-            write({ type: "TEXT_MESSAGE_CONTENT", messageId: mid, delta: result.output });
-            write({ type: "TEXT_MESSAGE_END", messageId: mid });
-            write({ type: "RUN_FINISHED", threadId: input.threadId, runId: input.runId });
+            for (const event of agUiText(result.output, input.threadId, input.runId)) write(event);
           } else {
             for (const event of agUiText(result.output || (result.status === "queued" ? "The agent was woken and the message was queued; retry to collect its reply." : ""), input.threadId, input.runId)) write(event);
           }

@@ -36,9 +36,13 @@ test("AG-UI token creation stores only a hash and list/revoke are owner scoped",
   assert.equal(await tokens.authenticate("Bearer " + created.secret), null);
 });
 
-test("AG-UI text events follow the protocol's start/content/end/finished order", () => {
+test("AG-UI text events follow RUN_STARTED (sent by the server) with start/content/end/finished, once each", () => {
   const events = agUiText("answer", "thread", "run");
-  assert.deepEqual(events.map((e) => e.type), ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]);
-  assert.equal(events[0]!.threadId, "thread");
-  assert.equal(events[2]!.delta, "answer");
+  assert.deepEqual(events.map((e) => e.type), ["TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]);
+  assert.equal(events[3]!.threadId, "thread");
+  assert.equal(events[1]!.delta, "answer");
+});
+
+test("an empty AG-UI reply finishes the run without an empty content event", () => {
+  assert.deepEqual(agUiText("", "thread", "run").map((e) => e.type), ["RUN_FINISHED"]);
 });

@@ -37,13 +37,14 @@ export class AgUiTokens {
   }
 }
 
+/** The events after RUN_STARTED (the server sends that one first): one assistant message, then RUN_FINISHED. AG-UI rejects an empty
+ *  TEXT_MESSAGE_CONTENT delta, so an empty reply finishes the run without a message. */
 export function agUiText(text: string, threadId: string, runId: string): Record<string, unknown>[] {
   const messageId = randomUUID();
-  return [
-    { type: "RUN_STARTED", threadId, runId },
+  const message = text ? [
     { type: "TEXT_MESSAGE_START", messageId, role: "assistant" },
     { type: "TEXT_MESSAGE_CONTENT", messageId, delta: text },
     { type: "TEXT_MESSAGE_END", messageId },
-    { type: "RUN_FINISHED", threadId, runId },
-  ];
+  ] : [];
+  return [...message, { type: "RUN_FINISHED", threadId, runId }];
 }
