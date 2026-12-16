@@ -1010,6 +1010,13 @@ function AgentCanvas() {
     rename: (session) => setRenaming({ session, title: session.title }),
     resume: (session) => void wake(session),
     copyId: (id) => void copyText(id).then(() => toast.success("Session id copied", { description: "It is on your clipboard." }), (error) => toast.error("Could not copy the session id", { description: errorMessage(error) })),
+    copyAgUiEndpoint: (id) => {
+      if (!client) return;
+      void copyText(client.agUiAgentEndpointUrl(id)).then(
+        () => toast.success("AG-UI endpoint copied", { description: "It is on your clipboard." }),
+        (error) => toast.error("Could not copy the AG-UI endpoint", { description: errorMessage(error) }),
+      );
+    },
     copyOutput: (id) => {
       const text = getMirrorText(id);
       if (!text) return;

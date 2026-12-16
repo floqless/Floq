@@ -5,6 +5,7 @@ import {
     IconBuilding,
     IconWorldWww,
     IconInfoCircle,
+    IconKey,
     IconPlug,
     IconPlugConnected,
     IconCreditCard,
@@ -37,6 +38,7 @@ import RuntimeSection from "./runtime-section";
 import UsersSection from "./users-section";
 import PluginsSection from "./plugins-section";
 import IntegrationsSection from "./integrations-section";
+import AgUiSection from "./ag-ui-section";
 import DesktopSection from "./desktop-section";
 import { isTauri } from "@tauri-apps/api/core";
 import { useIsAdmin } from "./use-admin";
@@ -54,6 +56,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
             { id: "appearance", label: "Appearance", icon: IconPalette },
             { id: "performance", label: "Performance", icon: IconGauge },
             { id: "integrations", label: "Integrations", icon: IconPlugConnected },
+            { id: "agui", label: "AG-UI access", icon: IconKey },
             { id: "plugins", label: "Plugins", icon: IconPlug },
         ],
     },
@@ -163,6 +166,7 @@ export default function SettingsDialog() {
     else if (section === "users") content = <UsersSection />;
     else if (section === "plugins") content = <PluginsSection />;
     else if (section === "integrations") content = <IntegrationsSection />;
+    else if (section === "agui") content = <AgUiSection />;
     else if (section === "advanced" && settings) content = <AdvancedSection settings={settings} onChange={setSettings} />;
     else content = <AboutSection />;
 

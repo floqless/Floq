@@ -1,8 +1,12 @@
 import type { BrowserData, BrowserEgress, BrowserImportPreview, BrowserImportResult, BrowserStatus } from "./browser-types";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { collectBrowserEnv } from "./browser-env.ts"; // explicit extension: client.ts is also loaded by node --test unit tests
+import { agUiAgentEndpointUrl } from "../ag-ui.ts";
 import type {
   AcpAgentInfo,
+  AgUiToken,
+  CreateAgUiTokenInput,
+  CreateAgUiTokenResult,
   PluginRepoPreview,
   PluginUpdateNotice,
   PluginDeprecation,
@@ -1279,5 +1283,21 @@ export class RuntimeClient {
 
   async githubDisconnect(): Promise<void> {
     await this.call("DELETE", "/v1/github");
+  }
+
+  // --- AG-UI access tokens ---
+
+  agUiTokens = async (): Promise<AgUiToken[]> =>
+    (await this.call<{ tokens: AgUiToken[] }>("GET", "/v1/ag-ui/tokens")).tokens;
+
+  createAgUiToken = (input: CreateAgUiTokenInput): Promise<CreateAgUiTokenResult> =>
+    this.call<CreateAgUiTokenResult>("POST", "/v1/ag-ui/tokens", input);
+
+  async revokeAgUiToken(id: string): Promise<void> {
+    await this.call("DELETE", `/v1/ag-ui/tokens/${encodeURIComponent(id)}`);
+  }
+
+  agUiAgentEndpointUrl(agentId: string): string {
+    return agUiAgentEndpointUrl(this.baseUrl, agentId);
   }
 }

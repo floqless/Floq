@@ -916,3 +916,25 @@ export interface VirtualAgent {
 }
 export interface VirtualAgentStep { index: number; type: string; status: string | null; createdAt: string | null; text: string | null; tools: { name: string; summary: string | null }[]; error: string | null }
 export interface VirtualAgentsFrame { type: "virtual-agents"; projectId: string; hostSessionId: string; agents: VirtualAgent[] }
+
+// --- AG-UI access tokens ---
+
+export interface AgUiToken {
+  id: string;
+  name: string;
+  /** null means all of the user's agents; otherwise the allowed agent session UUIDs. */
+  agentIds: string[] | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface CreateAgUiTokenInput {
+  name: string;
+  agentIds: string[] | null;
+}
+
+export interface CreateAgUiTokenResult {
+  token: AgUiToken;
+  secret: string;
+}
+

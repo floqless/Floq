@@ -59,6 +59,7 @@ export interface MenuApi {
   rename: (session: SessionSummary) => void;
   resume: (session: SessionSummary) => void;
   copyId: (id: string) => void;
+  copyAgUiEndpoint: (id: string) => void;
   copyOutput: (id: string) => void;
   toggleCollapse: (id: string) => void;
   resize: (id: string, preset: SizePreset) => void;
@@ -129,6 +130,7 @@ function NodeMenu({ session, api }: { session: SessionSummary; api: MenuApi }) {
         : <ContextMenuItem title="Only the orchestrator can recruit agents; other agents must ask it." onSelect={() => api.setOrchestrator(session, true)}><IconCrown />Set as orchestrator</ContextMenuItem>}
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={() => api.copyId(session.id)}><IconCopy />Copy session id</ContextMenuItem>
+      {session.provider !== "shell" && <ContextMenuItem onSelect={() => api.copyAgUiEndpoint(session.id)}><IconCopy />Copy AG-UI endpoint</ContextMenuItem>}
       {api.hasMirrorText(session.id) && <ContextMenuItem onSelect={() => api.copyOutput(session.id)}><IconCopy />Copy last output</ContextMenuItem>}
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={() => api.toggleCollapse(session.id)}>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { isTauri } from "@tauri-apps/api/core";
 import {
     IconAdjustmentsAlt, IconBrandGithub, IconBuilding, IconChecklist, IconCreditCard, IconFolder, IconGauge, IconHome, IconInfoCircle,
-    IconLock, IconPalette, IconPlug, IconPlus, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
+    IconKey, IconLock, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
     IconWorldWww, IconX,
 } from "@tabler/icons-react";
 import { useIsAdmin } from "@/components/settings/use-admin";
@@ -24,7 +24,7 @@ import { useRuntime } from "@/lib/runtime/store";
 
 const SECTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
     account: IconUser, organization: IconBuilding, accounts: IconCreditCard, appearance: IconPalette, performance: IconGauge,
-    plugins: IconPlug, agents: IconRobot, browser: IconWorldWww, git: IconBrandGithub, desktop: IconServer, runtime: IconServer,
+    integrations: IconPlugConnected, agui: IconKey, plugins: IconPlug, agents: IconRobot, browser: IconWorldWww, git: IconBrandGithub, desktop: IconServer, runtime: IconServer,
     advanced: IconAdjustmentsAlt, about: IconInfoCircle, users: IconUsers,
 };
 

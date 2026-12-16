@@ -30,6 +30,7 @@ const SECTIONS: { section: string; label: string; keywords: string; admin?: bool
     { section: "browser", label: "Browser", keywords: "chromium cookies proxy egress ip" },
     { section: "git", label: "Git & GitHub", keywords: "github repositories clone push token" },
     { section: "integrations", label: "Integrations", keywords: "whatsapp waha messages chat phone server connect built-in" },
+    { section: "agui", label: "AG-UI access", keywords: "ag-ui agui openbot copilotkit bot token bearer endpoint api access" },
     { section: "desktop", label: "Desktop", keywords: "windows tray startup", windowsDesktop: true },
     { section: "runtime", label: "Runtime", keywords: "server status version sessions providers" },
     { section: "advanced", label: "Advanced", keywords: "resume coauthor commits update version upgrade" },
@@ -88,6 +89,8 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "advanced", id: "advanced-coauthor", label: "Floq co-author on commits", description: "Add a Floq co-author trailer to agent commits.", keywords: "git trailer attribution" },
     { section: "about", id: "about-updates", label: "Check for updates", description: "Compares installed versions with the latest releases.", keywords: "update upgrade version release" },
     { section: "runtime", id: "runtime-whatsapp-auto-update", label: "Update the WhatsApp server automatically", description: "Checks once a day and updates when WhatsApp has been quiet.", keywords: "whatsapp waha server update upgrade auto" },
+    { section: "agui", id: "agui-tokens", label: "Access tokens", description: "Bearer tokens for external AG-UI clients such as CopilotKit OpenBot.", keywords: "ag-ui agui token bearer revoke new secret" },
+    { section: "agui", id: "agui-setup", label: "OpenBot setup", description: "Connect any Floq agent to CopilotKit OpenBot using its AG-UI endpoint.", keywords: "ag-ui agui openbot copilotkit endpoint url authorization header" },
 ];
 
 export const SETTINGS_INDEX: SettingsEntry[] = (() => {
