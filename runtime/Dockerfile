@@ -118,7 +118,7 @@ RUN command -v ps \
     && opencode --version | grep -q "1.19.5" \
     && opencode --help 2>&1 | grep -q -- "--session" \
     && opencode session list --help >/dev/null 2>&1 \
-    && agy --version | grep -q "1.5.9" \
+    && agy --version | grep -q "${AGY_VERSION}" \
     && agy --help 2>&1 | grep -q -- "--conversation"
 # GitHub CLI from the official signed apt repository (lives under /usr, so it is visible in the sandbox).
 RUN mkdir -p /etc/apt/keyrings  \
