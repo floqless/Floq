@@ -4,7 +4,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-const bridge = fileURLToPath(new URL("../src/acp/bridge.ts", import.meta.url));
+const bridge = fileURLToPath(new URL("../image/floq-acp-bridge.mts", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-acp-agent.mjs", import.meta.url));
 
 function start(env: Record<string, string> = {}) {

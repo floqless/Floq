@@ -1681,7 +1681,7 @@ export class SessionManager {
       // Turn status only for live agents (not shells); reads a bounded transcript tail.
       if (live.state === "running" && live.provider !== "shell") {
         const turn = this.readAgentTurn(live.id, userId);
-        const terminalText = live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192);
+        const terminalText = live.provider === "claude" || live.provider === "acp" ? live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192) : "";
         const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(terminalText) : live.provider === "acp" ? acpTerminalStatus(terminalText) : null;
         const status = agentStatus({ alive: live.isAlive, sessionState: live.state, turn, outputQuietMs: Date.now() - live.lastActivity, transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
         if (status === "working" || status === "idle" || status === "waiting-for-input") summary.activity = status;
@@ -3045,9 +3045,9 @@ export class SessionManager {
     const live = this.findLive(id, userId);
     if (!live?.isAlive) return;
     const turn = this.readAgentTurn(id, userId);
-    const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192)) : null;
-    const terminalText = live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192);
-    const status = agentStatus({ alive: true, sessionState: live.state, turn, outputQuietMs: this.outputQuietMs(id), transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus: live.provider === "acp" ? acpTerminalStatus(terminalText) : terminalStatus });
+    const terminalText = live.provider === "claude" || live.provider === "acp" ? live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192) : "";
+    const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(terminalText) : live.provider === "acp" ? acpTerminalStatus(terminalText) : null;
+    const status = agentStatus({ alive: true, sessionState: live.state, turn, outputQuietMs: this.outputQuietMs(id), transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
     if (live.state === "starting" || status === "working") throw conflict("This agent is still working on its current turn. Wait for it to finish before switching.", "session_busy");
   }
 

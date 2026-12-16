@@ -157,6 +157,8 @@ COPY --from=build /app/dist/image/floq-block-native-subagent.mjs /usr/local/bin/
 COPY --from=build /app/dist/image/floq-artifact-redirect.mjs /usr/local/bin/floq-artifact-redirect.mjs
 COPY --from=build /app/dist/image/floq-native-question.mjs /usr/local/bin/floq-native-question.mjs
 COPY --from=build /app/dist/image/floq-permission-request.mjs /usr/local/bin/floq-permission-request.mjs
+# ACP bridge: runs inside the agent sandbox (which sees /usr, not /app), so it ships beside the other image helpers.
+COPY --from=build /app/dist/image/floq-acp-bridge.mjs /usr/local/bin/floq-acp-bridge.mjs
 # Managed (policy) settings outrank user, project and local settings and are read-only to agents: native subagents stay denied.
 COPY image/claude-managed-settings.json /etc/claude-code/managed-settings.json
 # Strip CR from the installed scripts: a CRLF shebang makes the kernel look for an interpreter named "node" plus CR.

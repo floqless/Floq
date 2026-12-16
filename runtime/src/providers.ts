@@ -2,6 +2,7 @@ import { execFile, spawnSync } from "node:child_process";
 import type { Config, ModelEntry } from "./config.js";
 import { runtimeTimeZone } from "./timezone.js";
 import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
 import { resolveAcpAgent } from "./acp/agents.js";
 import type { RuntimeProfile } from "./settings.js";
 import type { ProviderId, ProviderInfo } from "./types.js";
@@ -132,11 +133,11 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
     apiKeyEnv: "",
     buildArgs: (profile, _sessionId, model) => {
       const agent = resolveAcpAgent(profile, model);
-      return [fileURLToPath(new URL("./acp/bridge.js", import.meta.url)), "--", agent.command, ...agent.args];
+      return [acpBridgePath(), "--", agent.command, ...agent.args];
     },
     resumeArgs: (profile, id, model) => {
       const agent = resolveAcpAgent(profile, model);
-      return id ? [fileURLToPath(new URL("./acp/bridge.js", import.meta.url)), "--", agent.command, ...agent.args] : null;
+      return id ? [acpBridgePath(), "--", agent.command, ...agent.args] : null;
     },
   },
   // Plain login shell (bash from the image). A "resume" is simply a fresh shell in the same directory.
@@ -149,6 +150,12 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
     resumeArgs: () => ["-l"],
   },
 };
+
+/** The ACP bridge script: the image copy (visible inside the agent sandbox) when present, else the local build. */
+const ACP_BRIDGE_IMAGE_PATH = "/usr/local/bin/floq-acp-bridge.mjs";
+function acpBridgePath(): string {
+  return existsSync(ACP_BRIDGE_IMAGE_PATH) ? ACP_BRIDGE_IMAGE_PATH : fileURLToPath(new URL("./image/floq-acp-bridge.mjs", import.meta.url));
+}
 
 export function getProviderDefinition(id: ProviderId, config: Config): ProviderDefinition {
   const base = definitions[id];
