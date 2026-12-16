@@ -1204,6 +1204,12 @@ export class RuntimeClient {
     this.call<{ status: string }>("POST", `/v1/approvals/${encodeURIComponent(id)}/resolve`, { decision });
 
   decisions = async () => (await this.call<{ decisions: DecisionView[] }>("GET", "/v1/decisions")).decisions;
+  inbox = async (query: { limit?: number; before?: string } = {}) => {
+    const params = new URLSearchParams(); if (query.limit) params.set('limit', String(query.limit)); if (query.before) params.set('before', query.before);
+    return (await this.call<{ items: import('@/lib/runtime/types').InboxItem[] }>('GET', `/v1/inbox${params.size ? `?${params}` : ''}`)).items;
+  };
+  inboxRead = (ids: string[]) => this.call<{ok:true}>('POST', '/v1/inbox/read', { ids });
+  inboxReadAll = () => this.call<{ok:true}>('POST', '/v1/inbox/read-all', {});
   resolveDecision = (id: string, answers: DecisionAnswer[]) => this.call<{ status: string }>("POST", `/v1/decisions/${encodeURIComponent(id)}/resolve`, { answers });
   decisionTerminal = (id: string) => this.call<{ status: string }>("POST", `/v1/decisions/${encodeURIComponent(id)}/terminal`, {});
 

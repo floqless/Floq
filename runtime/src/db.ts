@@ -352,6 +352,13 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS agent_notifications_user_idx ON agent_notifications (user_id, created_at DESC);
     ALTER TABLE agent_notifications ADD COLUMN IF NOT EXISTS extra JSONB;
+    CREATE TABLE IF NOT EXISTS inbox_read_state (
+      user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      ref_id TEXT NOT NULL,
+      read_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(user_id, kind, ref_id)
+    );
     CREATE TABLE IF NOT EXISTS vault_secrets (
       user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
       name TEXT NOT NULL,

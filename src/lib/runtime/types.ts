@@ -760,6 +760,12 @@ export interface DecisionAnswer { questionId: string; optionIds: string[]; text:
 export interface DecisionView { id: string; source: 'cli' | 'native'; sessionId: string; projectId: string; sessionName: string; provider: 'claude' | 'codex' | null; questions: DecisionQuestion[]; status: 'pending' | 'answered' | 'cancelled' | 'expired'; createdAt: string; expiresAt: string; answerMode: 'direction' | 'hook' | 'keys' | 'terminal'; response?: { answers: DecisionAnswer[] }; deliveryStatus?: 'pending' | 'delivered' | 'failed' }
 export type DecisionFrame = { type: 'decision-request' | 'decision-updated'; decision: DecisionView } | { type: 'decision-resolved'; id: string; sessionId: string; status: 'answered' | 'cancelled' | 'expired'; response?: { answers: DecisionAnswer[] }; deliveryStatus?: 'pending' | 'delivered' | 'failed' };
 
+export interface InboxItem {
+  id: string; kind: 'agent-message' | 'decision' | 'approval' | 'notification'; title: string; body: string | null;
+  createdAt: string; read: boolean; pending: boolean; sessionId: string | null; sessionTitle: string | null;
+  projectId: string | null; level: 'info' | 'success' | 'warning' | 'error' | null; category: string | null; refId: string;
+}
+
 // ---- Plugins (hand-mirrored from runtime/src/plugins/sdk.ts and host.ts; keep key lists identical) ----
 
 export type PluginScope = "user" | "install";

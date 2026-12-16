@@ -62,6 +62,7 @@ import { PortRequests } from "./portRequests.js";
 import { Approvals } from "./approvals.js";
 import { Decisions } from "./decisions.js";
 import { Notifications, pluginAudioBytes } from "./notifications.js";
+import { listInbox, markInboxRead } from "./inbox.js";
 import { ProjectFolders } from "./projectFolders.js";
 import { neutralizeDeep } from "./approvalText.js";
 import { visibleDebugLinks } from "./debugLinks.js";
@@ -1966,6 +1967,21 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     }
 
     // User-only: authenticated above by the user's app session (userFor). The per-session agent token of `floq` is not accepted here.
+    if (url.pathname === "/v1/inbox" && method === "GET") {
+      const limit = Number(url.searchParams.get("limit")) || 100;
+      const before = url.searchParams.get("before") || undefined;
+      if (before && Number.isNaN(Date.parse(before))) throw badRequest("before must be an ISO date");
+      return send(res, 200, { items: await listInbox(pool, userId, limit, before) });
+    }
+    if (url.pathname === "/v1/inbox/read" && method === "POST") {
+      const body = await readJson<{ ids?: unknown }>(req);
+      return send(res, 200, await markInboxRead(pool, userId, body.ids));
+    }
+    if (url.pathname === "/v1/inbox/read-all" && method === "POST") {
+      await pool.query("UPDATE agent_notifications SET read_at=COALESCE(read_at,now()) WHERE user_id=$1", [userId]);
+      await pool.query("INSERT INTO inbox_read_state(user_id,kind,ref_id) SELECT $1,kind,ref_id FROM (SELECT 'decision' AS kind,id AS ref_id FROM agent_decisions WHERE user_id=$1 UNION ALL SELECT 'approval',id FROM agent_approvals WHERE user_id=$1 UNION ALL SELECT 'agent-message',seq::text FROM agent_progress WHERE user_id=$1 AND (kind='question' OR status IN ('blocked','done'))) x ON CONFLICT DO NOTHING", [userId]);
+      return send(res, 200, { ok: true });
+    }
     if (url.pathname === "/v1/approvals" && method === "GET") return send(res, 200, { approvals: approvals.list(userId) });
     const approvalAnswer = /^\/v1\/approvals\/([A-Z2-7]{26})\/resolve$/.exec(url.pathname);
     if (approvalAnswer && method === "POST") {
@@ -2279,9 +2295,12 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
           ws.on("close", () => livePeers.delete(live));
           const off = links.hub.subscribe(userId, (event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event)); });
           const offPorts = portRequests.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
-          const offApprovals = approvals.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
-          const offDecisions = decisions.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
-          const offNotifications = notifications.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
+          const emitInboxRef = async (prefix: string, refId: string) => {
+            try { const item = (await listInbox(pool, userId, 200)).find((x) => x.id === `${prefix}:${refId}`); if (item && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'inbox', item })); } catch { /* best effort live refresh */ }
+          };
+          const offApprovals = approvals.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); if (frame.type === 'approval-request') void emitInboxRef('a', frame.approval.id); else if (frame.type === 'approval-resolved') void emitInboxRef('a', frame.id); });
+          const offDecisions = decisions.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); if (frame.type === 'decision-request' || frame.type === 'decision-updated') void emitInboxRef('d', frame.decision.id); else if (frame.type === 'decision-resolved') void emitInboxRef('d', frame.id); });
+          const offNotifications = notifications.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); if (frame.type === 'notification') void emitInboxRef('n', frame.notification.id); });
           const offTasks = projectTasks.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
           const offDisplays = manager.displays.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
           const offVirtual = manager.agyMirror?.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); }) ?? (() => undefined);
