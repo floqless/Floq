@@ -102,8 +102,8 @@ export async function sendToTargets(options: SendOptions): Promise<SendResult> {
   };
   const results = await Promise.all(targets.map(async (session) => {
     try {
-      if (dormant.some((item) => item.id === session.id)) { await wake(session); await waitRunning(session.id, getSession); }
-      await client.waitSessionReady(session.id);
+      // Only a just-woken agent needs to finish its first paint; a running one takes typed input even mid-turn.
+      if (dormant.some((item) => item.id === session.id)) { await wake(session); await waitRunning(session.id, getSession); await client.waitSessionReady(session.id); }
       const paths = await uploadAttachments(client, session.id, attachments, report(session.id));
       await deliverMessage(client, session.id, withPaths(text, paths));
       return { id: session.id, error: null as string | null };

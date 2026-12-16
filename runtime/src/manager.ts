@@ -4051,17 +4051,29 @@ export class SessionManager {
     });
   }
 
-  /** Wait for the same first-output/quiet-period readiness used by agent-to-agent delivery. */
+  /** Sessions whose TUI already finished its first paint: later sends go straight through. */
+  private paintedSet?: WeakSet<Session>;
+  private get paintedSessions(): WeakSet<Session> { return (this.paintedSet ??= new WeakSet()); }
+
+  /**
+   * Wait for the same first-output/quiet-period readiness used by agent-to-agent delivery, but only for a session that is still
+   * painting after a launch. A session that already became ready (or has been up past the ready timeout) returns at once: a
+   * working CLI redraws its spinner without pause, so waiting for quiet there would time out and refuse a perfectly usable terminal.
+   */
   async waitSessionReady(userId: string, id: string): Promise<void> {
     const session = this.getLive(id, userId);
+    if (session.isAlive && (this.paintedSessions.has(session) || Date.now() - session.startedAtMs > (this.readyTiming?.timeoutMs ?? READY_TIMEOUT_MS))) return;
     const ready = await this.waitReady(session);
-    if (!ready || !session.isAlive) throw conflict("This agent's terminal is not ready yet. Try sending again shortly.", "session_not_ready");
+    if (ready) this.paintedSessions.add(session);
+    // A timeout with output means the CLI is up but busy redrawing: it accepts typed input, so send anyway.
+    const produced = session.replaySince(0).chunks.length > 0;
+    if (!session.isAlive || (!ready && !produced)) throw conflict("This agent's terminal is not ready yet. Try sending again shortly.", "session_not_ready");
   }
 
   /** After a launch: wait for the TUI, type the boot-resume notice (if one is queued), then tell the ready listeners. */
   private async readyFlow(session: Session): Promise<void> {
     try {
-      await this.waitReady(session);
+      if (await this.waitReady(session)) this.paintedSessions.add(session);
       const notice = this.bootNotices?.get(session.id);
       if (notice !== undefined) {
         this.bootNotices?.delete(session.id);
