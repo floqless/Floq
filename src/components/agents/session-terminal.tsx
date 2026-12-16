@@ -6,7 +6,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
-import { IconPlayerPlay, IconSearch, IconChevronUp, IconChevronDown, IconX, IconGitCompare, IconRoute, IconUpload } from "@tabler/icons-react";
+import { IconPlayerPlay, IconSearch, IconChevronUp, IconChevronDown, IconX, IconGitCompare, IconRoute, IconUpload, IconExternalLink } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -314,7 +314,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
             minimumContrastRatio: minimumContrastRatio(themeRef.current.dark),
             theme: terminalTheme(themeRef.current.dark, transparentBackground, providerRef.current),
             // OSC 8 links carry a label the agent chooses: show the real target and open only on an explicit click.
-            linkHandler: { activate: (_event, uri) => { toast("Open this link?", { description: uri.length > 300 ? `${uri.slice(0, 300)}…` : uri, action: { label: "Open", onClick: () => void openExternal(uri) } }); }, allowNonHttpProtocols: false },
+            linkHandler: { activate: (_event, uri) => { toast("Open this link?", { icon: <IconExternalLink className="size-4" aria-hidden="true" />, description: uri.length > 300 ? `${uri.slice(0, 300)}…` : uri, action: { label: "Open", onClick: () => void openExternal(uri) } }); }, allowNonHttpProtocols: false },
         });
         registerUnicode11(term);
         const fit = new FitAddon();

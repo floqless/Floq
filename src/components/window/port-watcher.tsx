@@ -12,7 +12,10 @@ const POLL_MS = 3000;
 async function forward(client: RuntimeClient, sessionId: string, port: number) {
   try {
     await startForward(client, sessionId, port);
-    toast.success(`Forwarding localhost:${port}`, { description: "Open it in a browser on this computer." });
+    toast.success(`Forwarding localhost:${port}`, {
+      icon: <IconPlugConnected className="size-4" aria-hidden="true" />,
+      description: "Open it in a browser on this computer.",
+    });
   } catch (error) {
     toast.error(`Could not forward port ${port}`, { description: errorMessage(error) });
   }

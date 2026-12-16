@@ -108,10 +108,10 @@ export function EgressSection({ client, open }: { client: RuntimeClient | null; 
     }
     const on = here && !!status && status.state !== "off";
     const up = status?.state === "up";
-    const run = (fn: () => Promise<void>, ok: string, fail: string) => {
+    const run = (fn: () => Promise<void>, ok: string, fail: string, icon?: React.ReactNode) => {
         if (!client || busy) return;
         setBusy(true);
-        void fn().then(() => { toast.success(ok); }, (error) => { toast.error(fail, { description: errorMessage(error) }); }).finally(() => setBusy(false));
+        void fn().then(() => { toast.success(ok, icon ? { icon } : undefined); }, (error) => { toast.error(fail, { description: errorMessage(error) }); }).finally(() => setBusy(false));
     };
     return (
         <section aria-label="Your connection" data-testid="network-egress" className="flex flex-col gap-2">
@@ -127,14 +127,14 @@ export function EgressSection({ client, open }: { client: RuntimeClient | null; 
             {on && up && status && <Details status={status} upSince={upSince} />}
             {on ? (
                 <Button type="button" size="sm" variant="destructive" data-testid="network-egress-stop" disabled={busy || !client} className="w-full gap-1.5"
-                    onClick={() => run(() => stopUsingMyConnection(client!), "Stopped using your connection", "Could not save the setting")}>
+                    onClick={() => run(() => stopUsingMyConnection(client!), "Stopped using your connection", "Could not save the setting", <IconPlugConnectedX className="size-4" aria-hidden="true" />)}>
                     <IconPlugConnectedX size={14} aria-hidden="true" /> Stop using my connection
                 </Button>
             ) : (
                 <div className="flex flex-col gap-1.5">
                     <p className="text-[10px] text-muted-foreground">Turned on, websites see your internet connection and location instead of Floq's, while Floq is open on this computer.</p>
                     <Button type="button" size="sm" variant="outline" data-testid="network-egress-start" disabled={busy || !client} className="w-full gap-1.5"
-                        onClick={() => run(() => startUsingMyConnection(client!), "The agent browser now uses your connection", "Could not use your connection")}>
+                        onClick={() => run(() => startUsingMyConnection(client!), "The agent browser now uses your connection", "Could not use your connection", <IconWorldUpload className="size-4" aria-hidden="true" />)}>
                         <IconWorldUpload size={14} aria-hidden="true" /> Use my connection
                     </Button>
                 </div>

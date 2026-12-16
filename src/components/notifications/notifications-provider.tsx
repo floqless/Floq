@@ -76,3 +76,7 @@ export function useNotifications(): NotificationsValue {
   if (!value) throw new Error("useNotifications must be used inside NotificationsProvider");
   return value;
 }
+
+export function useOptionalNotifications(): NotificationsValue | null {
+  return useContext(NotificationsContext);
+}

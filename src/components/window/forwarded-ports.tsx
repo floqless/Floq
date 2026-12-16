@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconAppWindow, IconBug, IconCopy, IconExternalLink, IconNetwork, IconX, IconChevronRight } from "@tabler/icons-react";
+import { IconAppWindow, IconBug, IconCopy, IconExternalLink, IconNetwork, IconX, IconChevronRight, IconPlugConnected, IconPlugConnectedX } from "@tabler/icons-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { cn } from "cn";
 import { toast } from "sonner";
@@ -28,7 +28,7 @@ function openLink(client: RuntimeClient, sessionId: string, link: SessionDebugLi
 
 function forwardLinkPorts(client: RuntimeClient, sessionId: string, link: SessionDebugLink) {
     void startForward(client, sessionId, link.port).then(
-        () => toast.success(`Forwarding localhost:${link.port}`, { description: `${link.label} is reachable from this computer.` }),
+        () => toast.success(`Forwarding localhost:${link.port}`, { icon: <IconPlugConnected className="size-4" aria-hidden="true" />, description: `${link.label} is reachable from this computer.` }),
         (error) => toast.error(`Could not forward port ${link.port}`, { description: errorMessage(error) }),
     );
 }
@@ -133,7 +133,7 @@ export function NetworkStatus() {
                                         <Button type="button" variant="ghost" size="icon-xs" title="Copy URL" aria-label={`Copy URL for port ${port}`} onClick={() => copyUrl(port)}>
                                             <IconCopy />
                                         </Button>
-                                        <Button type="button" variant="ghost" size="icon-xs" title="Stop forwarding" aria-label={`Stop forwarding port ${port}`} onClick={() => void stopForward(port).then(() => toast.success(`Stopped forwarding localhost:${port}`, { description: "The port is no longer reachable from this computer." }))}>
+                                        <Button type="button" variant="ghost" size="icon-xs" title="Stop forwarding" aria-label={`Stop forwarding port ${port}`} onClick={() => void stopForward(port).then(() => toast.success(`Stopped forwarding localhost:${port}`, { icon: <IconPlugConnectedX className="size-4" aria-hidden="true" />, description: "The port is no longer reachable from this computer." }))}>
                                             <IconX />
                                         </Button>
                                     </div>
@@ -150,7 +150,7 @@ export function NetworkStatus() {
                                             type="button"
                                             variant="outline"
                                             size="xs"
-                                            onClick={() => void startForward(client, sessionId, port).then(() => toast.success(`Forwarding localhost:${port}`, { description: "Open it in a browser on this computer." }), (error) => toast.error(`Could not forward port ${port}`, { description: errorMessage(error) }))}
+                                            onClick={() => void startForward(client, sessionId, port).then(() => toast.success(`Forwarding localhost:${port}`, { icon: <IconPlugConnected className="size-4" aria-hidden="true" />, description: "Open it in a browser on this computer." }), (error) => toast.error(`Could not forward port ${port}`, { description: errorMessage(error) }))}
                                         >
                                             Forward
                                         </Button>

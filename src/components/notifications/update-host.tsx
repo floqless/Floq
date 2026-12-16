@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { IconDownload } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -30,6 +31,7 @@ export function UpdateHost() {
     const version = update.version;
     toast.success(`Floq ${version} is ready`, {
       id: TOAST_ID,
+      icon: <IconDownload className="size-4" aria-hidden="true" />,
       description: (
         <span>
           Restart to finish updating.{" "}

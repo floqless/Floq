@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconAppWindow, IconExternalLink, IconPlayerStop } from "@tabler/icons-react";
+import { IconAppWindow, IconExternalLink, IconKey, IconPlayerStop } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { copyText } from "@/lib/clipboard";
@@ -87,7 +87,7 @@ export default function AppWindowTab({ client, session, active }: { client: Runt
   async function popOut() {
     try {
       await copyText(token);
-      toast("Display password copied", { description: "Paste it when the browser asks for the password." });
+      toast("Display password copied", { icon: <IconKey className="size-4" aria-hidden="true" />, description: "Paste it when the browser asks for the password." });
     } catch {
       toast.error("Could not copy the display password");
     }
@@ -141,7 +141,7 @@ export function useDisplayAnnouncements(client: RuntimeClient | null, sessions: 
           const frame = JSON.parse(String(message.data)) as { type?: string; sessionId?: string };
           if (frame?.type !== "display-started" || typeof frame.sessionId !== "string") return;
           const title = titles.current.get(frame.sessionId) ?? "An agent";
-          toast(`${title} opened an app window on the canvas`);
+          toast(`${title} opened an app window on the canvas`, { icon: <IconAppWindow className="size-4" aria-hidden="true" /> });
         } catch { /* ignore malformed frames */ }
       };
       ws.onclose = () => {

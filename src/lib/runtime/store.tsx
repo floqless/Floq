@@ -449,6 +449,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         const otherName = typeof conflict?.organizationName === "string" ? conflict.organizationName : "another organization";
         let acted = false;
         const toastId = toast("This repository is already in " + otherName, {
+          icon: <IconGitBranch className="size-4" aria-hidden="true" />,
           description: "Each repository has one checkout per account. Switch there or move it here.",
           duration: 15_000,
           action: { label: "Switch to " + otherName, onClick: () => { if (acted) return; acted = true; selectOrganizationRef.current(otherOrgId); } },

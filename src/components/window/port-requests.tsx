@@ -114,7 +114,10 @@ export function PortRequestCard({ item, client, autoFocusDeny = false, onAnswere
         return;
       }
       removePortRequest(request.id);
-      toast.success(`Forwarding localhost:${request.port}`, { description: "Open it in a browser on this computer." });
+      toast.success(`Forwarding localhost:${request.port}`, {
+        icon: <IconPlugConnected className="size-4" aria-hidden="true" />,
+        description: "Open it in a browser on this computer.",
+      });
       onAnswered?.();
     } catch (failure) {
       setError(errorMessage(failure));

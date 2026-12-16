@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { IconHistory } from "@tabler/icons-react";
+import { IconHistory, IconPlugConnected } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -85,7 +85,10 @@ export function ManualForwardForm({ client, sessionId }: { client: RuntimeClient
             const others = (userPreferences.recentForwardPorts[target] ?? []).filter((port) => port !== result.port);
             updateUserPreferences({ recentForwardPorts: { ...userPreferences.recentForwardPorts, [target]: [result.port, ...others].slice(0, 5) } });
             setValue("");
-            toast.success(`Forwarding localhost:${result.port}`, { description: "Open it in a browser on this computer." });
+            toast.success(`Forwarding localhost:${result.port}`, {
+                icon: <IconPlugConnected className="size-4" aria-hidden="true" />,
+                description: "Open it in a browser on this computer.",
+            });
         } catch (failure) {
             setError(errorMessage(failure));
         } finally {

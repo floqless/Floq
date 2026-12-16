@@ -28,6 +28,7 @@ export function CrossProjectToaster() {
           if (seen.has(key)) return;
           seen.add(key);
           toast.info(`${event.cross.fromTitle} messaged ${event.cross.toTitle} in project ${event.cross.toProject}`, {
+            icon: <IconMessage className="size-4" aria-hidden="true" />,
             description: `From project ${event.cross.fromProject}.`,
           });
         } catch { /* ignore malformed frames */ }

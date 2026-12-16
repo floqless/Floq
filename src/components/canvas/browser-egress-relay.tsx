@@ -3,6 +3,7 @@
 // (docs/design/browser-user-egress.md §3.3). The live indicator and details stay in the footer's Network item (network-egress.tsx).
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { IconWorld } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { useClient } from "@/lib/runtime/store";
 import { EGRESS_SETTINGS_EVENT, egressSupported, refreshEgressStatus, relayWanted, setEgressHere, setEgressStatus, startEgress, stopEgress, stopUsingMyConnection, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
@@ -69,6 +70,7 @@ export function BrowserEgressRelay() {
     noticedFor.current = upSince;
     toast("Agent browser is using your connection", {
       id: "egress-notice", duration: EGRESS_NOTICE_MS, description: "Details and the switch are in the footer's Network item.",
+      icon: <IconWorld className="size-4" aria-hidden="true" />,
       action: { label: "Stop", onClick: () => { void stopUsingMyConnection(clientRef.current).catch(() => undefined); } },
     });
   }, [active, upSince]);
