@@ -10,7 +10,7 @@ export const INBOX_CSS = `
 .wa-pill:empty{min-width:12px;width:12px;height:12px;padding:0;align-self:center}
 .wa-pill-muted{background:var(--wa-sub)}
 .wa-floq-av{align-self:center;flex:none;display:grid;place-items:center;width:48px;height:48px;margin-right:14px;border-radius:50%;background:color-mix(in oklab,var(--wa-text) 7%,var(--wa-solid));color:var(--wa-sub)}
-.wa-floq-av svg{width:22px;height:22px}
+.wa-floq-av:not(.wa-floq-av-agent) svg{width:22px;height:22px}
 .wa-floq-av-pending{background:color-mix(in oklab,var(--wa-text) 7%,var(--wa-solid));color:var(--wa-sub)}
 .wa-floq-av-agent{background:transparent}
 .wa-floq-av-agent>*{width:48px!important;height:48px!important}

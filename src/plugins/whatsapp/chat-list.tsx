@@ -156,7 +156,7 @@ const FloqRow = memo(function FloqRow({
   const avatar =
     item.kind === "agent-message" ? (
       <span className="wa-floq-av wa-floq-av-agent" aria-hidden="true">
-        {session ? <AgentAvatar session={session} size={48} /> : <ProviderIcon provider="codex" className="size-6" />}
+        {session ? <AgentAvatar session={session} size={48} badge={false} /> : <ProviderIcon provider="codex" className="size-6" />}
       </span>
     ) : item.kind === "decision" ? (
       <span className={cn("wa-floq-av", item.pending && "wa-floq-av-pending")} aria-hidden="true">
