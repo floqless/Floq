@@ -52,6 +52,7 @@ import { REASONING_EFFORTS, decideAutoModel, isAutoModel, type AutoModel, type M
 import type { ReasoningEffort } from "./plugins/sdk.js";
 import { buildRecruitSkillsBlock, storedRecruitSkills } from "./recruitSkills.js";
 import { MANAGED_FILE, promoteUserPlugins } from "./claudeManagedPlugins.js";
+import { linkSharedCliCache } from "./sharedCliCache.js";
 
 /** The image's Claude Code managed settings (native-subagent deny): the base of every user's own copy. */
 const IMAGE_MANAGED_SETTINGS = "/etc/claude-code/managed-settings.json";
@@ -718,6 +719,8 @@ export class SessionManager {
     try {
       mkdirOwned(handle.mountPath, home, handle.uid);
       this.shards.seed(home, ".codex", handle.uid, new Set(), handle.mountPath);
+      mkdirOwned(handle.mountPath, this.shards.driver.hostPath(handle, ".floq/codex-shared/cache"), handle.uid, 0o700);
+      linkSharedCliCache(handle.mountPath, rel, ".floq/codex-shared");
       const authFile = join(home, "auth.json");
       writeFileOwned(handle.mountPath, authFile, JSON.stringify(credential), handle.uid, 0o600);
 
@@ -1501,13 +1504,14 @@ export class SessionManager {
     return {
       awakeUserIds: () => [...this.shards.awakeUserIds()],
       homeOf: (userId) => { const handle = this.shards.awakeHandle(userId); return handle ? this.hostHome(handle) : null; },
-      sessions: async (userId) => (await this.pool.query("SELECT id, workspace_id, state, cwd, last_active_at, provider_session_id, (SELECT COALESCE(array_agg(c.provider_session_id::text), '{}') FROM agent_conversations c WHERE c.session_id = agent_sessions.id) AS conversation_ids FROM agent_sessions WHERE user_id = $1", [userId])).rows.map((r: Record<string, unknown>) => ({
+      sessions: async (userId) => (await this.pool.query("SELECT id, workspace_id, state, cwd, last_active_at, dismissed_at, provider_session_id, (SELECT COALESCE(array_agg(c.provider_session_id::text), '{}') FROM agent_conversations c WHERE c.session_id = agent_sessions.id) AS conversation_ids FROM agent_sessions WHERE user_id = $1", [userId])).rows.map((r: Record<string, unknown>) => ({
         id: String(r.id), workspaceId: r.workspace_id ? String(r.workspace_id) : null,
         cwd: typeof r.cwd === "string" ? r.cwd : undefined,
         providerIds: [r.provider_session_id, ...(Array.isArray(r.conversation_ids) ? r.conversation_ids : [])].filter((x): x is string => typeof x === "string" && x.length > 0),
         // A session still held in memory counts as live whatever its row says.
         state: this.live.get(String(r.id))?.isAlive ? "running" : String(r.state),
         lastActiveMs: r.last_active_at ? new Date(r.last_active_at as string).getTime() : 0,
+        dismissedAtMs: r.dismissed_at ? new Date(r.dismissed_at as string).getTime() : null,
       })),
       workspaces: async (userId) => (await this.pool.query(
         `SELECT w.id, w.project_id, w.cwd, w.is_worktree, w.available, w.created_at, p.cwd AS project_cwd
@@ -1944,6 +1948,8 @@ export class SessionManager {
       env.CODEX_HOME = this.shards.driver.homePath(handle) + "/" + codexHomeRel(row.id);
       const codexHome = this.shards.driver.hostPath(handle, codexHomeRel(row.id));
       mkdirOwned(handle.mountPath, codexHome, handle.uid);
+      mkdirOwned(handle.mountPath, this.shards.driver.hostPath(handle, ".floq/codex-shared/cache"), handle.uid, 0o700);
+      linkSharedCliCache(handle.mountPath, codexHomeRel(row.id), ".floq/codex-shared");
       this.shards.seed(codexHome, ".codex", handle.uid, await loadRemovedSkills(this.pool, row.user_id).catch(() => null), handle.mountPath);
       this.syncGlobalCodexMcp(handle, codexHome);
       try {
@@ -1977,6 +1983,8 @@ export class SessionManager {
       const home = this.shards.driver.homePath(handle) + "/" + rel;
       const dir = this.shards.driver.hostPath(handle, rel);
       mkdirOwned(handle.mountPath, dir, handle.uid);
+      mkdirOwned(handle.mountPath, this.shards.driver.hostPath(handle, ".floq/opencode-shared/cache"), handle.uid, 0o700);
+      linkSharedCliCache(handle.mountPath, rel, ".floq/opencode-shared");
       env.OPENCODE_DB = home + "/opencode.db";
       env.OPENCODE_CONFIG_DIR = home + "/config";
       let instructions: string | null = null;

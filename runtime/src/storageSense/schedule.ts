@@ -8,7 +8,7 @@ function days(v: unknown, dflt: number, max = 3650): number {
   return Math.min(Math.max(Math.floor(v), 0), max);
 }
 
-export const CATEGORY_KEY: Record<Category, keyof StorageSenseConfig> = { worktree: "worktreeDays", branch: "branchDays", scratchpad: "scratchpadDays", build: "buildDays", attachment: "attachmentDays", tmp: "tmpDays", history: "historyDays", checkpoint: "checkpointDays", pkgcache: "cacheMaxMB", orphan: "orphanDays", sibling: "siblingDays", gradle: "gradleDays", idleCheckout: "idleCheckoutDays" };
+export const CATEGORY_KEY: Record<Category, keyof StorageSenseConfig> = { worktree: "worktreeDays", branch: "branchDays", scratchpad: "scratchpadDays", build: "buildDays", attachment: "attachmentDays", tmp: "tmpDays", history: "historyDays", checkpoint: "checkpointDays", pkgcache: "cacheMaxMB", orphan: "orphanDays", sibling: "siblingDays", gradle: "gradleDays", idleCheckout: "idleCheckoutDays", agentCache: "agentCacheDays", removedHomes: "removedHomesDays" };
 
 /** The config with every category outside `only` switched off (0 days). A category that is already off stays off. */
 export function restrictConfig(config: StorageSenseConfig, only: readonly string[] | undefined): StorageSenseConfig {
@@ -43,6 +43,8 @@ export function effectiveConfig(settings: Record<string, unknown>): { mode: Mode
       siblingDays: days(settings.siblingDays, DEFAULT_CONFIG.siblingDays),
       gradleDays: days(settings.gradleDays, DEFAULT_CONFIG.gradleDays),
       idleCheckoutDays: days(settings.idleCheckoutDays, DEFAULT_CONFIG.idleCheckoutDays),
+      agentCacheDays: days(settings.agentCacheDays, DEFAULT_CONFIG.agentCacheDays),
+      removedHomesDays: days(settings.removedHomesDays, DEFAULT_CONFIG.removedHomesDays),
       lowSpacePercent: days(settings.lowSpacePercent, DEFAULT_CONFIG.lowSpacePercent, 90),
     },
   };

@@ -10,7 +10,7 @@ import { gatherOrphans } from "./orphans.js";
 import { isHeld, scanProcUse, type ProcUse } from "./procUse.js";
 
 export interface SessionRow {
-  id: string; workspaceId: string | null; state: string; lastActiveMs: number; cwd?: string;
+  id: string; workspaceId: string | null; state: string; lastActiveMs: number; dismissedAtMs?: number | null; cwd?: string;
   /** Ids the provider files use for this session (Claude conversation id, Codex or other provider session id). Scratch folders and transcripts are named after these, not after the Floq id. */
   providerIds?: string[];
 }
@@ -109,7 +109,7 @@ export class StorageSense {
         const fileStats: Record<string, ScanStat> = {};
         const on = (c: Category): boolean => c === "idleCheckout" && options.dryRun || (config[CATEGORY_KEY[c]] as number) > 0;
         const groups: { cats: Category[]; run: (s: Section) => Promise<void> }[] = [
-          { cats: ["attachment", "scratchpad", "tmp", "build", "history", "checkpoint", "pkgcache", "gradle", "idleCheckout"], run: (s) => this.files(userId, home, config, options, sessions, workspaces, now, s.deadline, record, s.timeUp, fileStats) },
+          { cats: ["attachment", "scratchpad", "tmp", "build", "history", "checkpoint", "pkgcache", "gradle", "idleCheckout", "agentCache", "removedHomes"], run: (s) => this.files(userId, home, config, options, sessions, workspaces, now, s.deadline, record, s.timeUp, fileStats) },
           { cats: ["sibling"], run: (s) => this.siblings(userId, home, config, options, workspaces, now, record, s.timeUp) },
           { cats: ["worktree"], run: (s) => this.worktrees(userId, home, config, options, sessions, workspaces, now, record, s.timeUp) },
           { cats: ["orphan"], run: (s) => this.orphans(userId, home, config, options, sessions, workspaces, now, s.deadline, record, s.timeUp) },
@@ -259,10 +259,11 @@ export class StorageSense {
     const checkouts = workspaces.filter((w) => w.isWorktree).map((w) => ({ path: w.cwd, mainPath: w.projectCwd, workspaceId: w.id }));
     const live = sessions.filter((s) => LIVE.has(s.state));
     const common = { checkouts, liveCwds: live.flatMap((s) => s.cwd ? [s.cwd] : []), liveWorkspaceIds: live.flatMap((s) => s.workspaceId ? [s.workspaceId] : []) };
-    const flags = (only?: string): Pick<ScanContext, "attachmentsEnabled" | "tmpEnabled" | "scratchpadsEnabled" | "buildEnabled" | "historyEnabled" | "checkpointEnabled" | "pkgcacheEnabled" | "gradleEnabled" | "idleCheckoutEnabled" | "checkouts" | "liveCwds" | "liveWorkspaceIds"> => ({
+    const flags = (only?: string): Pick<ScanContext, "attachmentsEnabled" | "tmpEnabled" | "scratchpadsEnabled" | "buildEnabled" | "historyEnabled" | "checkpointEnabled" | "pkgcacheEnabled" | "gradleEnabled" | "idleCheckoutEnabled" | "agentCacheEnabled" | "removedHomesEnabled" | "checkouts" | "liveCwds" | "liveWorkspaceIds"> => ({
       attachmentsEnabled: config.attachmentDays > 0 && (!only || only === "attachment"), tmpEnabled: config.tmpDays > 0 && (!only || only === "tmp"), scratchpadsEnabled: config.scratchpadDays > 0 && (!only || only === "scratchpad"),
       buildEnabled: config.buildDays > 0 && (!only || only === "build"), historyEnabled: config.historyDays > 0 && (!only || only === "history"), checkpointEnabled: config.checkpointDays > 0 && (!only || only === "checkpoint"), pkgcacheEnabled: config.cacheMaxMB > 0 && (!only || only === "pkgcache"), gradleEnabled: config.gradleDays > 0 && (!only || only === "gradle"),
       idleCheckoutEnabled: (effective.idleCheckoutDays > 0 || options.dryRun) && (!only || only === "idleCheckout"), ...common,
+      agentCacheEnabled: config.agentCacheDays > 0 && (!only || only === "agentCache"), removedHomesEnabled: config.removedHomesDays > 0 && (!only || only === "removedHomes"),
     });
     // The scan gets the first 60 % of this group's slice; the rest is for acting on what it proved safe, so a slow scan never means
     // "nothing was removed".
@@ -422,7 +423,7 @@ export class StorageSense {
 export function sessionIndex(sessions: SessionRow[]): ScanContext["sessions"] {
   const map: ScanContext["sessions"] = new Map();
   for (const s of sessions) {
-    const info = { live: LIVE.has(s.state), sleeping: s.state === "sleeping", lastActiveMs: s.lastActiveMs };
+    const info = { live: LIVE.has(s.state), sleeping: s.state === "sleeping", lastActiveMs: s.lastActiveMs, dismissedAtMs: s.dismissedAtMs };
     for (const id of [s.id, ...(s.providerIds ?? [])]) {
       const key = id.toLowerCase();
       const prev = map.get(key);

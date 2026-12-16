@@ -8,8 +8,8 @@
 
 export const DAY_MS = 24 * 3600 * 1000;
 
-export type Category = "worktree" | "branch" | "scratchpad" | "attachment" | "tmp" | "build" | "history" | "checkpoint" | "pkgcache" | "orphan" | "sibling" | "gradle" | "idleCheckout";
-export const CATEGORIES: readonly Category[] = ["worktree", "branch", "scratchpad", "attachment", "tmp", "build", "history", "checkpoint", "pkgcache", "orphan", "sibling", "gradle", "idleCheckout"];
+export type Category = "worktree" | "branch" | "scratchpad" | "attachment" | "tmp" | "build" | "history" | "checkpoint" | "pkgcache" | "orphan" | "sibling" | "gradle" | "idleCheckout" | "agentCache" | "removedHomes";
+export const CATEGORIES: readonly Category[] = ["worktree", "branch", "scratchpad", "attachment", "tmp", "build", "history", "checkpoint", "pkgcache", "orphan", "sibling", "gradle", "idleCheckout", "agentCache", "removedHomes"];
 
 export interface StorageSenseConfig {
   /** Days of inactivity before an ended agent's clean, merged worktree is removed. */
@@ -38,11 +38,13 @@ export interface StorageSenseConfig {
   gradleDays: number;
   /** Days with no source/config changes in an idle linked checkout before its generated dependencies/build outputs may be removed; 0 = clean disabled. */
   idleCheckoutDays: number;
+  agentCacheDays: number;
+  removedHomesDays: number;
   /** Run an extra cleanup when the home's free space drops below this percentage (0 = never). */
   lowSpacePercent: number;
 }
 
-export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 60, tmpDays: 3, historyDays: 60, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, idleCheckoutDays: 0, lowSpacePercent: 15 };
+export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 60, tmpDays: 3, historyDays: 60, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, idleCheckoutDays: 0, agentCacheDays: 3, removedHomesDays: 30, lowSpacePercent: 15 };
 
 export type ReasonCode =
   | "eligible"
@@ -108,7 +110,7 @@ export interface BranchCandidate {
 }
 
 export interface FsCandidate {
-  category: "scratchpad" | "attachment" | "tmp" | "build" | "history" | "checkpoint" | "pkgcache" | "gradle" | "idleCheckout";
+  category: "scratchpad" | "attachment" | "tmp" | "build" | "history" | "checkpoint" | "pkgcache" | "gradle" | "idleCheckout" | "agentCache" | "removedHomes";
   /** Home-relative path. */
   path: string;
   /** true: a process holds this open or has it as its working directory (or, for a package cache, a package manager is running). false: checked, nobody does. undefined: not checked. Only a verified false lets a stale lock file stop protecting an old entry. */
@@ -152,6 +154,8 @@ const ALLOWED_FS: Record<FsCandidate["category"], RegExp> = {
   // Generated, re-downloadable Gradle folders: versioned/generation folders under caches/, old daemon folders and old wrapper distributions.
   gradle: /^\.gradle\/(caches\/(transforms-\d+|jars-\d+|build-cache-\d+|\d+\.\d+(\.\d+)?(-[A-Za-z0-9.]+)?)|daemon\/\d+\.\d+(\.\d+)?(-[A-Za-z0-9.]+)?|wrapper\/dists\/gradle-[A-Za-z0-9.-]+)$/,
   idleCheckout: /^(\.floq\/projects|\.floq\/worktrees|workspace)\/[^/]+(?:\/[^/]+)*\/(?:node_modules|\.next|\.turbo|dist|target)$/,
+  agentCache: new RegExp(`^\\.floq/(?:codex|opencode)/${UUID}/cache(?:/(?:remote_plugin_catalog|codex_apps_tools|models_cache\\.json|[^/]+))?$`, "i"),
+  removedHomes: new RegExp(`^\\.floq/(?:codex|opencode)/${UUID}$`, "i"),
 };
 
 /** A linked git worktree directly under .floq/projects, or inside a project folder there, named like a worktree (wt-*, *-wt-*, *-wt, markets-*). */
@@ -182,7 +186,7 @@ function remove<T extends Candidate | OrphanCandidate>(item: T, label: string, d
 }
 
 function threshold(config: StorageSenseConfig, category: Category): number {
-  const value = { worktree: config.worktreeDays, branch: config.branchDays, scratchpad: config.scratchpadDays, build: config.buildDays, attachment: config.attachmentDays, tmp: config.tmpDays, history: config.historyDays, checkpoint: config.checkpointDays, pkgcache: config.cacheMaxMB > 0 ? 1 : 0, orphan: config.orphanDays, sibling: config.siblingDays, gradle: config.gradleDays, idleCheckout: config.idleCheckoutDays }[category];
+  const value = { worktree: config.worktreeDays, branch: config.branchDays, scratchpad: config.scratchpadDays, build: config.buildDays, attachment: config.attachmentDays, tmp: config.tmpDays, history: config.historyDays, checkpoint: config.checkpointDays, pkgcache: config.cacheMaxMB > 0 ? 1 : 0, orphan: config.orphanDays, sibling: config.siblingDays, gradle: config.gradleDays, idleCheckout: config.idleCheckoutDays, agentCache: config.agentCacheDays, removedHomes: config.removedHomesDays }[category];
   return Number.isFinite(value) && value > 0 ? value * DAY_MS : 0;
 }
 
@@ -221,6 +225,7 @@ export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number
   if (c.inUse) return keep(c, c.path, "in_use", "A running process is using it", false, c.bytes);
   if (c.session?.state === "live" && !(c.category === "checkpoint" && c.staleGeneration)) return keep(c, c.path, "agent_live", "Its session is running or sleeping", false, c.bytes);
   if (c.category === "checkpoint" && !c.staleGeneration && c.session?.state !== "missing") return keep(c, c.path, "agent_exists", "Its session still exists; only superseded generations are cleaned", false, c.bytes);
+  if (c.category === "removedHomes" && c.session?.state !== "missing") return keep(c, c.path, "agent_exists", "Its session still exists; its home is kept for resume", false, c.bytes);
   if (c.category === "pkgcache") return keep(c, c.path, "protected_path", "Package caches are judged together against the size cap", false, c.bytes);
   if (c.category === "build" && !c.cacheTag) return keep(c, c.path, "protected_path", "No CACHEDIR.TAG marker", false, c.bytes);
   if (c.category === "idleCheckout" && !c.idleCheckoutSafe) return keep(c, c.path, "agent_live", "Checkout is active, is a main checkout, or has recent source changes", false, c.bytes);

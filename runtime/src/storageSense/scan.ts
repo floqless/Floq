@@ -52,7 +52,7 @@ export interface ScanStat { found: number; partial: boolean; ms: number }
 export interface ScanContext {
   home: string;
   /** session id -> state, for scratchpads. */
-  sessions: Map<string, { live: boolean; lastActiveMs: number; /** Sleeping (resumable, nothing running): live for history, but its scratch data may go once idle long enough. */ sleeping?: boolean }>;
+  sessions: Map<string, { live: boolean; lastActiveMs: number; dismissedAtMs?: number | null; /** Sleeping (resumable, nothing running): live for history, but its scratch data may go once idle long enough. */ sleeping?: boolean }>;
   /** When the whole scan must be over. Each category gets its own slice of what is left, so a slow one cannot starve the rest. */
   deadline: number;
   attachmentsEnabled: boolean;
@@ -64,6 +64,8 @@ export interface ScanContext {
   pkgcacheEnabled?: boolean;
   gradleEnabled?: boolean;
   idleCheckoutEnabled?: boolean;
+  agentCacheEnabled?: boolean;
+  removedHomesEnabled?: boolean;
   /** Registered worktree checkouts, excluding project main checkouts. Paths are home relative. */
   checkouts?: Array<{ path: string; mainPath: string; workspaceId: string }>;
   /** Home-relative cwd paths for live manager sessions. */
@@ -203,6 +205,8 @@ export async function scanFs(ctx: ScanContext): Promise<FsCandidate[]> {
     { name: "pkgcache", enabled: Boolean(ctx.pkgcacheEnabled), run: async (c, o) => { o.push(...(await scanPackageCaches(c))); } },
     { name: "gradle", enabled: Boolean(ctx.gradleEnabled), run: scanGradle },
     { name: "idleCheckout", enabled: Boolean(ctx.idleCheckoutEnabled), run: scanIdleCheckouts },
+    { name: "agentCache", enabled: Boolean(ctx.agentCacheEnabled), run: scanAgentCaches },
+    { name: "removedHomes", enabled: Boolean(ctx.removedHomesEnabled), run: scanRemovedHomes },
   ];
   const active = scanners.filter((x) => x.enabled);
   for (let i = 0; i < active.length; i++) {
@@ -370,6 +374,44 @@ async function scanHistory(ctx: ScanContext, out: FsCandidate[]): Promise<void> 
       if (!UUID.test(id)) continue;
       const rel = `.claude/projects/${project}/${entry}`;
       if (wants(ctx, rel)) out.push(await candidate(ctx, "history", rel, dir!.device, sessionOf(ctx.sessions, id)));
+    }
+  }
+}
+
+async function scanAgentCaches(ctx: ScanContext, out: FsCandidate[]): Promise<void> {
+  for (const provider of ["codex", "opencode"]) {
+    const root = await children(ctx.home, `.floq/${provider}`);
+    for (const id of root?.names ?? []) {
+      if (!UUID.test(id)) continue;
+      const rel = `.floq/${provider}/${id}/cache`;
+      if (!mayDescend(ctx, rel)) continue;
+      const dir = await children(ctx.home, rel);
+      for (const name of dir?.names ?? []) {
+        const path = `${rel}/${name}`;
+        if (!isCliCacheName(name) || !wants(ctx, path)) continue;
+        out.push(await candidate(ctx, "agentCache", path, dir!.device, sessionOf(ctx.sessions, id)));
+      }
+    }
+  }
+}
+
+function isCliCacheName(name: string): boolean {
+  return name === "remote_plugin_catalog" || name === "codex_apps_tools" || name === "models_cache.json" || /^[A-Za-z0-9_.-]+$/.test(name);
+}
+
+async function scanRemovedHomes(ctx: ScanContext, out: FsCandidate[]): Promise<void> {
+  for (const provider of ["codex", "opencode"]) {
+    const root = await children(ctx.home, `.floq/${provider}`);
+    for (const id of root?.names ?? []) {
+      if (Date.now() > ctx.deadline) return;
+      if (!UUID.test(id)) continue;
+      const rel = `.floq/${provider}/${id}`;
+      if (wants(ctx, rel)) {
+        const known = ctx.sessions.get(id.toLowerCase());
+        const oldDismissal = known?.dismissedAtMs != null && (ctx.now ?? Date.now()) - known.dismissedAtMs >= (ctx.limits?.removedHomes ?? 30 * 24 * 3600 * 1000);
+        const session = !known || oldDismissal ? { state: "missing" as const, lastActiveMs: null } : sessionOf(ctx.sessions, id);
+        out.push(await candidate(ctx, "removedHomes", rel, root!.device, session));
+      }
     }
   }
 }

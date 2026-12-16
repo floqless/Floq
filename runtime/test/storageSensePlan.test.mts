@@ -66,6 +66,16 @@ test("branch: merged orphan is removed; live agent, checked out, unmerged, forei
 test("fs: symlink is never followed or removed", () => {
   assert.equal(decideFs(fsc({ isSymlink: true }), DEFAULT_CONFIG, NOW).reason, "symlink");
 });
+
+test("agent CLI cache and removed home paths are narrowly allowed and only removed homes of missing sessions are removable", () => {
+  const cache: FsCandidate = { category: "agentCache", path: `.floq/codex/${ID}/cache/remote_plugin_catalog`, isSymlink: false, isDirectory: true, sameDevice: true, newestMs: old, hasLock: false, bytes: 100 };
+  const home: FsCandidate = { category: "removedHomes", path: `.floq/opencode/${ID}`, isSymlink: false, isDirectory: true, sameDevice: true, newestMs: old, hasLock: false, bytes: 100, session: { state: "missing", lastActiveMs: null } };
+  assert.equal(isAllowedFsPath("agentCache", cache.path), true);
+  assert.equal(isAllowedFsPath("agentCache", `.floq/codex/${ID}/auth.json`), false);
+  assert.equal(decideFs(cache, DEFAULT_CONFIG, NOW).action, "remove");
+  assert.equal(decideFs(home, DEFAULT_CONFIG, NOW).action, "remove");
+  assert.equal(decideFs({ ...home, session: { state: "ended", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_exists");
+});
 test("fs: other device, incomplete walk, lock file and recent use are kept", () => {
   assert.equal(decideFs(fsc({ sameDevice: false }), DEFAULT_CONFIG, NOW).reason, "other_device");
   assert.equal(decideFs(fsc({ newestMs: null }), DEFAULT_CONFIG, NOW).reason, "walk_incomplete");

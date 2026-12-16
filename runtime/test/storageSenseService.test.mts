@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DAY_MS, DEFAULT_CONFIG } from "../src/storageSense/plan.js";
+import { restrictConfig } from "../src/storageSense/schedule.js";
 import { StorageSense, type SessionRow, type StorageSenseHost, type WorkspaceRow } from "../src/storageSense/service.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -40,6 +41,27 @@ function fixture() {
 }
 const run = (f: ReturnType<typeof fixture>, dryRun = false) => f.svc.run("u", DEFAULT_CONFIG, { dryRun, trigger: "manual", now: FUTURE });
 const find = (r: NonNullable<Awaited<ReturnType<typeof run>>>, label: string) => r.entries.find((e) => e.label.includes(label));
+
+test("Storage Sense preview lists only stale removed CLI homes and cache entries, keeping homes of existing sessions", async () => {
+  const f = fixture();
+  try {
+    const stale = join(f.home, ".floq/codex", A, "cache/remote_plugin_catalog");
+    const retained = join(f.home, ".floq/opencode", B, "cache/models");
+    mkdirSync(stale, { recursive: true }); writeFileSync(join(stale, "catalog"), "cache");
+    mkdirSync(retained, { recursive: true }); writeFileSync(join(retained, "state"), "cache");
+    mkdirSync(join(f.home, ".floq/codex", A), { recursive: true });
+    utimesSync(stale, new Date(1), new Date(1));
+    utimesSync(retained, new Date(1), new Date(1));
+    f.sessions.push({ id: B, workspaceId: null, state: "running", lastActiveMs: Date.now() });
+    const config = restrictConfig(DEFAULT_CONFIG, ["agentCache", "removedHomes"]);
+    const r = (await f.svc.run("u", config, { dryRun: true, trigger: "manual", now: FUTURE }))!;
+    assert.ok(r.entries.some((e) => e.category === "agentCache" && e.label.includes(A) && e.action === "would-remove"));
+    assert.ok(r.entries.some((e) => e.category === "removedHomes" && e.label.includes(A) && e.action === "would-remove"));
+    assert.ok(r.entries.some((e) => e.category === "removedHomes" && e.label.includes(B) && e.reason === "agent_live"));
+    assert.equal(existsSync(stale), true, "planning does not remove files");
+    assert.equal(existsSync(join(f.home, "Artifacts")), false, "Artifacts are not scanned");
+  } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
 
 test("worktrees: clean+merged removed; dirty, unmerged and live-agent kept; cherry-picked counts as merged", async () => {
   const f = fixture();
