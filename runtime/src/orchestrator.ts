@@ -680,6 +680,26 @@ export class Orchestrator {
     }
   }
 
+  /** External AG-UI turn: the same durable delivery/wake path as floq ask, with transcript-only reply extraction. */
+  async askExternal(userId: string, targetId: string, prompt: string): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "queued" | "busy"; output: string }> {
+    const target = (await this.rows(userId)).find((r) => r.id === targetId);
+    if (!target) throw notFound("Target agent not found");
+    let live = this.manager.findLive(targetId, userId);
+    if (live?.isAlive) {
+      const current = this.snapshot(live, userId);
+      if (current.status === "working") return { status: "busy", output: "" };
+    }
+    const afterPrompts = this.manager.readAgentTurn(targetId, userId)?.prompts ?? 0;
+    const delivery = await this.deliverSystem(userId, targetId, { id: targetId, title: "AG-UI client" }, prompt);
+    live = this.manager.findLive(targetId, userId);
+    if (delivery === "queued" || !live?.isAlive) return { status: "queued", output: "" };
+    const { why, turn } = await this.awaitTurn(live, userId, afterPrompts, 600_000, Date.now());
+    if (why === "waiting-for-input") return { status: "waiting-for-input", output: "This agent needs your input in Floq before it can continue." };
+    if (why === "timeout") return { status: "timeout", output: "" };
+    if (why === "exit") return { status: "queued", output: "" };
+    return { status: "done", output: turn?.reply ? await this.scrub(userId, [targetId], turn.reply) : "" };
+  }
+
   /**
    * Subagent -> orchestrator, structured and cheap (`floq progress`, `floq ask-parent`). Stored per session with a
    * cursor. `blocked`, `done` and questions are also pushed as ONE line into the parent's terminal (via the outbox,

@@ -55,6 +55,17 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS project_id UUID;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS workspace_id UUID;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS branch TEXT;
+    CREATE TABLE IF NOT EXISTS agui_tokens (
+      id UUID PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      agent_ids UUID[],
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      last_used_at TIMESTAMPTZ,
+      revoked_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS agui_tokens_user_idx ON agui_tokens (user_id, created_at DESC) WHERE revoked_at IS NULL;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS role TEXT;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS parent_session_id UUID;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS invoked_by_session_id UUID;

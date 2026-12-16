@@ -52,6 +52,7 @@ import { TasksService } from "./tasks.js";
 import { ADAPTIVE_MIN_SAMPLES, computeScorecard, formatScorecard, listOutcomes } from "./modelOutcomes.js";
 import { OrganizationsService, organizationLimitsFromEnv, routeOrganizations } from "./organizations.js";
 import { expireStaleCursors } from "./taskPresence.js";
+import { AgUiTokens, agUiText } from "./agUi.js";
 import { registerWithInvitation } from "./invitationRegistration.js";
 import { WEBHOOK_MAX_BYTES, type PluginHost } from "./plugins/host.js";
 import { getRole, listUsers, requireAdmin, requireRoleValue, setUserRole } from "./admin.js";
@@ -208,6 +209,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
 
   /** Short-lived single-use links for native browser/WebView downloads, which cannot send an Authorization header. */
   const downloadLinks = new DownloadLinks(config.authSecret || randomBytes(32).toString("hex"));
+  const agUiTokens = new AgUiTokens(pool);
+  const agUiRuns = new Map<string, number[]>();
   if (plugins) { plugins.setDownloadLinks(downloadLinks); void plugins.uploads.start(); }
 
   const info = (): ServerInfo => ({
@@ -376,6 +379,60 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
 
     if (method === "GET" && url.pathname === "/healthz") {
       return send(res, 200, { ok: true });
+    }
+
+    const agUiAgentRoute = /^\/v1\/ag-ui\/agents(?:\/([^/]+))?$/.exec(url.pathname);
+    if (agUiAgentRoute) {
+      const grant = await agUiTokens.authenticate(Array.isArray(req.headers.authorization) ? req.headers.authorization[0] : req.headers.authorization);
+      if (!grant) throw unauthorized();
+      if (agUiAgentRoute[1] === undefined && method === "GET") {
+        const params: unknown[] = [grant.userId];
+        const scope = grant.agentIds === null ? "" : (params.push(grant.agentIds), " AND id = ANY($2::uuid[])");
+        const rows = await pool.query(`SELECT id,title,provider,state FROM agent_sessions WHERE user_id=$1 AND provider <> 'shell' AND archived_at IS NULL${scope} ORDER BY last_active_at DESC`, params);
+        return send(res, 200, { agents: rows.rows.map((r) => ({ id: r.id, name: r.title, provider: r.provider, state: r.state })) });
+      }
+      if (agUiAgentRoute[1] !== undefined && method === "POST") {
+        const id = agUiAgentRoute[1];
+        if (!/^[0-9a-f-]{36}$/i.test(id)) throw notFound();
+        const rows = await pool.query("SELECT id,title FROM agent_sessions WHERE user_id=$1 AND id=$2 AND provider <> 'shell' AND archived_at IS NULL", [grant.userId, id]);
+        const agent = rows.rows[0] as { id: string; title: string } | undefined;
+        if (!agent) throw notFound();
+        if (grant.agentIds !== null && !grant.agentIds.includes(id)) throw new HttpError(403, "forbidden", "This token is not scoped to that agent");
+        const hits = (agUiRuns.get(grant.tokenId) ?? []).filter((n) => Date.now() - n < 60_000);
+        if (hits.length >= 30) throw new HttpError(429, "rate_limited", "Too many AG-UI runs; retry shortly");
+        hits.push(Date.now()); agUiRuns.set(grant.tokenId, hits);
+        const input = await readJson<Record<string, unknown>>(req, config.maxBodyBytes);
+        if (typeof input.threadId !== "string" || typeof input.runId !== "string" || !Array.isArray(input.messages)) throw badRequest("threadId, runId and messages are required");
+        const last = [...input.messages].reverse().find((m) => m && typeof m === "object" && (m as Record<string, unknown>).role === "user") as Record<string, unknown> | undefined;
+        const content = last?.content;
+        const prompt = typeof content === "string" ? content : Array.isArray(content) ? content.filter((p) => p && typeof p === "object" && (p as Record<string, unknown>).type === "text").map((p) => String((p as Record<string, unknown>).text ?? "")).join("") : "";
+        if (!prompt.trim()) throw badRequest("The last user message must contain text");
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+        let connected = true;
+        res.once("close", () => { connected = false; });
+        const write = (event: Record<string, unknown>) => { if (connected && !res.destroyed) res.write(`data: ${JSON.stringify(event)}\n\n`); };
+        const keepalive = setInterval(() => { if (connected && !res.destroyed) res.write(": keepalive\n\n"); }, 15_000);
+        keepalive.unref();
+        write({ type: "RUN_STARTED", threadId: input.threadId, runId: input.runId });
+        try {
+          const result = await orchestrator.askExternal(grant.userId, agent.id, prompt);
+          if (result.status === "busy") write({ type: "RUN_ERROR", threadId: input.threadId, runId: input.runId, code: "busy", message: "This agent is busy with another turn." });
+          else if (result.status === "timeout") write({ type: "RUN_ERROR", threadId: input.threadId, runId: input.runId, code: "timeout", message: "The agent turn exceeded the 10 minute limit." });
+          else if (result.status === "waiting-for-input") {
+            const mid = randomBytes(16).toString("hex");
+            write({ type: "TEXT_MESSAGE_START", messageId: mid, role: "assistant" });
+            write({ type: "TEXT_MESSAGE_CONTENT", messageId: mid, delta: result.output });
+            write({ type: "TEXT_MESSAGE_END", messageId: mid });
+            write({ type: "RUN_FINISHED", threadId: input.threadId, runId: input.runId });
+          } else {
+            for (const event of agUiText(result.output || (result.status === "queued" ? "The agent was woken and the message was queued; retry to collect its reply." : ""), input.threadId, input.runId)) write(event);
+          }
+        } catch (error) {
+          write({ type: "RUN_ERROR", threadId: input.threadId, runId: input.runId, code: "error", message: error instanceof Error ? error.message.slice(0, 300) : "Agent run failed" });
+        } finally { clearInterval(keepalive); if (connected && !res.destroyed) res.end(); }
+        return;
+      }
+      throw notFound();
     }
 
     // Called from inside agent sandboxes by `floq` / `floq-vault`; authenticated by a per-session token.
@@ -990,6 +1047,17 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     const orgHeader = req.headers["x-floq-organization"];
     let activeOrgPromise: Promise<string> | undefined;
     const activeOrg = () => (activeOrgPromise ??= organizations.resolveActive(userId, Array.isArray(orgHeader) ? orgHeader[0] : orgHeader));
+
+    if (url.pathname === "/v1/ag-ui/tokens" && method === "GET") return send(res, 200, { tokens: await agUiTokens.list(userId) });
+    if (url.pathname === "/v1/ag-ui/tokens" && method === "POST") {
+      const body = await readJson<{ name?: unknown; agentIds?: unknown }>(req);
+      return send(res, 201, await agUiTokens.create(userId, body.name, body.agentIds ?? null));
+    }
+    const agUiTokenId = /^\/v1\/ag-ui\/tokens\/([0-9a-f-]{36})$/i.exec(url.pathname);
+    if (agUiTokenId && method === "DELETE") {
+      if (!(await agUiTokens.revoke(userId, agUiTokenId[1]!))) throw notFound();
+      return send(res, 200, { revoked: true });
+    }
 
     // Streamed binary upload for plugins: the raw body goes to a temp file (never buffered whole, never JSON/base64) and comes back as an upload id.
     const pluginUpload = plugins && (method === "POST" || method === "DELETE") ? /^\/v1\/plugins\/([a-z][a-z0-9-]*)\/upload(?:\/([a-f0-9]{32}))?$/.exec(url.pathname) : null;
