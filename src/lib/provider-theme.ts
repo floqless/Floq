@@ -1,5 +1,5 @@
 import type { ComponentType, CSSProperties } from "react";
-import { IconTerminal2 } from "@tabler/icons-react";
+import { IconPlugConnected, IconTerminal2 } from "@tabler/icons-react";
 import IconBrandClaude from "@/components/ui/brand/IconBrandClaude";
 import IconBrandCodex from "@/components/ui/brand/IconBrandCodex";
 import IconBrandOpencode from "@/components/ui/brand/IconBrandOpencode";
@@ -32,6 +32,7 @@ export const PROVIDER_THEMES: Record<string, ProviderTheme> = {
     codex: { id: "codex", label: "Codex", icon: IconBrandCodex, light: { accent: "#0A7C61", accentForeground: "#FFFFFF" }, dark: { accent: "#2FBF9A", accentForeground: "#04130F" } },
     opencode: { id: "opencode", label: "OpenCode", icon: IconBrandOpencode, light: { accent: "#7A3FC4", accentForeground: "#FFFFFF" }, dark: { accent: "#B58AF0", accentForeground: "#150A24" } },
     antigravity: { id: "antigravity", label: "Antigravity", icon: IconBrandAntigravity, light: { accent: "#1765CC", accentForeground: "#FFFFFF" }, dark: { accent: "#8AB4F8", accentForeground: "#07111F" } },
+    acp: { id: "acp", label: "ACP agents", icon: IconPlugConnected, light: { accent: "#4F5663", accentForeground: "#FFFFFF" }, dark: { accent: "#A4ABB6", accentForeground: "#090B0E" } },
     shell: { id: "shell", label: "Terminal", icon: IconTerminal2, light: { accent: "#5F6673", accentForeground: "#FFFFFF" }, dark: { accent: "#A1A1A6", accentForeground: "#000000" } },
 };
 

@@ -1,4 +1,4 @@
-import { providerThemeProps } from "@/lib/provider-theme";
+import { PROVIDER_THEMES, providerThemeProps } from "@/lib/provider-theme";
 import { IconCheck, IconChevronDown } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -7,19 +7,15 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ModelOption } from "@/lib/runtime/types";
-import IconBrandClaude from "@/components/ui/brand/IconBrandClaude";
-import IconBrandCodex from "@/components/ui/brand/IconBrandCodex";
-import type { ProviderId } from "@/lib/runtime/types";
-import IconBrandOpencode from "@/components/ui/brand/IconBrandOpencode";
-import IconBrandAntigravity from "@/components/ui/brand/IconBrandAntigravity";
-import { IconAdjustments, IconBolt, IconBrain, IconEye, IconRoute, IconScale, IconSettings, IconSparkles } from "@tabler/icons-react";
+import type { ModelOption, ProviderId } from "@/lib/runtime/types";
+import { IconAdjustments, IconBolt, IconBrain, IconEye, IconRoute, IconScale, IconSettings, IconSparkles, IconTerminal2 } from "@tabler/icons-react";
 
 export interface ModelChoice {
     /** "" means "use the CLI's default" (nothing is sent). */
     value: string;
     label: string;
     description?: string;
+    disabled?: boolean;
 }
 
 /** The runtime may already list a default entry; never show two. */
@@ -61,9 +57,10 @@ const DESCRIPTIONS: Record<string, string> = {
     "gpt-5.1-codex-max": "Previous generation coding model",
 };
 
-function modelIcon(choice: ModelChoice) {
+function modelIcon(choice: ModelChoice, provider: ProviderId) {
     const id = choice.value.toLowerCase();
     if (!id || id === "default") return IconSettings;
+    if (provider === "acp") return IconTerminal2;
     if (id.includes("opusplan") || id.includes("plan")) return IconRoute;
     if (id.includes("astra") || id.includes("opus")) return IconBrain;
     if (id.includes("luna") || id.includes("haiku")) return IconBolt;
@@ -74,8 +71,9 @@ function modelIcon(choice: ModelChoice) {
 }
 
 /** Known models get a one-line description; anything else gets none (nothing is invented). */
-function describe(choice: ModelChoice): string | null {
+function describe(choice: ModelChoice, provider: ProviderId): string | null {
     if (choice.description) return choice.description;
+    if (provider === "acp") return null;
     const key = choice.value === "" ? "default" : choice.value.toLowerCase();
     return DESCRIPTIONS[key] ?? DESCRIPTIONS[choice.label.toLowerCase()] ?? (choice.value ? "Custom model" : null);
 }
@@ -95,7 +93,8 @@ interface Props {
 export default function ModelSelect({ options, value, onChange, variant = "field", provider, disabled = false, label = "Model" }: Props) {
     const selected = options.find((o) => o.value === value) ?? options[0];
     const compact = variant === "compact";
-    const BrandIcon = provider === "claude" ? IconBrandClaude : provider === "opencode" ? IconBrandOpencode : provider === "antigravity" ? IconBrandAntigravity : IconBrandCodex;
+    const BrandIcon = (PROVIDER_THEMES[provider] ?? PROVIDER_THEMES.codex).icon;
+    const triggerLabel = selected?.label ?? (provider === "acp" ? "No ACP agents" : "Default");
 
     return (
         <DropdownMenu>
@@ -103,7 +102,7 @@ export default function ModelSelect({ options, value, onChange, variant = "field
                 {compact ? (
                     <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={label} disabled={disabled}>
                         <BrandIcon {...providerThemeProps(provider)} className="size-3.5 text-(--provider-accent)" />
-                        {selected?.label}
+                        {triggerLabel}
                         <IconChevronDown className="size-3" />
                     </Button>
                 ) : (
@@ -117,7 +116,7 @@ export default function ModelSelect({ options, value, onChange, variant = "field
                         aria-label={label}
                         disabled={disabled}
                     >
-                        <span className="flex min-w-0 items-center gap-2"><BrandIcon {...providerThemeProps(provider)} className="size-4 shrink-0 text-(--provider-accent)" /><span className="truncate">{selected?.label}</span></span>
+                        <span className="flex min-w-0 items-center gap-2"><BrandIcon {...providerThemeProps(provider)} className="size-4 shrink-0 text-(--provider-accent)" /><span className="truncate">{triggerLabel}</span></span>
                         <IconChevronDown className="size-4 text-muted-foreground" />
                     </Button>
                 )}
@@ -131,11 +130,15 @@ export default function ModelSelect({ options, value, onChange, variant = "field
                         : "max-h-72 w-(--radix-dropdown-menu-trigger-width) overflow-y-auto"
                 }
             >
-                {options.map((option) => {
-                    const description = describe(option);
-                    const ModelIcon = modelIcon(option);
+                {options.length === 0 ? (
+                    <DropdownMenuItem disabled className="text-muted-foreground">
+                        {provider === "acp" ? "No ACP agents available" : "No models available"}
+                    </DropdownMenuItem>
+                ) : options.map((option) => {
+                    const description = describe(option, provider);
+                    const ModelIcon = modelIcon(option, provider);
                     return (
-                        <DropdownMenuItem key={option.value || "default"} onClick={() => onChange(option.value)} className="gap-2">
+                        <DropdownMenuItem key={option.value || "default"} disabled={option.disabled} onClick={() => onChange(option.value)} className="gap-2">
                             {option.value === (selected?.value ?? "")
                                 ? <IconCheck {...providerThemeProps(provider)} className="size-4 shrink-0 text-(--provider-accent)" />
                                 : <span aria-hidden="true" className="size-4 shrink-0" />}

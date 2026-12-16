@@ -24,7 +24,7 @@ let listener: ((pending: Pending) => void) | null = null;
  * Never blocks on failure: an older runtime or an unreachable settings call lets the session start as before.
  */
 export async function confirmAutoApprove(client: RuntimeClient, provider: string): Promise<boolean> {
-    if (provider !== "claude" && provider !== "codex" && provider !== "opencode" && provider !== "antigravity") return true;
+    if (provider !== "claude" && provider !== "codex" && provider !== "opencode" && provider !== "antigravity" && provider !== "acp") return true;
     let settings;
     try {
         settings = await client.settings();
@@ -36,7 +36,8 @@ export async function confirmAutoApprove(client: RuntimeClient, provider: string
         provider === "claude" ? settings.claudeAutoApprove
         : provider === "codex" ? settings.codexAutoApprove
         : provider === "opencode" ? settings.opencodeAutoApprove ?? true
-        : settings.antigravityAutoApprove ?? true;
+        : provider === "antigravity" ? settings.antigravityAutoApprove ?? true
+        : settings.acpAutoApprove ?? false;
     if (!autoApprove) {
         // Already off for this provider: nothing to warn about, remember that so the question never appears.
         void client.updateSettings({ autoApproveAcknowledged: true }).catch(() => undefined);
@@ -48,7 +49,7 @@ export async function confirmAutoApprove(client: RuntimeClient, provider: string
     try {
         await client.updateSettings(
             choice === "off"
-                ? { claudeAutoApprove: false, codexAutoApprove: false, opencodeAutoApprove: false, antigravityAutoApprove: false, autoApproveAcknowledged: true }
+                ? { claudeAutoApprove: false, codexAutoApprove: false, opencodeAutoApprove: false, antigravityAutoApprove: false, acpAutoApprove: false, autoApproveAcknowledged: true }
                 : { autoApproveAcknowledged: true },
         );
     } catch {

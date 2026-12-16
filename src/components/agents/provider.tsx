@@ -9,6 +9,7 @@ export const PROVIDER_LABEL: Record<ProviderId, string> = {
     codex: "Codex",
     opencode: "OpenCode",
     antigravity: "Antigravity",
+    acp: "ACP agents",
     shell: "Terminal",
 };
 

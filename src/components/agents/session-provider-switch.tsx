@@ -8,13 +8,15 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { acpAgentsToModelChoices } from "@/lib/acp-agents";
 import type { AgentProviderId, ClaudeAccount, CodexAccount, SessionSummary } from "@/lib/runtime/types";
 import { cn } from "cn";
 import ModelSelect, { normalizeModels } from "./model-select";
 import { PROVIDER_LABEL, ProviderIcon } from "./provider";
+import { useAcpAgents } from "./use-acp-agents";
 import { useUsableProviders } from "./use-usable-providers";
 
-const PROVIDERS: AgentProviderId[] = ["claude", "codex", "opencode", "antigravity"];
+const PROVIDERS: AgentProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp"];
 const PRIMARY_CODEX_ACCOUNT = "primary";
 
 export default function SessionProviderSwitch({ session, compact = false }: { session: SessionSummary; compact?: boolean }) {
@@ -70,6 +72,9 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
     const { client, info, upsertSession, refresh } = useRuntime();
     const { loading, usable, status, unsupported, failed, reload } = useUsableProviders();
     const [provider, setProvider] = useState(currentProvider);
+    const { agents: acpAgents, loading: acpLoading } = useAcpAgents(
+        provider === "acp" || currentProvider === "acp" || Boolean(info?.server.providers.includes("acp")),
+    );
     const [model, setModel] = useState("");
     const [codexAccountId, setCodexAccountId] = useState("");
     const [claudeAccount, setClaudeAccount] = useState<ClaudeAccount>();
@@ -112,10 +117,26 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
     const holdMessage = pendingAction
         ? "This agent is waiting at a permission or choice prompt. Switching will dismiss it."
         : "This agent is still working on its current turn.";
-    const models = normalizeModels(info?.providers.find((entry) => entry.id === provider)?.models);
+    const models = provider === "acp"
+        ? acpAgentsToModelChoices(acpAgents)
+        : normalizeModels(info?.providers.find((entry) => entry.id === provider)?.models);
 
     function readiness(id: AgentProviderId): { ready: boolean; detail: string; checking?: boolean } {
         const entry = info?.providers.find((entry) => entry.id === id);
+        if (id === "acp") {
+            if (!info?.server.providers.includes(id)) {
+                return { ready: false, detail: "Unavailable on this runtime" };
+            }
+            if (!entry?.available) {
+                return { ready: false, detail: "No ACP agents installed" };
+            }
+            if (acpLoading) return { ready: false, detail: "Checking ACP agents…", checking: true };
+            const installedCount = acpAgents.filter((agent) => agent.installed).length;
+            return {
+                ready: true,
+                detail: installedCount > 0 ? `${installedCount} ${installedCount === 1 ? "agent" : "agents"} installed` : "Ready",
+            };
+        }
         if (!entry?.available || !info?.server.providers.includes(id)) {
             return { ready: false, detail: "CLI unavailable on this runtime" };
         }
@@ -246,10 +267,17 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
                         </Select>
                     </div>
                 )}
-                {providerChange && models.length > 0 && (
+                {providerChange && (models.length > 0 || provider === "acp") && (
                     <div className="grid gap-2">
-                        <span className="text-sm font-medium">Model</span>
-                        <ModelSelect options={models} provider={provider} value={model} onChange={setModel} disabled={switching} />
+                        <span className="text-sm font-medium">{provider === "acp" ? "ACP agent" : "Model"}</span>
+                        <ModelSelect
+                            options={models}
+                            provider={provider}
+                            value={model}
+                            onChange={setModel}
+                            disabled={switching}
+                            label={provider === "acp" ? "ACP agent" : "Model"}
+                        />
                     </div>
                 )}
                 <p className="text-sm text-muted-foreground">

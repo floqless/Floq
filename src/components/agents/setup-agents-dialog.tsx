@@ -27,6 +27,11 @@ export default function SetupAgentsDialog({ open, onOpenChange, preferred, onCon
         openSettings("accounts");
     }
 
+    function configureAcp() {
+        onOpenChange(false);
+        openSettings("agents");
+    }
+
     return (
         <>
             <AppDialog
@@ -55,10 +60,32 @@ export default function SetupAgentsDialog({ open, onOpenChange, preferred, onCon
                 )}
                 <div className="flex flex-col gap-3">
                     {AGENT_PROVIDERS.map((id) => {
+                        const available = usable.includes(id);
+                        if (id === "acp") {
+                            const acpSupported = Boolean(info?.server.providers.includes("acp"));
+                            const label = available
+                                ? "Ready on this runtime"
+                                : acpSupported
+                                    ? "No ACP agents installed"
+                                    : "Unavailable on this runtime";
+                            return (
+                                <div key={id} className={cn("flex items-center gap-3 rounded-xl border border-border p-4", id === preferred && "bg-muted/60")}>
+                                    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+                                        <ProviderIcon provider={id} className="size-[22px]" />
+                                    </div>
+                                    <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                                        <span className="text-sm font-medium">{PROVIDER_LABEL[id]}</span>
+                                        <StatusPill ok={available}>{label}</StatusPill>
+                                    </div>
+                                    {available ? <IconCheck className="size-4 shrink-0 text-emerald-500" /> : acpSupported && (
+                                        <Button size="sm" variant="outline" onClick={configureAcp}>Configure</Button>
+                                    )}
+                                </div>
+                            );
+                        }
                         const installed = info ? providerIsAvailable(info, id) : id === "claude" || id === "codex";
                         const keyed = id === "opencode" || id === "antigravity" ? keyedProviderReadiness(info, id, status?.antigravity?.connected) : null;
                         const login = id === "opencode" ? undefined : status?.[id];
-                        const available = usable.includes(id);
                         const label = keyed?.label ?? (!installed ? "Unavailable on this runtime" : login?.connected
                             ? "Connected" + (login.plan ? " · " + login.plan : "")
                             : login ? "Not connected" : failed || unsupported ? "Status unavailable" : "Checking…");

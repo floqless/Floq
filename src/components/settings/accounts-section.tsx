@@ -6,7 +6,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import { PROVIDER_LABEL, ProviderIcon } from "@/components/agents/provider";
-import { AGENT_PROVIDERS, keyedProviderReadiness, providerIsAvailable } from "@/components/agents/use-usable-providers";
+import { AGENT_PROVIDERS, keyedProviderReadiness, providerIsAvailable, type AgentProviderId } from "@/components/agents/use-usable-providers";
 import type { CodexAccount, LoginProviderId, UserSettings } from "@/lib/runtime/types";
 import ConnectProviderDialog from "./connect-provider-dialog";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
@@ -77,7 +77,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                 </div>
             )}
             <SettingsGroup title="Providers">
-                {AGENT_PROVIDERS.map((id) => {
+                {AGENT_PROVIDERS.filter((id): id is Exclude<AgentProviderId, "acp"> => id !== "acp").map((id) => {
                     const installed = info ? providerIsAvailable(info, id) : id === "claude" || id === "codex";
                     const keyed = id === "opencode" || id === "antigravity" ? keyedProviderReadiness(info, id, status?.antigravity?.connected) : null;
                     const login = id === "opencode" ? undefined : status?.[id];

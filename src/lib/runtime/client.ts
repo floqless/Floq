@@ -2,6 +2,7 @@ import type { BrowserData, BrowserEgress, BrowserImportPreview, BrowserImportRes
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { collectBrowserEnv } from "./browser-env.ts"; // explicit extension: client.ts is also loaded by node --test unit tests
 import type {
+  AcpAgentInfo,
   PluginRepoPreview,
   PluginUpdateNotice,
   PluginDeprecation,
@@ -462,6 +463,15 @@ export class RuntimeClient {
   health = () => this.call<{ ok: boolean }>("GET", "/healthz");
   info = () => this.call<RuntimeInfo>("GET", "/v1/info");
   agentRoles = async () => (await this.call<{ roles: AgentRole[] }>("GET", "/v1/agent-roles")).roles;
+  /** Built-in and custom ACP agents. Older runtimes without the route return 404 -> []. */
+  acpAgents = async (): Promise<AcpAgentInfo[]> => {
+    try {
+      return (await this.call<{ agents?: AcpAgentInfo[] }>("GET", "/v1/acp/agents")).agents ?? [];
+    } catch (error) {
+      if (error instanceof RuntimeError && error.status === 404) return [];
+      throw error;
+    }
+  };
 
   // --- administration (admin-only on the server) ---
 

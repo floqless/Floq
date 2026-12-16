@@ -1,8 +1,29 @@
 // Mirrors runtime/src/types.ts and the REST payloads in runtime/src/server.ts.
 
-export type ProviderId = "claude" | "codex" | "opencode" | "antigravity" | "shell";
+export type ProviderId = "claude" | "codex" | "opencode" | "antigravity" | "acp" | "shell";
+
+export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp", "shell"];
 
 export type AgentProviderId = Exclude<ProviderId, "shell">;
+
+export const RECRUIT_PROVIDERS: readonly AgentProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp"];
+
+export interface AcpAgentConfig {
+  id: string;
+  label: string;
+  command: string;
+  args?: string[];
+}
+
+export interface AcpAgentInfo {
+  id: string;
+  label: string;
+  command: string;
+  args: string[];
+  installed: boolean;
+  builtin: boolean;
+  supportsResume: boolean;
+}
 
 export interface SwitchAgentProviderInput {
   provider: AgentProviderId;
@@ -390,6 +411,10 @@ export interface UserSettings {
   /** Absent on runtimes that predate the OpenCode / Antigravity providers (treated as on). */
   opencodeAutoApprove?: boolean;
   antigravityAutoApprove?: boolean;
+  /** Custom ACP agents configured by the user. Absent on older runtimes. */
+  acpAgents?: AcpAgentConfig[];
+  /** Default false: auto-approve ACP permission requests. Absent on older runtimes. */
+  acpAutoApprove?: boolean;
   gitName: string | null;
   gitEmail: string | null;
   github: { login: string; connectedAt: string } | null;
@@ -440,6 +465,8 @@ export interface SettingsPatch {
   codexAutoApprove?: boolean;
   opencodeAutoApprove?: boolean;
   antigravityAutoApprove?: boolean;
+  acpAgents?: AcpAgentConfig[];
+  acpAutoApprove?: boolean;
   gitName?: string | null;
   gitEmail?: string | null;
   gitCoauthor?: boolean;

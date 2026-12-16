@@ -127,7 +127,7 @@
 }
 
 /* === PROVIDER THEMES (src/lib/provider-theme.ts mirrors these) ===================================
-   Apply with data-provider="claude|codex|opencode|antigravity|shell". Unknown providers inherit the app accent.
+   Apply with data-provider="claude|codex|opencode|antigravity|acp|shell". Unknown providers inherit the app accent.
    Provider identity stays restrained: icons, selected canvas card border, terminal cursor/selection/links,
    and explicit provider-picker selections. No coloured header strips, tints, or unselected card/dialog borders. */
 :root {
@@ -138,16 +138,19 @@
 [data-provider="codex"] { --provider-accent: #0A7C61; --provider-accent-foreground: #FFFFFF; }
 [data-provider="opencode"] { --provider-accent: #7A3FC4; --provider-accent-foreground: #FFFFFF; }
 [data-provider="antigravity"] { --provider-accent: #1765CC; --provider-accent-foreground: #FFFFFF; }
+[data-provider="acp"] { --provider-accent: #4F5663; --provider-accent-foreground: #FFFFFF; }
 [data-provider="shell"] { --provider-accent: #5F6673; --provider-accent-foreground: #FFFFFF; }
 :is(.dark, .canvas-chrome-dark) [data-provider="claude"] { --provider-accent: #E08A6A; --provider-accent-foreground: #1A0E08; }
 :is(.dark, .canvas-chrome-dark) [data-provider="codex"] { --provider-accent: #2FBF9A; --provider-accent-foreground: #04130F; }
 :is(.dark, .canvas-chrome-dark) [data-provider="opencode"] { --provider-accent: #B58AF0; --provider-accent-foreground: #150A24; }
 :is(.dark, .canvas-chrome-dark) [data-provider="antigravity"] { --provider-accent: #8AB4F8; --provider-accent-foreground: #07111F; }
+:is(.dark, .canvas-chrome-dark) [data-provider="acp"] { --provider-accent: #A4ABB6; --provider-accent-foreground: #090B0E; }
 :is(.dark, .canvas-chrome-dark) [data-provider="shell"] { --provider-accent: #A1A1A6; --provider-accent-foreground: #000000; }
 .canvas-chrome-light [data-provider="claude"] { --provider-accent: #B4502C; --provider-accent-foreground: #FFFFFF; }
 .canvas-chrome-light [data-provider="codex"] { --provider-accent: #0A7C61; --provider-accent-foreground: #FFFFFF; }
 .canvas-chrome-light [data-provider="opencode"] { --provider-accent: #7A3FC4; --provider-accent-foreground: #FFFFFF; }
 .canvas-chrome-light [data-provider="antigravity"] { --provider-accent: #1765CC; --provider-accent-foreground: #FFFFFF; }
+.canvas-chrome-light [data-provider="acp"] { --provider-accent: #4F5663; --provider-accent-foreground: #FFFFFF; }
 .canvas-chrome-light [data-provider="shell"] { --provider-accent: #5F6673; --provider-accent-foreground: #FFFFFF; }
 [data-provider] {
   --provider-tint: color-mix(in oklab, var(--provider-accent) 9%, transparent);

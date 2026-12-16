@@ -3,7 +3,7 @@ import { useProviderStatus } from "@/components/settings/use-provider-status";
 import { useRuntime } from "@/lib/runtime/store";
 
 export type AgentProviderId = Exclude<ProviderId, "shell">;
-export const AGENT_PROVIDERS: AgentProviderId[] = ["claude", "codex", "opencode", "antigravity"];
+export const AGENT_PROVIDERS: AgentProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp"];
 
 export function providerIsAvailable(info: RuntimeInfo, id: AgentProviderId) {
     return info.server.providers.includes(id) && info.providers.some((provider) => provider.id === id && provider.available);
@@ -31,6 +31,7 @@ export function useUsableProviders() {
     const loading = status === null && !unsupported && !failed;
     const usable: AgentProviderId[] = AGENT_PROVIDERS.filter((id) => {
         if (id === "opencode" || id === "antigravity") return keyedProviderReadiness(info, id, status?.antigravity?.connected).usable;
+        if (id === "acp") return Boolean(info && providerIsAvailable(info, "acp"));
         return (!info || providerIsAvailable(info, id)) && (unsupported || status?.[id]?.connected === true);
     });
 

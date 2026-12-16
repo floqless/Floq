@@ -22,7 +22,9 @@ import { confirmAutoApprove } from "@/components/agents/auto-approve-confirm";
 import { providerThemeProps } from "@/lib/provider-theme";
 import CloneDialog from "./clone-dialog";
 import SetupAgentsDialog from "@/components/agents/setup-agents-dialog";
+import { useAcpAgents } from "@/components/agents/use-acp-agents";
 import { useUsableProviders } from "@/components/agents/use-usable-providers";
+import { acpAgentsToModelChoices } from "@/lib/acp-agents";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadingState } from "@/components/ui/spinner";
 import { loadComposerPrefs, saveComposerPrefs } from "@/lib/prefs";
@@ -128,9 +130,12 @@ export default function HomeView() {
     // A remembered provider that is no longer connected falls back to the first connected one.
     const provider: ProviderId = usable.find((id) => id === prefs.provider) ?? usable[0] ?? prefs.provider;
     const needsConnect = !loading && usable.length === 0;
-    const modelOptions = normalizeModels(info?.providers.find((p) => p.id === provider)?.models);
+    const { agents: acpAgents } = useAcpAgents(provider === "acp");
+    const modelOptions = provider === "acp"
+        ? acpAgentsToModelChoices(acpAgents)
+        : normalizeModels(info?.providers.find((p) => p.id === provider)?.models);
     // Only trust a remembered model that still exists for this provider ("" = default).
-    const model = modelOptions.some((m) => m.value === prefs.models[provider]) ? prefs.models[provider] : "";
+    const model = modelOptions.some((m) => m.value === prefs.models[provider] && !m.disabled) ? prefs.models[provider] : "";
 
     useEffect(() => saveComposerPrefs(prefs), [prefs]);
     useEffect(() => {
@@ -209,7 +214,12 @@ export default function HomeView() {
             let known = sessions;
             try { known = await client.sessions(); } catch { /* use the store's list */ }
             const hasOrchestrator = known.some((s) => s.projectId === selectedProject.id && isOrchestrator(s));
-            const orchestratorInput: CreateSessionInput = { ...input, title: "Orchestrator", role: ORCHESTRATOR_ROLE, model: model || "auto" };
+            const orchestratorInput: CreateSessionInput = {
+                ...input,
+                title: "Orchestrator",
+                role: ORCHESTRATOR_ROLE,
+                ...(provider !== "acp" ? { model: model || "auto" } : model ? { model } : {}),
+            };
             delete orchestratorInput.prompt;
             // Concurrently: the user's task must never depend on the orchestrator succeeding.
             const [taskResult, orchestratorResult] = await Promise.allSettled([
@@ -345,10 +355,11 @@ export default function HomeView() {
                                     </DropdownMenu>
                                 )}
 
-                                {modelOptions.length > 0 && usable.length > 0 && (
+                                {(modelOptions.length > 0 || provider === "acp") && usable.length > 0 && (
                                     <ModelSelect
                                         provider={provider}
                                         variant="compact"
+                                        label={provider === "acp" ? "ACP agent" : "Model"}
                                         options={modelOptions}
                                         value={model}
                                         disabled={busy}

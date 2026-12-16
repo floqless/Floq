@@ -28,7 +28,7 @@ const CODEX_TEXT: Record<CodexStep["kind"], Text> = {
     antigravity: { label: "Antigravity", description: "Continues the same task in Antigravity" },
 };
 
-const PROVIDER_NAME: Record<AgentProviderId, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
+const PROVIDER_NAME: Record<AgentProviderId, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity", acp: "ACP agents" };
 const MAX_LADDER = 8;
 
 function swapped<T>(list: T[], index: number, by: -1 | 1): T[] {
@@ -108,7 +108,7 @@ function useProviderReadiness() {
         if (info && !providerIsAvailable(info, id)) reason = `${name} is unavailable on this runtime`;
         else if (id === "claude" || id === "codex") {
             if (status?.[id]?.connected === false) reason = `${name} not connected`;
-        } else if (info) {
+        } else if (info && (id === "opencode" || id === "antigravity")) {
             const keyed = keyedProviderReadiness(info, id, status?.antigravity?.connected);
             if (!keyed.usable) reason = `${name} not set up`;
         }

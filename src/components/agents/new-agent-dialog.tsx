@@ -11,6 +11,7 @@ import { ORCHESTRATOR_HINT, ORCHESTRATOR_ROLE } from "@/lib/runtime/orchestrator
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { acpAgentsToModelChoices } from "@/lib/acp-agents";
 import { formatModelDecision } from "@/lib/model-decision";
 import { usePlugins } from "@/plugins/host";
 import type { AgentRole, CreateSessionInput, ProviderId } from "@/lib/runtime/types";
@@ -19,6 +20,7 @@ import { RoleGlyph, roleLabel } from "@/lib/role-icons";
 import ModelSelect, { normalizeModels } from "./model-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { loadComposerPrefs } from "@/lib/prefs";
+import { useAcpAgents } from "./use-acp-agents";
 import { useUsableProviders } from "./use-usable-providers";
 import SetupAgentsDialog from "./setup-agents-dialog";
 import { PROVIDER_LABEL, ProviderIcon } from "./provider";
@@ -47,8 +49,11 @@ export default function NewAgentDialog() {
     const { loading, usable } = useUsableProviders();
     // A remembered provider that is no longer connected falls back to the first connected one.
     const provider: ProviderId = usable.find((id) => id === chosen) ?? usable[0] ?? chosen;
-    const modelOptions = normalizeModels(info?.providers.find((p) => p.id === provider)?.models);
-    const model = modelOptions.some((m) => m.value === modelByProvider[provider]) ? modelByProvider[provider] : "";
+    const { agents: acpAgents } = useAcpAgents(newAgentOpen && provider === "acp");
+    const modelOptions = provider === "acp"
+        ? acpAgentsToModelChoices(acpAgents)
+        : normalizeModels(info?.providers.find((p) => p.id === provider)?.models);
+    const model = modelOptions.some((m) => m.value === modelByProvider[provider] && !m.disabled) ? modelByProvider[provider] : "";
 
     // Ask for a project only when none was selected at the moment the dialog opened.
     // Snapshotted so choosing one in the picker doesn't make the picker vanish.
@@ -96,7 +101,7 @@ export default function NewAgentDialog() {
         input.lead = true;
         // With a role and no explicit model, the runtime picks one from the role's capability hint.
         if (model) input.model = model;
-        else if (role) input.model = "auto";
+        else if (role && provider !== "acp") input.model = "auto";
         if (role) input.role = role;
         setBusy(true);
         setError(null);
@@ -193,11 +198,12 @@ export default function NewAgentDialog() {
                     </div>
                 )}
 
-                {modelOptions.length > 0 && usable.length > 0 && (
+                {(modelOptions.length > 0 || provider === "acp") && usable.length > 0 && (
                     <div className="flex flex-col gap-2">
-                        <Label>Model</Label>
+                        <Label>{provider === "acp" ? "ACP agent" : "Model"}</Label>
                         <ModelSelect
                             provider={provider}
+                            label={provider === "acp" ? "ACP agent" : "Model"}
                             options={modelOptions}
                             value={model}
                             disabled={busy}
@@ -252,7 +258,7 @@ export default function NewAgentDialog() {
                                 ))}
                             </SelectContent>
                         </Select>
-                        {role && !model && (
+                        {role && !model && provider !== "acp" && (
                             <p data-testid="auto-model-hint" className="text-xs text-muted-foreground">
                                 Model: Auto, chosen for this role ({roles.find((r) => r.id === role)?.capability}){jevActive ? " · Jev routing active" : ""}.
                             </p>

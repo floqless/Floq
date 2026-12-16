@@ -12,6 +12,7 @@ import type { ProviderId, SettingsPatch, SubagentPolicy, UserSettings } from "@/
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import { useSettingsPatch } from "./use-settings-patch";
 import ClaudeConnectorsGroup from "./claude-connectors-group";
+import { AcpAgentsGroup } from "./acp-agents-group";
 
 interface Props {
     settings: UserSettings;
@@ -171,6 +172,7 @@ export default function AgentsSection({ settings, onChange }: Props) {
                             <SelectItem value="codex"><ProviderIcon provider="codex" />{PROVIDER_LABEL.codex}</SelectItem>
                             <SelectItem value="opencode"><ProviderIcon provider="opencode" />{PROVIDER_LABEL.opencode}</SelectItem>
                             <SelectItem value="antigravity"><ProviderIcon provider="antigravity" />{PROVIDER_LABEL.antigravity}</SelectItem>
+                            <SelectItem value="acp"><ProviderIcon provider="acp" />{PROVIDER_LABEL.acp}</SelectItem>
                         </SelectContent>
                     </Select>
                 </SettingRow>
@@ -237,6 +239,8 @@ export default function AgentsSection({ settings, onChange }: Props) {
 
             <ClaudeConnectorsGroup enabled={settings.claudeAiConnectors !== false} onToggle={(v) => void patch({ claudeAiConnectors: v })} />
 
+            <AcpAgentsGroup settings={settings} onChange={onChange} />
+
             <SettingsGroup title="Permissions">
                 <SettingRow settingId="agents-claude-auto-approve"
                     label="Claude auto-approve"
@@ -300,6 +304,17 @@ export default function AgentsSection({ settings, onChange }: Props) {
                         id="antigravity-auto"
                         checked={settings.antigravityAutoApprove ?? true}
                         onCheckedChange={(v) => void patch({ antigravityAutoApprove: v })}
+                    />
+                </SettingRow>
+                <SettingRow settingId="agents-acp-auto-approve"
+                    label="Auto-approve ACP permission requests"
+                    htmlFor="acp-auto"
+                    description="Automatically selects the agent's allow option when an ACP agent requests permission. Off by default. Applies to new and resumed sessions."
+                >
+                    <Switch
+                        id="acp-auto"
+                        checked={settings.acpAutoApprove ?? false}
+                        onCheckedChange={(v) => void patch({ acpAutoApprove: v })}
                     />
                 </SettingRow>
             </SettingsGroup>
