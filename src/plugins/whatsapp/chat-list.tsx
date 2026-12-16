@@ -1,14 +1,16 @@
 import { IconCallMissed, IconPhone, IconVideo } from "./icons-bubbles";
 import { ChatListSkeleton } from "./skeletons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import { Button, Input, Tooltip, TooltipContent, TooltipTrigger, cn } from "@/plugins/kit";
-import { chatKind, chatTitle, displayName, matchesQuery, previewText, relativeTime, type Chat, type MessageType } from "@whatsapp-shared/chat";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { IconBrandWhatsapp, IconGavel, IconInfoCircle, IconShieldLock } from "@tabler/icons-react";
+import { AgentAvatar, Button, Input, ProviderIcon, Tooltip, TooltipContent, TooltipTrigger, cn, levelMeta, type SessionSummary } from "@/plugins/kit";
+import { chatTitle, displayName, matchesQuery, previewText, relativeTime, type Chat, type MessageType } from "@whatsapp-shared/chat";
 import { Avatar } from "./avatar";
 import { ChatRowMenu, type RowMenuTarget } from "./chat-menu";
 import { IconAlert, IconArchive, IconArrowLeft, IconBan, IconCheck, IconChecks, IconClock, IconFile, IconMuted, IconPinned, IconRefresh, IconSearch } from "./icons";
 import { IconAudio, IconCamera, IconContact, IconImage, IconMic, IconPin, IconPoll } from "./icons-composer";
 import { IconDots } from "./icons-people";
 import { countRender } from "./render-probe";
+import { INBOX_SOURCES, mergeInboxRows, type InboxItem, type InboxSourceFilter, type WhatsAppSubFilter } from "./inbox-model";
 
 export interface RowMenuHandlers {
   onInfo?: (chat: Chat) => void;
@@ -18,13 +20,20 @@ export interface RowMenuHandlers {
 interface Props {
   chats: Chat[] | null; error: string; selected: string; query: string; now: Date; refreshing: boolean; archivedCount: number; showArchived: boolean;
   onQuery: (q: string) => void; onSelect: (id: string) => void; onRefresh: () => void; onArchived: (show: boolean) => void;
+  /** Unified Floq items (when supported by the runtime). */
+  floqItems?: InboxItem[];
+  floqSupported?: boolean;
+  floqUnreadCount?: number;
+  source?: InboxSourceFilter;
+  onSource?: (source: InboxSourceFilter) => void;
+  onMarkAllFloqRead?: () => void;
+  getSession?: (sessionId: string | null) => SessionSummary | null;
   /** Buttons for the header (new chat, status, channels, account menu) and extras for the filter row and each row (labels, row menu). */
   actions?: ReactNode; banner?: ReactNode; overlay?: ReactNode; filterExtra?: ReactNode; rowMenuActions?: RowMenuHandlers; rowExtra?: (chat: Chat) => ReactNode; passes?: (chat: Chat) => boolean;
 }
 
-type Filter = "all" | "unread" | "groups";
+type Filter = WhatsAppSubFilter;
 const FILTERS: Array<[Filter, string]> = [["all", "All"], ["unread", "Unread"], ["groups", "Groups"]];
-const passes = (c: Chat, f: Filter) => f === "all" || (f === "unread" ? (c.unread ?? 0) > 0 : (c.kind ?? chatKind(c.chatId)) === "group");
 const KIND_ICON: Partial<Record<MessageType, (p: { className?: string }) => ReactNode>> = {
   image: IconImage, video: IconCamera, audio: IconAudio, ptt: IconMic, document: IconFile, sticker: IconImage, location: IconPin, vcard: IconContact, poll: IconPoll, deleted: IconBan,
 };
@@ -46,9 +55,10 @@ interface RowProps {
   menuOpen: boolean;
   onMenuOpen: (chat: Chat, btn: HTMLButtonElement) => void;
   rowExtra?: (chat: Chat) => ReactNode;
+  showSourceTag?: boolean;
 }
 
-const Row = memo(function Row({ chat, selected, now, onSelect, hasMenu, menuOpen, onMenuOpen, rowExtra }: RowProps) {
+const Row = memo(function Row({ chat, selected, now, onSelect, hasMenu, menuOpen, onMenuOpen, rowExtra, showSourceTag }: RowProps) {
   countRender("chatRow");
   const p = previewText(chat);
   const unread = chat.unread ?? 0;
@@ -63,6 +73,7 @@ const Row = memo(function Row({ chat, selected, now, onSelect, hasMenu, menuOpen
           <span className="wa-line"><span className="wa-name">{chatTitle(chat)}</span><span className="wa-time">{relativeTime(chat.lastAt, now)}</span></span>
           <span className="wa-line">
             <span className={cn("wa-preview", p.kind === "deleted" && "wa-preview-quiet", p.missed && "wa-preview-missed")}>
+              {showSourceTag && <IconBrandWhatsapp className="wa-src-ico" aria-label="WhatsApp" />}
               {chat.lastFromMe && !chat.lastDeleted && <PreviewTick ack={chat.lastAck ?? 1} />}
               {!chat.lastFromMe && p.prefix && <span className="wa-prefix">{p.prefix}</span>}
               {KindIcon && <KindIcon />}<span>{p.text}</span>
@@ -116,6 +127,92 @@ const Row = memo(function Row({ chat, selected, now, onSelect, hasMenu, menuOpen
   );
 });
 
+const FloqRow = memo(function FloqRow({
+  item,
+  selected,
+  now,
+  onSelect,
+  session,
+}: {
+  item: InboxItem;
+  selected: boolean;
+  now: Date;
+  onSelect: (id: string) => void;
+  session: SessionSummary | null;
+}) {
+  const unread = !item.read;
+  const level = item.level ?? "info";
+  const meta = levelMeta[level];
+  const LevelIcon = meta.Icon ?? IconInfoCircle;
+
+  const title = item.kind === "agent-message" ? (session?.title || item.sessionTitle || item.title) : item.title;
+  const preview =
+    item.kind === "agent-message"
+      ? [item.title, item.body?.replace(/\s+/g, " ").trim()].filter(Boolean).join(" · ")
+      : item.kind === "decision" || item.kind === "approval"
+        ? (item.sessionTitle || session?.title || (item.kind === "decision" ? "Decision requested" : "Approval needed"))
+        : (item.body?.replace(/\s+/g, " ").trim() || item.sessionTitle || item.category || "Notification");
+
+  const avatar =
+    item.kind === "agent-message" ? (
+      <span className="wa-floq-av wa-floq-av-agent" aria-hidden="true">
+        {session ? <AgentAvatar session={session} size={34} /> : <ProviderIcon provider="codex" className="size-5" />}
+      </span>
+    ) : item.kind === "decision" ? (
+      <span className={cn("wa-floq-av", item.pending && "wa-floq-av-pending")} aria-hidden="true">
+        <IconGavel size={19} />
+      </span>
+    ) : item.kind === "approval" ? (
+      <span className={cn("wa-floq-av", item.pending && "wa-floq-av-pending")} aria-hidden="true">
+        <IconShieldLock size={19} />
+      </span>
+    ) : (
+      <span className="wa-floq-av" aria-hidden="true">
+        <LevelIcon size={19} className={meta.tone} />
+      </span>
+    );
+
+  const smallIcon =
+    item.kind === "agent-message" ? (
+      session ? <ProviderIcon provider={session.provider} className="wa-src-ico" /> : <ProviderIcon provider="codex" className="wa-src-ico" />
+    ) : item.kind === "decision" ? (
+      <IconGavel className="wa-src-ico" aria-hidden="true" />
+    ) : item.kind === "approval" ? (
+      <IconGavel className="wa-src-ico" aria-hidden="true" />
+    ) : (
+      <LevelIcon className={cn("wa-src-ico", meta.tone)} aria-hidden="true" />
+    );
+
+  return (
+    <li className="wa-rowwrap" data-inbox-id={item.id} data-inbox-kind={item.kind}>
+      <button
+        type="button"
+        className={cn("wa-row", unread && "wa-unread")}
+        aria-current={selected ? "true" : undefined}
+        onClick={() => onSelect(item.id)}
+      >
+        {avatar}
+        <span className="wa-body">
+          <span className="wa-line">
+            <span className="wa-name">{title}</span>
+            <span className="wa-time">{relativeTime(item.createdAt, now)}</span>
+          </span>
+          <span className="wa-line">
+            <span className="wa-preview">
+              {smallIcon}
+              <span>{preview}</span>
+            </span>
+            {(item.kind === "decision" || item.kind === "approval") && item.pending && (
+              <span className="wa-needs-you">Needs you</span>
+            )}
+            {unread && <span className="wa-floq-dot" aria-label="Unread" />}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+});
+
 /** The refresh button. Its icon turns at a constant speed while a refresh is pending and stops at the end of a turn, never mid-way:
  *  the class is not tied to `pending` (a refresh often takes a few milliseconds, which would start and cut the animation over and over). */
 function RefreshButton({ pending, onRefresh }: { pending: boolean; onRefresh: () => void }) {
@@ -131,7 +228,7 @@ function RefreshButton({ pending, onRefresh }: { pending: boolean; onRefresh: ()
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" className="wa-iconbtn wa-refresh" aria-label="Refresh chats" aria-busy={pending || undefined} data-spin={spin ? "" : undefined}
+        <Button type="button" variant="ghost" size="icon" className="wa-iconbtn wa-refresh" aria-label="Refresh inbox" aria-busy={pending || undefined} data-spin={spin ? "" : undefined}
           onClick={() => { setSpin(true); onRefresh(); }} onAnimationIteration={(e) => {
             if (e.animationName !== "wa-rot" || live.current) return;
             // Taken off the node right here, before this frame is painted: waiting for React's render would show the first degrees of one more turn, then snap back.
@@ -139,28 +236,50 @@ function RefreshButton({ pending, onRefresh }: { pending: boolean; onRefresh: ()
             setSpin(false);
           }}><IconRefresh /></Button>
       </TooltipTrigger>
-      <TooltipContent>Refresh chats</TooltipContent>
+      <TooltipContent>Refresh</TooltipContent>
     </Tooltip>
   );
 }
 
-/** Left pane: header with actions, search pill, filter chips, the archived entry and the chat rows (or a loading / error / empty state). */
-export function ChatList({ chats, error, selected, query, now, refreshing, archivedCount, showArchived, onQuery, onSelect, onRefresh, onArchived, actions, banner, overlay, filterExtra, rowMenuActions, rowExtra, passes: extraPass }: Props) {
+/** Left pane: header with actions, search pill, source segmented control + filters, archived entry and unified rows. */
+export function ChatList({
+  chats, error, selected, query, now, refreshing, archivedCount, showArchived,
+  onQuery, onSelect, onRefresh, onArchived,
+  floqItems, floqSupported = false, floqUnreadCount = 0, source: controlledSource, onSource, onMarkAllFloqRead, getSession,
+  actions, banner, overlay, filterExtra, rowMenuActions, rowExtra, passes: extraPass,
+}: Props) {
   countRender("chatList");
   const [filter, setFilter] = useState<Filter>("all");
+  const [localSource, setLocalSource] = useState<InboxSourceFilter>("all");
+  const source = floqSupported ? (controlledSource ?? localSource) : "whatsapp";
+  const setSource = onSource ?? setLocalSource;
+
   const [menuTarget, setMenuTarget] = useState<RowMenuTarget | null>(null);
   const menuSeq = useRef(0);
   const touchTimer = useRef(0);
   const touchFrom = useRef({ x: 0, y: 0 });
+  const segRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const hasMenu = Boolean(rowMenuActions);
 
   useEffect(() => () => window.clearTimeout(touchTimer.current), []);
 
-  const shown = useMemo(
-    () => chats?.filter((c) => passes(c, filter) && matchesQuery(c, query) && (extraPass ? extraPass(c) : true)) ?? [],
-    [chats, filter, query, extraPass],
+  const rows = useMemo(
+    () =>
+      mergeInboxRows(chats ?? [], floqSupported && !showArchived ? (floqItems ?? []) : [], {
+        source: floqSupported ? source : "whatsapp",
+        waFilter: filter,
+        query,
+        showArchived,
+        matchesChat: matchesQuery,
+        extraChatPass: extraPass,
+      }),
+    [chats, floqItems, floqSupported, source, filter, query, showArchived, extraPass],
   );
-  const shownById = useMemo(() => new Map(shown.map((c) => [c.chatId, c])), [shown]);
+
+  const shownChatsById = useMemo(
+    () => new Map(rows.filter((r) => r.source === "whatsapp").map((r) => [r.rowId, r.chat])),
+    [rows],
+  );
 
   const openRowMenu = useCallback((chat: Chat, btn: HTMLButtonElement) => {
     const r = btn.getBoundingClientRect();
@@ -177,7 +296,7 @@ export function ChatList({ chats, error, selected, query, now, refreshing, archi
 
   const rowChatFromEvent = (target: EventTarget | null) => {
     const id = (target as Element | null)?.closest<HTMLElement>("li[data-chat-id]")?.dataset.chatId;
-    return id ? shownById.get(id) : undefined;
+    return id ? shownChatsById.get(id) : undefined;
   };
 
   const onListContextMenu = (e: MouseEvent<HTMLUListElement>) => {
@@ -203,40 +322,105 @@ export function ChatList({ chats, error, selected, query, now, refreshing, archi
   };
 
   const activeTarget = useMemo(
-    () => (menuTarget ? { ...menuTarget, chat: shownById.get(menuTarget.chat.chatId) ?? menuTarget.chat } : null),
-    [menuTarget, shownById],
+    () => (menuTarget ? { ...menuTarget, chat: shownChatsById.get(menuTarget.chat.chatId) ?? menuTarget.chat } : null),
+    [menuTarget, shownChatsById],
   );
   const openMenuChatId = menuTarget?.chat.chatId ?? "";
 
+  const onSegmentKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const len = INBOX_SOURCES.length;
+    const nextIdx =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? len - 1
+          : (index + (e.key === "ArrowRight" ? 1 : len - 1)) % len;
+    setSource(INBOX_SOURCES[nextIdx].id);
+    segRefs.current[nextIdx]?.focus();
+  };
+
+  const waiting = chats === null && (!floqSupported || source === "whatsapp");
+  const hasAnyBase = (chats?.length ?? 0) > 0 || (floqSupported && !showArchived && (floqItems?.length ?? 0) > 0);
+  const showWhatsAppSubfilters = !floqSupported || source === "whatsapp";
+
+  const emptyFilteredMessage = (() => {
+    if (query.trim()) return `No items match “${query.trim()}”.`;
+    if (floqSupported && source === "agents") return "No agent messages.";
+    if (floqSupported && source === "decisions") return "No decisions or approvals.";
+    if (floqSupported && source === "notifications") return "No notifications.";
+    if (filter === "unread") return "No unread chats.";
+    if (filter === "groups") return "No group chats.";
+    return floqSupported ? "Nothing here yet." : "No chats here.";
+  })();
+
   return (
-    <section className="wa-pane wa-list-pane" aria-label="Chats">
+    <section className="wa-pane wa-list-pane" aria-label={showArchived ? "Archived chats" : "Inbox"}>
       <div className="wa-head">
-        {showArchived && <Button type="button" variant="ghost" size="icon" className="wa-iconbtn" aria-label="Back to chats" onClick={() => onArchived(false)}><IconArrowLeft /></Button>}
-        <h2 className="wa-title">{showArchived ? "Archived" : "Chats"}</h2>
+        {showArchived && <Button type="button" variant="ghost" size="icon" className="wa-iconbtn" aria-label="Back to inbox" onClick={() => onArchived(false)}><IconArrowLeft /></Button>}
+        <h2 className="wa-title">{showArchived ? "Archived" : "Inbox"}</h2>
         {!showArchived && actions}
         <RefreshButton pending={refreshing} onRefresh={onRefresh} />
       </div>
       {banner}
       <div className="wa-search">
         <IconSearch />
-        <Input type="text" role="searchbox" value={query} placeholder="Search" aria-label="Search chats" autoComplete="off" spellCheck={false}
+        <Input type="text" role="searchbox" value={query} placeholder="Search" aria-label="Search inbox" autoComplete="off" spellCheck={false}
           onChange={(e) => onQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && query) { e.preventDefault(); onQuery(""); } }} />
       </div>
-      <div className="wa-chips" role="group" aria-label="Filter chats">
-        {FILTERS.map(([id, label]) => <button key={id} type="button" className="wa-chip" aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
-        {filterExtra}
-      </div>
-      {!showArchived && archivedCount > 0 && !query.trim() && filter === "all" && (
+
+      {floqSupported && !showArchived && (
+        <div className="wa-seg-wrap">
+          <div className="wa-seg" role="tablist" aria-label="Inbox source">
+            {INBOX_SOURCES.map((s, idx) => {
+              const active = source === s.id;
+              return (
+                <button
+                  key={s.id}
+                  ref={(el) => { segRefs.current[idx] = el; }}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  tabIndex={active ? 0 : -1}
+                  className="wa-seg-btn"
+                  onClick={() => setSource(s.id)}
+                  onKeyDown={(e) => onSegmentKeyDown(e, idx)}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {showWhatsAppSubfilters ? (
+        <div className="wa-chips" role="group" aria-label="Filter chats">
+          {FILTERS.map(([id, label]) => <button key={id} type="button" className="wa-chip" aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
+          {filterExtra}
+        </div>
+      ) : floqUnreadCount > 0 && onMarkAllFloqRead ? (
+        <div className="wa-floq-bar">
+          <span className="wa-floq-bar-count">{floqUnreadCount} unread</span>
+          <button type="button" className="wa-markall-btn" onClick={onMarkAllFloqRead}>
+            <IconChecks width={14} height={14} />
+            Mark all read
+          </button>
+        </div>
+      ) : null}
+
+      {!showArchived && archivedCount > 0 && !query.trim() && (source === "whatsapp" || source === "all") && filter === "all" && (
         <button type="button" className="wa-archived" onClick={() => onArchived(true)}><IconArchive /><span>Archived</span><b>{archivedCount}</b></button>
       )}
-      {error && chats === null ? (
+      {error && chats === null && (!floqSupported || source === "whatsapp") ? (
         <div className="wa-center"><IconAlert width={28} height={28} /><strong>Could not load chats</strong><p>{error}</p><Button type="button" variant="outline" size="sm" className="wa-btn" onClick={onRefresh}>Try again</Button></div>
-      ) : chats === null ? (
+      ) : waiting ? (
         <ChatListSkeleton />
-      ) : chats.length === 0 ? (
-        <div className="wa-center"><strong>{showArchived ? "No archived chats" : "No messages yet"}</strong><p>{showArchived ? "Chats you archive are kept here." : "New WhatsApp messages show up here as they arrive."}</p></div>
-      ) : shown.length === 0 ? (
-        <p className="wa-quiet">{query.trim() ? `No chats match “${query.trim()}”.` : filter === "unread" ? "No unread chats." : filter === "groups" ? "No group chats." : "No chats here."}</p>
+      ) : !hasAnyBase ? (
+        <div className="wa-center"><strong>{showArchived ? "No archived chats" : "No messages yet"}</strong><p>{showArchived ? "Chats you archive are kept here." : floqSupported ? "WhatsApp conversations and Floq updates show up here as they arrive." : "New WhatsApp messages show up here as they arrive."}</p></div>
+      ) : rows.length === 0 ? (
+        <p className="wa-quiet">{emptyFilteredMessage}</p>
       ) : (
         <div className="wa-scroll">
           <ul
@@ -248,19 +432,31 @@ export function ChatList({ chats, error, selected, query, now, refreshing, archi
             onPointerUp={hasMenu ? cancelTouch : undefined}
             onPointerCancel={hasMenu ? cancelTouch : undefined}
           >
-            {shown.map((c) => (
-              <Row
-                key={c.chatId}
-                chat={c}
-                selected={selected === c.chatId}
-                now={now}
-                onSelect={onSelect}
-                hasMenu={hasMenu}
-                menuOpen={openMenuChatId === c.chatId}
-                onMenuOpen={openRowMenu}
-                rowExtra={rowExtra}
-              />
-            ))}
+            {rows.map((r) =>
+              r.source === "whatsapp" ? (
+                <Row
+                  key={r.rowId}
+                  chat={r.chat}
+                  selected={selected === r.rowId}
+                  now={now}
+                  onSelect={onSelect}
+                  hasMenu={hasMenu}
+                  menuOpen={openMenuChatId === r.rowId}
+                  onMenuOpen={openRowMenu}
+                  rowExtra={rowExtra}
+                  showSourceTag={floqSupported && source === "all"}
+                />
+              ) : (
+                <FloqRow
+                  key={r.rowId}
+                  item={r.item}
+                  selected={selected === r.rowId}
+                  now={now}
+                  onSelect={onSelect}
+                  session={getSession?.(r.item.sessionId) ?? null}
+                />
+              ),
+            )}
           </ul>
         </div>
       )}

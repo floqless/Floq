@@ -1,5 +1,5 @@
 import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
-import { IconAlertTriangle } from "@tabler/icons-react";
+import { IconAlertTriangle, IconPuzzle } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { useRuntime } from "@/lib/runtime/store";
@@ -11,6 +11,8 @@ import { UI_PLUGINS } from "./index";
 import { loadRemoteUi } from "./remote-ui";
 import { activeContributions, idsToLoad, isActive, type Contributions } from "./registry";
 import type { UiPluginDefinition } from "./sdk";
+import { useInboxSync } from "@/lib/inbox-store";
+import { WHATSAPP_PLUGIN_ID } from "./integrations";
 
 interface PluginsValue extends Contributions {
   /** Every plugin the server lists (any status): used by Settings > Plugins. */
@@ -40,7 +42,7 @@ export function PluginsProvider({ children, loaders = UI_PLUGINS }: { children: 
   const signedIn = Boolean(client && user);
 
   // `ctx.toast` from any plugin shows on every screen.
-  useEffect(() => subscribePluginToasts(({ title, description }) => { toast(title, description ? { description } : undefined); }), []);
+  useEffect(() => subscribePluginToasts(({ title, description }) => { toast(title, { icon: <IconPuzzle className="size-4" aria-hidden="true" />, ...(description ? { description } : {}) }); }), []);
 
   // On app open an administrator is told once if an installed plugin has a newer version. Updating stays a manual action in Settings > Plugins.
   const notifiedFor = useRef<string | null>(null);
@@ -52,7 +54,7 @@ export function PluginsProvider({ children, loaders = UI_PLUGINS }: { children: 
       try {
         if ((await client.myRole()) !== "admin") return;
         const note = updateToast(await client.pluginUpdates());
-        if (note && live) toast(note.title, { description: note.description, duration: 12_000, action: { label: "Review", onClick: () => openSettings("plugins") } });
+        if (note && live) toast(note.title, { icon: <IconPuzzle className="size-4" aria-hidden="true" />, description: note.description, duration: 12_000, action: { label: "Review", onClick: () => openSettings("plugins") } });
       } catch { /* an older runtime or an unreachable source: no toast */ }
     })();
     return () => { live = false; };
@@ -88,6 +90,8 @@ export function PluginsProvider({ children, loaders = UI_PLUGINS }: { children: 
   }, [all, loaders, client]);
 
   const value = useMemo<PluginsValue>(() => ({ ...activeContributions(all, loaded), all, loading, ui: loaded, refresh, openSecrets: () => navigate("secrets"), openSettings: () => openSettings("plugins") }), [all, loaded, loading, refresh, navigate, openSettings]);
+  const wahaActive = useMemo(() => all.some((p) => p.id === WHATSAPP_PLUGIN_ID && isActive(p)), [all]);
+  useInboxSync(signedIn ? client : null, wahaActive);
   return <PluginsContext.Provider value={value}>{children}</PluginsContext.Provider>;
 }
 

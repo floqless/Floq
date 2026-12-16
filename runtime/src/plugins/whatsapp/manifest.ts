@@ -83,8 +83,8 @@ export const manifest = {
     "views": [
       {
         "id": "inbox",
-        "label": "WhatsApp",
-        "icon": "IconBrandWhatsapp"
+        "label": "Inbox",
+        "icon": "IconInbox"
       }
     ],
     "routes": true,

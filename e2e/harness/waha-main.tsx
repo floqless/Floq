@@ -40,7 +40,13 @@ else document.body.style.margin = "0";
 
 const fake = createFake({ state: params.get("state") ?? "ok", engine: params.get("engine") ?? "WEBJS", accounts: Number(params.get("accounts") ?? 1), import: params.get("import") ?? undefined, willImport: params.get("willImport") !== "0", historyError: params.get("historyError") ?? undefined, emit: (name, data) => dispatchPluginFrame({ type: "plugin", pluginId: "waha", name, data }) });
 const uploads = uploadHarness(fake, params.get("uploadBase"));
-const client = { pluginFetch: (_id: string, path: string, init?: { method?: string; body?: unknown }) => uploads.pluginFetch(path, init), pluginUpload: uploads.pluginUpload, pluginUploadDelete: uploads.pluginUploadDelete };
+const inboxItems = [
+  { id: "m:inbox-1", kind: "agent-message", title: "Build is ready for review", body: "The API migration is complete.\n\n- Tests pass locally\n- Deployment is ready when you approve the release window", createdAt: "2026-12-16T11:42:00.000Z", read: false, pending: false, sessionId: "session-build", sessionTitle: "Release agent", projectId: "project-floq", level: "success", category: null, refId: "inbox-1" },
+  { id: "d:inbox-2", kind: "decision", title: "Choose the database for staging", body: "The staging service needs a persistent store.", createdAt: "2026-12-16T11:35:00.000Z", read: false, pending: true, sessionId: "session-plan", sessionTitle: "Planning agent", projectId: "project-floq", level: null, category: null, refId: "inbox-2" },
+  { id: "a:inbox-3", kind: "approval", title: "Allow deployment to production", body: "Deploy commit 8f4a9c2 to the production workspace.", createdAt: "2026-12-16T11:21:00.000Z", read: true, pending: true, sessionId: "session-release", sessionTitle: "Release agent", projectId: "project-floq", level: "warning", category: null, refId: "inbox-3" },
+  { id: "n:inbox-4", kind: "notification", title: "Agent session completed", body: "The accessibility review finished with no blocking issues.", createdAt: "2026-12-16T10:58:00.000Z", read: false, pending: false, sessionId: null, sessionTitle: null, projectId: "project-floq", level: "info", category: "agent", refId: "inbox-4" },
+];
+const client = { pluginFetch: (_id: string, path: string, init?: { method?: string; body?: unknown }) => uploads.pluginFetch(path, init), pluginUpload: uploads.pluginUpload, pluginUploadDelete: uploads.pluginUploadDelete, inbox: async () => inboxItems, inboxRead: async () => undefined, inboxReadAll: async () => undefined };
 Object.assign(window, { __calls: fake.calls, __incoming: fake.incoming, __fake: fake });
 
 // The integration's UI is part of the app now (src/plugins/whatsapp): imported like the app imports it, no package, no Blob.
@@ -48,12 +54,19 @@ const pkg = { manifest: { id: "waha", name: "WhatsApp", version: "builtin" } };
 const def = (await import("@/plugins/whatsapp")).default as UiPluginDefinition;
 const Inbox = def.views!.inbox;
 const plugin = { id: pkg.manifest.id, name: pkg.manifest.name, version: pkg.manifest.version } as unknown as PluginInfo;
-const runtime = { client, user: { id: "u1" }, navigate: () => undefined, openSettings: () => undefined } as unknown as React.ContextType<typeof RuntimeContext>;
+const runtime = {
+  client, user: { id: "u1" }, navigate: () => undefined, openSettings: () => undefined,
+  sessions: [
+    { id: "session-build", provider: "codex", title: "Release agent", state: "running", cwd: "/workspace/floq", projectId: "project-floq", cols: 120, rows: 32, createdAt: "2026-12-16T10:00:00.000Z", startedAt: "2026-12-16T10:00:00.000Z", endedAt: null, exitCode: null, signal: null, pid: 1, seq: 0, bufferedBytes: 0, droppedBytes: 0, resumeCount: 0, sleepReason: null },
+    { id: "session-plan", provider: "codex", title: "Planning agent", state: "running", cwd: "/workspace/floq", projectId: "project-floq", cols: 120, rows: 32, createdAt: "2026-12-16T10:00:00.000Z", startedAt: "2026-12-16T10:00:00.000Z", endedAt: null, exitCode: null, signal: null, pid: 2, seq: 0, bufferedBytes: 0, droppedBytes: 0, resumeCount: 0, sleepReason: null },
+  ],
+  projects: [{ id: "project-floq", name: "Floq", displayName: "Floq", cwd: "/workspace/floq" }],
+} as unknown as React.ContextType<typeof RuntimeContext>;
 
 const main = (
   <main className={framed ? "workspace-frame workspace-surface workspace-view relative min-w-0 overflow-hidden" + (shell ? " flex-1" : "") : "bg-background"} style={framed ? { minHeight: 0 } : { position: "relative", height: "100vh", minHeight: 0 }} data-version={pkg.manifest.version} data-workspace-view="plugin">
-    <div style={{ position: "absolute", inset: 0 }} data-plugin-view="waha/inbox">
-      <PluginBoundary pluginId="waha"><Inbox plugin={plugin} view={{ id: "inbox", label: "WhatsApp", icon: "IconBrandWhatsapp" } as never} /></PluginBoundary>
+      <div style={{ position: "absolute", inset: 0 }} data-plugin-view="waha/inbox">
+      <PluginBoundary pluginId="waha"><Inbox plugin={plugin} view={{ id: "inbox", label: "Inbox", icon: "IconInbox" } as never} /></PluginBoundary>
     </div>
   </main>
 );
@@ -64,7 +77,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       {shell ? (
         <SidebarProvider>
           <Sidebar aria-label="Workspace navigation" collapsible="offcanvas" className="border-r-0">
-            <SidebarContent><ul style={{ padding: 16, display: "grid", gap: 14, fontSize: 14 }}>{["Tasks & Automations", "Skills & MCP", "Secrets", "Terminal", "WhatsApp", "Projects"].map((t) => <li key={t}>{t}</li>)}</ul></SidebarContent>
+            <SidebarContent><ul style={{ padding: 16, display: "grid", gap: 14, fontSize: 14 }}>{["Tasks & Automations", "Skills & MCP", "Secrets", "Terminal", "Inbox", "Projects"].map((t) => <li key={t}>{t}</li>)}</ul></SidebarContent>
           </Sidebar>
           {main}
         </SidebarProvider>

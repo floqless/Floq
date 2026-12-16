@@ -21,7 +21,7 @@ export * from "@/components/ui/sheet";
 export * from "@/components/ui/dropdown-menu";
 export * from "@/components/ui/skeleton";
 export * from "@/components/ui/kbd";
-export { toast } from "sonner";
+export { toast } from "@/components/ui/sonner";
 export { cn } from "cn";
 
 export { VoicePlayer, type VoicePlayerProps } from "@/components/audio/voice-player";
@@ -34,3 +34,7 @@ export { PluginBoundary, usePlugins, usePluginEvent, usePluginApi, usePluginSett
 export type { PluginSettingValues } from "@/lib/runtime/types";
 export { resolvePluginIcon } from "@/plugins/icons";
 export { usePluginDownload } from "./plugin-download";
+export {
+  useInboxHost, AgentAvatar, ProviderIcon, actorLabel, levelMeta, markdownToHtml, RISK_LABEL, riskLevel, validAnswers,
+  type AppNotification, type ApprovalItem, type DecisionAnswer, type DecisionView, type SessionSummary,
+} from "./inbox-host";

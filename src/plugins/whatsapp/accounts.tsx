@@ -1,5 +1,6 @@
 // Several WhatsApp accounts in one inbox: the accounts list shared by the header menu and the inbox, and the dialogs that add, rename and remove one.
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { IconBrandWhatsapp } from "@tabler/icons-react";
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input, toast, usePluginEvent } from "@/plugins/kit";
 import { formatPhoneDisplay } from "@whatsapp-shared/phone";
 import { WaContext, accountName, errorText, scopedApi, useWa, type Account, type Api } from "./context";
@@ -139,7 +140,7 @@ export function AddAccountDialog({ open, onOpenChange, api, pluginId, onAdded }:
       const r = await api<{ session: string; webhook?: string }>("/accounts/create", { method: "POST", body: { label: label.trim() } });
       setCreated(r.session); setStep("link");
       const note = webhookNote(r);
-      if (note) toast.message("One more step in WAHA", { description: note });
+      if (note) toast.message("One more step in WAHA", { icon: <IconBrandWhatsapp className="size-4" aria-hidden="true" />, description: note });
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(""); }
   }

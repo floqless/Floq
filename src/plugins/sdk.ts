@@ -17,6 +17,8 @@ export interface PluginTaskSourceProps { plugin: PluginInfo; source: PluginTaskS
  */
 export interface UiPluginDefinition {
   views?: Record<string, ComponentType<PluginViewProps>>;
+  /** Optional UI-side display overrides (label/icon) for declared views, e.g. when a view is renamed in the UI. */
+  viewMeta?: Record<string, { label?: string; icon?: string }>;
   rightSidebarTabs?: Record<string, ComponentType<PluginTabProps>>;
   taskSources?: Record<string, ComponentType<PluginTaskSourceProps>>;
   /** Custom settings component rendered below the generic form when `contributes.settingsPanel` is true. */

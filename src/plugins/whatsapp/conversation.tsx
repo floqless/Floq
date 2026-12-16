@@ -1,5 +1,6 @@
 import { ConversationSkeleton } from "./skeletons";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { IconInbox } from "@tabler/icons-react";
 import { Button, Tooltip, TooltipContent, TooltipTrigger, resolvePluginIcon } from "@/plugins/kit";
 import { chatPhoneDigits, chatTitle, subtitle, type Chat, type Message, type Quote } from "@whatsapp-shared/chat";
 import { Avatar } from "./avatar";
@@ -16,15 +17,23 @@ import { ChatSearch, ContactDialog, ForwardDialog, LocationDialog, MessageInfoDi
 
 const IconWhatsApp = resolvePluginIcon("IconBrandWhatsapp");
 
-/** Right pane when no chat is open (wide layouts only). */
-export function EmptyConversation({ session, account }: { session: string; account?: string }) {
+/** Right pane when no chat or item is open (wide layouts only). */
+export function EmptyConversation({ session, account, floqSupported }: { session: string; account?: string; floqSupported?: boolean }) {
   return (
     <section className="wa-pane wa-chat-pane wa-center wa-empty" aria-label="Conversation">
-      <div className="wa-hello">
-        <span className="wa-hero"><IconWhatsApp /></span>
-        <span className="wa-hero-title">WhatsApp in Floq</span>
-        <p>{account ? <>Pick a chat on the left to read it and reply. Replies you send here go out from <b>{account}</b>.</> : "Pick a chat on the left to read it and reply. Replies you send here go out from your own WhatsApp number."}</p>
-        <span className="wa-small"><IconLock />{session ? `Connected through your WAHA session “${session}”` : "Connected through your own WAHA instance"}</span>
+      <div className="wa-hello floq-surface">
+        <span className="wa-hero">{floqSupported ? <IconInbox /> : <IconWhatsApp />}</span>
+        <span className="wa-hero-title">Inbox</span>
+        <p>
+          {floqSupported
+            ? "Pick a conversation, agent message, decision, or notification on the left to read and respond."
+            : account
+              ? <>Pick a chat on the left to read it and reply. Replies you send here go out from <b>{account}</b>.</>
+              : "Pick a chat on the left to read it and reply. Replies you send here go out from your own WhatsApp number."}
+        </p>
+        {session && (
+          <span className="wa-small"><IconLock />{`WhatsApp connected through WAHA session “${session}”`}</span>
+        )}
       </div>
     </section>
   );
@@ -97,8 +106,8 @@ export function Conversation({ chat, messages, hasMore, error, now, draft, sendi
   } : {};
   return (
     <section className="wa-pane wa-chat-pane" aria-label="Conversation" {...dnd}>
-      <div className="wa-head wa-chat-head">
-        <Button type="button" variant="ghost" size="icon" className="wa-iconbtn wa-back" aria-label="Back to chats" onClick={h.onBack}><IconArrowLeft /></Button>
+      <div className="wa-head wa-chat-head floq-sticky-head">
+        <Button type="button" variant="ghost" size="icon" className="wa-iconbtn wa-back" aria-label="Back to inbox" onClick={h.onBack}><IconArrowLeft /></Button>
         <button type="button" className="wa-who-btn" onClick={onInfo} disabled={!onInfo} aria-label={`${name}: ${chat.kind === "group" ? "group info" : "contact info"}`}>
           <Avatar chat={chat} small />
           <div className="wa-who" title={name}><b>{name}</b>{presence ?? (sub && sub !== name && <span>{sub}</span>)}</div>

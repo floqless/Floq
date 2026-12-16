@@ -20,6 +20,7 @@ import UserCard from "@/components/sidebar/user-card";
 import { useRuntime, type View } from "@/lib/runtime/store";
 import { usePlugins } from "@/plugins/host";
 import { resolvePluginIcon } from "@/plugins/icons";
+import { useInboxBadge } from "@/lib/inbox-store";
 
 const NAV: { view: View; label: string; icon: typeof IconHome }[] = [
     { view: "home", label: "Home", icon: IconHome },
@@ -33,6 +34,7 @@ export function AppSidebar() {
     // Core navigation order is fixed. Enabled plugin views follow below a separator, in plugin-name order.
     const pluginViews = usePlugins().views;
     const { setOpenMobile } = useSidebar();
+    const inboxUnread = useInboxBadge();
 
     return (
         <>
@@ -98,6 +100,7 @@ export function AppSidebar() {
                                                     >
                                                         <Icon stroke={1.5} />
                                                         <span>{item.label}</span>
+                                                        {item.label === "Inbox" && inboxUnread > 0 && <span className="ml-auto text-[11px] tabular-nums text-muted-foreground" aria-label={`${inboxUnread} unread`}>{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
                                                     </SidebarMenuButton>
                                                 </SidebarMenuItem>
                                             );

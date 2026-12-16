@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PluginPage, PluginState, toast, usePluginApi, usePluginEvent, usePluginUpload } from "@/plugins/kit";
+import { PluginPage, PluginState, toast, useInboxHost, usePluginApi, usePluginEvent, usePluginUpload } from "@/plugins/kit";
 import type { PluginViewProps } from "@/plugins/sdk";
 import { quoteOf, type Chat, type Message, type MessageType, type Quote } from "@whatsapp-shared/chat";
 import { featuresOf, type Engine, type Features } from "@whatsapp-shared/features";
@@ -7,6 +7,8 @@ import { useAvatarUrl } from "./avatars";
 import { Button, Tooltip, TooltipContent, TooltipTrigger } from "@/plugins/kit";
 import { ChatList } from "./chat-list";
 import { ChatMenu } from "./chat-menu";
+import { FloqItemDetail } from "./floq-detail";
+import { countWhatsAppUnread, isFloqItemId, type InboxSourceFilter } from "./inbox-model";
 import { InfoPanel } from "./info-panel";
 import { NewChatDialog } from "./new-chat";
 import { IconNewChat } from "./icons-people";
@@ -55,6 +57,42 @@ export function withPending(messages: Message[], pending: Pending[], aliases: Ma
 }
 
 const PAGE = 80;
+const INBOX_UI_CSS = `
+.wa-seg-wrap{flex:none;padding:0 12px;border-bottom:1px solid var(--wa-line);overflow-x:auto;scrollbar-width:none}
+.wa-seg{display:flex;gap:16px;min-width:max-content;padding:0;background:transparent!important;border-radius:0!important}
+.wa-seg .wa-seg-btn{position:relative;flex:none;height:38px;padding:0 2px;border:0;border-radius:0;background:transparent;color:var(--wa-sub);font-size:12px;cursor:pointer;white-space:nowrap}
+.wa-seg .wa-seg-btn[aria-selected="true"]{color:var(--wa-text);font-weight:600;box-shadow:inset 0 -2px var(--wa-accent-text)}
+.wa-seg .wa-seg-btn:focus-visible{outline:2px solid var(--wa-accent);outline-offset:-2px}
+.wa-floq-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:0 14px;border-bottom:1px solid var(--wa-line);color:var(--wa-sub);font-size:12px}
+.wa-markall-btn{display:inline-flex;align-items:center;gap:5px;padding:4px 0;border:0;background:transparent;color:var(--wa-accent-text);font-size:12px;cursor:pointer}
+.wa-markall-btn:focus-visible{outline:2px solid var(--wa-accent);outline-offset:2px}
+.wa-floq-pane{position:relative;overflow:hidden}.wa-floq-pane>.wa-head{gap:12px}
+.wa-floq-head-ico{display:inline-grid;place-items:center;flex:none;width:30px;height:30px;color:var(--wa-accent-text)}
+.wa-floq-scroll{flex:1;min-height:0;overflow:auto;padding:28px 24px}.wa-floq-container{width:min(100%,720px);margin:0 auto}
+.wa-floq-card{padding:22px 24px;border:1px solid var(--wa-line);border-radius:10px;color:var(--wa-text)}
+.wa-floq-card-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:18px;color:var(--wa-sub);font-size:12px}
+.wa-floq-meta,.wa-floq-agent,.wa-floq-agents-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.wa-floq-agent-name{font-weight:600;color:var(--wa-text)}.wa-floq-proj,.wa-floq-time,.wa-floq-sep{color:var(--wa-sub)}
+.wa-floq-tag,.wa-floq-kind-badge,.wa-floq-risk{padding:2px 6px;border:1px solid var(--wa-line);border-radius:4px;color:var(--wa-sub);font-size:11px;line-height:1.4}
+.wa-floq-tag[data-tone="ok"],.wa-floq-tag.ok{color:var(--wa-accent-text)}
+.wa-floq-tag[data-tone="warn"],.wa-floq-tag.warn,.wa-floq-risk{color:var(--wa-danger)}
+.wa-floq-card-title{margin:0 0 14px;font-size:18px;font-weight:650;line-height:1.35;letter-spacing:-.01em;color:var(--wa-text)}
+.wa-floq-empty-body,.wa-floq-detail-text,.wa-floq-resolved-note{color:var(--wa-sub);line-height:1.6}
+.wa-floq-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:22px;padding-top:16px;border-top:1px solid var(--wa-line)}
+.wa-floq-reply-wrap{flex:none;padding:12px 24px 16px;border-top:1px solid var(--wa-line)}
+.wa-floq-reply{max-width:720px;margin:auto;padding:8px;border:1px solid var(--wa-line);border-radius:8px}
+.wa-floq-reply-row{display:flex;align-items:flex-end;gap:8px}
+.wa-floq-reply-row textarea{flex:1;min-height:36px;max-height:120px;resize:none;border:0;outline:0;background:transparent;color:var(--wa-text);font:inherit}
+.wa-floq-code{overflow:auto;padding:12px;border:1px solid var(--wa-line);border-radius:6px;background:var(--wa-field);font:12px/1.55 var(--font-mono,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
+.wa-md{line-height:1.65;overflow-wrap:anywhere}.wa-md :first-child{margin-top:0}.wa-md :last-child{margin-bottom:0}.wa-md ul,.wa-md ol{padding-left:22px}
+.wa-dec-questions{display:grid;gap:18px}.wa-dec-q{display:grid;gap:10px;padding-top:14px;border-top:1px solid var(--wa-line)}
+.wa-dec-legend,.wa-dec-header{font-weight:600;color:var(--wa-text)}.wa-dec-opts{display:grid;gap:6px}
+.wa-dec-opt{display:flex;align-items:flex-start;gap:10px;padding:10px;border:1px solid var(--wa-line);border-radius:6px;background:transparent;color:var(--wa-text);text-align:left}
+.wa-dec-opt-on{border-color:var(--wa-accent-text);background:color-mix(in srgb,var(--wa-accent) 8%,transparent)}
+.wa-dec-text{width:100%;min-height:72px;padding:9px;border:1px solid var(--wa-line);border-radius:6px;background:var(--wa-field);color:var(--wa-text);font:inherit}
+.wa-floq-error{color:var(--wa-danger)}.wa-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@container (max-width:720px){.wa-floq-scroll{padding:18px 12px}.wa-floq-card{padding:16px}.wa-floq-card-head{align-items:flex-start}.wa-floq-time{white-space:nowrap}.wa-floq-reply-wrap{padding:10px 12px}}
+`;
 const LOGIN_STATES = ["SCAN_QR_CODE", "MISSING", "STOPPED", "FAILED", "STARTING", "PASSKEY_REQUIRED", "PASSKEY_CONFIRMATION_REQUIRED"];
 
 /** Shows the connection screen instead of the inbox while WhatsApp is not linked: always when there is nothing to read yet, on request otherwise. */
@@ -100,11 +138,104 @@ function explain(e: unknown): string {
 }
 
 /**
- * The WhatsApp view: which accounts are attached and which one is on screen. Each account gets its own inbox (mounted per account, so nothing of
- * one account is ever shown or sent in another), with a route caller that names the account's session on every request.
+ * Unified Inbox view: WhatsApp accounts + Floq items (agent messages, decisions, approvals, notifications).
+ * Each WhatsApp account gets its own mounted inbox so nothing of one account is ever shown or sent in another.
  */
+function FloqOnlyInbox({
+  host,
+  onAddAccount,
+  waNote,
+}: {
+  host: ReturnType<typeof useInboxHost>;
+  onAddAccount?: () => void;
+  waNote?: string;
+}) {
+  const [source, setSource] = useState<InboxSourceFilter>("all");
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState("");
+  const [pane, setPane] = useState<"list" | "chat">("list");
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const selectedFloq = useMemo(
+    () => (isFloqItemId(selected) ? host.floqItems.find((x) => x.id === selected) ?? null : null),
+    [host.floqItems, selected],
+  );
+
+  const selectItem = useCallback((id: string) => {
+    setSelected(id);
+    setPane("chat");
+    const hit = host.floqItems.find((x) => x.id === id);
+    if (hit && !hit.read) host.markFloqRead([id]);
+  }, [host]);
+
+  const banner = source === "whatsapp" ? (
+    <div className="wa-sbar" role="status">
+      <span className="wa-sbar-text">
+        <b>{onAddAccount ? "No WhatsApp account yet" : "WhatsApp not connected"}</b>
+        <span>{waNote || "Link a WhatsApp account to view and reply to WhatsApp chats here."}</span>
+      </span>
+      {onAddAccount && (
+        <Button type="button" variant="ghost" className="wa-sbar-btn" onClick={onAddAccount}>
+          Add account
+        </Button>
+      )}
+    </div>
+  ) : undefined;
+
+  return (
+    <div className="wa-root" data-pane={pane}>
+      <style>{CSS + SESSION_CSS + INBOX_UI_CSS}</style>
+      <div className="wa-panel">
+        <ChatList
+          chats={[]}
+          error=""
+          selected={selected}
+          query={query}
+          now={now}
+          refreshing={host.floqLoading}
+          archivedCount={0}
+          showArchived={false}
+          onQuery={setQuery}
+          onSelect={selectItem}
+          onRefresh={() => void host.refreshFloq()}
+          onArchived={noop}
+          floqItems={host.floqItems}
+          floqSupported
+          floqUnreadCount={host.floqUnread}
+          source={source}
+          onSource={setSource}
+          onMarkAllFloqRead={host.markAllFloqRead}
+          getSession={host.getSession}
+          banner={banner}
+          actions={onAddAccount ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" className="wa-iconbtn" aria-label="Add WhatsApp account" onClick={onAddAccount}>
+                  <IconUserPlus />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Add WhatsApp account</TooltipContent>
+            </Tooltip>
+          ) : undefined}
+        />
+        {selectedFloq ? (
+          <FloqItemDetail item={selectedFloq} now={now} onBack={() => setPane("list")} />
+        ) : (
+          <EmptyConversation session="" floqSupported />
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function InboxView({ plugin, view }: PluginViewProps) {
   const base = usePluginApi(plugin.id) as Api;
+  const host = useInboxHost();
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [adding, setAdding] = useState(false);
   const loadStatus = useCallback(async () => {
@@ -126,16 +257,28 @@ export default function InboxView({ plugin, view }: PluginViewProps) {
   });
 
   if (phase.kind === "loading" || (configured && list === null && !error)) return <InboxSkeleton />;
-  if (phase.kind === "error") return <PluginPage title="WhatsApp"><PluginState state="error" title="Could not load WhatsApp" description={phase.message} onRetry={() => void loadStatus()} /></PluginPage>;
-  if (phase.kind === "forbidden") return <PluginPage title="WhatsApp"><PluginState state="empty" title="Only the administrator who set this up can use the inbox" description="Messages are private to them." /></PluginPage>;
-  if (!phase.status.configured) {
-    return <PluginPage title="WhatsApp"><PluginState state="not-configured" title="Connect WAHA" description="Add your WAHA address and API key, then point a WAHA webhook at Floq." missingSecrets={phase.status.missingSecrets} missingSettings={phase.status.missingSettings} /></PluginPage>;
+  if (phase.kind === "error") {
+    if (host.floqSupported) return <FloqOnlyInbox host={host} waNote={phase.message} />;
+    return <PluginPage title="Inbox"><PluginState state="error" title="Could not load WhatsApp" description={phase.message} onRetry={() => void loadStatus()} /></PluginPage>;
   }
-  if (list === null) return <PluginPage title="WhatsApp"><PluginState state="error" title="Could not load your WhatsApp accounts" description={error} onRetry={() => void refresh()} /></PluginPage>;
+  if (phase.kind === "forbidden") {
+    if (host.floqSupported) return <FloqOnlyInbox host={host} waNote="WhatsApp messages are private to the administrator." />;
+    return <PluginPage title="Inbox"><PluginState state="empty" title="Only the administrator who set this up can use WhatsApp" description="Messages are private to them." /></PluginPage>;
+  }
+  if (!phase.status.configured) {
+    if (host.floqSupported) return <FloqOnlyInbox host={host} waNote="Set up WAHA in Settings > Integrations > WhatsApp." />;
+    return <PluginPage title="Inbox"><PluginState state="not-configured" title="Connect WAHA" description="Add your WAHA address and API key, then point a WAHA webhook at Floq." missingSecrets={phase.status.missingSecrets} missingSettings={phase.status.missingSettings} /></PluginPage>;
+  }
+  if (list === null) {
+    if (host.floqSupported) return <FloqOnlyInbox host={host} waNote={error} />;
+    return <PluginPage title="Inbox"><PluginState state="error" title="Could not load your WhatsApp accounts" description={error} onRetry={() => void refresh()} /></PluginPage>;
+  }
   const added = async (session: string) => { await refresh(); switchTo(session); };
   return (
     <AccountsContext.Provider value={accounts}>
-      {active ? <AccountInbox key={active} plugin={plugin} view={view} api={api} session={active} wanted={wanted && (!wanted.session || wanted.session === active) ? wanted : null} status={phase.status} account={list.find((a) => a.session === active) ?? null} many={list.length > 1} /> : (
+      {active ? <AccountInbox key={active} plugin={plugin} view={view} api={api} session={active} wanted={wanted && (!wanted.session || wanted.session === active) ? wanted : null} status={phase.status} account={list.find((a) => a.session === active) ?? null} many={list.length > 1} accountsList={list} host={host} /> : host.floqSupported ? (
+        <FloqOnlyInbox host={host} onAddAccount={() => setAdding(true)} />
+      ) : (
         <div className="wa-root">
           <style>{CSS + SESSION_CSS}</style>
           <div className="wa-noacct">
@@ -154,7 +297,7 @@ export default function InboxView({ plugin, view }: PluginViewProps) {
 }
 
 /** The inbox of one account: chat list, conversation and its side panels. Everything sent here is the user's own click, from this account. */
-function AccountInbox({ plugin, api, session, status: first, account, many, wanted }: PluginViewProps & { api: Api; session: string; status: Status; account: Account | null; many: boolean; wanted?: { chat: string; n: number } | null }) {
+function AccountInbox({ plugin, api, session, status: first, account, many, wanted, host, accountsList }: PluginViewProps & { api: Api; session: string; status: Status; account: Account | null; many: boolean; accountsList: Account[]; host: ReturnType<typeof useInboxHost>; wanted?: { chat: string; n: number } | null }) {
   const uploader = usePluginUpload(plugin.id);
   const [phase, setPhase] = useState<Phase>({ kind: "ready", status: first });
   const [chats, setChats] = useState<Chat[] | null>(null);
@@ -166,6 +309,7 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
+  const [source, setSource] = useState<InboxSourceFilter>("all");
   const [hints, setHints] = useState<Record<string, Partial<Chat>>>({});
   const [pane, setPane] = useState<"list" | "chat">("list");
   const [messages, setMessages] = useState<Message[] | null>(null);
@@ -191,6 +335,9 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
   selectedRef.current = selected;
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
+  useEffect(() => {
+    host.reportWhatsAppUnread(session, chats === null ? null : countWhatsAppUnread(chats), accountsList.map(({ session: id, unread }) => ({ session: id, unread })));
+  }, [host.reportWhatsAppUnread, session, chats, accountsList]);
   const showArchivedRef = useRef(showArchived);
   showArchivedRef.current = showArchived;
   const messagesRef = useRef(messages);
@@ -269,7 +416,7 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
   useEffect(() => { if (first.session !== session) void loadStatus(); else if (first.me) setMe(first.me); }, [loadStatus]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (phase.kind === "ready" && phase.status.configured) void loadChats(); }, [phase, loadChats]);
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || isFloqItemId(selected)) return;
     setMessages(null); setMessagesError(""); setHasMore(false); setEditing(null); setReceiptPending(0);
     aliases.current.clear(); // the log is mounted anew for another chat: no row to keep
     void loadMessages(selected);
@@ -465,23 +612,26 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
   };
 
   if (phase.kind === "loading") return <InboxSkeleton />;
-  if (phase.kind === "error") return <PluginPage title="WhatsApp"><PluginState state="error" title="Could not load WhatsApp" description={phase.message} onRetry={() => void loadStatus()} /></PluginPage>;
-  if (phase.kind === "forbidden") return <PluginPage title="WhatsApp"><PluginState state="empty" title="Only the administrator who set this up can use the inbox" description="Messages are private to them." /></PluginPage>;
+  if (phase.kind === "error") return <PluginPage title="Inbox"><PluginState state="error" title="Could not load WhatsApp" description={phase.message} onRetry={() => void loadStatus()} /></PluginPage>;
+  if (phase.kind === "forbidden") return <PluginPage title="Inbox"><PluginState state="empty" title="Only the administrator who set this up can use the inbox" description="Messages are private to them." /></PluginPage>;
   if (!phase.status.configured) {
-    return <PluginPage title="WhatsApp"><PluginState state="not-configured" title="Connect WAHA" description="Add your WAHA address and API key, then point a WAHA webhook at Floq." missingSecrets={phase.status.missingSecrets} missingSettings={phase.status.missingSettings} /></PluginPage>;
+    return <PluginPage title="Inbox"><PluginState state="not-configured" title="Connect WAHA" description="Add your WAHA address and API key, then point a WAHA webhook at Floq." missingSecrets={phase.status.missingSecrets} missingSettings={phase.status.missingSettings} /></PluginPage>;
   }
 
-  const chat: Chat | null = selected ? everyChat.find((c) => c.chatId === selected) ?? { chatId: selected, lastBody: "", lastAt: "", total: 0, ...hints[selected] } : null;
+  const floqItem = isFloqItemId(selected) ? host.floqItems.find((x) => x.id === selected) ?? null : null;
+  const chat: Chat | null = selected && !isFloqItemId(selected) ? everyChat.find((c) => c.chatId === selected) ?? { chatId: selected, lastBody: "", lastAt: "", total: 0, ...hints[selected] } : null;
   const shown = shownMemo;
 
   return (
     <WaContext.Provider value={wa}>
       <div className="wa-root" data-pane={pane} data-engine={engine || undefined}>
-        <style>{CSS}</style>
+        <style>{CSS + INBOX_UI_CSS}</style>
         <SessionGate hasChats={(chats?.length ?? 0) + archivedCount > 0} open={connect} onClose={() => setConnect(false)} onConnected={() => { setConnect(false); void loadStatus(); }}>
         <div className="wa-panel">
-          <ChatList chats={showArchived ? archived : chats} error={chatsError} selected={selected} query={query} now={now} refreshing={refreshing} archivedCount={archivedCount} showArchived={showArchived}
-            onArchived={handleArchived} onQuery={setQuery} onSelect={openChat} onRefresh={handleRefreshChats}
+          <ChatList chats={showArchived ? archived : chats} error={chatsError} selected={selected} query={query} now={now} refreshing={refreshing || host.floqLoading} archivedCount={archivedCount} showArchived={showArchived}
+            onArchived={handleArchived} onQuery={setQuery} onSelect={(id) => { if (isFloqItemId(id)) { setSelected(id); setPane("chat"); const item = host.floqItems.find((x) => x.id === id); if (item && !item.read) host.markFloqRead([id]); } else openChat(id); }} onRefresh={() => { handleRefreshChats(); void host.refreshFloq(); }}
+            floqItems={host.floqItems} floqSupported={host.floqSupported} floqUnreadCount={host.floqUnread} source={source} onSource={setSource}
+            onMarkAllFloqRead={host.markAllFloqRead} getSession={host.getSession}
             rowMenuActions={rowMenuActions}
             rowExtra={renderRowLabels}
             filterExtra={features.labels ? <LabelFilter value={label} onChange={setLabel} /> : null}
@@ -497,7 +647,7 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
               </Tooltip>
               <AccountMenu onContacts={() => setSide("contacts")} />
             </>)} />
-          {chat ? (
+          {floqItem ? <FloqItemDetail item={floqItem} now={now} onBack={() => { setSelected(""); setPane("list"); }} /> : chat ? (
             <Conversation chat={chat} messages={shown} hasMore={hasMore} error={messagesError} now={now} draft={drafts.current[selected] ?? ""} sending={sendingId === selected} focusToken={selected}
               reply={replies[selected] ?? null} editing={editing} handlers={handlers} receiptPending={receiptPending} onMarkRead={sendReceipt}
               onInfo={() => setInfo((v) => !v)} menu={<>{many && account && <span className="wa-chip-acct" title={`This chat belongs to ${accountName(account)}. Replies go out from that account.`} aria-label={`Account: ${accountName(account)}`}><i style={{ "--wa-h": accountHue(account) } as CSSProperties} aria-hidden="true" /><span>{accountName(account)}</span></span>}{features.labels && chat.kind !== "group" && <LabelPicker chat={chat} />}<ChatMenu chat={chat} onInfo={() => setInfo(true)} onGone={closeChat} /></>}

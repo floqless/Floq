@@ -23,7 +23,8 @@ export function activeContributions(server: PluginInfo[], loaded: Record<string,
     const ui = loaded[plugin.id];
     for (const decl of plugin.contributes.views) {
       const Component = ui?.views?.[decl.id];
-      if (Component) out.views.push({ pluginId: plugin.id, viewId: decl.id, label: decl.label, icon: decl.icon ?? plugin.icon, plugin, decl, Component });
+      const meta = ui?.viewMeta?.[decl.id];
+      if (Component) out.views.push({ pluginId: plugin.id, viewId: decl.id, label: meta?.label ?? decl.label, icon: meta?.icon ?? decl.icon ?? plugin.icon, plugin, decl, Component });
     }
     for (const decl of plugin.contributes.rightSidebarTabs) {
       const Component = ui?.rightSidebarTabs?.[decl.id];

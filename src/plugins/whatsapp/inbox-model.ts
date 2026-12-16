@@ -1,0 +1,229 @@
+// Pure merge, sort, filter and unread helpers for the unified Inbox (WhatsApp chats + Floq items).
+// Kept dependency-free so Node unit tests (`node --experimental-strip-types --test e2e/inbox.unit.mts`) can import it directly.
+
+export type InboxItemKind = "agent-message" | "decision" | "approval" | "notification";
+export type InboxItemLevel = "info" | "success" | "warning" | "error";
+
+export interface InboxItem {
+  id: string;
+  kind: InboxItemKind;
+  title: string;
+  body: string | null;
+  createdAt: string;
+  read: boolean;
+  pending: boolean;
+  sessionId: string | null;
+  sessionTitle: string | null;
+  projectId: string | null;
+  level: InboxItemLevel | null;
+  category: string | null;
+  refId: string;
+}
+
+export type InboxSourceFilter = "all" | "whatsapp" | "agents" | "decisions" | "notifications";
+export type WhatsAppSubFilter = "all" | "unread" | "groups";
+
+export const INBOX_SOURCES: ReadonlyArray<{ id: InboxSourceFilter; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "whatsapp", label: "WhatsApp" },
+  { id: "agents", label: "Agents" },
+  { id: "decisions", label: "Decisions" },
+  { id: "notifications", label: "Notifications" },
+];
+
+export interface ChatRowLike {
+  chatId: string;
+  kind?: "user" | "group" | "other";
+  name?: string | null;
+  phone?: string | null;
+  lastBody: string;
+  lastSenderName?: string;
+  lastAt: string;
+  unread?: number;
+  markedUnread?: boolean;
+  pinned?: boolean;
+  muted?: boolean;
+  archived?: boolean;
+  labels?: string[];
+}
+
+export type UnifiedInboxRow<T extends ChatRowLike = ChatRowLike> =
+  | { source: "whatsapp"; rowId: string; sortAt: string; unread: number; chat: T }
+  | { source: "floq"; rowId: string; sortAt: string; unread: number; item: InboxItem };
+
+const FLOQ_PREFIX = /^(?:n|d|a|m):/;
+export const isFloqItemId = (id: string): boolean => FLOQ_PREFIX.test(id);
+
+export function sourceOfKind(kind: InboxItemKind): Exclude<InboxSourceFilter, "all" | "whatsapp"> {
+  switch (kind) {
+    case "agent-message":
+      return "agents";
+    case "decision":
+    case "approval":
+      return "decisions";
+    case "notification":
+      return "notifications";
+  }
+}
+
+const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+export function matchesInboxItemQuery(item: Pick<InboxItem, "title" | "body" | "sessionTitle" | "category">, query: string): boolean {
+  const q = fold(query.trim());
+  if (!q) return true;
+  const hay = fold([item.title, item.body ?? "", item.sessionTitle ?? "", item.category ?? ""].join("\n"));
+  return q.split(/\s+/).every((part) => hay.includes(part));
+}
+
+function defaultChatMatch(chat: ChatRowLike, query: string): boolean {
+  const q = fold(query.trim());
+  if (!q) return true;
+  const hay = fold([chat.name ?? "", chat.phone ?? "", chat.lastBody, chat.lastSenderName ?? ""].join("\n"));
+  return hay.includes(q);
+}
+
+export function compareTimeDesc(aIso: string, bIso: string): number {
+  const aMs = Date.parse(aIso);
+  const bMs = Date.parse(bIso);
+  if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) return bMs - aMs;
+  if (aIso !== bIso) return bIso.localeCompare(aIso);
+  return 0;
+}
+
+export function filterFloqItems(items: readonly InboxItem[], source: InboxSourceFilter, query: string): InboxItem[] {
+  if (source === "whatsapp") return [];
+  return items.filter((item) => {
+    if (source !== "all" && sourceOfKind(item.kind) !== source) return false;
+    return matchesInboxItemQuery(item, query);
+  });
+}
+
+const chatIsGroup = (c: ChatRowLike) => (c.kind ?? (/@g\.us$/.test(c.chatId) ? "group" : "user")) === "group";
+
+function passesWhatsAppSubFilter(chat: ChatRowLike, filter: WhatsAppSubFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "unread") return (chat.unread ?? 0) > 0 || chat.markedUnread === true;
+  return chatIsGroup(chat);
+}
+
+export interface MergeInboxOptions<T extends ChatRowLike> {
+  source: InboxSourceFilter;
+  waFilter?: WhatsAppSubFilter;
+  query?: string;
+  showArchived?: boolean;
+  matchesChat?: (chat: T, query: string) => boolean;
+  extraChatPass?: (chat: T) => boolean;
+}
+
+/**
+ * Merges WhatsApp conversations and Floq items into one sorted list.
+ * - Archived view: WhatsApp archived chats only, pinned first then newest.
+ * - WhatsApp-only filter (or empty Floq feed): WhatsApp chats with pinned first then newest.
+ * - Unified "All" view with Floq items: merged and sorted newest-first by timestamp (tie-broken by rowId).
+ */
+export function mergeInboxRows<T extends ChatRowLike>(
+  chats: readonly T[],
+  floqItems: readonly InboxItem[],
+  options: MergeInboxOptions<T>,
+): UnifiedInboxRow<T>[] {
+  const query = options.query ?? "";
+  const waFilter = options.waFilter ?? "all";
+  const matchesChat = options.matchesChat ?? defaultChatMatch;
+
+  if (options.showArchived) {
+    const waRows: UnifiedInboxRow<T>[] = chats
+      .filter((c) => passesWhatsAppSubFilter(c, waFilter) && matchesChat(c, query) && (options.extraChatPass ? options.extraChatPass(c) : true))
+      .map((chat) => ({ source: "whatsapp", rowId: chat.chatId, sortAt: chat.lastAt, unread: chat.unread ?? 0, chat }));
+    return waRows.sort((a, b) => {
+      const ap = a.source === "whatsapp" && a.chat.pinned ? 1 : 0;
+      const bp = b.source === "whatsapp" && b.chat.pinned ? 1 : 0;
+      return bp - ap || compareTimeDesc(a.sortAt, b.sortAt) || b.rowId.localeCompare(a.rowId);
+    });
+  }
+
+  const includeWa = options.source === "all" || options.source === "whatsapp";
+  const includeFloq = options.source !== "whatsapp";
+
+  const waRows: UnifiedInboxRow<T>[] = includeWa
+    ? chats
+        .filter((c) => {
+          if (options.source === "whatsapp" && !passesWhatsAppSubFilter(c, waFilter)) return false;
+          if (options.source === "whatsapp" && options.extraChatPass && !options.extraChatPass(c)) return false;
+          if (options.source === "all" && floqItems.length === 0) {
+            if (!passesWhatsAppSubFilter(c, waFilter)) return false;
+            if (options.extraChatPass && !options.extraChatPass(c)) return false;
+          }
+          return matchesChat(c, query);
+        })
+        .map((chat) => ({ source: "whatsapp", rowId: chat.chatId, sortAt: chat.lastAt, unread: chat.unread ?? 0, chat }))
+    : [];
+
+  const floqRows: UnifiedInboxRow<T>[] = includeFloq
+    ? filterFloqItems(floqItems, options.source, query).map((item) => ({
+        source: "floq",
+        rowId: item.id,
+        sortAt: item.createdAt,
+        unread: item.read ? 0 : 1,
+        item,
+      }))
+    : [];
+
+  if (options.source === "whatsapp" || (options.source === "all" && floqItems.length === 0)) {
+    return waRows.sort((a, b) => {
+      const ap = a.source === "whatsapp" && a.chat.pinned ? 1 : 0;
+      const bp = b.source === "whatsapp" && b.chat.pinned ? 1 : 0;
+      return bp - ap || compareTimeDesc(a.sortAt, b.sortAt) || b.rowId.localeCompare(a.rowId);
+    });
+  }
+
+  return [...waRows, ...floqRows].sort((a, b) => compareTimeDesc(a.sortAt, b.sortAt) || b.rowId.localeCompare(a.rowId));
+}
+
+export function upsertInboxItem(items: readonly InboxItem[], incoming: InboxItem, limit = 200): InboxItem[] {
+  const rest = items.filter((x) => x.id !== incoming.id);
+  return [incoming, ...rest]
+    .sort((a, b) => compareTimeDesc(a.createdAt, b.createdAt) || b.id.localeCompare(a.id))
+    .slice(0, limit);
+}
+
+export function markItemsRead(items: readonly InboxItem[], ids: readonly string[] | "all"): InboxItem[] {
+  if (ids === "all") return items.map((item) => (item.read ? item : { ...item, read: true }));
+  const set = new Set(ids);
+  if (!set.size) return [...items];
+  return items.map((item) => (set.has(item.id) && !item.read ? { ...item, read: true } : item));
+}
+
+/** Counts unread non-muted WhatsApp chats (matches runtime/src/plugins/whatsapp/accounts.ts). */
+export function countWhatsAppUnread(chats: readonly Pick<ChatRowLike, "unread" | "markedUnread" | "muted">[]): number {
+  return chats.reduce((n, c) => n + (((c.unread ?? 0) > 0 || c.markedUnread === true) && !c.muted ? 1 : 0), 0);
+}
+
+export function countFloqUnread(items: readonly Pick<InboxItem, "read">[]): number {
+  return items.reduce((n, item) => n + (item.read ? 0 : 1), 0);
+}
+
+export function countTotalInboxUnread(
+  chats: readonly Pick<ChatRowLike, "unread" | "markedUnread" | "muted">[],
+  floqItems: readonly Pick<InboxItem, "read">[],
+  otherAccountsUnread = 0,
+): number {
+  return countWhatsAppUnread(chats) + Math.max(0, otherAccountsUnread) + countFloqUnread(floqItems);
+}
+
+export function countUnreadBySource(
+  chats: readonly Pick<ChatRowLike, "unread" | "markedUnread" | "muted">[],
+  floqItems: readonly Pick<InboxItem, "kind" | "read">[],
+): Record<InboxSourceFilter, number> {
+  const whatsapp = countWhatsAppUnread(chats);
+  let agents = 0;
+  let decisions = 0;
+  let notifications = 0;
+  for (const item of floqItems) {
+    if (item.read) continue;
+    const src = sourceOfKind(item.kind);
+    if (src === "agents") agents++;
+    else if (src === "decisions") decisions++;
+    else notifications++;
+  }
+  return { all: whatsapp + agents + decisions + notifications, whatsapp, agents, decisions, notifications };
+}
