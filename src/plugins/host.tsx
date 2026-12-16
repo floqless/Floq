@@ -139,15 +139,37 @@ export function usePluginSettings(pluginId: string) {
 }
 
 /** The main-area screen of a plugin view (`<pluginId>/<viewId>`). While the plugin is not active for this user it shows a disabled state, then returns Home. */
-export function PluginViewHost({ viewId }: { viewId: string | null }) {
+export function PluginViewHost({ viewId, visible = true }: { viewId: string | null; visible?: boolean }) {
   const { views, all, loading, openSettings } = usePlugins();
   const { navigate } = useRuntime();
   const active = views.find((v) => `${v.pluginId}/${v.viewId}` === viewId);
   const known = all.length > 0 || !loading;
-  useEffect(() => { if (!active && known && !loading) navigate("home"); }, [active, known, loading, navigate]);
+  useEffect(() => { if (visible && !active && known && !loading) navigate("home"); }, [visible, active, known, loading, navigate]);
+  if (!visible && !active) return null;
   if (!active) return <div className="absolute inset-0 flex p-6"><PluginBoundaryEmpty onOpenSettings={openSettings} loading={loading} /></div>;
   const { Component } = active;
-  return <div className="absolute inset-0" data-plugin-view={viewId ?? undefined}><PluginBoundary key={active.plugin.ui?.sha256 ?? "builtin"} pluginId={active.pluginId}><Component plugin={active.plugin} view={active.decl} /></PluginBoundary></div>;
+  // Hidden with visibility (not display:none) so layout and scroll positions (chat lists, open conversation) survive; inert keeps it out of focus and clicks.
+  return <div className={visible ? "absolute inset-0" : "invisible absolute inset-0"} inert={!visible} data-plugin-view={viewId ?? undefined}><PluginBoundary key={active.plugin.ui?.sha256 ?? "builtin"} pluginId={active.pluginId}><Component plugin={active.plugin} view={active.decl} /></PluginBoundary></div>;
+}
+
+/** How many plugin screens stay mounted after you leave them (most recent first). */
+export const PLUGIN_VIEW_KEEP_ALIVE = 3;
+
+/** Most-recent-first list of visited plugin views, capped (pure, for tests). */
+export function rememberPluginView(visited: readonly string[], viewId: string | null, cap = PLUGIN_VIEW_KEEP_ALIVE): string[] {
+  if (!viewId) return [...visited];
+  return [viewId, ...visited.filter((id) => id !== viewId)].slice(0, cap);
+}
+
+/**
+ * Plugin screens stay mounted (hidden) once visited, so switching back to e.g. WhatsApp shows its last state at once:
+ * no refetch, no remount, no reloaded media. Only the current one is visible; the oldest beyond the cap is unmounted.
+ */
+export function PluginViewsKeepAlive({ viewId, showing }: { viewId: string | null; showing: boolean }) {
+  const [visited, setVisited] = useState<string[]>(() => (viewId ? [viewId] : []));
+  useEffect(() => { if (showing && viewId) setVisited((list) => (list[0] === viewId ? list : rememberPluginView(list, viewId))); }, [showing, viewId]);
+  const ids = showing && viewId && !visited.includes(viewId) ? rememberPluginView(visited, viewId) : visited;
+  return <>{ids.map((id) => <PluginViewHost key={id} viewId={id} visible={showing && id === viewId} />)}</>;
 }
 
 function PluginBoundaryEmpty({ onOpenSettings, loading }: { onOpenSettings: () => void; loading: boolean }) {

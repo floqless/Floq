@@ -31,14 +31,13 @@ import SkillsPage from "./components/skills/skills-page";
 import SecretsPage from "./components/secrets/secrets-page";
 import AgentCanvasPage from "./components/canvas/agent-canvas-page";
 import ChannelsPage from "./components/channels/channels-page";
-import TasksPage from "./components/tasks/tasks-page";
 import { useEffect, useLayoutEffect } from "react";
 import { useMaterialPreference } from "@/lib/material-preference";
 import { useNativeMaterial } from "@/lib/native-material";
 import { usePerformancePrefs } from "@/lib/prefs";
 import { useIslandBridge } from "./components/island/main-bridge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { PluginViewHost, usePlugins } from "@/plugins/host";
+import { PluginViewsKeepAlive, usePlugins } from "@/plugins/host";
 import { isTerminalHidden } from "@/lib/view-visibility";
 
 function App() {
@@ -52,7 +51,7 @@ function App() {
   const islandReady = useIslandBridge();
   const pendingApprovals = usePendingApprovals();
   useEffect(() => {
-    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "tasks" ? "Tasks & Automations — Floq" : view === "channels" ? "Channels — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "canvas" ? "Canvas — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", pendingApprovals);
+    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "channels" ? "Channels — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "canvas" ? "Canvas — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", pendingApprovals);
     document.title = title;
     // Native window title too, so the taskbar shows "(1) Floq" while the window is minimized or unfocused.
     if (isTauri()) void getCurrentWindow().setTitle(title).catch(() => undefined);
@@ -81,13 +80,13 @@ function App() {
         ) : user ? (
           <>
             {view === "home" && <HomeView />}
-            {view === "tasks" && <div className="absolute inset-0 overflow-hidden"><TasksPage /></div>}
             {view === "channels" && <div className="absolute inset-0 overflow-hidden"><ChannelsPage /></div>}
             {view === "canvas" && <div className="absolute inset-0 overflow-hidden"><AgentCanvasPage /></div>}
             {view === "skills" && <div className="absolute inset-0 overflow-y-auto"><SkillsPage /></div>}
             {view === "secrets" && <div className="absolute inset-0 overflow-y-auto"><SecretsPage /></div>}
+            {/* Visited plugin screens stay mounted (hidden) so returning to them is instant. */}
+            <PluginViewsKeepAlive viewId={pluginViewId} showing={view === "plugin"} />
             {/* Kept mounted so xterm scrollback survives switching views. */}
-            {view === "plugin" && <PluginViewHost viewId={pluginViewId} />}
             <div className={isTerminalHidden(view) ? "hidden" : "absolute inset-0"}>
               <TerminalPanel />
             </div>
