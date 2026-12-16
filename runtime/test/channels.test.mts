@@ -19,6 +19,22 @@ test("user messages route to explicit mentions or default to the owner", () => {
   assert.deepEqual(routeUserMessage("Please help", members, members[0]!.id), [members[0]!.id]);
 });
 
+test("insertMessage uses the supplied query client for atomic thread writes", async () => {
+  const id = "55555555-5555-4555-8555-555555555555";
+  const calls: string[] = [];
+  const pool = { async query() { throw new Error("pool query should not be used"); } };
+  const client = { async query(sql: string) {
+    calls.push(sql);
+    if (sql.startsWith("INSERT INTO floq_channel_messages")) return { rows: [{ id, seq: 1, author_kind: "user", author_session_id: null, body: "initial", mentions: [], created_at: new Date(), thread_id: "66666666-6666-4666-8666-666666666666", reactions: {} }] };
+    return { rows: [] };
+  } };
+  const service = new Channels(pool as never, {} as never, {} as never);
+  const message = await service.insertMessage("77777777-7777-4777-8777-777777777777", "user", null, "initial", [], "66666666-6666-4666-8666-666666666666", client as never);
+  assert.equal(message.body, "initial");
+  assert.equal(calls.length, 2);
+  assert.match(calls[1]!, /UPDATE floq_channel_threads/);
+});
+
 const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
 async function fixture(t: test.TestContext, replies: (target: string, prompt: string) => string | Promise<string> = () => "done") {
   const db = new PGlite(); t.after(() => db.close());

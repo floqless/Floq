@@ -796,8 +796,11 @@ async function migrateChannelThreads(pool: pg.Pool): Promise<void> {
     CREATE TABLE IF NOT EXISTS floq_channel_pending_deliveries (
       id BIGSERIAL PRIMARY KEY, channel_id UUID NOT NULL REFERENCES floq_channels(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL, target_session_id UUID NOT NULL, delivery_id TEXT NOT NULL, text TEXT NOT NULL,
-      root_id TEXT NOT NULL, from_session_id UUID, thread_id UUID, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      root_id TEXT NOT NULL, from_session_id UUID, thread_id UUID, root_hops INTEGER NOT NULL DEFAULT 0,
+      cap_posted BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    ALTER TABLE floq_channel_pending_deliveries ADD COLUMN IF NOT EXISTS root_hops INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE floq_channel_pending_deliveries ADD COLUMN IF NOT EXISTS cap_posted BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE INDEX IF NOT EXISTS floq_channel_pending_deliveries_order_idx ON floq_channel_pending_deliveries(channel_id,id);
     CREATE TABLE IF NOT EXISTS floq_channel_threads (
       id UUID PRIMARY KEY, channel_id UUID NOT NULL REFERENCES floq_channels(id) ON DELETE CASCADE,
