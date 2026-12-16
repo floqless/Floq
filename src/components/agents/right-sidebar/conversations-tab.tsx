@@ -1,7 +1,7 @@
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useEffect, useMemo, useState } from "react";
-import { IconMessages, IconRestore, IconSearch, IconX } from "@tabler/icons-react";
+import { IconMessages, IconRestore, IconSearch, IconSend, IconX } from "@tabler/icons-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "cn";
 import { useRuntime } from "@/lib/runtime/store";
@@ -10,6 +10,7 @@ import { isLive } from "../provider";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { STATE_DOT } from "../session-terminal";
 import { PanelEmpty, RowSkeletons } from "./panel-states";
+import ConversationTransferDialog from "@/components/agents/conversation-transfer-dialog";
 
 function relativeTime(ms: number): string {
   if (!Number.isFinite(ms)) return "";
@@ -45,7 +46,7 @@ function bucketOf(ms: number): Bucket {
 
 interface Group { key: string; label: string; items: SessionSummary[]; closed: boolean }
 
-function Row({ session, project, showWorkspace, active, open, closed, onActivate }: {
+function Row({ session, project, showWorkspace, active, open, closed, onActivate, onTransfer }: {
   session: SessionSummary;
   project?: RuntimeProject;
   showWorkspace: boolean;
@@ -53,13 +54,14 @@ function Row({ session, project, showWorkspace, active, open, closed, onActivate
   open: boolean;
   closed: boolean;
   onActivate: () => void;
+  onTransfer: () => void;
 }) {
   const workspace = project?.workspaces.find((item) => item.id === session.worktreeId || item.cwd === session.cwd);
   const where = showWorkspace ? session.branch ?? workspace?.branch ?? workspace?.name ?? null : null;
   const time = relativeTime(activityTime(session));
   const verb = open ? "Open" : isLive(session.state) ? "Open" : session.state === "sleeping" ? "Restore" : "Open";
   return (
-    <li>
+    <li className="group flex min-w-0 items-center">
       <button
         type="button"
         title={`${session.title} · ${session.state}`}
@@ -67,7 +69,7 @@ function Row({ session, project, showWorkspace, active, open, closed, onActivate
         aria-current={active ? "true" : undefined}
         onClick={onActivate}
         className={cn(
-          "group flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          "flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
           active && "bg-accent text-accent-foreground hover:bg-accent",
           closed && !active && "text-muted-foreground hover:text-foreground",
         )}
@@ -86,6 +88,7 @@ function Row({ session, project, showWorkspace, active, open, closed, onActivate
           {verb === "Restore" && <IconRestore className="size-3" />}{verb}
         </span>
       </button>
+      <Button type="button" variant="ghost" size="icon-xs" className="mr-1 size-7 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Send ${session.title} conversation to agent`} title="Send to agent…" onClick={onTransfer}><IconSend className="size-3.5" /></Button>
     </li>
   );
 }
@@ -95,6 +98,7 @@ export default function ConversationsTab({ projectId, project, selectedSessionId
   const { client, upsertSession, sessions, archivedSessions, restoreConversation, agentTabIds, focusOnCanvas, selectedId, loaded } = useRuntime();
   const [query, setQuery] = useState("");
   const [projectSessions, setProjectSessions] = useState<SessionSummary[] | null | undefined>(undefined);
+  const [transfer, setTransfer] = useState<{ source: SessionSummary; conversationId: string } | null>(null);
   useEffect(() => {
     let cancelled = false;
     setProjectSessions(undefined);
@@ -123,6 +127,18 @@ export default function ConversationsTab({ projectId, project, selectedSessionId
   }, [sessions, archivedSessions, projectSessions, selectedSessionId, agentTabIds, projectId, query]);
 
   const opened = new Set(agentTabIds);
+
+  async function prepareTransfer(session: SessionSummary) {
+    if (!client) return;
+    try {
+      const conversations = await client.listConversations(session.id);
+      const current = conversations.find((conversation) => conversation.current);
+      if (!current) { toast.error("No current conversation to send"); return; }
+      setTransfer({ source: session, conversationId: current.id });
+    } catch (error) {
+      toast.error("Could not load the conversation", { description: error instanceof Error ? error.message : String(error) });
+    }
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -161,6 +177,7 @@ export default function ConversationsTab({ projectId, project, selectedSessionId
                     active={session.id === selectedId}
                     open={opened.has(session.id)}
                     closed={group.closed}
+                    onTransfer={() => void prepareTransfer(session)}
                     onActivate={() => {
                       const fail = (error: unknown) => toast.error("Could not restore conversation", { description: error instanceof Error ? error.message : String(error) });
                       // Open shows the agent's terminal; Restore resumes a sleeping conversation first, then shows it.
@@ -177,6 +194,7 @@ export default function ConversationsTab({ projectId, project, selectedSessionId
             </section>
           ))}
       </div>
+      <ConversationTransferDialog open={transfer !== null} onOpenChange={(open) => { if (!open) setTransfer(null); }} source={transfer?.source ?? null} conversationId={transfer?.conversationId ?? null} />
     </div>
   );
 }

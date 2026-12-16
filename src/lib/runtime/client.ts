@@ -84,6 +84,9 @@ import type {
   ExternalTaskPage,
   PluginCatalogItem,
   AgentConversation,
+  ConversationTransferPreviewInput,
+  ConversationTransferPreview,
+  ConversationTransferResult,
   Channel,
   ChannelMessage,
   ChannelMessagesResult,
@@ -816,6 +819,14 @@ export class RuntimeClient {
   /** Make an earlier conversation current again and resume it. */
   async switchConversation(id: string, conversationId: string): Promise<SessionSummary> {
     return (await this.call<{ session: SessionSummary }>("POST", `/v1/sessions/${id}/conversations/${conversationId}/switch`, {})).session;
+  }
+
+  async transferPreview(sessionId: string, conversationId: string, input: ConversationTransferPreviewInput): Promise<ConversationTransferPreview> {
+    return await this.call<ConversationTransferPreview>("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/conversations/${encodeURIComponent(conversationId)}/transfer-preview`, input);
+  }
+
+  async transfer(sessionId: string, conversationId: string, input: { token: string; text: string; mode: "fresh" | "merge"; idempotencyKey: string }): Promise<ConversationTransferResult> {
+    return await this.call<ConversationTransferResult>("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/conversations/${encodeURIComponent(conversationId)}/transfer`, input);
   }
 
   /** Usage-limit fallback actions from the agent badge: return to the original model now, keep the fallback, or set the per-agent policy. */

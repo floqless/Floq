@@ -54,6 +54,7 @@ import CanvasComposer from "./canvas-composer";
 import TerminalDialog from "./terminal-dialog";
 import { sendToTargets, type Attachment } from "./canvas-send";
 import CanvasMenuContent, { type MenuApi, type MenuTarget, type SizePreset } from "./canvas-menu";
+import ConversationTransferDialog from "@/components/agents/conversation-transfer-dialog";
 import { CanvasCtx, type CanvasCtxValue, type LiveWire } from "./canvas-context";
 import { createLinkRequest, deleteLinkRequest, useAgentEvents, useProjectLinks, type AgentMessageEvent, type CanvasLink } from "./canvas-data";
 import { DEFAULT_NODE_SIZE, layoutFloors, nodePosition, resolveLayoutParents } from "./layout";
@@ -185,6 +186,7 @@ function AgentCanvas() {
 
   // The terminal opens in a dialog on the canvas; `focus` (full view) is the old navigation, kept for the dialog's "Open in full view".
   const [terminalId, setTerminalId] = useState<string | null>(null);
+  const [transferSource, setTransferSource] = useState<{ session: SessionSummary; conversationId: string } | null>(null);
   const [sentIds, setSentIds] = useState<Set<string>>(new Set());
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [hoverEdgeId, setHoverEdgeId] = useState<string | null>(null);
@@ -1017,6 +1019,14 @@ function AgentCanvas() {
     toggleActivity: () => setShowActivity((value) => !value),
     resetZoom: () => void zoomTo(1, { duration: 200 }),
     focus: openTerminal,
+    sendConversation: (session) => {
+      if (!client) return;
+      void client.listConversations(session.id).then((conversations) => {
+        const current = conversations.find((conversation) => conversation.current);
+        if (!current) { toast.error("No current conversation to send"); return; }
+        setTransferSource({ session, conversationId: current.id });
+      }).catch((error) => toast.error("Could not load the conversation", { description: errorMessage(error) }));
+    },
     startLink,
     rename: (session) => setRenaming({ session, title: session.title }),
     resume: (session) => void wake(session),
@@ -1335,6 +1345,7 @@ function AgentCanvas() {
         onWake={(session) => void wake(session)}
         onCloseFocus={() => wrapRef.current?.focus()}
       />
+      <ConversationTransferDialog open={transferSource !== null} onOpenChange={(open) => { if (!open) setTransferSource(null); }} source={transferSource?.session ?? null} conversationId={transferSource?.conversationId ?? null} />
 
       {memoryOpen && memoryEnabled && activeProjectId && (
         <MemoryDialog projectId={activeProjectId} projectName={projectName} client={client} onClose={() => setMemoryOpen(false)} onPlaceMemory={placeMemory} />

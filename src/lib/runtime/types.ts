@@ -76,6 +76,38 @@ export interface AgentConversation {
   current: boolean;
 }
 
+export type ConversationTransferMode = "fresh" | "merge";
+
+export interface ConversationTransferNewAgent {
+  provider: AgentProviderId;
+  model?: string;
+  role?: string;
+  title?: string;
+}
+
+export interface ConversationTransferPreviewInput {
+  targetSessionId: string | null;
+  newAgent?: ConversationTransferNewAgent;
+  mode: ConversationTransferMode;
+}
+
+export interface ConversationTransferPreview {
+  modes: ConversationTransferMode[];
+  warnings: string[];
+  draft: string;
+  token: string;
+}
+
+export interface ConversationTransferResult {
+  targetSessionId: string;
+  receipt: {
+    sourceSessionId: string;
+    sourceConversationId: string;
+    mode: ConversationTransferMode;
+    deliveredAt: string;
+  };
+}
+
 export interface SessionSummary {
   id: string;
   provider: ProviderId;
