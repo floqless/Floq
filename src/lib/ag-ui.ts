@@ -9,6 +9,13 @@ export function agUiAgentEndpointUrl(baseUrl: string, agentId: string): string {
     return `${normalized}/v1/ag-ui/agents/${encodeURIComponent(agentId)}`;
 }
 
+/** Builds the OpenBot custom ACP agent command for `floq-acp.mjs`. */
+export function openBotAcpCommand(baseUrl: string, agentId: string, scriptPath = "/path/floq-acp.mjs"): string {
+    const trimmed = baseUrl.trim().replace(/\/+$/, "");
+    const normalized = trimmed && !/^https?:\/\//i.test(trimmed) ? "https://" + trimmed : trimmed;
+    return `node ${scriptPath} --url ${normalized || "<runtime-url>"} --agent ${agentId}`;
+}
+
 /** Human-readable token scope summary for the token list. */
 export function formatTokenScope(agentIds: readonly string[] | null): string {
     if (agentIds === null) return "All agents";

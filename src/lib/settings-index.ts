@@ -90,6 +90,7 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "about", id: "about-updates", label: "Check for updates", description: "Compares installed versions with the latest releases.", keywords: "update upgrade version release" },
     { section: "runtime", id: "runtime-whatsapp-auto-update", label: "Update the WhatsApp server automatically", description: "Checks once a day and updates when WhatsApp has been quiet.", keywords: "whatsapp waha server update upgrade auto" },
     { section: "agui", id: "agui-tokens", label: "Access tokens", description: "Bearer tokens for external AG-UI clients such as CopilotKit OpenBot.", keywords: "ag-ui agui token bearer revoke new secret" },
+    { section: "agui", id: "agui-openbot", label: "OpenBot", description: "Connect Floq agents to OpenBot as custom ACP agents using floq-acp.mjs.", keywords: "ag-ui agui openbot acp bridge floq-acp.mjs command download token" },
     { section: "agui", id: "agui-setup", label: "OpenBot setup", description: "Connect any Floq agent to CopilotKit OpenBot using its AG-UI endpoint.", keywords: "ag-ui agui openbot copilotkit endpoint url authorization header" },
 ];
 

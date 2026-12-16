@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { isTauri } from "@tauri-apps/api/core";
 import {
     IconAdjustmentsAlt, IconBrandGithub, IconBuilding, IconChecklist, IconCreditCard, IconFolder, IconGauge, IconHome, IconInfoCircle,
-    IconKey, IconLock, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
+    IconKey, IconLock, IconMessages, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
     IconWorldWww, IconX,
 } from "@tabler/icons-react";
 import { useIsAdmin } from "@/components/settings/use-admin";
@@ -95,6 +95,9 @@ export default function CommandPalette() {
                         </CommandItem>
                         <CommandItem onSelect={run(() => navigate("tasks"))}>
                             <IconChecklist />Tasks & Automations
+                        </CommandItem>
+                        <CommandItem onSelect={run(() => navigate("channels"))}>
+                            <IconMessages />Channels
                         </CommandItem>
                         <CommandItem onSelect={run(() => navigate("skills"))}>
                             <IconSparkles />

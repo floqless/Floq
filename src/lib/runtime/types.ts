@@ -938,3 +938,48 @@ export interface CreateAgUiTokenResult {
   secret: string;
 }
 
+// --- Floq Channels ---
+
+export type ChannelAuthorKind = "user" | "agent" | "system";
+
+export interface Channel {
+  id: string;
+  name: string;
+  projectId: string | null;
+  ownerId: string;
+  memberIds: string[];
+  archived: boolean;
+  lastMessageAt: string | null;
+  unread: number;
+}
+
+export interface CreateChannelInput {
+  name: string;
+  projectId?: string | null;
+  memberIds: string[];
+  ownerId: string;
+}
+
+export interface UpdateChannelInput {
+  name?: string;
+  ownerId?: string;
+  memberIds?: string[];
+  archived?: boolean;
+}
+
+export interface ChannelMessage {
+  id: string;
+  seq: number;
+  authorKind: ChannelAuthorKind;
+  authorId: string | null;
+  body: string;
+  mentions: string[];
+  createdAt: string;
+}
+
+export interface ChannelMessagesResult {
+  messages: ChannelMessage[];
+  working: string[];
+}
+
+

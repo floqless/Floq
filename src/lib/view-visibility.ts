@@ -1,5 +1,5 @@
 // Pure view rules shared by App and the history/transition logic. Relative imports only (runs under plain node tests).
-export type AppView = "home" | "tasks" | "skills" | "secrets" | "canvas" | "terminal" | "session" | "plugin";
+export type AppView = "home" | "tasks" | "channels" | "skills" | "secrets" | "canvas" | "terminal" | "session" | "plugin";
 
 /** Plugin view ids look like `<pluginId>/<viewId>`. */
 export const PLUGIN_VIEW_ARG = /^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/;
@@ -11,7 +11,7 @@ export const PLUGIN_VIEW_ARG = /^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/;
 export const isTerminalHidden = (view: AppView): boolean => view !== "terminal" && view !== "session";
 
 /** Views that cross-fade through the view-transition API: the simple full-page views and plugin pages. */
-export const isSimpleView = (view: AppView): boolean => view === "home" || view === "tasks" || view === "skills" || view === "secrets" || view === "plugin";
+export const isSimpleView = (view: AppView): boolean => view === "home" || view === "tasks" || view === "channels" || view === "skills" || view === "secrets" || view === "plugin";
 
 export const canTransitionViewChange = (from: AppView, to: AppView): boolean => from !== to && isSimpleView(from) && isSimpleView(to);
 

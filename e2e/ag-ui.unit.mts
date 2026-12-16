@@ -8,6 +8,7 @@ import {
     formatTokenScope,
     formatTokenTimestamp,
     isAgUiUnavailableError,
+    openBotAcpCommand,
     selectableAgUiAgents,
 } from "../src/lib/ag-ui.ts";
 import type { AgUiToken, SessionSummary } from "../src/lib/runtime/types.ts";
@@ -60,6 +61,17 @@ test("agUiAgentEndpointUrl builds <baseUrl>/v1/ag-ui/agents/<uuid> cleanly", () 
     assert.equal(
         agUiAgentEndpointUrl("runtime.example.com", "uuid-1"),
         "https://runtime.example.com/v1/ag-ui/agents/uuid-1",
+    );
+});
+
+test("openBotAcpCommand fills runtime URL and agent UUID", () => {
+    assert.equal(
+        openBotAcpCommand("https://runtime.example.com/", "agent-uuid-1"),
+        "node /path/floq-acp.mjs --url https://runtime.example.com --agent agent-uuid-1",
+    );
+    assert.equal(
+        openBotAcpCommand("", "<uuid>"),
+        "node /path/floq-acp.mjs --url <runtime-url> --agent <uuid>",
     );
 });
 
@@ -183,6 +195,33 @@ test("RuntimeClient.agUiTokens throws 404 RuntimeError on older runtimes", async
             new Response(JSON.stringify({ error: { code: "not_found", message: "Not found" } }), { status: 404 })) as typeof fetch;
         const client = new RuntimeClient("https://runtime.test", "session-jwt");
         await assert.rejects(() => client.agUiTokens(), (err: unknown) => isAgUiUnavailableError(err) && err instanceof RuntimeError);
+    } finally {
+        globalThis.fetch = realFetch;
+    }
+});
+
+test("RuntimeClient.agUiAcpScript fetches GET /v1/ag-ui/floq-acp.mjs with auth and throws 404 on older runtimes", async () => {
+    const realFetch = globalThis.fetch;
+    try {
+        let seenUrl = "";
+        let seenAuth = "";
+        globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+            seenUrl = String(url);
+            seenAuth = String((init?.headers as Record<string, string>)?.Authorization ?? "");
+            if (seenUrl.endsWith("/v1/ag-ui/floq-acp.mjs")) {
+                return new Response("console.log('acp');", { status: 200, headers: { "content-type": "text/javascript" } });
+            }
+            return new Response("Not found", { status: 404 });
+        }) as typeof fetch;
+
+        const client = new RuntimeClient("https://runtime.test", "session-jwt");
+        const blob = await client.agUiAcpScript();
+        assert.equal(seenUrl, "https://runtime.test/v1/ag-ui/floq-acp.mjs");
+        assert.equal(seenAuth, "Bearer session-jwt");
+        assert.equal(await blob.text(), "console.log('acp');");
+
+        globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code: "not_found" } }), { status: 404 })) as typeof fetch;
+        await assert.rejects(() => client.agUiAcpScript(), (err: unknown) => isAgUiUnavailableError(err) && err instanceof RuntimeError);
     } finally {
         globalThis.fetch = realFetch;
     }

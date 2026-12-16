@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { IconCheck, IconCopy, IconKey } from "@tabler/icons-react";
+import { IconCheck, IconCopy, IconDownload, IconKey } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { PROVIDER_LABEL } from "@/components/agents/provider";
@@ -27,9 +27,11 @@ import {
     formatTokenScope,
     formatTokenTimestamp,
     isAgUiUnavailableError,
+    openBotAcpCommand,
     selectableAgUiAgents,
 } from "@/lib/ag-ui";
 import { copyText } from "@/lib/clipboard";
+import { saveBlob } from "@/lib/file-download";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { AgUiToken, CreateAgUiTokenResult } from "@/lib/runtime/types";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
@@ -52,12 +54,18 @@ export default function AgUiSection() {
 
     const [revoking, setRevoking] = useState<AgUiToken | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
+    const [downloadingAcp, setDownloadingAcp] = useState(false);
+    const [copiedAgentId, setCopiedAgentId] = useState<string | null>(null);
+    const agentCopyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
     const nameId = useId();
     const scopeAllId = useId();
     const scopeSelectedId = useId();
 
-    useEffect(() => () => clearTimeout(copyTimer.current), []);
+    useEffect(() => () => {
+        clearTimeout(copyTimer.current);
+        clearTimeout(agentCopyTimer.current);
+    }, []);
 
     const load = useCallback(async () => {
         if (!client) return;
@@ -86,10 +94,14 @@ export default function AgUiSection() {
         [projects],
     );
 
+    const runtimeRoot = client?.baseUrl ?? baseUrl ?? "";
     const endpointExample = useMemo(() => {
-        const root = client?.baseUrl ?? baseUrl ?? "";
-        return root ? agUiAgentEndpointUrl(root, "<agent-uuid>").replace("%3Cagent-uuid%3E", "<agent-uuid>") : "<runtime-url>/v1/ag-ui/agents/<agent-uuid>";
-    }, [client?.baseUrl, baseUrl]);
+        return runtimeRoot ? agUiAgentEndpointUrl(runtimeRoot, "<agent-uuid>").replace("%3Cagent-uuid%3E", "<agent-uuid>") : "<runtime-url>/v1/ag-ui/agents/<agent-uuid>";
+    }, [runtimeRoot]);
+    const openBotExample = useMemo(
+        () => openBotAcpCommand(runtimeRoot, "<uuid>"),
+        [runtimeRoot],
+    );
 
     function openNewDialog() {
         setName("");
@@ -143,6 +155,34 @@ export default function AgUiSection() {
             copyTimer.current = setTimeout(() => setCopied(false), 1800);
         } catch (error) {
             toast.error("Could not copy the token", { description: errorMessage(error) });
+        }
+    }
+
+    async function downloadAcpScript() {
+        if (!client || downloadingAcp) return;
+        setDownloadingAcp(true);
+        try {
+            const blob = await client.agUiAcpScript();
+            saveBlob(blob, "floq-acp.mjs");
+            toast.success("Downloaded floq-acp.mjs");
+        } catch (error) {
+            const message = isAgUiUnavailableError(error)
+                ? "floq-acp.mjs is not available on this runtime yet."
+                : errorMessage(error);
+            toast.error("Could not download floq-acp.mjs", { description: message });
+        } finally {
+            setDownloadingAcp(false);
+        }
+    }
+
+    async function copyOpenBotCommand(agentId: string) {
+        try {
+            await copyText(openBotAcpCommand(runtimeRoot, agentId));
+            setCopiedAgentId(agentId);
+            clearTimeout(agentCopyTimer.current);
+            agentCopyTimer.current = setTimeout(() => setCopiedAgentId(null), 1800);
+        } catch (error) {
+            toast.error("Could not copy the OpenBot command", { description: errorMessage(error) });
         }
     }
 
@@ -239,6 +279,83 @@ export default function AgUiSection() {
                                 ))}
                             </div>
                         )}
+                    </SettingsGroup>
+
+                    <SettingsGroup title="OpenBot">
+                        <SettingRow
+                            settingId="agui-openbot"
+                            label="OpenBot"
+                            description="In OpenBot, add a custom ACP agent using floq-acp.mjs and an AG-UI token."
+                            stack
+                        >
+                            <div className="flex w-full flex-col gap-3">
+                                <ol className="max-w-prose list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-muted-foreground">
+                                    <li>Download <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">floq-acp.mjs</code> and place it on your machine.</li>
+                                    <li>
+                                        In OpenBot, add a custom ACP agent with command{" "}
+                                        <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">
+                                            {openBotExample}
+                                        </code>
+                                        .
+                                    </li>
+                                    <li>
+                                        Set the environment variable{" "}
+                                        <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">
+                                            FLOQ_AGUI_TOKEN=&lt;token&gt;
+                                        </code>{" "}
+                                        to an access token created above.
+                                    </li>
+                                </ol>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={downloadingAcp}
+                                        onClick={() => void downloadAcpScript()}
+                                    >
+                                        {downloadingAcp ? <Spinner /> : <IconDownload aria-hidden="true" />}
+                                        Download floq-acp.mjs
+                                    </Button>
+                                </div>
+                                {agents.length > 0 && (
+                                    <div role="list" aria-label="OpenBot ACP commands" className="divide-y divide-border rounded-xl border border-border">
+                                        {agents.map((agent) => {
+                                            const projectLabel = agent.projectId ? projectNames.get(agent.projectId) : null;
+                                            const isCopied = copiedAgentId === agent.id;
+                                            return (
+                                                <div
+                                                    key={agent.id}
+                                                    role="listitem"
+                                                    className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                                                >
+                                                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                                        <AgentAvatar session={agent} size={18} />
+                                                        <div className="min-w-0 flex-1">
+                                                            <p className="truncate text-sm font-medium">{agent.title}</p>
+                                                            <p className="truncate text-xs text-muted-foreground">
+                                                                {PROVIDER_LABEL[agent.provider]}
+                                                                {projectLabel ? ` · ${projectLabel}` : ""}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        className="shrink-0 self-start sm:self-center"
+                                                        onClick={() => void copyOpenBotCommand(agent.id)}
+                                                    >
+                                                        {isCopied ? <IconCheck aria-hidden="true" /> : <IconCopy aria-hidden="true" />}
+                                                        {isCopied ? "Copied" : "Copy OpenBot command"}
+                                                    </Button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        </SettingRow>
                     </SettingsGroup>
 
                     <SettingsGroup title="Setup">

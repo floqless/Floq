@@ -4,6 +4,19 @@ import type { RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
 import { mountSegments, type MountItem } from "@/lib/mount-path";
 
+/** Saves an in-memory Blob through a temporary `<a download>` element. */
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 /**
  * Download a workspace file, or a folder as a zip. The runtime streams it (no size cap, Range, shard kept awake); the desktop app
  * asks where to save with the OS save dialog, streams it there through the Rust downloader and reveals the file in its folder.

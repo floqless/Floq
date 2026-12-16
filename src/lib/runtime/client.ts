@@ -83,6 +83,11 @@ import type {
   ExternalTaskPage,
   PluginCatalogItem,
   AgentConversation,
+  Channel,
+  ChannelMessage,
+  ChannelMessagesResult,
+  CreateChannelInput,
+  UpdateChannelInput,
 } from "./types";
 import type { GitChanges, GitFileDiff } from "./git-review";
 import type { ArtifactListing, FileContent, FileListing } from "./workspace-files";
@@ -1300,4 +1305,58 @@ export class RuntimeClient {
   agUiAgentEndpointUrl(agentId: string): string {
     return agUiAgentEndpointUrl(this.baseUrl, agentId);
   }
+
+  /** Downloads the floq-acp.mjs OpenBot bridge script from the runtime. */
+  async agUiAcpScript(): Promise<Blob> {
+    const headers: Record<string, string> = {};
+    if (this.token) headers.Authorization = "Bearer " + this.token;
+    if (this.organizationId) headers["X-Floq-Organization"] = this.organizationId;
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/v1/ag-ui/floq-acp.mjs`, { headers });
+    } catch {
+      throw new RuntimeError(0, "network", "Runtime unreachable");
+    }
+    if (!response.ok) {
+      if (response.status === 401 && this.token) this.onUnauthorized?.();
+      const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string }; message?: string } | null;
+      throw new RuntimeError(
+        response.status,
+        payload?.error?.code ?? "http_" + response.status,
+        payload?.error?.message ?? payload?.message ?? "Could not download floq-acp.mjs",
+      );
+    }
+    return response.blob();
+  }
+
+  // --- Floq Channels ---
+
+  channels = async (projectId?: string | null): Promise<Channel[]> =>
+    (await this.call<{ channels: Channel[] }>("GET", `/v1/channels${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`)).channels;
+
+  createChannel = async (input: CreateChannelInput): Promise<Channel> =>
+    (await this.call<{ channel: Channel }>("POST", "/v1/channels", {
+      name: input.name,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+      memberIds: input.memberIds,
+      ownerId: input.ownerId,
+    })).channel;
+
+  updateChannel = async (id: string, patch: UpdateChannelInput): Promise<Channel> =>
+    (await this.call<{ channel: Channel }>("PATCH", `/v1/channels/${encodeURIComponent(id)}`, patch)).channel;
+
+  channelMessages = (id: string, options: { after?: number; limit?: number } = {}): Promise<ChannelMessagesResult> => {
+    const params = new URLSearchParams();
+    if (options.after !== undefined) params.set("after", String(options.after));
+    if (options.limit !== undefined) params.set("limit", String(options.limit));
+    const qs = params.toString();
+    return this.call<ChannelMessagesResult>("GET", `/v1/channels/${encodeURIComponent(id)}/messages${qs ? `?${qs}` : ""}`);
+  };
+
+  sendChannelMessage = async (id: string, body: string): Promise<ChannelMessage> =>
+    (await this.call<{ message: ChannelMessage }>("POST", `/v1/channels/${encodeURIComponent(id)}/messages`, { body })).message;
+
+  stopChannel = async (id: string): Promise<void> => {
+    await this.call("POST", `/v1/channels/${encodeURIComponent(id)}/stop`, {});
+  };
 }
