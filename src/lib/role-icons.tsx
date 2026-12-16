@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, CSSProperties } from "react";
 import { IconCode, IconCrown, IconEyeCheck, IconFileDescription, IconFlask, IconListCheck, IconSparkles, IconSubtask, IconUserCircle } from "@tabler/icons-react";
 
 type RoleIcon = ComponentType<{ size?: number; className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
@@ -27,6 +27,28 @@ const LABELS: Record<string, string> = {
     orchestrator: "Orchestrator",
     subagent: "Subagent",
 };
+
+/**
+ * Per-role colour for the role badge. The window itself keeps the provider colour (border and header tint).
+ * >= 4.5:1 as text on the card and on its own tint.
+ */
+export const ROLE_COLORS: Record<string, { light: string; dark: string }> = {
+    generalist: { light: "#52606D", dark: "#AEBBC8" },
+    orchestrator: { light: "#6D28D9", dark: "#B7A1FB" }, // violet, like the canvas recruit wire
+    specifier: { light: "#4338CA", dark: "#A5B4FC" },
+    planner: { light: "#855300", dark: "#EBC15C" },
+    implementer: { light: "#0E6A8A", dark: "#5CCBEA" },
+    reviewer: { light: "#B01E5A", dark: "#F595B8" },
+    tester: { light: "#3D6B0F", dark: "#A3D468" },
+    researcher: { light: "#7C4A2D", dark: "#D9AE8E" },
+};
+
+/** Spread onto a role badge (with className "role-chip"). Custom roles read as generalist. */
+export function roleThemeProps(roleId: string | null | undefined): { "data-role"?: string; style?: CSSProperties } {
+    if (!roleId) return {};
+    const color = ROLE_COLORS[roleId.toLowerCase()] ?? ROLE_COLORS.generalist;
+    return { "data-role": roleId, style: { "--role-light": color.light, "--role-dark": color.dark } as CSSProperties };
+}
 
 /** Icon component for a role id; unknown/custom roles get a neutral fallback. */
 export function roleIcon(roleId: string | null | undefined): RoleIcon {

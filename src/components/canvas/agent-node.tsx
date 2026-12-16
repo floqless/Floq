@@ -1,6 +1,6 @@
 import { memo, useRef } from "react";
 import { Handle, NodeResizer, Position, useConnection, type Node, type NodeProps } from "@xyflow/react";
-import { RoleGlyph, roleLabel } from "@/lib/role-icons";
+import { RoleGlyph, roleLabel, roleThemeProps } from "@/lib/role-icons";
 import { orchestratorLabel } from "@/lib/runtime/orchestrator";
 import { IconChevronDown, IconChevronRight, IconLink, IconNote, IconPlayerPlay, IconRefresh, IconRoute, IconWindowMaximize } from "@tabler/icons-react";
 import { cn } from "cn";
@@ -92,12 +92,12 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
           data-selected={selected ? "true" : undefined}
           className={cn(
           "canvas-agent-card-material flex size-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-md transition-[border-color,box-shadow]",
-          selected ? "border-(--provider-accent)" : "border-border",
+          selected ? "border-(--provider-accent)" : "border-(--provider-rim)",
           linkPicking && !isLinkSource && "cursor-connect",
           (inactive || sleeping) && "opacity-70",
         )}
       >
-      <div className="@container/head flex h-10 shrink-0 items-center gap-1 rounded-t-lg border-b bg-muted/40 px-2" style={collapsed ? { borderBottomWidth: 0 } : undefined}>
+      <div className="provider-header @container/head flex h-10 shrink-0 items-center gap-1 rounded-t-lg border-b bg-muted/40 px-2" style={collapsed ? { borderBottomWidth: 0 } : undefined}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button type="button" variant="ghost" size="icon-xs" className="nodrag nopan size-7 shrink-0" aria-label={collapsed ? "Expand" : "Collapse"} title={collapsed ? "Expand mirror" : "Collapse mirror"} onClick={() => ctx.toggleCollapse(id)}>
             {collapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
@@ -109,13 +109,13 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
           {session.state === "failed" && <span data-testid="agent-state" className="shrink-0 text-[10px] font-medium text-destructive">Failed</span>}
           {session.fallback && <FallbackBadge sessionId={session.id} fallback={session.fallback} />}
           {isLead && (
-            <Badge variant="secondary" data-testid="role-chip" className="h-4 shrink-0 gap-0.5 bg-muted-foreground/12 px-1.5 text-[10px] font-normal text-muted-foreground" title={[orchestratorLabel(lead), parentNote, decisionHint].filter(Boolean).join(" · ")} aria-label={`Orchestrator (lead), ${orchestratorLabel(lead)}`}>
-              <RoleGlyph roleId="orchestrator" size={10} className="text-muted-foreground" />{roleLabel("orchestrator")}
+            <Badge variant="outline" {...roleThemeProps("orchestrator")} data-testid="role-chip" className="role-chip h-4 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal" title={[orchestratorLabel(lead), parentNote, decisionHint].filter(Boolean).join(" · ")} aria-label={`Orchestrator (lead), ${orchestratorLabel(lead)}`}>
+              <RoleGlyph roleId="orchestrator" size={10} />{roleLabel("orchestrator")}
             </Badge>
           )}
           {session.role && !isLead && (
-            <Badge variant="secondary" data-testid="role-chip" className="h-4 shrink-0 gap-0.5 bg-muted-foreground/12 px-1 text-[10px] font-normal text-muted-foreground @[420px]/head:px-1.5" title={[roleLabel(session.role), parentNote, decisionHint].filter(Boolean).join(" · ")} aria-label={[roleLabel(session.role), parentNote].filter(Boolean).join(", ")}>
-              <RoleGlyph roleId={session.role} size={10} className="text-muted-foreground" /><span className="hidden @[420px]/head:inline">{roleLabel(session.role)}</span>
+            <Badge variant="outline" {...roleThemeProps(session.role)} data-testid="role-chip" className="role-chip h-4 shrink-0 gap-0.5 px-1 text-[10px] font-normal @[420px]/head:px-1.5" title={[roleLabel(session.role), parentNote, decisionHint].filter(Boolean).join(" · ")} aria-label={[roleLabel(session.role), parentNote].filter(Boolean).join(", ")}>
+              <RoleGlyph roleId={session.role} size={10} /><span className="hidden @[420px]/head:inline">{roleLabel(session.role)}</span>
             </Badge>
           )}
           {decisionHint && (
