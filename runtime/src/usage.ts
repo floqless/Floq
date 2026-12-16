@@ -141,6 +141,11 @@ export class UsageService {
   private readonly tokenLimited = new Map<string, number>();
   private readonly inflight = new Map<string, Promise<ProviderUsage | null>>();
   private readonly codexAccountChecks = new Map<string, Promise<boolean>>();
+  private readonly codexAccountUsage = new Map<string, Entry>();
+  private readonly codexAccountStamps = new Map<string, string>();
+  private readonly codexAccountInflight = new Map<string, Promise<ProviderUsage | null>>();
+  private codexApiActive = 0;
+  private readonly codexApiQueue: Array<() => void> = [];
 
   constructor(private readonly credentials: CredentialBroker) {}
 
@@ -163,6 +168,62 @@ export class UsageService {
     })().finally(() => this.codexAccountChecks.delete(key));
     this.codexAccountChecks.set(key, check);
     return check;
+  }
+
+  /** Cached quota for one explicit Codex login, including secondary credentials. */
+  async getCodexAccount(userId: string, accountId: string): Promise<ProviderUsage | null> {
+    if (accountId === "primary") return (await this.one(userId, "codex")) ?? null;
+    const key = `${userId}:${accountId}`;
+    const running = this.codexAccountInflight.get(key);
+    if (running) return running;
+    const task = (async () => {
+      await this.credentials.refresh(userId, "codex", false, accountId === "primary" ? null : accountId);
+      const data = await this.credentials.get(userId, "codex", undefined, accountId === "primary" ? null : accountId);
+      if (!validCredential("codex", data)) { this.codexAccountUsage.delete(key); return null; }
+      const tokens = data.tokens as Record<string, unknown>;
+      const stamp = createHash("sha256").update(String(tokens.access_token)).digest("hex");
+      if (this.codexAccountStamps.get(key) !== stamp) this.codexAccountUsage.delete(key);
+      this.codexAccountStamps.set(key, stamp);
+      const cachedAfterRead = this.codexAccountUsage.get(key);
+      if (cachedAfterRead && (Date.now() - cachedAfterRead.at < CACHE_MS || Date.now() < cachedAfterRead.backoffUntil)) return cachedAfterRead.value;
+      const plan = this.codexPlan(data);
+      try {
+        await this.acquireCodexApi();
+        let limits: { windows: UsageWindow[]; blocked: boolean };
+        try { limits = await this.codexLimits(data); } finally { this.releaseCodexApi(); }
+        const value: ProviderUsage = { connected: true, plan, windows: limits.windows, fetchedAt: new Date().toISOString(), ...(limits.windows.length ? {} : { error: "No plan usage reported for this account" }) };
+        this.codexAccountUsage.set(key, { value, at: Date.now(), backoffUntil: 0, failures: 0 });
+        return value;
+      } catch (error) {
+        const rateLimited = error instanceof Error && error.message === "rate_limited";
+        const message = rateLimited ? "Rate limited, showing the last value" : error instanceof Error ? error.message : "Could not load usage";
+        const prev = this.codexAccountUsage.get(key);
+        const value: ProviderUsage = { connected: true, plan, windows: prev?.value.windows ?? [], fetchedAt: prev?.value.fetchedAt ?? new Date().toISOString(), error: message };
+        const failures = rateLimited ? (prev?.failures ?? 0) + 1 : 0;
+        this.codexAccountUsage.set(key, { value, at: Date.now(), backoffUntil: rateLimited ? Date.now() + backoffMs(failures, error instanceof RateLimitedError ? error.retryAfterMs : null) : 0, failures });
+        return value;
+      }
+    })().finally(() => this.codexAccountInflight.delete(key));
+    this.codexAccountInflight.set(key, task);
+    return task;
+  }
+
+  invalidateCodexAccount(userId: string, accountId: string): void {
+    if (accountId === "primary") this.invalidate(userId, "codex");
+    else {
+      this.codexAccountUsage.delete(`${userId}:${accountId}`);
+      this.codexAccountStamps.delete(`${userId}:${accountId}`);
+    }
+  }
+
+  private async acquireCodexApi(): Promise<void> {
+    if (this.codexApiActive >= 4) await new Promise<void>((resolve) => this.codexApiQueue.push(resolve));
+    this.codexApiActive++;
+  }
+
+  private releaseCodexApi(): void {
+    this.codexApiActive--;
+    this.codexApiQueue.shift()?.();
   }
 
   /** When the full limit window(s) of one Codex login reset (the latest of them), or null when unknown. */

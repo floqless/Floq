@@ -1496,6 +1496,45 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       }
       return send(res, 200, all);
     }
+    if (method === "GET" && url.pathname === "/v1/providers/usage/accounts") {
+      type AccountUsageRow = { provider: "claude" | "codex"; id: string; label: string; plan: string | null; active: boolean; state: "connected" | "disconnected"; windows: import("./usage.js").UsageWindow[]; fetchedAt: string | null; error?: string | null };
+      const [claudeRows, codexRows] = await Promise.all([
+        claudeAccounts ? claudeAccounts.list(userId) : Promise.resolve([]),
+        credentials.listCodexAccounts(userId),
+      ]);
+      const jobs: Array<() => Promise<AccountUsageRow>> = [
+        ...claudeRows.map((account) => async (): Promise<AccountUsageRow> => {
+          if (account.status !== "connected") {
+            return { provider: "claude", id: account.slot, label: account.label, plan: account.plan, active: account.active, state: "disconnected", windows: [], fetchedAt: null, error: "Sign in again in Settings" };
+          }
+          try {
+            const windows = await claudeAccounts!.usageOf(userId, account.slot);
+            return { provider: "claude", id: account.slot, label: account.label, plan: account.plan, active: account.active, state: "connected", windows: windows ?? [], fetchedAt: null, ...(windows ? {} : { error: "Could not load usage" }) };
+          } catch (error) {
+            return { provider: "claude", id: account.slot, label: account.label, plan: account.plan, active: account.active, state: "connected", windows: [], fetchedAt: null, error: "Could not load usage" };
+          }
+        }),
+        ...codexRows.map((account) => async (): Promise<AccountUsageRow> => {
+          if (account.state !== "connected") {
+            return { provider: "codex", id: account.id, label: account.label, plan: account.plan, active: account.id === "primary", state: "disconnected", windows: [], fetchedAt: null, error: "Sign in again in Settings" };
+          }
+          const usageResult = await usage.getCodexAccount(userId, account.id).catch(() => null);
+          return { provider: "codex", id: account.id, label: account.label, plan: usageResult?.plan ?? account.plan, active: account.id === "primary", state: "connected", windows: usageResult?.windows ?? [], fetchedAt: usageResult?.fetchedAt || null, ...(usageResult?.error ? { error: "Could not load usage" } : usageResult ? {} : { error: "Could not load usage" }) };
+        }),
+      ];
+      // Keep API calls bounded and preserve provider account order in the response.
+      const results = new Array<AccountUsageRow>(jobs.length);
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, async () => {
+        while (next < jobs.length) {
+          const index = next++;
+          results[index] = await jobs[index]!();
+        }
+      }));
+      const claudeFetched = new Map((claudeAccounts ? await claudeAccounts.usageSummary(userId).catch(() => []) : []).map((item) => [item.slot, item.fetchedAt]));
+      for (const row of results) if (row.provider === "claude" && row.state === "connected") row.fetchedAt = claudeFetched.get(row.id) ?? null;
+      return send(res, 200, { accounts: results });
+    }
     if (method === "GET" && url.pathname === "/v1/claude/connectors") {
       if (url.searchParams.get("refresh") === "1") claudeConnectors.invalidate(userId, { minAgeMs: 5_000 });
       return send(res, 200, await claudeConnectors.get(userId));

@@ -122,6 +122,7 @@ export class CredentialBroker {
   private timer: NodeJS.Timeout | undefined;
   /** Called after the stored credential changed (refresh or adoption) so live sessions get new files. */
   onChange: (userId: string, provider: OAuthProvider, data: CredentialData, accountId?: CodexSlot) => void = () => undefined;
+  onReplace: (userId: string, provider: OAuthProvider, accountId?: CodexSlot) => void = () => undefined;
 
   constructor(
     private readonly pool: pg.Pool,
@@ -220,6 +221,7 @@ export class CredentialBroker {
       if (!match && addAccount && primaryExists && !identity) throw new Error("Could not identify the Codex account");
       const accountId = match?.account_id ?? (addAccount && primaryExists ? randomUUID() : PRIMARY_CODEX_ACCOUNT);
       await this.save(userId, "codex", data, db, accountId);
+      this.onReplace(userId, "codex", accountId);
       return accountId;
     });
   }

@@ -99,3 +99,38 @@ test("service: 429 keeps the last windows", async () => {
     assert.match(r.claude?.error ?? "", /Rate limited/);
   } finally { restore(); }
 });
+
+test("explicit Codex account usage is scoped by account and cached", async () => {
+  let calls = 0;
+  const broker = { refresh: async () => {}, get: async (_u: string, _p: string, _db: unknown, accountId: string) => ({ tokens: { access_token: `token-${accountId}`, refresh_token: "refresh" } }) };
+  const svc = new UsageService(broker as never);
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url, init) => {
+    calls++;
+    assert.equal(new Headers((init as RequestInit).headers).get("Authorization"), "Bearer token-acct_b");
+    return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: 41 } } }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const first = await svc.getCodexAccount("u", "acct_b");
+    const second = await svc.getCodexAccount("u", "acct_b");
+    assert.equal(first?.windows[0]?.usedPercent, 41);
+    assert.equal(second?.windows[0]?.usedPercent, 41);
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = original; }
+});
+
+test("explicit Codex account quota failure keeps last windows", async () => {
+  const broker = { refresh: async () => {}, get: async () => ({ tokens: { access_token: "token", refresh_token: "refresh" } }) };
+  const svc = new UsageService(broker as never);
+  const original = globalThis.fetch;
+  let status = 200;
+  globalThis.fetch = (async () => new Response(JSON.stringify(status === 200 ? { rate_limit: { primary_window: { used_percent: 27 } } } : {}), { status })) as typeof fetch;
+  try {
+    await svc.getCodexAccount("u", "acct_a");
+    (svc as any).codexAccountUsage.get("u:acct_a").at = 0;
+    status = 500;
+    const failed = await svc.getCodexAccount("u", "acct_a");
+    assert.equal(failed?.windows[0]?.usedPercent, 27);
+    assert.equal(failed?.error, "HTTP 500");
+  } finally { globalThis.fetch = original; }
+});

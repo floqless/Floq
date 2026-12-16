@@ -105,7 +105,13 @@ manager.attachBrowser(browser);
 shards.onWake = (userId) => { manager.noteShardAwake(userId); void browser.syncMcpQuietly(userId); };
 const credentials = new CredentialBroker(pool, config);
 manager.credentials = credentials;
-credentials.onChange = (userId, provider, data, accountId) => void manager.distribute(userId, provider, data, accountId).catch(() => undefined);
+credentials.onChange = (userId, provider, data, accountId) => {
+  if (provider === "codex") usage.invalidateCodexAccount(userId, accountId ?? "primary");
+  void manager.distribute(userId, provider, data, accountId).catch(() => undefined);
+};
+credentials.onReplace = (userId, provider, accountId) => {
+  if (provider === "codex") usage.invalidateCodexAccount(userId, accountId ?? "primary");
+};
 const claudeOauth = new ClaudeOAuth(config, credentials);
 const claudeConnectors = new ClaudeConnectors({ credentials, apiKeyInEnv: () => apiKeyReachesSessions(config) });
 claudeOauth.onConnected = (userId, data) => { claudeConnectors.invalidate(userId); void manager.distribute(userId, "claude", data).catch(() => undefined); };
