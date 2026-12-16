@@ -95,4 +95,28 @@ test("stop interrupts channel workers and stores a system message", async (t) =>
   assert.equal((await f.service.messages("u1",c.id)).messages.at(-1)?.body,"Stopped");
 });
 
+test("resuming a paused target queue does not dispatch the same persisted row twice", async (t) => {
+  const f = await fixture(t); const c = await f.create();
+  let finishFirst!: () => void;
+  const firstTurn = new Promise<void>((resolve) => { finishFirst = resolve; });
+  let started = 0;
+  (f.service as unknown as { orchestrator: unknown }).orchestrator = {
+    async deliverSystem(_u: string, target: string, _from: unknown, prompt: string) { f.delivered.push({ target, prompt }); started++; return "delivered" as const; },
+    async watchChannelTurn() { if (started === 1) await firstTurn; return { status: "done" as const, output: "ok" }; },
+  };
+  await f.service.postUser("u1", c.id, "first");
+  await waitUntil(() => f.delivered.length === 1);
+  await f.service.postUser("u1", c.id, "second");
+  await waitUntil(async () => Number((await f.pool.query("SELECT count(*) AS n FROM floq_channel_pending_deliveries WHERE channel_id=$1", [c.id])).rows[0]?.n) === 1);
+  const queues = (f.service as unknown as { targetQueues: Map<string, Promise<void>> }).targetQueues;
+  const key = "u1:" + ids[0]; const waiting = queues.get(key);
+  await f.service.patch("u1", c.id, { paused: true });
+  await f.service.patch("u1", c.id, { paused: false });
+  await waitUntil(() => queues.get(key) !== waiting);
+  finishFirst();
+  await queues.get(key);
+  await waitUntil(() => !queues.has(key));
+  assert.equal(f.delivered.filter((item) => item.prompt.includes("second")).length, 1);
+});
+
 async function waitUntil(check: () => Promise<boolean>) { for (let i = 0; i < 200; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 5)); } throw new Error("condition did not settle"); }

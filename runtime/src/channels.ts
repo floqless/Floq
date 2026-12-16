@@ -274,7 +274,10 @@ export class Channels {
       root.active--; if (!root.active) this.roots.delete(rootId);
       return;
     }
-    if (pendingId) await this.pool.query("DELETE FROM floq_channel_pending_deliveries WHERE id=$1", [pendingId]);
+    if (pendingId) {
+      const claimed = await this.pool.query("DELETE FROM floq_channel_pending_deliveries WHERE id=$1 RETURNING id", [pendingId]);
+      if (!claimed.rows[0]) { root.active--; if (!root.active) this.roots.delete(rootId); return; }
+    }
     if (fromId === targetId) { root.active--; if (!root.active) this.roots.delete(rootId); return; }
     if (fromId) {
       if (root.hops >= 20) {
