@@ -140,6 +140,8 @@ export const BUBBLES_CSS = `
 .wa-audio{display:flex;align-items:center;gap:8px;min-width:min(250px,62cqw);padding:1px 0;--fq-audio-accent:var(--wa-accent-text);--fq-audio-fg:var(--wa-text);--fq-audio-play-fg:var(--wa-icon);--fq-audio-meta:var(--wa-meta)}
 .wa-ptt{min-width:min(280px,66cqw)}
 .wa-ptt .wa-avatar-sm{width:44px;height:44px}
+/* A voice note without a caption keeps its time on the duration row (0:05 … 05:25) instead of a line of its own. Not for own notes, whose avatar sits on the right. */
+.wa-ptt:not(.wa-audio-me)+.wa-stamp-flow{position:relative;margin-top:-16px}
 
 /* link preview, location, contact, poll */
 .wa-lp{display:block;margin:-1px -4px 5px;padding:7px 10px 8px;border-left:4px solid var(--wa-accent);border-radius:6px;background:color-mix(in srgb,var(--wa-text) 7%,transparent);color:inherit;text-decoration:none;overflow:hidden}
