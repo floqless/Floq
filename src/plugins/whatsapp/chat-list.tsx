@@ -156,19 +156,19 @@ const FloqRow = memo(function FloqRow({
   const avatar =
     item.kind === "agent-message" ? (
       <span className="wa-floq-av wa-floq-av-agent" aria-hidden="true">
-        {session ? <AgentAvatar session={session} size={34} /> : <ProviderIcon provider="codex" className="size-5" />}
+        {session ? <AgentAvatar session={session} size={48} /> : <ProviderIcon provider="codex" className="size-6" />}
       </span>
     ) : item.kind === "decision" ? (
       <span className={cn("wa-floq-av", item.pending && "wa-floq-av-pending")} aria-hidden="true">
-        <IconGavel size={19} />
+        <IconGavel size={22} />
       </span>
     ) : item.kind === "approval" ? (
       <span className={cn("wa-floq-av", item.pending && "wa-floq-av-pending")} aria-hidden="true">
-        <IconShieldLock size={19} />
+        <IconShieldLock size={22} />
       </span>
     ) : (
       <span className="wa-floq-av" aria-hidden="true">
-        <LevelIcon size={19} className={meta.tone} />
+        <LevelIcon size={22} className={meta.tone} />
       </span>
     );
 
@@ -178,7 +178,7 @@ const FloqRow = memo(function FloqRow({
     ) : item.kind === "decision" ? (
       <IconGavel className="wa-src-ico" aria-hidden="true" />
     ) : item.kind === "approval" ? (
-      <IconGavel className="wa-src-ico" aria-hidden="true" />
+      <IconShieldLock className="wa-src-ico" aria-hidden="true" />
     ) : (
       <LevelIcon className={cn("wa-src-ico", meta.tone)} aria-hidden="true" />
     );
@@ -202,9 +202,13 @@ const FloqRow = memo(function FloqRow({
               {smallIcon}
               <span>{preview}</span>
             </span>
-            {(item.kind === "decision" || item.kind === "approval") && item.pending && (
-              <span className="wa-needs-you">Needs you</span>
-            )}
+            {(item.kind === "decision" || item.kind === "approval") ? (item.pending ? (
+              <span className="wa-floq-needs-you">Needs you</span>
+            ) : (
+              <span className="wa-floq-state">{item.kind === "decision" ? "Done" : item.level === "warning" ? "Blocked" : "Done"}</span>
+            )) : item.kind === "agent-message" && (item.level === "success" || item.level === "warning") ? (
+              <span className="wa-floq-state">{item.level === "warning" ? "Blocked" : "Done"}</span>
+            ) : null}
             {unread && <span className="wa-floq-dot" aria-label="Unread" />}
           </span>
         </span>

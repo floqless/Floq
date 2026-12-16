@@ -126,13 +126,13 @@ function AgentMessageDetail({
     <>
       <div className="wa-floq-scroll">
         <div className="wa-floq-container">
-          <article className="wa-floq-card floq-surface canvas-agent-card-material" aria-label={item.title}>
+          <article className="wa-floq-card" aria-label={item.title}>
             <header className="wa-floq-card-head">
               <div className="wa-floq-meta">
                 <AgentIdentity sessionId={item.sessionId} sessionTitle={item.sessionTitle} size={22} />
                 {projectName && <span className="wa-floq-sep" aria-hidden="true">·</span>}
                 {projectName && <span className="wa-floq-proj">{projectName}</span>}
-                <span className="wa-floq-tag" data-tone={statusTone}>{statusTag}</span>
+                <span className="wa-floq-state" data-tone={statusTone}>{statusTag}</span>
               </div>
               <time className="wa-floq-time" dateTime={item.createdAt}>{fullDate(item.createdAt)}</time>
             </header>
@@ -280,7 +280,7 @@ function DecisionDetail({
   return (
     <div className="wa-floq-scroll">
       <div className="wa-floq-container">
-        <article className="wa-floq-card floq-surface" aria-label={item.title}>
+        <article className="wa-floq-card" aria-label={item.title}>
           <header className="wa-floq-card-head">
             <div className="wa-floq-meta">
               <span className="wa-floq-kind-badge">
@@ -288,9 +288,9 @@ function DecisionDetail({
                 Decision
               </span>
               {item.pending ? (
-                <span className="wa-needs-you">Needs you</span>
+                <span className="wa-floq-needs-you">Needs you</span>
               ) : (
-                <span className="wa-floq-tag" data-tone="ok">Answered</span>
+                <span className="wa-floq-state">Answered</span>
               )}
               <AgentIdentity sessionId={item.sessionId} sessionTitle={item.sessionTitle} size={18} />
               {projectName && <span className="wa-floq-proj">{projectName}</span>}
@@ -456,7 +456,7 @@ function ApprovalDetail({
   return (
     <div className="wa-floq-scroll">
       <div className="wa-floq-container">
-        <article className="wa-floq-card floq-surface" data-risk={level} aria-label="Approval request">
+        <article className="wa-floq-card" data-risk={level} aria-label="Approval request">
           <header className="wa-floq-card-head">
             <div className="wa-floq-meta">
               <span className="wa-floq-kind-badge">
@@ -464,9 +464,9 @@ function ApprovalDetail({
                 Approval
               </span>
               {stillPending ? (
-                <span className="wa-needs-you">Needs you</span>
+                <span className="wa-floq-needs-you">Needs you</span>
               ) : (
-                <span className="wa-floq-tag" data-tone={outcome === "denied" ? "warn" : "ok"}>
+                <span className="wa-floq-state">
                   {outcome === "allowed" ? "Approved" : outcome === "denied" ? "Denied" : "Closed"}
                 </span>
               )}
@@ -572,7 +572,7 @@ function NotificationDetail({
   return (
     <div className="wa-floq-scroll">
       <div className="wa-floq-container">
-        <article className="wa-floq-card floq-surface" aria-label={item.title}>
+        <article className="wa-floq-card" aria-label={item.title}>
           <header className="wa-floq-card-head">
             <div className="wa-floq-meta">
               <span className="wa-floq-kind-badge" data-level={level}>

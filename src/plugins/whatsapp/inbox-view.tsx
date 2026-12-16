@@ -68,30 +68,31 @@ const INBOX_UI_CSS = `
 .wa-markall-btn:focus-visible{outline:2px solid var(--wa-accent);outline-offset:2px}
 .wa-floq-pane{position:relative;overflow:hidden}.wa-floq-pane>.wa-head{gap:12px}
 .wa-floq-head-ico{display:inline-grid;place-items:center;flex:none;width:30px;height:30px;color:var(--wa-accent-text)}
-.wa-floq-scroll{flex:1;min-height:0;overflow:auto;padding:28px 24px}.wa-floq-container{width:min(100%,720px);margin:0 auto}
-.wa-floq-card{padding:22px 24px;border:1px solid var(--wa-line);border-radius:10px;color:var(--wa-text)}
+.wa-floq-scroll{flex:1;min-height:0;overflow:auto;padding:28px 24px}.wa-floq-container{display:flex;width:min(100%,720px);height:100%;margin:0 auto}
+.wa-floq-card{display:flex;flex:1;flex-direction:column;min-height:100%;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;color:var(--wa-text)}
 .wa-floq-card-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:18px;color:var(--wa-sub);font-size:12px}
 .wa-floq-meta,.wa-floq-agent,.wa-floq-agents-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
 .wa-floq-agent-name{font-weight:600;color:var(--wa-text)}.wa-floq-proj,.wa-floq-time,.wa-floq-sep{color:var(--wa-sub)}
 .wa-floq-tag,.wa-floq-kind-badge,.wa-floq-risk{padding:2px 6px;border:1px solid var(--wa-line);border-radius:4px;color:var(--wa-sub);font-size:11px;line-height:1.4}
 .wa-floq-tag[data-tone="ok"],.wa-floq-tag.ok{color:var(--wa-accent-text)}
 .wa-floq-tag[data-tone="warn"],.wa-floq-tag.warn,.wa-floq-risk{color:var(--wa-danger)}
+.wa-floq-state[data-tone="warn"]{color:var(--wa-danger)}
 .wa-floq-card-title{margin:0 0 14px;font-size:18px;font-weight:650;line-height:1.35;letter-spacing:-.01em;color:var(--wa-text)}
 .wa-floq-empty-body,.wa-floq-detail-text,.wa-floq-resolved-note{color:var(--wa-sub);line-height:1.6}
-.wa-floq-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:22px;padding-top:16px;border-top:1px solid var(--wa-line)}
+.wa-floq-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:auto;padding-top:16px;border-top:1px solid var(--wa-line)}
 .wa-floq-reply-wrap{flex:none;padding:12px 24px 16px;border-top:1px solid var(--wa-line)}
 .wa-floq-reply{max-width:720px;margin:auto;padding:8px;border:1px solid var(--wa-line);border-radius:8px}
 .wa-floq-reply-row{display:flex;align-items:flex-end;gap:8px}
 .wa-floq-reply-row textarea{flex:1;min-height:36px;max-height:120px;resize:none;border:0;outline:0;background:transparent;color:var(--wa-text);font:inherit}
 .wa-floq-code{overflow:auto;padding:12px;border:1px solid var(--wa-line);border-radius:6px;background:var(--wa-field);font:12px/1.55 var(--font-mono,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
-.wa-md{line-height:1.65;overflow-wrap:anywhere}.wa-md :first-child{margin-top:0}.wa-md :last-child{margin-bottom:0}.wa-md ul,.wa-md ol{padding-left:22px}
+.wa-md{line-height:1.65;overflow-wrap:anywhere}.wa-md :first-child{margin-top:0}.wa-md :last-child{margin-bottom:0}.wa-md p{margin:0 0 12px}.wa-md ul,.wa-md ol{margin:0 0 12px;padding-left:24px}.wa-md ul{list-style:disc}.wa-md ol{list-style:decimal}.wa-md li{display:list-item;margin:3px 0;padding-left:2px}.wa-md li::marker{color:var(--wa-sub)}
 .wa-dec-questions{display:grid;gap:18px}.wa-dec-q{display:grid;gap:10px;padding-top:14px;border-top:1px solid var(--wa-line)}
 .wa-dec-legend,.wa-dec-header{font-weight:600;color:var(--wa-text)}.wa-dec-opts{display:grid;gap:6px}
 .wa-dec-opt{display:flex;align-items:flex-start;gap:10px;padding:10px;border:1px solid var(--wa-line);border-radius:6px;background:transparent;color:var(--wa-text);text-align:left}
 .wa-dec-opt-on{border-color:var(--wa-accent-text);background:color-mix(in srgb,var(--wa-accent) 8%,transparent)}
 .wa-dec-text{width:100%;min-height:72px;padding:9px;border:1px solid var(--wa-line);border-radius:6px;background:var(--wa-field);color:var(--wa-text);font:inherit}
 .wa-floq-error{color:var(--wa-danger)}.wa-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-@container (max-width:720px){.wa-floq-scroll{padding:18px 12px}.wa-floq-card{padding:16px}.wa-floq-card-head{align-items:flex-start}.wa-floq-time{white-space:nowrap}.wa-floq-reply-wrap{padding:10px 12px}}
+@container (max-width:720px){.wa-floq-scroll{padding:18px 12px}.wa-floq-card-head{align-items:flex-start}.wa-floq-time{white-space:nowrap}.wa-floq-reply-wrap{padding:10px 12px}}
 `;
 const LOGIN_STATES = ["SCAN_QR_CODE", "MISSING", "STOPPED", "FAILED", "STARTING", "PASSKEY_REQUIRED", "PASSKEY_CONFIRMATION_REQUIRED"];
 

@@ -9,6 +9,14 @@ export const INBOX_CSS = `
 .wa-rowico{flex:none;width:16px;height:16px;color:var(--wa-sub)}
 .wa-pill:empty{min-width:12px;width:12px;height:12px;padding:0;align-self:center}
 .wa-pill-muted{background:var(--wa-sub)}
+.wa-floq-av{align-self:center;flex:none;display:grid;place-items:center;width:48px;height:48px;margin-right:14px;border-radius:50%;background:color-mix(in oklab,var(--wa-text) 7%,var(--wa-solid));color:var(--wa-sub)}
+.wa-floq-av svg{width:22px;height:22px}
+.wa-floq-av-pending{background:color-mix(in oklab,var(--wa-text) 7%,var(--wa-solid));color:var(--wa-sub)}
+.wa-floq-av-agent{background:transparent}
+.wa-floq-av-agent>*{width:48px!important;height:48px!important}
+.wa-floq-needs-you{flex:none;display:inline-flex;align-items:center;min-height:20px;padding:0 8px;border-radius:10px;background:var(--wa-badge);color:var(--wa-on-accent);font-size:11px;font-weight:600;line-height:20px;white-space:nowrap}
+.wa-floq-state{flex:none;color:var(--wa-sub);font-size:12px;line-height:20px;white-space:nowrap}
+.wa-floq-state[data-tone="warn"]{color:var(--wa-danger)}
 .wa-rowwrap{position:relative;contain:layout style}
 /* The menu button is always laid out (never display:none): a hidden trigger has no box, and its open menu would be placed at the window's top-left corner. It fades in instead. */
 .wa-rowmenu{position:absolute;right:8px;bottom:8px;opacity:0;transform:translateX(4px);pointer-events:none}
