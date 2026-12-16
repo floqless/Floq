@@ -73,6 +73,7 @@ import { Automations } from "./automations.js";
 import { resolveTimeZone } from "./timezone.js";
 import { Channels } from "./channels.js";
 import { ChannelThreads } from "./channelThreads.js";
+import { dispatchThreadCli } from "./channelThreadsCli.js";
 import { ChannelRoutines, checkRoutineCatchUp, routinePreview } from "./channelRoutines.js";
 
 const startedAt = new Date().toISOString();
@@ -926,6 +927,12 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           return send(res, 200, await channels.agentRead(userId, sessionId, String(body.id ?? ""), Math.max(0, Number(body.after) || 0)));
         case "channels/post":
           return send(res, 200, await channels.postAgent(userId, String(body.id ?? ""), sessionId, body.body));
+        // --- Agent CLI thread routes (slice C) ---
+        case "threads/list": case "threads/show": case "threads/create": case "threads/post": case "threads/status": case "threads/update": {
+          const ctx = await projectTasks.agentContext(userId, sessionId);
+          return send(res, 200, await dispatchThreadCli(path, body, { userId, projectId: ctx.projectId, sessionId }, { pool, threads: channelThreads, postAgent: (uid, cid, author, text, tid) => channels.postAgent(uid, cid, author, text, tid) }));
+        }
+        // --- end agent CLI thread routes ---
         default:
           throw notFound();
       }

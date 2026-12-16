@@ -14,6 +14,7 @@
 //   floq check <UUID|Name> [--chars N|--full]   status line plus the agent's last full reply (terminal tail while it works)
 //   floq note list | read N | write N TEXT | append N TEXT | delete N
 //   floq channel list | read ID [--after SEQ] | post ID TEXT|--file PATH
+//   floq thread list [--channel ID] [--status S] [--mine] | show ID | create "title" [--body T] [--channel ID] [--priority P] [--due ISO] [--run-at ISO] [--assign UUID] | post ID TEXT|--file PATH | status ID STATUS
 //   floq memory add "TEXT"|- [--title T] [--type fact|decision|procedure|episode] [--user] [--pin] | search "QUERY" [--type T] [--k N] | list [--type T] [--pinned] | read ID | update ID [--text T|-] [--title T] [--type T] [--pin|--unpin] | forget ID [--reason R]   long-term project memory
 //   floq sticky list | read ID | write ID TEXT|- | append ID TEXT|- | delete ID | new [TEXT|-] [--color C] [--kind note|memory|system]   canvas notes: wired to this agent, plus the project's memory/system notes
 //   floq recruit "Name" [--provider claude|codex|opencode|antigravity] [--model ID] [--cwd DIR] [--role ID|TEXT] [--isolated] [--skill NAME[,NAME]]   (orchestrator only)
@@ -28,7 +29,7 @@
 //   floq mcp list|add|remove                     install MCP servers (add/remove: lead agents only)
 //   floq secret list|get NAME                    secrets available to this agent (global env vault entries); list prints names only; never print or commit values
 //   floq secrets list                            list vault secret names
-//   floq task list|show|create|update|done|comment   the project's task list (see --help)
+//   floq task ...                              compatibility alias for threads in the default channel (see --help)
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { runSetup, SETUP_BLOCK } from "./floq-setup.mjs";
@@ -91,10 +92,10 @@ Commands:
   floq decision request --question TEXT [--options-json JSON] [--detail TEXT] [--wait]
   floq decision status ID [--wait] | floq decision cancel ID
   (without --wait, Floq types "[FLOQ DECISION <id> ANSWERED] question -> answer" into your terminal when the user answers; full text via status)
-  floq task list [--status todo|in_progress|blocked|done|cancelled] [--mine]   this project's task list (the user's to-do list); --mine = tasks assigned to you
-  floq task show ID | floq task create "title" [--description T] [--priority low|normal|high|urgent] [--due ISO] [--run-at ISO]
-  floq task update ID [--status S] [--title T] [--description T] [--comment TEXT] | floq task done ID [--comment TEXT] | floq task comment ID TEXT
-  (when the user lets agents work on tasks automatically, Floq types "Task <id>: ..." into the project's orchestrator; keep the task up to date with update/done. --run-at: the task is only handed out at/after that time. Only your own project's tasks are visible)
+  floq thread list [--channel ID] [--status open|in_progress|blocked|done|cancelled] [--mine]
+  floq thread show ID | floq thread create "title" [--body T] [--channel ID] [--priority low|normal|high|urgent] [--due ISO] [--run-at ISO] [--assign UUID]
+  floq thread post ID TEXT|--file PATH | floq thread status ID open|in_progress|blocked|done|cancelled
+  floq task ...                              compatibility alias for threads in the project's default channel (is_default, or oldest channel); todo maps to open
   floq notify --title TEXT [--body TEXT] [--level info|success|warning|error] [--category release|build|agent|cost|security|message|system|custom] [--action-url URL | --action-canvas ID | --action-agent ID | --action-settings SECTION] [--action-label TEXT]
   (one-way notice in the user's Notification Center and a toast; prints the id and never waits. Use it instead of a decision when no answer is needed)
   floq approval request --action "TEXT" [--detail TEXT] [--target <UUID|Name|self>] [--wait] [--timeout SEC]   ask the USER (in the Floq app) to approve an irreversible/outward action (merge, push to main, deploy, delete remote data). --target asks on behalf of another agent. --wait blocks until the user answers: keep it running (run it in the foreground or keep the background task alive); if it is interrupted or killed the request is withdrawn and nothing is approved. It never times out by default: the user answers yes or no whenever they like; --timeout SEC makes this command give up and withdraw after SEC seconds
@@ -257,6 +258,45 @@ const usage = (): never => {
   process.exit(2);
 };
 
+async function runThreadCommand(label: string, args: string[], options: NamedArgs, taskAlias: boolean): Promise<void> {
+  const [sub, ...parts] = args;
+  const validStatus = ["open", "in_progress", "blocked", "done", "cancelled"];
+  const line = (t: { id: string; title: string; status: string; priority: string; dueAt: string | null; runAt: string | null }) => `${t.id}  [${t.status}, ${t.priority}${t.dueAt ? `, due ${t.dueAt}` : ""}${t.runAt ? `, starts ${t.runAt}` : ""}]  ${t.title}`;
+  if (sub === "list" && parts.length === 0) {
+    const r = await call<{ threads: Array<Parameters<typeof line>[0]> }>("threads/list", { channelId: typeof options.channel === "string" ? options.channel : undefined, defaultOnly: taskAlias, status: options.status === "todo" ? "open" : options.status, mine: options.mine === true });
+    console.log(r.threads.length ? r.threads.map(line).join("\n") : "(no threads)"); return;
+  }
+  if (sub === "show" && parts.length === 1) {
+    const r = await call<{ thread: Parameters<typeof line>[0] & { assigneeId: string | null; createdBy: string; updatedAt: string } }>("threads/show", { id: parts[0] });
+    console.log(`${line(r.thread)}\ncreated by: ${r.thread.createdBy}${r.thread.assigneeId ? `; assigned to: ${r.thread.assigneeId}` : ""}\nupdated: ${r.thread.updatedAt}`); return;
+  }
+  if (sub === "create" && parts.length === 1) {
+    const r = await call<{ thread: Parameters<typeof line>[0] }>("threads/create", { title: parts[0], body: options.body ?? (taskAlias ? options.description : undefined), channelId: typeof options.channel === "string" ? options.channel : undefined, defaultOnly: taskAlias, priority: options.priority, dueAt: options.due, runAt: options["run-at"], assigneeId: options.assign });
+    console.log("created " + line(r.thread)); return;
+  }
+  if (sub === "post" && parts.length >= 1 && (parts.length >= 2 || typeof options.file === "string")) {
+    let body: string;
+    try { body = typeof options.file === "string" ? readBriefFile(options.file) : parts.slice(1).join(" "); } catch (error) { console.error("floq: " + errorMessage(error)); process.exit(2); }
+    await call("threads/post", { id: parts[0], body }); console.log("posted to " + parts[0]); return;
+  }
+  if (taskAlias && sub === "update" && parts.length === 1) {
+    const id = parts[0]!;
+    const patch = { status: options.status === "todo" ? "open" : options.status, title: options.title };
+    if (patch.status === undefined && patch.title === undefined && options.description === undefined && options.comment === undefined) usage();
+    const r = await call<{ thread: Parameters<typeof line>[0] }>("threads/update", { id, ...patch, description: options.description, comment: options.comment });
+    console.log("updated " + line(r.thread)); return;
+  }
+  if (sub === "status" && parts.length === 2 && validStatus.includes(parts[1]!)) {
+    const r = await call<{ thread: Parameters<typeof line>[0] }>("threads/status", { id: parts[0], status: parts[1] });
+    if (taskAlias && typeof options.comment === "string") await call("threads/post", { id: parts[0], body: options.comment });
+    console.log("updated " + line(r.thread)); return;
+  }
+  console.error(taskAlias
+    ? 'usage: floq task list [--status S] [--mine] | show ID | create "title" [--description T] [--priority P] [--due ISO] [--run-at ISO] | comment ID TEXT | done ID'
+    : 'usage: floq thread list [--channel ID] [--status S] [--mine] | show ID | create "title" [--body T] [--channel ID] [--priority P] [--due ISO] [--run-at ISO] [--assign UUID] | post ID TEXT|--file PATH | status ID open|in_progress|blocked|done|cancelled');
+  console.error(`floq: invalid ${label} command`); process.exit(2);
+}
+
 const allowedOptions: Record<string, string[]> = {
   top: ["project", "here", "interval", "once"], list: ["project", "here", "all-projects"], agents: ["project", "here", "all-projects"], link: [], roles: [], role: [], models: ["provider", "explain", "role", "scorecard"], ask: ["timeout", "wait", "no-wait", "chars", "full", "file"], inbox: [], progress: ["percent", "status", "file"], "ask-parent": ["file"], watch: ["since", "timeout", "reply"], wait: ["timeout", "chars", "full"], check: ["chars", "full"],
   decision: ["question", "options-json", "detail", "ttl", "wait"],
@@ -269,7 +309,8 @@ const allowedOptions: Record<string, string[]> = {
   wired: [], sticky: ["color", "kind", "x", "y"], help: [],
   secrets: ["description", "generate"],
   secret: [],
-  task: ["status", "mine", "description", "priority", "due", "run-at", "title", "comment"],
+  task: ["status", "mine", "description", "priority", "due", "run-at", "title", "comment", "channel", "body", "file"],
+  thread: ["channel", "status", "mine", "body", "priority", "due", "run-at", "assign", "file"],
   memory: ["title", "type", "user", "pin", "unpin", "pinned", "k", "text", "reason"],
 };
 if (!allowedOptions[command]) usage();
@@ -582,37 +623,17 @@ switch (command) {
     break;
   }
   case "task": {
-    const [sub, ...rest] = positional;
-    for (const k of ["status", "description", "priority", "due", "run-at", "title", "comment"]) if (named[k] !== undefined && typeof named[k] !== "string") usage();
-    type TaskView = { id: string; title: string; description: string; status: string; priority: string; assigneeSessionId: string | null; createdBy: string; dueAt: string | null; runAt: string | null; automationId: string | null; updatedAt: string };
-    type TaskEventView = { at: string; actor: string; kind: string; text: string };
-    const line = (t: TaskView) => t.id + "  [" + t.status + ", " + t.priority + (t.dueAt ? ", due " + t.dueAt : "") + (t.runAt ? ", starts " + t.runAt : "") + "]  " + t.title;
-    const detail = (t: TaskView) => [line(t), "created by: " + t.createdBy + (t.assigneeSessionId ? "; assigned to: " + t.assigneeSessionId : ""), t.description ? "description: " + t.description : ""].filter(Boolean).join("\n");
-    const needId = (): string => { if (rest.length < 1 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rest[0])) { console.error("floq: task " + sub + " needs the task UUID (see: floq task list)"); process.exit(2); } return rest[0]; };
-    if (sub === "list" && rest.length === 0) {
-      const r = await call<{ tasks: TaskView[] }>("tasks/list", { status: named.status, mine: named.mine === true });
-      console.log(r.tasks.length ? r.tasks.map(line).join("\n") : "(no tasks)");
-    } else if (sub === "show" && rest.length === 1) {
-      const r = await call<{ task: TaskView; events: TaskEventView[] }>("tasks/show", { id: needId() });
-      console.log(detail(r.task) + (r.events.length ? "\nhistory:\n" + r.events.map((e) => "  " + e.at + "  " + e.actor + "  " + e.kind + (e.text ? ": " + e.text : "")).join("\n") : ""));
-    } else if (sub === "create" && rest.length === 1) {
-      const r = await call<{ task: TaskView }>("tasks/create", { title: rest[0], description: named.description, priority: named.priority, dueAt: named.due, runAt: named["run-at"] });
-      console.log("created " + line(r.task));
-    } else if (sub === "update" && rest.length === 1) {
-      if (named.status === undefined && named.title === undefined && named.description === undefined && named.comment === undefined) { console.error("floq: task update needs at least one of --status, --title, --description, --comment"); process.exit(2); }
-      const r = await call<{ task: TaskView }>("tasks/update", { id: needId(), status: named.status, title: named.title, description: named.description, comment: named.comment });
-      console.log("updated " + line(r.task));
-    } else if (sub === "done" && rest.length === 1) {
-      const r = await call<{ task: TaskView }>("tasks/done", { id: needId(), comment: named.comment });
-      console.log("done " + line(r.task));
-    } else if (sub === "comment" && rest.length === 2) {
-      const id = needId();
-      await call("tasks/comment", { id, text: rest[1] });
-      console.log("comment added to " + id);
-    } else {
-      console.error('usage: floq task list [--status S] [--mine] | show ID | create "title" [--description T] [--priority P] [--due ISO] [--run-at ISO] | update ID [--status S] [--title T] [--description T] [--comment TEXT] | done ID [--comment TEXT] | comment ID TEXT');
-      process.exit(2);
-    }
+    const taskArgs = [...positional];
+    const taskSub = positional[0];
+    if (taskSub === "comment") taskArgs[0] = "post";
+    if (taskSub === "done") { taskArgs[0] = "status"; taskArgs.push("done"); }
+    if (taskSub === "create" && named.description !== undefined) named.body = named.description;
+    if (named.status === "todo") named.status = "open";
+    await runThreadCommand("task", taskArgs, named, true);
+    break;
+  }
+  case "thread": {
+    await runThreadCommand("thread", positional, named, false);
     break;
   }
   case "decision": {
