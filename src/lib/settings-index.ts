@@ -90,6 +90,7 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "about", id: "about-updates", label: "Check for updates", description: "Compares installed versions with the latest releases.", keywords: "update upgrade version release" },
     { section: "runtime", id: "runtime-mode-local", label: "Run Floq on this computer", description: "Run a local Floq Runtime in Docker on this computer (http://127.0.0.1:8787).", keywords: "local runtime docker desktop computer" },
     { section: "runtime", id: "runtime-mode-remote", label: "Connect to a server", description: "Connect to a self-hosted Floq Runtime server by URL.", keywords: "remote server url host" },
+    { section: "runtime", id: "runtime-time-zone", label: "Time zone", description: "See the runtime server's time zone.", keywords: "timezone server clock schedule" },
     { section: "runtime", id: "runtime-local-status", label: "Local runtime", description: "Status and start/stop controls for the local Docker runtime.", keywords: "docker start stop status local" },
     { section: "runtime", id: "runtime-local-logs", label: "Local runtime logs", description: "View recent redacted output from the local runtime container.", keywords: "logs tail debug docker local" },
     { section: "runtime", id: "runtime-local-update", label: "Local runtime image", description: "Check for and apply updates to the local runtime image.", keywords: "update upgrade docker image local" },

@@ -77,7 +77,7 @@ export default function RuntimeSection() {
                             <span className="text-sm text-muted-foreground">{new Date(info.server.startedAt).toLocaleString()}</span>
                         </SettingRow>
                         {info.server.timeZone && (
-                            <SettingRow label="Time zone" description={`Server time zone: ${info.server.timeZone.zone} (${info.server.timeZone.source === "system" ? "from the server's clock" : "from " + info.server.timeZone.source})`}>
+                            <SettingRow settingId="runtime-time-zone" label="Time zone" description={`Server time zone: ${info.server.timeZone.zone} (${info.server.timeZone.source === "system" ? "from the server's clock" : "from " + info.server.timeZone.source})`}>
                                 <span className="text-sm text-muted-foreground">{info.server.timeZone.zone}</span>
                             </SettingRow>
                         )}
