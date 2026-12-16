@@ -51,7 +51,7 @@ jobs:
       - name: Build and publish runtime image
         uses: docker/build-push-action@ca877d9245402d1537745e0e356eab47c3520991 # v6.18.0
         with:
-          context: .
+          context: ./runtime
           file: runtime/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
