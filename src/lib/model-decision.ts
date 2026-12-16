@@ -1,4 +1,15 @@
-import type { ModelDecision } from "./runtime/types";
+import type { ModelDecision, SessionSummary } from "./runtime/types";
+
+/** Badge text: only the pick ("Auto → opus"); the reason goes in the tooltip via formatModelDecision. */
+export function shortModelDecision(decision: ModelDecision): string {
+  return "Auto → " + (decision.model ?? "CLI default");
+}
+
+/** The routing badge is hidden on a top-level orchestrator the user started: its model was the user's own choice of role default. */
+export function modelDecisionVisible(session: Pick<SessionSummary, "modelDecision" | "role" | "parentSessionId">): boolean {
+  if (!session.modelDecision) return false;
+  return !(session.role === "orchestrator" && !session.parentSessionId);
+}
 
 /** Mirrors `formatDecision` in `runtime/src/plugins/modelAdvisor.ts`. */
 export function formatModelDecision(decision: ModelDecision): string {

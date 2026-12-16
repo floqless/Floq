@@ -4,7 +4,7 @@ import { RoleGlyph, roleLabel, roleThemeProps } from "@/lib/role-icons";
 import { orchestratorLabel } from "@/lib/runtime/orchestrator";
 import { IconChevronDown, IconChevronRight, IconLink, IconNote, IconPlayerPlay, IconRefresh, IconRoute, IconWindowMaximize } from "@tabler/icons-react";
 import { cn } from "cn";
-import { formatModelDecision } from "@/lib/model-decision";
+import { formatModelDecision, modelDecisionVisible, shortModelDecision } from "@/lib/model-decision";
 import { Badge } from "@/components/ui/badge";
 import { FallbackBadge } from "./fallback-badge";
 import { ConversationHistoryMenu, StartFreshWithSummaryButton } from "./conversation-history-menu";
@@ -66,6 +66,7 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
   const sleeping = session.state === "sleeping";
   const parentNote = session.parentSessionId ? `Subagent of ${sessions.find((item) => item.id === session.parentSessionId)?.title ?? "its parent"}` : null;
   const decisionHint = session.modelDecision ? formatModelDecision(session.modelDecision) : null;
+  const decisionBadge = session.modelDecision && modelDecisionVisible(session) ? shortModelDecision(session.modelDecision) : null;
   const waking = ctx.waking.has(id);
   const links = ctx.linkInfo[id];
   const barRef = useRef<HTMLTextAreaElement>(null);
@@ -118,16 +119,16 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
               <RoleGlyph roleId={session.role} size={10} /><span className="hidden @[420px]/head:inline">{roleLabel(session.role)}</span>
             </Badge>
           )}
-          {decisionHint && (
+          {decisionBadge && decisionHint && (
             <Badge
               variant="outline"
               data-testid="model-decision"
-              className="h-4 max-w-[14rem] shrink-0 gap-0.5 truncate px-1.5 text-[10px] font-normal text-muted-foreground"
+              className="h-4 min-w-0 max-w-[10rem] shrink gap-0.5 overflow-hidden px-1.5 text-[10px] font-normal text-muted-foreground"
               title={decisionHint}
               aria-label={decisionHint}
             >
               <IconRoute size={10} className="shrink-0" aria-hidden="true" />
-              <span className="truncate">{decisionHint}</span>
+              <span className="min-w-0 truncate">{decisionBadge}</span>
             </Badge>
           )}
         </div>

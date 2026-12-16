@@ -10,7 +10,7 @@ import { IconPlayerPlay, IconSearch, IconChevronUp, IconChevronDown, IconX, Icon
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatModelDecision } from "@/lib/model-decision";
+import { formatModelDecision, modelDecisionVisible, shortModelDecision } from "@/lib/model-decision";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { createPortal } from "react-dom";
@@ -858,6 +858,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
     const overlayTitle =
         session.state === "failed" ? "This agent failed" : session.state === "exited" ? "This agent exited" : "This agent is asleep";
     const decisionHint = session.modelDecision ? formatModelDecision(session.modelDecision) : null;
+    const decisionBadge = session.modelDecision && modelDecisionVisible(session) ? shortModelDecision(session.modelDecision) : null;
 
     return (
         <div {...providerThemeProps(session.provider)} className={cn("absolute inset-0 flex-col", active ? "flex" : "hidden")}>
@@ -874,7 +875,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                             />
                         </>}
                         <div className="ml-auto flex shrink-0 items-center gap-1">
-                            {decisionHint && (
+                            {decisionBadge && decisionHint && (
                                 <Tooltip>
                                     <TooltipTrigger asChild>
                                         <Badge
@@ -882,10 +883,10 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                                             data-testid="model-decision"
                                             title={decisionHint}
                                             aria-label={decisionHint}
-                                            className="hidden h-5 max-w-[22rem] shrink-0 gap-1 truncate text-[10px] font-normal leading-none text-muted-foreground sm:inline-flex"
+                                            className="hidden h-5 min-w-0 max-w-[12rem] shrink gap-1 overflow-hidden text-[10px] font-normal leading-none text-muted-foreground sm:inline-flex"
                                         >
                                             <IconRoute size={11} className="shrink-0" aria-hidden="true" />
-                                            <span className="truncate">{decisionHint}</span>
+                                            <span className="min-w-0 truncate">{decisionBadge}</span>
                                         </Badge>
                                     </TooltipTrigger>
                                     <TooltipContent>{decisionHint}</TooltipContent>
