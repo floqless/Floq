@@ -1,18 +1,59 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "cn";
+import { LOCAL_RUNTIME_URL, isLocalRuntimeUrl } from "@/lib/local-runtime";
 import { useRuntime } from "@/lib/runtime/store";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
+import LocalRuntimeGroup from "./local-runtime-group";
 import UpdatesGroup from "./updates-group";
 
 export default function RuntimeSection() {
     const { baseUrl, info, online, requestServerChange } = useRuntime();
+    const tauri = isTauri();
+    const onLocalRuntime = Boolean(baseUrl && isLocalRuntimeUrl(baseUrl, LOCAL_RUNTIME_URL));
 
     return (
         <SettingsPage title="Runtime" description="The Floq Runtime server this app is connected to.">
+            {tauri && (
+                <SettingsGroup title="Mode">
+                    <SettingRow
+                        settingId="runtime-mode-local"
+                        label="Run Floq on this computer"
+                        description="Run a local Floq Runtime in Docker on this computer (http://127.0.0.1:8787)."
+                    >
+                        {onLocalRuntime ? (
+                            <span className="text-xs font-medium text-foreground">Active</span>
+                        ) : (
+                            <Button variant="outline" size="sm" onClick={() => void requestServerChange("local")}>
+                                Use this computer
+                            </Button>
+                        )}
+                    </SettingRow>
+                    <SettingRow
+                        settingId="runtime-mode-remote"
+                        label="Connect to a server"
+                        description="Connect to a self-hosted Floq Runtime server by URL."
+                    >
+                        {!onLocalRuntime ? (
+                            <>
+                                <span className="text-xs font-medium text-foreground">Active</span>
+                                <Button variant="outline" size="sm" onClick={() => void requestServerChange("remote")}>
+                                    Change server
+                                </Button>
+                            </>
+                        ) : (
+                            <Button variant="outline" size="sm" onClick={() => void requestServerChange("remote")}>
+                                Connect to a server
+                            </Button>
+                        )}
+                    </SettingRow>
+                </SettingsGroup>
+            )}
+
             <SettingsGroup title="Connection">
                 <SettingRow label="Server" description={<span className="font-mono break-all">{baseUrl}</span>}>
-                    <Button variant="outline" size="sm" onClick={() => void requestServerChange()}>
+                    <Button variant="outline" size="sm" onClick={() => void requestServerChange("remote")}>
                         Change server
                     </Button>
                 </SettingRow>
@@ -23,6 +64,8 @@ export default function RuntimeSection() {
                     />
                 </SettingRow>
             </SettingsGroup>
+
+            {tauri && <LocalRuntimeGroup />}
 
             {info && (
                 <>

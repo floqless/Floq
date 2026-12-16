@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { RuntimeClient, RuntimeError, normalizeBaseUrl } from "./client";
 import { ProjectRefreshCoordinator } from "./project-refresh";
 import { loadAutoResumeOnClick, runtimePollInterval, usePerformancePrefs } from "@/lib/prefs";
+import { savePendingSetupEmail } from "@/lib/local-runtime";
 import { runViewTransition } from "@/lib/view-transition";
 import { canTransitionViewChange, moveEntry, pluginEntry, pushEntry, type AppView } from "@/lib/view-visibility";
 import { useUndoDelete } from "@/lib/use-undo-delete";
@@ -174,9 +175,10 @@ interface RuntimeContextValue {
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
   patchUser: (patch: Partial<AuthUser>) => void;
-  /** Set by "Change server": the login screen opens with the URL field editable. */
+  /** Set by "Change server": the login screen opens with the URL field editable or the requested target mode. */
   changeServer: boolean;
-  requestServerChange: () => Promise<void>;
+  serverChangeTarget: "choose" | "local" | "remote" | null;
+  requestServerChange: (target?: "choose" | "local" | "remote") => Promise<void>;
   canGoBack: boolean;
   canGoForward: boolean;
   goBack: () => void;
@@ -230,6 +232,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const [terminalTabIds, setTerminalTabIds] = useState<string[]>([]);
   const [newAgentOrigin, setNewAgentOrigin] = useState<"agent" | "terminal">("agent");
   const [changeServer, setChangeServer] = useState(false);
+  const [serverChangeTarget, setServerChangeTarget] = useState<"choose" | "local" | "remote" | null>(null);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [online, setOnline] = useState(true);
@@ -750,6 +753,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     if (input.invitationToken) await runtime.withToken(token).acceptOrganizationInvitation(input.invitationToken);
     const next: Connection = { baseUrl, token, user };
     saveConnection(next);
+    savePendingSetupEmail(null);
     try {
       localStorage.setItem(LAST_URL_KEY, baseUrl);
     } catch {
@@ -762,6 +766,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     activeOrganizationIdRef.current = null;
     setConnection(next);
     setChangeServer(false);
+    setServerChangeTarget(null);
     setReady(true);
   }, []);
 
@@ -799,8 +804,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const requestServerChange = useCallback(async () => {
+  const requestServerChange = useCallback(async (target: "choose" | "local" | "remote" = "remote") => {
     await signOut();
+    setServerChangeTarget(target);
     setChangeServer(true);
   }, [signOut]);
 
@@ -1079,6 +1085,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       setSettingsOpen,
       patchUser,
       changeServer,
+      serverChangeTarget,
       requestServerChange,
       canGoBack: history.index > 0,
       canGoForward: history.index < history.stack.length - 1,
@@ -1156,6 +1163,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       setSettingsOpen,
       patchUser,
       changeServer,
+      serverChangeTarget,
       requestServerChange,
       goBack,
       goForward,

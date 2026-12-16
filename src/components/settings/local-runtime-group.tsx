@@ -1,0 +1,387 @@
+import { useCallback, useEffect, useId, useState } from "react";
+import { IconCopy, IconExternalLink, IconTerminal2 } from "@tabler/icons-react";
+import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { AppDialog } from "@/components/ui/app-dialog";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Spinner } from "@/components/ui/spinner";
+import { copyText } from "@/lib/clipboard";
+import {
+  DOCKER_INSTALL_URL,
+  LOCAL_RUNTIME_URL,
+  appendProgressLines,
+  clearLastUrlIfLocal,
+  formatLocalRuntimeStatus,
+  getLocalRuntimeLogs,
+  getLocalRuntimeStatus,
+  isLocalRuntimeUrl,
+  listenLocalRuntimeProgress,
+  removeLocalRuntime,
+  savePendingSetupEmail,
+  startLocalRuntime,
+  stopLocalRuntime,
+  updateLocalRuntime,
+  type LocalRuntimeStatus,
+} from "@/lib/local-runtime";
+import { openExternal } from "@/lib/open-external";
+import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { SettingRow, SettingsGroup } from "./ui";
+
+type BusyAction = "start" | "stop" | "update" | "remove" | null;
+
+const LOG_POLL_MS = 2000;
+const STATUS_POLL_MS = 4000;
+
+export default function LocalRuntimeGroup() {
+  const { baseUrl, requestServerChange } = useRuntime();
+  const [status, setStatus] = useState<LocalRuntimeStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<BusyAction>(null);
+  const [progressLines, setProgressLines] = useState<string[]>([]);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logs, setLogs] = useState("");
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
+  const [confirmUpdateOpen, setConfirmUpdateOpen] = useState(false);
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [deleteData, setDeleteData] = useState(false);
+  const deleteDataId = useId();
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const next = await getLocalRuntimeStatus();
+      setStatus(next);
+      setStatusError(null);
+      return next;
+    } catch (error) {
+      setStatusError(errorMessage(error));
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStatus();
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") void refreshStatus();
+    }, STATUS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    if (!logsOpen) return;
+    let cancelled = false;
+    let first = true;
+    const loadLogs = async () => {
+      if (first) setLogsLoading(true);
+      try {
+        const text = await getLocalRuntimeLogs();
+        if (!cancelled) {
+          setLogs(text);
+          setLogsError(null);
+        }
+      } catch (error) {
+        if (!cancelled) setLogsError(errorMessage(error));
+      } finally {
+        if (!cancelled && first) {
+          setLogsLoading(false);
+          first = false;
+        }
+      }
+    };
+    void loadLogs();
+    const timer = setInterval(() => {
+      if (!cancelled) void loadLogs();
+    }, LOG_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [logsOpen]);
+
+  async function runWithProgress(action: Exclude<BusyAction, null>, work: () => Promise<void>) {
+    setBusy(action);
+    setProgressLines([]);
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listenLocalRuntimeProgress((line) => {
+        setProgressLines((prev) => appendProgressLines(prev, line));
+      });
+      await work();
+    } finally {
+      unlisten?.();
+      setBusy(null);
+    }
+  }
+
+  async function handleStart() {
+    try {
+      await runWithProgress("start", () => startLocalRuntime());
+      await refreshStatus();
+      toast.success("Local runtime started");
+    } catch (error) {
+      toast.error("Could not start local runtime", { description: errorMessage(error) });
+    }
+  }
+
+  async function handleStop() {
+    try {
+      await runWithProgress("stop", () => stopLocalRuntime());
+      await refreshStatus();
+      toast.success("Local runtime stopped");
+    } catch (error) {
+      toast.error("Could not stop local runtime", { description: errorMessage(error) });
+    }
+  }
+
+  async function handleUpdate() {
+    setConfirmUpdateOpen(false);
+    try {
+      await runWithProgress("update", () => updateLocalRuntime());
+      await refreshStatus();
+      toast.success("Local runtime updated");
+    } catch (error) {
+      toast.error("Could not update local runtime", { description: errorMessage(error) });
+    }
+  }
+
+  async function handleRemove() {
+    const withData = deleteData;
+    setConfirmRemoveOpen(false);
+    setDeleteData(false);
+    const activeLocal = Boolean(baseUrl && isLocalRuntimeUrl(baseUrl, status?.url || LOCAL_RUNTIME_URL));
+    try {
+      await runWithProgress("remove", () => removeLocalRuntime({ confirmed: true, deleteData: withData }));
+      savePendingSetupEmail(null);
+      clearLastUrlIfLocal(status?.url || LOCAL_RUNTIME_URL);
+      await refreshStatus();
+      toast.success(withData ? "Local runtime and data removed" : "Local runtime removed");
+      if (activeLocal) {
+        await requestServerChange("choose");
+      }
+    } catch (error) {
+      toast.error("Could not remove local runtime", { description: errorMessage(error) });
+    }
+  }
+
+  const localUrl = status?.url || LOCAL_RUNTIME_URL;
+  const statusDescription = statusError ? (
+    <span className="text-destructive">{statusError}</span>
+  ) : !status ? (
+    "Checking Docker and local runtime…"
+  ) : !status.engine ? (
+    "Docker is required to run Floq on this computer."
+  ) : !status.installed ? (
+    `${formatLocalRuntimeStatus(status)} · ${localUrl}`
+  ) : (
+    `${formatLocalRuntimeStatus(status)} · ${localUrl}${status.updateAvailable ? " · Update available" : ""}`
+  );
+
+  return (
+    <>
+      <SettingsGroup title="Local runtime">
+        <SettingRow settingId="runtime-local-status" label="Local runtime" description={statusDescription}>
+          {statusError ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => void refreshStatus()}>
+              Retry
+            </Button>
+          ) : !status ? (
+            <Spinner />
+          ) : !status.engine ? (
+            <>
+              <Button type="button" variant="outline" size="sm" onClick={() => void openExternal(DOCKER_INSTALL_URL)}>
+                Install Docker
+                <IconExternalLink aria-hidden="true" className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void refreshStatus()}>
+                Check again
+              </Button>
+            </>
+          ) : !status.installed ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => void requestServerChange("local")}>
+              Set up
+            </Button>
+          ) : status.running ? (
+            <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void handleStop()}>
+              {busy === "stop" && <Spinner />}
+              Stop
+            </Button>
+          ) : (
+            <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void handleStart()}>
+              {busy === "start" && <Spinner />}
+              Start
+            </Button>
+          )}
+        </SettingRow>
+
+        {status?.installed && (
+          <>
+            <SettingRow
+              settingId="runtime-local-logs"
+              label="Local runtime logs"
+              description="View recent redacted output from the local runtime container."
+            >
+              <Button type="button" variant="outline" size="sm" onClick={() => setLogsOpen(true)}>
+                View logs
+              </Button>
+            </SettingRow>
+
+            <SettingRow
+              settingId="runtime-local-update"
+              label="Local runtime image"
+              description={status.updateAvailable ? "A newer local runtime image is available." : "Your local runtime image is up to date."}
+            >
+              {status.updateAvailable ? (
+                <Button type="button" size="sm" disabled={busy !== null} onClick={() => setConfirmUpdateOpen(true)}>
+                  {busy === "update" && <Spinner />}
+                  Update
+                </Button>
+              ) : (
+                <span className="text-xs text-muted-foreground">Up to date</span>
+              )}
+            </SettingRow>
+
+            <SettingRow
+              settingId="runtime-local-remove"
+              label="Remove local runtime"
+              description="Stops and removes the local runtime container and image from this computer."
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy !== null}
+                onClick={() => {
+                  setDeleteData(false);
+                  setConfirmRemoveOpen(true);
+                }}
+              >
+                {busy === "remove" && <Spinner />}
+                Remove…
+              </Button>
+            </SettingRow>
+          </>
+        )}
+
+        {busy !== null && progressLines.length > 0 && (
+          <div className="px-4 py-3">
+            <pre
+              aria-label="Local runtime progress"
+              className="max-h-36 overflow-y-auto rounded-xl border border-border bg-muted/20 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
+            >
+              {progressLines.join("\n")}
+            </pre>
+          </div>
+        )}
+      </SettingsGroup>
+
+      <AppDialog
+        open={logsOpen}
+        onOpenChange={setLogsOpen}
+        size="lg"
+        icon={<IconTerminal2 />}
+        title="Local runtime logs"
+        description={`Redacted log tail from ${localUrl} (updates while open).`}
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!logs}
+              onClick={() => {
+                void copyText(logs)
+                  .then(() => toast.success("Logs copied"))
+                  .catch((error) => toast.error("Could not copy logs", { description: errorMessage(error) }));
+              }}
+            >
+              <IconCopy aria-hidden="true" className="size-4" />
+              Copy
+            </Button>
+            <Button type="button" onClick={() => setLogsOpen(false)}>
+              Close
+            </Button>
+          </>
+        }
+      >
+        {logsLoading ? (
+          <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner />
+            <span>Loading logs…</span>
+          </div>
+        ) : logsError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {logsError}
+          </p>
+        ) : (
+          <pre className="max-h-[55vh] overflow-auto rounded-xl border border-border bg-muted/30 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
+            {logs.trim() || "No logs yet."}
+          </pre>
+        )}
+      </AppDialog>
+
+      <AlertDialog open={confirmUpdateOpen} onOpenChange={setConfirmUpdateOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Update local runtime?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Pulls the latest local runtime image and restarts the local container. Active agent sessions will stop during the restart.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleUpdate()}>Update</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={confirmRemoveOpen}
+        onOpenChange={(open) => {
+          setConfirmRemoveOpen(open);
+          if (!open) setDeleteData(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove local runtime?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Stops and removes the local Floq Runtime container from this computer.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <label
+            htmlFor={deleteDataId}
+            className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border p-3 text-sm"
+          >
+            <Checkbox
+              id={deleteDataId}
+              checked={deleteData}
+              disabled={busy === "remove"}
+              onCheckedChange={(value) => setDeleteData(value === true)}
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">Delete local runtime data</span>
+              <span className="text-xs text-muted-foreground">
+                Also deletes local database, projects, and workspace volumes. Cannot be undone.
+              </span>
+            </span>
+          </label>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => void handleRemove()}>
+              Remove
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
