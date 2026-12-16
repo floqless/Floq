@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import type { RuntimeClient } from "@/lib/runtime/client";
+import type { RuntimeClient, RuntimeDataTarget } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
 import { mountSegments, type MountItem } from "@/lib/mount-path";
 
@@ -22,11 +22,11 @@ export function saveBlob(blob: Blob, filename: string): void {
  * asks where to save with the OS save dialog, streams it there through the Rust downloader and reveals the file in its folder.
  * A plain browser navigates to the signed link and lets the browser's download manager take over.
  */
-export async function downloadWorkspacePath(client: RuntimeClient, sessionId: string, path: string, kind: "file" | "dir", name: string, source: "workspace" | "artifacts" = "workspace"): Promise<void> {
+export async function downloadWorkspacePath(client: RuntimeClient, target: RuntimeDataTarget, path: string, kind: "file" | "dir", name: string, source: "workspace" | "artifacts" = "workspace"): Promise<void> {
   const fallback = kind === "dir" ? `${name || "workspace"}.zip` : name || "download";
   const id = toast.loading(kind === "dir" ? `Preparing ${fallback}…` : `Downloading ${fallback}…`);
   try {
-    const url = source === "artifacts" ? await client.artifactDownloadUrl(sessionId, path) : await client.fileDownloadUrl(sessionId, path);
+    const url = source === "artifacts" ? await client.artifactDownloadUrl(target, path) : await client.fileDownloadUrl(target, path);
     if (isTauri()) {
       // The OS save dialog picks the folder and name; the saved file is then shown in Explorer/Finder/the file manager.
       const saved = await invoke<string | null>("download_with_picker", { url, fallbackName: fallback });

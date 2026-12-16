@@ -4,8 +4,9 @@ import { useRuntime } from "@/lib/runtime/store";
 import { useRightSidebar } from "@/lib/right-sidebar";
 import { isLive } from "../provider";
 import type { WorkspaceTarget } from "./changes-tab";
+import { panelWorkspaceTarget } from "./panel-target";
 
-/** The project / workspace / session the project panel (and the Changes dialog) currently refer to, plus the folders reachable through sessions. */
+/** The project / workspace / session the project panel (and the Changes dialog) currently refer to. */
 export function usePanelContext() {
   const { sessions, projects, view, selectedId, selectedTerminalId, activeProjectId, canvasProjectId, activeWorkspaceId } = useRuntime();
   const { canvasSessionId } = useRightSidebar();
@@ -24,7 +25,7 @@ export function usePanelContext() {
   const canvasWorkspace = view === "canvas" && project
     ? activeSession
       ? project.workspaces.find((workspace) => sessionsForWorkspace(project.id, workspace, sessions).some((item) => item.id === activeSession.id))
-      : project.workspaces.find((workspace) => workspace.id === activeWorkspaceId)
+      : project.workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? project.workspaces[0]
     : undefined;
   const session = useMemo(() => {
     if (activeSession) return activeSession;
@@ -38,17 +39,17 @@ export function usePanelContext() {
   // Changes and Files span every folder / worktree of the project, each reached through one of its sessions.
   const targets = useMemo<WorkspaceTarget[]>(() => {
     if (view === "canvas") {
-      if (!project || !canvasWorkspace || !session) return [];
-      return [{ id: canvasWorkspace.id, label: canvasWorkspace.name || canvasWorkspace.cwd, branch: canvasWorkspace.branch, sessionId: session.id }];
+      if (!project || !canvasWorkspace) return [];
+      const representative = activeSession && sessionsForWorkspace(project.id, canvasWorkspace, sessions).some((item) => item.id === activeSession.id) ? activeSession.id : undefined;
+      return [panelWorkspaceTarget({ id: canvasWorkspace.id, label: canvasWorkspace.name || canvasWorkspace.cwd, branch: canvasWorkspace.branch, projectId: project.id, sessionId: representative })];
     }
     const result: WorkspaceTarget[] = [];
-    const stamp = (item: (typeof sessions)[number]) => Date.parse(item.createdAt) || 0;
     for (const workspace of project?.workspaces ?? []) {
       const members = sessionsForWorkspace(project!.id, workspace, sessions);
-      const rep = members.find((item) => item.id === activeSession?.id) ?? [...members].sort((a, b) => stamp(b) - stamp(a))[0];
-      if (rep) result.push({ id: workspace.id, label: workspace.name || workspace.cwd, branch: workspace.branch, sessionId: rep.id });
+      const rep = members.find((item) => item.id === activeSession?.id);
+      result.push(panelWorkspaceTarget({ id: workspace.id, label: workspace.name || workspace.cwd, branch: workspace.branch, projectId: project!.id, sessionId: rep?.id }));
     }
-    if (result.length === 0 && session) result.push({ id: session.worktreeId ?? session.cwd, label: session.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "Workspace", branch: session.branch ?? null, sessionId: session.id });
+    if (result.length === 0 && project) result.push(panelWorkspaceTarget({ id: project.id, label: project.name || project.cwd, branch: null, projectId: project.id }));
     return result;
   }, [project, sessions, activeSession, session, view, canvasWorkspace]);
   return { session, activeSession, projectId, project, canvasWorkspace, targets, view };

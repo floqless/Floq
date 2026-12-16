@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { groupArtifacts } from "@/lib/artifact-groups";
 import { downloadWorkspacePath } from "@/lib/file-download";
-import type { RuntimeClient } from "@/lib/runtime/client";
+import type { RuntimeClient, RuntimeDataTarget } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
 import type { ArtifactListing } from "@/lib/runtime/workspace-files";
 import { cn } from "@/lib/utils";
@@ -34,7 +34,7 @@ function relativeTime(ms: number): string {
  * Day headers always start collapsed; a search opens every day with a match and clearing it collapses them again.
  * Click opens the viewer; the icon downloads.
  */
-export default function ArtifactsTab({ client, sessionId, active }: { client: RuntimeClient; sessionId: string; active: boolean }) {
+export default function ArtifactsTab({ client, target, active }: { client: RuntimeClient; target: RuntimeDataTarget; active: boolean }) {
   const [listing, setListing] = useState<ArtifactListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openPath, setOpenPath] = useState<string | null>(null);
@@ -51,14 +51,14 @@ export default function ArtifactsTab({ client, sessionId, active }: { client: Ru
     if (inFlight.current) return;
     inFlight.current = true;
     const id = requestId.current;
-    client.listArtifacts(sessionId)
+    client.listArtifacts(target)
       .then((result) => { if (id === requestId.current) { setListing(result); setError(null); } })
       .catch((cause) => { if (id === requestId.current) setError(errorMessage(cause)); })
       .finally(() => { inFlight.current = false; });
-  }, [client, sessionId]);
+  }, [client, target]);
 
   // Switching session invalidates any answer still in flight (it belongs to the previous session) and allows a new request.
-  useEffect(() => { requestId.current++; inFlight.current = false; setListing(null); setError(null); setQuery(""); setExpanded(new Set()); }, [sessionId]);
+  useEffect(() => { requestId.current++; inFlight.current = false; setListing(null); setError(null); setQuery(""); setExpanded(new Set()); }, [target]);
   useEffect(() => { setClosedInSearch(new Set()); }, [query]);
   // Only poll while the tab is visible: panels stay mounted when hidden.
   useEffect(() => {
@@ -120,7 +120,7 @@ export default function ArtifactsTab({ client, sessionId, active }: { client: Ru
                                 <span className="block text-[10px] text-muted-foreground tabular-nums">{formatSize(entry.size)} · {relativeTime(entry.modifiedAt)}</span>
                               </span>
                             </button>
-                            <Button type="button" variant="ghost" size="icon-sm" className="mr-1 shrink-0 opacity-60 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Download ${entry.name}`} title="Download" onClick={() => void downloadWorkspacePath(client, sessionId, entry.path, "file", entry.name, "artifacts")}><IconDownload size={14} /></Button>
+                            <Button type="button" variant="ghost" size="icon-sm" className="mr-1 shrink-0 opacity-60 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Download ${entry.name}`} title="Download" onClick={() => void downloadWorkspacePath(client, target, entry.path, "file", entry.name, "artifacts")}><IconDownload size={14} /></Button>
                           </li>
                         ))}
                       </ul>
@@ -132,7 +132,7 @@ export default function ArtifactsTab({ client, sessionId, active }: { client: Ru
           )}
       </div>
       {listing?.dir && <div className="shrink-0 truncate border-t border-border/70 px-3 py-1.5 text-[10px] text-muted-foreground" title={listing.dir}>{listing.dir}</div>}
-      {openPath && <FileDialog key={openPath} client={client} sessionId={sessionId} path={openPath} label="Artifacts" source="artifacts" onClose={() => setOpenPath(null)} />}
+      {openPath && <FileDialog key={openPath} client={client} target={target} path={openPath} label="Artifacts" source="artifacts" onClose={() => setOpenPath(null)} />}
     </div>
   );
 }

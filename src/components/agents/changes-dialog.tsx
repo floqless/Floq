@@ -6,6 +6,7 @@ import { FloqSurface } from "@/components/ui/floq-surface";
 import { formatChangeCount, setChangesCount, setChangesDialogOpen, takeChangesOpener, useChangesDialog } from "@/lib/changes-dialog";
 import { useRuntime } from "@/lib/runtime/store";
 import ChangesTab from "./right-sidebar/changes-tab";
+import { workspaceRequestTarget } from "./right-sidebar/panel-target";
 import { PanelEmpty } from "./right-sidebar/panel-states";
 import { publishGitChanges, useGitChanges } from "./right-sidebar/git-status";
 import { usePanelContext } from "./right-sidebar/use-panel-context";
@@ -42,7 +43,7 @@ export default function ChangesDialogHost() {
     const refresh = () => {
       if (document.hidden) return;
       for (const target of targetsRef.current) {
-        client.gitChanges(target.sessionId).then((result) => { if (!cancelled) publishGitChanges(target.id, result); }, () => undefined);
+        client.gitChanges(workspaceRequestTarget(target)).then((result) => { if (!cancelled) publishGitChanges(target.id, result); }, () => undefined);
       }
     };
     refresh();

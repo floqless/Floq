@@ -1,6 +1,6 @@
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { IconMessages, IconRestore, IconSearch, IconX } from "@tabler/icons-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "cn";
@@ -91,13 +91,24 @@ function Row({ session, project, showWorkspace, active, open, closed, onActivate
 }
 
 /** Every agent conversation of the active project (all workspaces): open tabs, running in the background, and closed ones to restore. */
-export default function ConversationsTab({ projectId, project }: { projectId: string | null; project?: RuntimeProject }) {
+export default function ConversationsTab({ projectId, project, selectedSessionId }: { projectId: string | null; project?: RuntimeProject; selectedSessionId?: string }) {
   const { client, upsertSession, sessions, archivedSessions, restoreConversation, agentTabIds, focusOnCanvas, selectedId, loaded } = useRuntime();
   const [query, setQuery] = useState("");
+  const [projectSessions, setProjectSessions] = useState<SessionSummary[] | null | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    setProjectSessions(undefined);
+    if (!client || !projectId || selectedSessionId) return () => { cancelled = true; };
+    client.projectConversations(projectId).then((result) => {
+      if (!cancelled) setProjectSessions(result.sessions);
+    }).catch(() => { if (!cancelled) setProjectSessions(null); });
+    return () => { cancelled = true; };
+  }, [client, projectId, selectedSessionId]);
   const multipleWorkspaces = (project?.workspaces.length ?? 0) > 1;
 
   const { all, groups } = useMemo(() => {
-    const all = [...sessions, ...archivedSessions].filter((session) => session.provider !== "shell" && (session.projectId ?? null) === projectId);
+    const source = !selectedSessionId && projectSessions ? projectSessions : [...sessions, ...archivedSessions];
+    const all = source.filter((session) => session.provider !== "shell" && (session.projectId ?? null) === projectId);
     const needle = query.trim().toLowerCase();
     const matching = (needle ? all.filter((session) => session.title.toLowerCase().includes(needle) || (session.branch ?? "").toLowerCase().includes(needle)) : all)
       .sort((a, b) => activityTime(b) - activityTime(a));
@@ -109,7 +120,7 @@ export default function ConversationsTab({ projectId, project }: { projectId: st
     const closed = matching.filter((session) => !opened.has(session.id) && !isLive(session.state));
     for (const bucket of BUCKETS) push(`closed-${bucket}`, `Closed · ${bucket}`, closed.filter((session) => bucketOf(activityTime(session)) === bucket), true);
     return { all, groups };
-  }, [sessions, archivedSessions, agentTabIds, projectId, query]);
+  }, [sessions, archivedSessions, projectSessions, selectedSessionId, agentTabIds, projectId, query]);
 
   const opened = new Set(agentTabIds);
 
@@ -127,7 +138,7 @@ export default function ConversationsTab({ projectId, project }: { projectId: st
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        {!loaded ? <RowSkeletons count={6} rowClass="h-9" />
+        {!loaded || (!selectedSessionId && projectId && projectSessions === undefined && client) ? <RowSkeletons count={6} rowClass="h-9" />
           : groups.length === 0 ? (
             <PanelEmpty
               icon={<IconMessages />}

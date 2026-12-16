@@ -16,6 +16,7 @@ import { buildTreeStatus, hasGitChanges, publishGitChanges, STATUS_BADGE_TONE, S
 import { GROUP_LETTER, type ChangeGroup } from "./diff-parse";
 import FileDialog from "./files-tab-file-dialog";
 import { PanelEmpty, PanelError, RowSkeletons } from "./panel-states";
+import { workspaceRequestTarget } from "./panel-target";
 import type { WorkspaceTarget } from "./changes-tab";
 
 type Listing = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; listing: FileListing };
@@ -147,7 +148,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
 
   const targetsRef = useRef(targets);
   targetsRef.current = targets;
-  const signature = targets.map((target) => `${target.id}:${target.sessionId}`).join("|");
+  const signature = targets.map((target) => `${target.id}:${target.sessionId ?? "project"}`).join("|");
   const multi = targets.length > 1;
 
   const load = useCallback((path: string, silent = false) => {
@@ -156,7 +157,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
     const target = targetsRef.current.find((item) => item.id === id);
     if (!target) return;
     setDirs((current) => (silent && current[path]?.state === "ready" ? current : { ...current, [path]: { state: "loading" } }));
-    client.listFiles(target.sessionId, rel)
+    client.listFiles(workspaceRequestTarget(target), rel)
       .then((listing) => {
         // Namespace entry paths so the same relative path in two folders stays distinct.
         const entries = sortEntries(listing.entries.map((entry) => ({ ...entry, path: treePath(id, entry.path) })));
@@ -181,7 +182,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
     for (const root of roots) load(root);
     for (const target of targetsRef.current) {
       if (hasGitChanges(target.id)) continue;
-      client.gitChanges(target.sessionId).then((result) => publishGitChanges(target.id, result)).catch(() => { /* not a git repository: no status colors */ });
+      client.gitChanges(workspaceRequestTarget(target)).then((result) => publishGitChanges(target.id, result)).catch(() => { /* not a git repository: no status colors */ });
     }
   }, [load, signature, client]);
 
@@ -195,7 +196,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
     const open = Object.keys(expandedRef.current).filter((path) => expandedRef.current[path]);
     const roots = targets.map((target) => treePath(target.id, ""));
     for (const path of new Set([...roots, ...open])) load(path, true);
-    for (const target of targets) client.gitChanges(target.sessionId).then((result) => publishGitChanges(target.id, result)).catch(() => {});
+    for (const target of targets) client.gitChanges(workspaceRequestTarget(target)).then((result) => publishGitChanges(target.id, result)).catch(() => {});
   }
 
   function startCreate(kind: "file" | "dir", anchor?: FileEntry | null) {
@@ -221,13 +222,14 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
     const { id, rel } = splitTreePath(pending.parent);
     const target = targets.find((candidate) => candidate.id === id);
     if (!target) throw new Error("This folder is no longer available");
-    const made = await client.createFileEntry(target.sessionId, rel, name, pending.kind);
+    const requestTarget = workspaceRequestTarget(target);
+    const made = await client.createFileEntry(requestTarget, rel, name, pending.kind);
     const path = treePath(id, made.path);
     creatingRef.current = null;
     setCreating(null);
     setExpanded((current) => ({ ...current, [pending.parent]: true }));
     load(pending.parent, true);
-    client.gitChanges(target.sessionId).then((result) => publishGitChanges(id, result)).catch(() => {});
+    client.gitChanges(requestTarget).then((result) => publishGitChanges(id, result)).catch(() => {});
     setCursor(path);
     setSelected(path);
     if (made.type === "file") setDialogPath(path);
@@ -299,7 +301,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
   function downloadItem(item: FileEntry) {
     const { target, rel } = itemTarget(item);
     if (!target) return;
-    void downloadWorkspacePath(client, target.sessionId, rel, item.type === "dir" ? "dir" : "file", rel ? rel.split("/").pop()! : target.label);
+    void downloadWorkspacePath(client, workspaceRequestTarget(target), rel, item.type === "dir" ? "dir" : "file", rel ? rel.split("/").pop()! : target.label);
   }
 
   function explorerItem(item: FileEntry) {
@@ -500,7 +502,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
   return (
     <div className="flex h-full min-h-0">
       {tree}
-      {dialogPath && dialogTarget && <FileDialog key={dialogPath} client={client} sessionId={dialogTarget.sessionId} path={splitTreePath(dialogPath).rel} label={multi ? dialogTarget.label : undefined} onClose={() => { setDialogPath(null); window.setTimeout(() => treeRef.current?.focus({ preventScroll: true }), 0); }} />}
+      {dialogPath && dialogTarget && <FileDialog key={dialogPath} client={client} target={workspaceRequestTarget(dialogTarget)} path={splitTreePath(dialogPath).rel} label={multi ? dialogTarget.label : undefined} onClose={() => { setDialogPath(null); window.setTimeout(() => treeRef.current?.focus({ preventScroll: true }), 0); }} />}
     </div>
   );
 }

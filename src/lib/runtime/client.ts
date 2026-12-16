@@ -143,6 +143,29 @@ function registerRuntimeOrigin(baseUrl: string): void {
   void invoke("set_runtime_origin", { origin }).catch(() => undefined);
 }
 
+/** A project folder can be browsed directly when it has no session to act as its representative. */
+export type RuntimeDataTarget = string | { projectId: string; workspaceId?: string };
+
+function dataRoute(target: RuntimeDataTarget, kind: "files" | "artifacts" | "changes" | "diff"): string {
+  if (typeof target === "string") {
+    const suffix = kind === "diff" ? "diff" : kind;
+    return `/v1/sessions/${encodeURIComponent(target)}/${suffix}`;
+  }
+  const route = kind === "diff" ? "changes" : kind;
+  return `/v1/projects/${encodeURIComponent(target.projectId)}/${route}`;
+}
+
+function workspaceQuery(target: RuntimeDataTarget): string {
+  return typeof target === "string" || !target.workspaceId ? "" : `workspace=${encodeURIComponent(target.workspaceId)}`;
+}
+
+function dataQuery(target: RuntimeDataTarget, path: string): string {
+  const params = new URLSearchParams();
+  params.set("path", path);
+  if (typeof target !== "string" && target.workspaceId) params.set("workspace", target.workspaceId);
+  return `${dataRoute(target, "files")}?${params.toString()}`;
+}
+
 export class RuntimeClient {
   private readonly createSessionKeys = new Map<string, string>();
 
@@ -813,38 +836,54 @@ export class RuntimeClient {
     void this.request("DELETE", `/v1/sessions/${id}`, undefined, { keepalive: true }).catch(() => {});
   }
 
-  gitChanges = (sessionId: string) => this.call<GitChanges>("GET", `/v1/sessions/${sessionId}/changes`);
+  gitChanges = (target: RuntimeDataTarget) => this.call<GitChanges>("GET", `${dataRoute(target, "changes")}${workspaceQuery(target) ? `?${workspaceQuery(target)}` : ""}`);
 
-  gitDiff = (sessionId: string, path: string) =>
-    this.call<GitFileDiff>("GET", `/v1/sessions/${sessionId}/diff?path=${encodeURIComponent(path)}`);
+  projectConversations = (projectId: string) =>
+    this.call<{ sessions: Array<SessionSummary & { conversations: AgentConversation[] }> }>("GET", `/v1/projects/${encodeURIComponent(projectId)}/conversations`);
 
-  listFiles = (sessionId: string, path = "") =>
-    this.call<FileListing>("GET", `/v1/sessions/${sessionId}/files?path=${encodeURIComponent(path)}`);
+  gitDiff = (target: RuntimeDataTarget, path: string) => {
+    const route = dataRoute(target, "diff");
+    const workspace = workspaceQuery(target);
+    return this.call<GitFileDiff>("GET", `${route}?path=${encodeURIComponent(path)}${workspace ? `&${workspace}` : ""}`);
+  };
+
+  listFiles = (target: RuntimeDataTarget, path = "") =>
+    this.call<FileListing>("GET", dataQuery(target, path));
 
   /** The project's shared Artifacts folder (agent deliverables), newest first; created on demand. */
-  listArtifacts = (sessionId: string) => this.call<ArtifactListing>("GET", `/v1/sessions/${sessionId}/artifacts`);
+  listArtifacts = (target: RuntimeDataTarget) => this.call<ArtifactListing>("GET", dataRoute(target, "artifacts"));
 
-  readArtifact = (sessionId: string, path: string) =>
-    this.call<FileContent>("GET", `/v1/sessions/${sessionId}/artifacts/content?path=${encodeURIComponent(path)}`);
+  readArtifact = (target: RuntimeDataTarget, path: string) => {
+    const route = dataRoute(target, "artifacts");
+    const workspace = workspaceQuery(target);
+    return this.call<FileContent>("GET", `${route}/content?path=${encodeURIComponent(path)}${workspace ? `&${workspace}` : ""}`);
+  };
 
-  async artifactDownloadUrl(sessionId: string, path: string): Promise<string> {
-    const result = await this.call<{ url: string; expiresAt: number }>("POST", `/v1/sessions/${sessionId}/artifacts/link`, { path });
+  async artifactDownloadUrl(target: RuntimeDataTarget, path: string): Promise<string> {
+    const route = typeof target === "string" ? `/v1/sessions/${encodeURIComponent(target)}/artifacts/link` : `/v1/projects/${encodeURIComponent(target.projectId)}/artifacts/download-link`;
+    const result = await this.call<{ url: string; expiresAt: number }>("POST", route, { path });
     return this.baseUrl + result.url;
   }
 
-  readFile = (sessionId: string, path: string) =>
-    this.call<FileContent>("GET", `/v1/sessions/${sessionId}/files/content?path=${encodeURIComponent(path)}`);
+  readFile = (target: RuntimeDataTarget, path: string) => {
+    const route = dataRoute(target, "files");
+    const workspace = workspaceQuery(target);
+    return this.call<FileContent>("GET", `${route}/content?path=${encodeURIComponent(path)}${workspace ? `&${workspace}` : ""}`);
+  };
 
   /** Create an empty file or folder named `name` inside the workspace folder `path` ("" = root). Rejects with 409 if it exists. */
-  createFileEntry = (sessionId: string, path: string, name: string, kind: "file" | "dir") =>
-    this.call<{ path: string; type: "file" | "dir" }>("POST", `/v1/sessions/${sessionId}/files`, { path, name, kind });
+  createFileEntry = (target: RuntimeDataTarget, path: string, name: string, kind: "file" | "dir") => {
+    const route = typeof target === "string" ? dataRoute(target, "files") : `/v1/projects/${encodeURIComponent(target.projectId)}/files`;
+    return this.call<{ path: string; type: "file" | "dir" }>("POST", route, { path, name, kind, ...(typeof target === "string" || !target.workspaceId ? {} : { workspace: target.workspaceId }) });
+  };
 
   /**
    * Short-lived, single-use download URL for a file, or for a folder as a zip. Navigations and the Tauri downloader cannot send
    * the bearer header, so the runtime signs the link instead; the URL is only valid for about a minute.
    */
-  async fileDownloadUrl(sessionId: string, path: string): Promise<string> {
-    const result = await this.call<{ url: string; expiresAt: number }>("POST", `/v1/sessions/${sessionId}/files/link`, { path });
+  async fileDownloadUrl(target: RuntimeDataTarget, path: string): Promise<string> {
+    const route = typeof target === "string" ? `/v1/sessions/${encodeURIComponent(target)}/files/link` : `/v1/projects/${encodeURIComponent(target.projectId)}/files/download-link`;
+    const result = await this.call<{ url: string; expiresAt: number }>("POST", route, { path, ...(typeof target === "string" || !target.workspaceId ? {} : { workspace: target.workspaceId }) });
     return this.baseUrl + result.url;
   }
 

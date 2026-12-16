@@ -106,7 +106,8 @@ export default function RightSidebar() {
     };
   }, [open, reducedMotion]);
 
-  const { session, activeSession, projectId, project, canvasWorkspace, targets, view } = usePanelContext();
+  const { activeSession, projectId, project, canvasWorkspace, targets, view } = usePanelContext();
+  const artifactsTarget = useMemo(() => activeSession?.id ?? (projectId ? { projectId } : undefined), [activeSession?.id, projectId]);
   const contextTarget = targets.find((target) => !activeSession || target.sessionId === activeSession.id) ?? targets[0];
   const contextWorkspaceLabel = contextTarget?.label ?? (view === "canvas" ? canvasWorkspace?.name || canvasWorkspace?.cwd : undefined);
   const conversationCount = useMemo(() => projectId === null && !activeSession ? 0 : sessions.filter((item) => item.provider !== "shell" && (item.projectId ?? null) === projectId).length, [sessions, projectId, activeSession]);
@@ -239,13 +240,13 @@ export default function RightSidebar() {
       {/* Panels stay mounted so tree expansion, scroll and loaded diffs survive switching tabs. */}
       <div id="right-sidebar-panel" role="tabpanel" aria-labelledby={`right-sidebar-tab-${tab}`} className="min-h-0 flex-1">
         <div className={cn("h-full", tab !== "files" && "hidden")}>
-          {session ? <FilesTab client={client} targets={targets} projectId={projectId} /> : <PanelEmpty icon={<IconFiles />} title={view === "canvas" && !canvasWorkspace ? "No active workspace" : view === "canvas" ? "No agent in this workspace" : "No agent in this project"} hint={view === "canvas" && !canvasWorkspace ? "Choose a workspace for this project to browse its files." : "Start an agent in this workspace to browse its files."} />}
+          {targets.length > 0 ? <FilesTab client={client} targets={targets} projectId={projectId} /> : <PanelEmpty icon={<IconFiles />} title={view === "canvas" && !canvasWorkspace ? "No active workspace" : "No project folder available"} hint="Choose a workspace for this project to browse its files." />}
         </div>
         <div className={cn("h-full", tab !== "conversations" && "hidden")}>
-          <ConversationsTab projectId={projectId} project={project} />
+          <ConversationsTab projectId={projectId} project={project} selectedSessionId={activeSession?.id} />
         </div>
         <div className={cn("h-full", tab !== "artifacts" && "hidden")}>
-          {session ? <ArtifactsTab client={client} sessionId={session.id} active={tab === "artifacts"} /> : <PanelEmpty icon={<IconPackage />} title="No agent in this project" hint="Start an agent to see the files it saves to Artifacts." />}
+          {artifactsTarget ? <ArtifactsTab client={client} target={artifactsTarget} active={tab === "artifacts"} /> : <PanelEmpty icon={<IconPackage />} title="No project selected" hint="Select a project to see its Artifacts." />}
         </div>
         {pluginTabs.filter((t) => tab === `plugin:${t.pluginId}/${t.tabId}`).map((t) => (
           <div key={`${t.pluginId}/${t.tabId}`} className="relative h-full">

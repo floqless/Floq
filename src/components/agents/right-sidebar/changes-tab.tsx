@@ -10,9 +10,10 @@ import { FileDiffBody, useParsedDiff } from "../git-diff";
 import { GROUP_LABEL, GROUP_LETTER, GROUP_ORDER, changeGroup, parseDiff, type ChangeGroup } from "./diff-parse";
 import { publishGitChanges } from "./git-status";
 import { PanelEmpty, PanelError, RowSkeletons } from "./panel-states";
+import { workspaceRequestTarget } from "./panel-target";
 
 /** One folder / git worktree of the active project, reachable through a session that runs in it. */
-export interface WorkspaceTarget { id: string; label: string; branch: string | null; sessionId: string }
+export interface WorkspaceTarget { id: string; label: string; branch: string | null; sessionId?: string; projectId?: string; workspaceId?: string }
 
 type ListEntry = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; summary: GitChanges };
 type DiffEntry = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; diff: GitFileDiff };
@@ -124,7 +125,7 @@ export default function ChangesTab({ client, targets, onCount }: { client: Runti
     const gen = generation.current;
     setDiffs((current) => ({ ...current, [key]: { state: "loading" } }));
     try {
-      const diff = await client.gitDiff(target.sessionId, path);
+      const diff = await client.gitDiff(workspaceRequestTarget(target), path);
       if (gen === generation.current) setDiffs((current) => ({ ...current, [key]: { state: "ready", diff } }));
     } catch (cause) {
       if (gen === generation.current) setDiffs((current) => ({ ...current, [key]: { state: "error", message: errorMessage(cause) } }));
@@ -135,7 +136,7 @@ export default function ChangesTab({ client, targets, onCount }: { client: Runti
   const loadList = useCallback(async (target: WorkspaceTarget, gen: number) => {
     setLists((current) => ({ ...current, [target.id]: { state: "loading" } }));
     try {
-      const result = await client.gitChanges(target.sessionId);
+      const result = await client.gitChanges(workspaceRequestTarget(target));
       if (gen !== generation.current) return;
       publishGitChanges(target.id, result);
       setLists((current) => ({ ...current, [target.id]: { state: "ready", summary: result } }));
