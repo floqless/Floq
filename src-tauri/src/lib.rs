@@ -476,11 +476,15 @@ fn same_origin_url(value: &str, origin: &str) -> Result<reqwest::Url, String> {
 }
 
 /// `/v1/sessions/<id>/files/download` with nothing but a `t` query parameter.
-/// Accepts only the runtime's signed download routes: workspace files and the project Artifacts folder.
+/// Accepts only the runtime's signed download routes: workspace files, the project Artifacts folder and plugin downloads
+/// (`/v1/plugins/<plugin-id>/download?t=…`, e.g. the WhatsApp chat export).
 fn valid_download_url(url: &reqwest::Url) -> bool {
     let parts: Vec<&str> = url.path().split('/').collect();
     let id_ok = |id: &str| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    let path_ok = parts.len() == 6 && parts[0].is_empty() && parts[1] == "v1" && parts[2] == "sessions" && id_ok(parts[3]) && (parts[4] == "files" || parts[4] == "artifacts") && parts[5] == "download";
+    let plugin_ok = |id: &str| !id.is_empty() && id.len() <= 64 && id.starts_with(|c: char| c.is_ascii_lowercase()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let session_path = parts.len() == 6 && parts[0].is_empty() && parts[1] == "v1" && parts[2] == "sessions" && id_ok(parts[3]) && (parts[4] == "files" || parts[4] == "artifacts") && parts[5] == "download";
+    let plugin_path = parts.len() == 5 && parts[0].is_empty() && parts[1] == "v1" && parts[2] == "plugins" && plugin_ok(parts[3]) && parts[4] == "download";
+    let path_ok = session_path || plugin_path;
     let mut query = url.query_pairs();
     let first = query.next();
     path_ok && query.next().is_none() && matches!(first, Some((ref key, _)) if key == "t")
@@ -1319,6 +1323,16 @@ mod download_url_tests {
     fn accepts_workspace_and_artifact_links() {
         assert!(ok("https://rt.example/v1/sessions/abc-123/files/download?t=tok"));
         assert!(ok("https://rt.example/v1/sessions/abc-123/artifacts/download?t=tok"));
+        assert!(ok("https://rt.example/v1/plugins/waha/download?t=tok"));
+        assert!(ok("https://rt.example/v1/plugins/storage-sense/download?t=tok"));
+    }
+    #[test]
+    fn rejects_bad_plugin_links() {
+        assert!(!ok("https://rt.example/v1/plugins/waha/download"));
+        assert!(!ok("https://rt.example/v1/plugins/Waha/download?t=a"));
+        assert!(!ok("https://rt.example/v1/plugins/waha/export?t=a"));
+        assert!(!ok("https://rt.example/v1/plugins/waha/download?t=a&x=b"));
+        assert!(!ok("https://rt.example/v1/plugins/../download?t=a"));
     }
     #[test]
     fn rejects_other_shapes() {
