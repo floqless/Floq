@@ -793,6 +793,12 @@ async function migrateChannelThreads(pool: pg.Pool): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS floq_channels_default_project_idx ON floq_channels(project_id) WHERE is_default;
     ALTER TABLE floq_channel_messages ADD COLUMN IF NOT EXISTS thread_id UUID;
     ALTER TABLE floq_channel_messages ADD COLUMN IF NOT EXISTS reactions JSONB NOT NULL DEFAULT '{}'::jsonb;
+    CREATE TABLE IF NOT EXISTS floq_channel_pending_deliveries (
+      id BIGSERIAL PRIMARY KEY, channel_id UUID NOT NULL REFERENCES floq_channels(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL, target_session_id UUID NOT NULL, delivery_id TEXT NOT NULL, text TEXT NOT NULL,
+      root_id TEXT NOT NULL, from_session_id UUID, thread_id UUID, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS floq_channel_pending_deliveries_order_idx ON floq_channel_pending_deliveries(channel_id,id);
     CREATE TABLE IF NOT EXISTS floq_channel_threads (
       id UUID PRIMARY KEY, channel_id UUID NOT NULL REFERENCES floq_channels(id) ON DELETE CASCADE,
       title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','in_progress','blocked','done','cancelled')),

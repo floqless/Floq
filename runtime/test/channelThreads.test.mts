@@ -72,12 +72,98 @@ test("paused channel stores messages and delivers on resume, in order", async (t
   assert.match(f.delivered[0]!.prompt, /one/); assert.match(f.delivered[1]!.prompt, /two/);
 });
 
+test("paused deliveries survive a Channels restart and resume in order", async (t) => {
+  const f = await fixture(t);
+  await f.channels.patch("u1", f.channel.id, { paused: true });
+  await f.channels.postUser("u1", f.channel.id, "restart one");
+  await f.channels.postUser("u1", f.channel.id, "restart two");
+  const restarted = new Channels(f.pool as never, { readAgentTurn() { return { prompts: 0 }; }, findLive() { return undefined; } } as never, {
+    async deliverSystem(_u: string, target: string, _from: unknown, prompt: string) { f.delivered.push({ target, prompt }); return "delivered" as const; },
+    async watchChannelTurn() { return { status: "done" as const, output: "ok" }; },
+  } as never);
+  assert.equal(f.delivered.length, 0);
+  await restarted.patch("u1", f.channel.id, { paused: false });
+  await waitUntil(() => f.delivered.length === 2);
+  assert.match(f.delivered[0]!.prompt, /restart one/);
+  assert.match(f.delivered[1]!.prompt, /restart two/);
+});
+
+test("a target delivery waiting behind another turn is held when the channel is paused", async (t) => {
+  const f = await fixture(t);
+  let finishFirst!: () => void;
+  const firstTurn = new Promise<void>((resolve) => { finishFirst = resolve; });
+  let started = 0;
+  (f.channels as unknown as { orchestrator: unknown }).orchestrator = {
+    async deliverSystem(_u: string, target: string, _from: unknown, prompt: string) { f.delivered.push({ target, prompt }); started++; return "delivered" as const; },
+    async watchChannelTurn() { if (started === 1) await firstTurn; return { status: "done" as const, output: "ok" }; },
+  };
+  await f.channels.postUser("u1", f.channel.id, "first");
+  await waitUntil(() => f.delivered.length === 1);
+  await f.channels.postUser("u1", f.channel.id, "second");
+  await f.channels.patch("u1", f.channel.id, { paused: true });
+  finishFirst();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(f.delivered.length, 1);
+  await f.channels.patch("u1", f.channel.id, { paused: false });
+  await f.channels.postUser("u1", f.channel.id, "third");
+  await waitUntil(() => f.delivered.length >= 3);
+  assert.match(f.delivered[1]!.prompt, /second/);
+  assert.match(f.delivered[2]!.prompt, /third/);
+});
+
+test("archived channels retain pending deliveries until restored", async (t) => {
+  const f = await fixture(t);
+  await f.channels.patch("u1", f.channel.id, { paused: true });
+  await f.channels.postUser("u1", f.channel.id, "wait for restore");
+  await f.channels.patch("u1", f.channel.id, { archived: true });
+  await f.channels.patch("u1", f.channel.id, { paused: false });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(f.delivered.length, 0);
+  await f.channels.patch("u1", f.channel.id, { archived: false });
+  await waitUntil(() => f.delivered.length === 1);
+  assert.match(f.delivered[0]!.prompt, /wait for restore/);
+});
+
+test("recoverPending requeues ready durable deliveries after restart", async (t) => {
+  const f = await fixture(t);
+  await f.channels.patch("u1", f.channel.id, { paused: true });
+  await f.channels.postUser("u1", f.channel.id, "recover after resume crash");
+  await f.pool.query("UPDATE floq_channels SET paused=FALSE WHERE id=$1", [f.channel.id]);
+  const stillPaused = (await f.channels.create("u1", { name: "Paused", memberIds: ids, ownerId: ids[0] })).channel;
+  await f.channels.patch("u1", stillPaused.id, { paused: true });
+  await f.channels.postUser("u1", stillPaused.id, "remain paused");
+  const archived = (await f.channels.create("u1", { name: "Archived", memberIds: ids, ownerId: ids[0] })).channel;
+  await f.channels.patch("u1", archived.id, { paused: true });
+  await f.channels.postUser("u1", archived.id, "remain archived");
+  await f.channels.patch("u1", archived.id, { archived: true, paused: false });
+  const restarted = new Channels(f.pool as never, { readAgentTurn() { return { prompts: 0 }; }, findLive() { return undefined; } } as never, {
+    async deliverSystem(_u: string, target: string, _from: unknown, prompt: string) { f.delivered.push({ target, prompt }); return "delivered" as const; },
+    async watchChannelTurn() { return { status: "done" as const, output: "ok" }; },
+  } as never);
+  await restarted.recoverPending();
+  await waitUntil(() => f.delivered.length === 1);
+  assert.match(f.delivered[0]!.prompt, /recover after resume crash/);
+  assert.equal(f.delivered.some((item) => /remain (paused|archived)/.test(item.prompt)), false);
+});
+
 test("null owner posts the pick-an-owner system message", async (t) => {
   const f = await fixture(t);
   await f.channels.patch("u1", f.channel.id, { ownerId: null });
   await f.channels.postUser("u1", f.channel.id, "hello");
   const m = (await f.channels.messages("u1", f.channel.id)).messages;
   assert.ok(m.some((x) => x.authorKind === "system" && x.body === "Pick an owner or @mention an agent"));
+  assert.equal(f.delivered.length, 0);
+});
+
+test("a channel with no active members still stores an unrouteable user message and owner hint", async (t) => {
+  const f = await fixture(t);
+  await f.channels.patch("u1", f.channel.id, { ownerId: null });
+  await f.pool.query("UPDATE agent_sessions SET archived_at=now() WHERE id=ANY($1::uuid[])", [ids.slice(0, 2)]);
+  const { message } = await f.channels.postUser("u1", f.channel.id, "please help");
+  assert.equal(message.body, "please help");
+  const messages = (await f.channels.messages("u1", f.channel.id)).messages;
+  assert.ok(messages.some((m) => m.id === message.id && m.authorKind === "user"));
+  assert.ok(messages.some((m) => m.authorKind === "system" && m.body === "Pick an owner or @mention an agent"));
   assert.equal(f.delivered.length, 0);
 });
 
