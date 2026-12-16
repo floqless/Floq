@@ -4,6 +4,8 @@ import { useConnection, BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, Positi
 import { IconBrain, IconLink, IconNote, IconPencil, IconShieldLock, IconTrash, IconX } from "@tabler/icons-react";
 import type { Icon } from "@tabler/icons-react";
 import { toast } from "sonner";
+import { useRuntime } from "@/lib/runtime/store";
+import { revealCanvasTarget } from "@/lib/canvas-reveal";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -366,6 +368,7 @@ export interface NotePlacement {
 }
 
 export function useCanvasNotes(client: RuntimeClient | null, projectId: string | null, titleOf: (sessionId: string) => string, placement?: NotePlacement) {
+  const { openCanvas } = useRuntime();
   const placementRef = useRef(placement);
   placementRef.current = placement;
   const known = useRef<Set<string> | null>(null);
@@ -406,7 +409,7 @@ export function useCanvasNotes(client: RuntimeClient | null, projectId: string |
         if (known.current.has(note.id) || created.current.has(note.id)) continue;
         if (!note.agentNoteName) continue;
         const who = note.linkedSessionIds[0] ? titleOfRef.current(note.linkedSessionIds[0]) : "An agent";
-        toast(`${who} created note ${note.title}`, { icon: <IconNote className="size-4" aria-hidden="true" />, description: "Show it on the canvas to read or edit it.", action: { label: "Show on canvas", onClick: () => revealRef.current(note.id) } });
+        toast(`${who} created note ${note.title}`, { icon: <IconNote className="size-4" aria-hidden="true" />, description: "Show it on the canvas to read or edit it.", action: { label: "Show on canvas", onClick: () => revealCanvasTarget(openCanvas, projectId, note.id) } });
       }
     }
     known.current = new Set([...(known.current ?? []), ...server.map((note) => note.id)]);
@@ -425,7 +428,7 @@ export function useCanvasNotes(client: RuntimeClient | null, projectId: string |
       }
       return next;
     });
-  }, [client, projectId, setNodes]);
+  }, [client, openCanvas, projectId, setNodes]);
 
   useEffect(() => {
     setNodes([]);

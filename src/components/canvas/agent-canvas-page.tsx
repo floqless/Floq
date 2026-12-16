@@ -39,6 +39,7 @@ import { Input } from "@/components/ui/input";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { copyText } from "@/lib/clipboard";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { subscribeCanvasReveal } from "@/lib/canvas-reveal";
 import { recruitCounts, setOrchestrator } from "@/lib/runtime/orchestrator";
 import type { SessionSummary } from "@/lib/runtime/types";
 import AgentNodeCard, { HEADER_HEIGHT, MAX_SIZE, MIN_SIZE, type AgentNode } from "./agent-node";
@@ -440,6 +441,7 @@ function AgentCanvas() {
     },
     reveal: (nodeId) => void fitView({ nodes: [{ id: nodeId }], duration: 300, padding: 0.6, maxZoom: 1 }),
   });
+  useEffect(() => activeProjectId ? subscribeCanvasReveal(activeProjectId, notes.reveal) : undefined, [activeProjectId, notes.reveal]);
   const notesNodesRef = useRef(notes.nodes);
   notesNodesRef.current = notes.nodes;
   useEffect(() => {
