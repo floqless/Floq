@@ -9,6 +9,7 @@ import {
   isThreadScheduled,
   mainTimelineMessages,
   mergeChannelMessages,
+  newThreadTarget,
   reactionChips,
   resolveThreadRoute,
   routineLastStatusLabel,
@@ -143,6 +144,16 @@ test("default channel: the flagged one in the project, never an archived one", (
   assert.equal(defaultChannelFor(list, "p2")?.id, "c");
   assert.equal(defaultChannelFor(list, "p3"), null);
   assert.equal(defaultChannelFor(list, null)?.id, "c");
+});
+
+test("palette quick add prefers the project default over the open channel", () => {
+  const current = channel({ id: "current" });
+  const defaultChannel = channel({ id: "default", isDefault: true });
+  const list = [current, defaultChannel];
+  assert.equal(newThreadTarget(list, "p1", current, "palette"), defaultChannel.id);
+  assert.equal(newThreadTarget(list, "p1", current, "view"), current.id);
+  assert.equal(newThreadTarget([current], "p1", current, "palette"), current.id);
+  assert.equal(newThreadTarget([], "p1", null, "palette"), null);
 });
 
 test("schedule summary for routines reads as a sentence", () => {

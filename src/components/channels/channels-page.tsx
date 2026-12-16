@@ -36,10 +36,10 @@ import {
   CHANNELS_UNAVAILABLE_MESSAGE,
   NEW_THREAD_EVENT,
   consumeNewThreadIntent,
-  defaultChannelFor,
   formatChannelActivity,
   isChannelsUnavailableError,
   isThreadClosed,
+  newThreadTarget,
   sortChannels,
   threadMovePatch,
 } from "@/lib/channels";
@@ -137,7 +137,7 @@ export default function ChannelsPage() {
   const [updatingChannel, setUpdatingChannel] = useState(false);
 
   const [newOpen, setNewOpen] = useState(false);
-  const [newThreadOpen, setNewThreadOpen] = useState(false);
+  const [newThreadSource, setNewThreadSource] = useState<"palette" | "view" | null>(null);
   const [membersDialogChannel, setMembersDialogChannel] = useState<Channel | null>(null);
 
   const [openThread, setOpenThread] = useState<ChannelThreadInfo | null>(null);
@@ -195,7 +195,10 @@ export default function ChannelsPage() {
     if (selection === ALL_THREADS || selection === BOARDS) return;
     if (selection && sortedChannels.some((c) => c.id === selection)) return;
     const first = visibleChannels[0] ?? sortedChannels[0] ?? null;
-    setSelection(first?.id ?? null);
+    const next = first?.id ?? null;
+    if (next === selection) return;
+    setSelection(next);
+    setOpenThread(null);
   }, [selection, visibleChannels, sortedChannels]);
 
   const section: "channel" | "all" | "boards" = selection === ALL_THREADS ? "all" : selection === BOARDS ? "boards" : "channel";
@@ -232,9 +235,6 @@ export default function ChannelsPage() {
     setTab(next);
     try { localStorage.setItem(TAB_KEY, next); } catch { /* optional */ }
   };
-
-  // Switching channel or view closes the thread panel.
-  useEffect(() => { setOpenThread(null); }, [selection]);
 
   /** The open thread, kept fresh from whichever list is being polled. */
   const liveThread = useMemo(() => {
@@ -296,22 +296,21 @@ export default function ChannelsPage() {
 
   // "New thread" from the command palette, whether Channels was already open or not.
   useEffect(() => {
-    if (consumeNewThreadIntent()) setNewThreadOpen(true);
-    const onIntent = () => { if (consumeNewThreadIntent()) setNewThreadOpen(true); };
+    const onIntent = () => { if (consumeNewThreadIntent()) setNewThreadSource("palette"); };
+    onIntent();
     window.addEventListener(NEW_THREAD_EVENT, onIntent);
     return () => window.removeEventListener(NEW_THREAD_EVENT, onIntent);
   }, []);
 
-  const newThreadChannelId = useMemo(
-    () => (selectedChannel && !selectedChannel.archived ? selectedChannel.id : defaultChannelFor(channels, effectiveProjectId)?.id ?? liveChannels[0]?.id ?? null),
-    [selectedChannel, channels, effectiveProjectId, liveChannels],
-  );
+  const newThreadChannelId = newThreadTarget(liveChannels, effectiveProjectId, selectedChannel, newThreadSource ?? "view");
+  const openNewThread = () => setNewThreadSource("view");
 
   async function handleCreateChannel(input: CreateChannelInput) {
     if (!client) return;
     const created = await client.createChannel(input);
     setChannels((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
     setSelection(created.id);
+    setOpenThread(null);
     setMobileShowMain(true);
     toast.success(`Created #${created.name}`);
   }
@@ -354,6 +353,7 @@ export default function ChannelsPage() {
     void patchChannel(channel, { archived: next }, next ? `Archived #${channel.name}` : `Restored #${channel.name}`, "Could not update channel");
     if (next && !showArchived && selection === channel.id) {
       setSelection(null);
+      setOpenThread(null);
       setMobileShowMain(false);
     }
   }
@@ -389,7 +389,11 @@ export default function ChannelsPage() {
   );
 
   const channelNameOf = useCallback((id: string) => channels.find((c) => c.id === id)?.name ?? "channel", [channels]);
-  const selectRail = (id: string) => { setSelection(id); setMobileShowMain(true); };
+  const selectRail = (id: string) => {
+    if (id !== selection) setOpenThread(null);
+    setSelection(id);
+    setMobileShowMain(true);
+  };
 
   if (unavailable) {
     return (
@@ -590,7 +594,7 @@ export default function ChannelsPage() {
               openId={liveThread?.id ?? null}
               onOpen={(thread, trigger) => handleOpenThread(thread, trigger)}
               onMove={(thread, status, index) => void handleMoveThread(thread, status, index)}
-              onNew={() => setNewThreadOpen(true)}
+              onNew={openNewThread}
               canCreate={liveChannels.length > 0}
             />
           </>
@@ -649,7 +653,7 @@ export default function ChannelsPage() {
                     />
                   </div>
 
-                  <Button type="button" size="sm" disabled={selectedChannel.archived} onClick={() => setNewThreadOpen(true)}>
+                  <Button type="button" size="sm" disabled={selectedChannel.archived} onClick={openNewThread}>
                     <IconMessagePlus size={14} />
                     New thread
                   </Button>
@@ -763,7 +767,7 @@ export default function ChannelsPage() {
                   openId={liveThread?.id ?? null}
                   onOpen={(thread, trigger) => handleOpenThread(thread, trigger)}
                   onMove={(thread, status, index) => void handleMoveThread(thread, status, index)}
-                  onNew={() => setNewThreadOpen(true)}
+                  onNew={openNewThread}
                   canCreate={!selectedChannel.archived}
                 />
               )}
@@ -828,8 +832,8 @@ export default function ChannelsPage() {
       />
 
       <NewThreadDialog
-        open={newThreadOpen}
-        onOpenChange={setNewThreadOpen}
+        open={newThreadSource !== null && channelsLoaded}
+        onOpenChange={(open) => { if (!open) setNewThreadSource(null); }}
         channels={liveChannels}
         initialChannelId={newThreadChannelId}
         sessionsById={sessionsById}

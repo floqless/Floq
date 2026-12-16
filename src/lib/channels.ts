@@ -357,6 +357,16 @@ export function defaultChannelFor(channels: readonly Channel[], projectId: strin
   return live.find((c) => c.projectId === projectId) ?? (projectId ? null : live[0] ?? null);
 }
 
+export function newThreadTarget(
+  liveChannels: readonly Channel[],
+  projectId: string | null,
+  selected: Channel | null,
+  source: "palette" | "view",
+): string | null {
+  if (source === "view" && selected && !selected.archived) return selected.id;
+  return defaultChannelFor(liveChannels, projectId)?.id ?? liveChannels[0]?.id ?? null;
+}
+
 // ---------- quick add intent ----------
 
 /** The command palette asks Channels to open "New thread" (the view may not be mounted yet, so the request is parked). */
