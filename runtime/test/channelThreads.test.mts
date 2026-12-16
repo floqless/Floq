@@ -8,7 +8,9 @@ import { ChannelThreads } from "../src/channelThreads.ts";
 const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
 async function fixture(t: test.TestContext, reply = () => "ok") {
   const db = new PGlite(); t.after(() => db.close());
-  const pool = { async query(sql: string, params?: unknown[]) { if (!params?.length) { const all = await db.exec(sql); const last = all[all.length - 1]; return { rows: last?.rows ?? [], rowCount: last?.rows?.length ?? 0 }; } const r = await db.query(sql, params); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
+  const txSql: string[] = [];
+  const query = async (sql: string, params?: unknown[]) => { if (!params?.length) { const all = await db.exec(sql); const last = all[all.length - 1]; return { rows: last?.rows ?? [], rowCount: last?.rows?.length ?? 0 }; } const r = await db.query(sql, params); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; };
+  const pool = { query, async connect() { return { async query(sql: string, params?: unknown[]) { txSql.push(sql); return query(sql, params); }, release() {} }; } };
   await db.exec(`CREATE TABLE "user" (id TEXT PRIMARY KEY); INSERT INTO "user" VALUES ('u1')`);
   await migrateApp(pool as never);
   for (let i = 0; i < 2; i++) await pool.query("INSERT INTO agent_sessions(id,user_id,provider,title,cwd,state,cols,rows) VALUES($1,'u1','claude',$2,'/tmp','sleeping',80,24)", [ids[i], ["Lead", "Writer"][i]]);
@@ -18,7 +20,7 @@ async function fixture(t: test.TestContext, reply = () => "ok") {
   const channels = new Channels(pool as never, manager as never, orch as never);
   const threads = new ChannelThreads(pool as never, channels);
   const channel = (await channels.create("u1", { name: "Build", memberIds: ids, ownerId: ids[0] })).channel;
-  return { pool, channels, threads, delivered, channel };
+  return { pool, channels, threads, delivered, channel, txSql };
 }
 async function waitUntil(fn: () => Promise<boolean> | boolean) { for (let i = 0; i < 200; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail("timeout"); }
 const tmsgs = async (f: Awaited<ReturnType<typeof fixture>>, tid: string) => (await f.channels.messages("u1", f.channel.id, 0, 100, tid)).messages;
@@ -58,6 +60,16 @@ test("reassign delivers the last user message to the new assignee", async (t) =>
   await f.threads.patch("u1", f.channel.id, thread.id, { assigneeId: ids[1] });
   await waitUntil(() => f.delivered.length === 2);
   assert.equal(f.delivered[1]!.target, ids[1]); assert.match(f.delivered[1]!.prompt, /do it/);
+});
+
+test("clearing an assignee replays the last user message to the channel owner", async (t) => {
+  const f = await fixture(t);
+  const { thread } = await f.threads.create("u1", f.channel.id, { title: "Return to owner", body: "please handle", assigneeId: ids[1] });
+  await waitUntil(() => f.delivered.length === 1);
+  await f.threads.patch("u1", f.channel.id, thread.id, { assigneeId: null });
+  await waitUntil(() => f.delivered.length === 2);
+  assert.equal(f.delivered[1]!.target, ids[0]);
+  assert.match(f.delivered[1]!.prompt, /please handle/);
 });
 
 test("paused channel stores messages and delivers on resume, in order", async (t) => {
@@ -100,6 +112,7 @@ test("a target delivery waiting behind another turn is held when the channel is 
   await f.channels.postUser("u1", f.channel.id, "first");
   await waitUntil(() => f.delivered.length === 1);
   await f.channels.postUser("u1", f.channel.id, "second");
+  await waitUntil(async () => Number((await f.pool.query("SELECT count(*) AS n FROM floq_channel_pending_deliveries WHERE channel_id=$1", [f.channel.id])).rows[0]?.n) === 1);
   await f.channels.patch("u1", f.channel.id, { paused: true });
   finishFirst();
   await new Promise((r) => setTimeout(r, 30));
@@ -146,6 +159,23 @@ test("recoverPending requeues ready durable deliveries after restart", async (t)
   assert.equal(f.delivered.some((item) => /remain (paused|archived)/.test(item.prompt)), false);
 });
 
+test("pending agent handoffs retain the 20-hop cap across restart", async (t) => {
+  const f = await fixture(t);
+  await f.channels.patch("u1", f.channel.id, { paused: true });
+  await f.channels.postUser("u1", f.channel.id, "handoff");
+  await f.pool.query("UPDATE floq_channel_pending_deliveries SET from_session_id=$2,root_hops=20 WHERE channel_id=$1", [f.channel.id, ids[1]]);
+  await f.pool.query("UPDATE floq_channels SET paused=FALSE WHERE id=$1", [f.channel.id]);
+  const restarted = new Channels(f.pool as never, { readAgentTurn() { return { prompts: 0 }; }, findLive() { return undefined; } } as never, {
+    async deliverSystem(_u: string, target: string, _from: unknown, prompt: string) { f.delivered.push({ target, prompt }); return "delivered" as const; },
+    async watchChannelTurn() { return { status: "done" as const, output: "ok" }; },
+  } as never);
+  await restarted.recoverPending();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(f.delivered.length, 0);
+  const messages = (await f.channels.messages("u1", f.channel.id)).messages;
+  assert.ok(messages.some((m) => m.body.includes("20 agent-to-agent handoffs")));
+});
+
 test("null owner posts the pick-an-owner system message", async (t) => {
   const f = await fixture(t);
   await f.channels.patch("u1", f.channel.id, { ownerId: null });
@@ -187,4 +217,43 @@ test("future run_at defers delivery until tick", async (t) => {
   await waitUntil(() => f.delivered.length === 1);
   assert.match(f.delivered[0]!.prompt, /later work/);
   assert.equal((await f.threads.list("u1", f.channel.id)).threads[0]!.id, thread.id);
+});
+
+test("future threads hold user and agent replies until due, then replay them in sequence", async (t) => {
+  const f = await fixture(t);
+  const when = new Date(Date.now() + 60_000);
+  const { thread } = await f.threads.create("u1", f.channel.id, { title: "Queued thread", body: "initial message", runAt: when.toISOString() });
+  await f.channels.postUser("u1", f.channel.id, "queued user reply", thread.id);
+  await f.channels.postAgent("u1", f.channel.id, ids[1]!, "@Lead queued agent reply", thread.id);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(f.delivered.length, 0);
+  assert.equal((await f.threads.list("u1", f.channel.id)).threads[0]!.status, "open");
+  assert.equal(await f.threads.tick(new Date(when.getTime() + 1000)), 1);
+  await waitUntil(() => f.delivered.length === 3);
+  assert.match(f.delivered[0]!.prompt, /initial message/);
+  assert.match(f.delivered[1]!.prompt, /queued user reply/);
+  assert.match(f.delivered[2]!.prompt, /queued agent reply/);
+  assert.equal(f.delivered[2]!.target, ids[0]);
+});
+
+test("scheduled agent-created thread replays its initial body even without mentions", async (t) => {
+  const f = await fixture(t);
+  const when = new Date(Date.now() + 60_000);
+  const { thread } = await f.threads.create("u1", f.channel.id, { title: "CLI task", body: "run this instruction", runAt: when.toISOString() }, ids[1]!);
+  assert.equal(await f.threads.tick(new Date(when.getTime() + 1000)), 1);
+  await waitUntil(() => f.delivered.length === 1);
+  assert.match(f.delivered[0]!.prompt, /run this instruction/);
+  assert.equal(f.delivered[0]!.target, ids[0]);
+  assert.equal((await f.threads.list("u1", f.channel.id)).threads[0]!.id, thread.id);
+});
+
+test("thread posts lock the scheduled row through message insertion", async (t) => {
+  const f = await fixture(t);
+  const when = new Date(Date.now() + 60_000);
+  const { thread } = await f.threads.create("u1", f.channel.id, { title: "Locked scheduled thread", body: "initial", runAt: when.toISOString() });
+  await f.channels.postUser("u1", f.channel.id, "user reply", thread.id);
+  await f.channels.postAgent("u1", f.channel.id, ids[1]!, "@Lead agent reply", thread.id);
+  assert.equal(f.txSql.filter((sql) => /FOR UPDATE/.test(sql)).length, 2);
+  assert.equal(f.txSql.filter((sql) => sql === "BEGIN").length, 2);
+  assert.equal(f.txSql.filter((sql) => sql === "COMMIT").length, 2);
 });

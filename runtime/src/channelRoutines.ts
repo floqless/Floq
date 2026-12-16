@@ -3,10 +3,11 @@ import type pg from "pg";
 import { HttpError, notFound } from "./errors.js";
 import { log } from "./logger.js";
 import { checkSchedule } from "./automations.js";
-import { nextRun, planAutomationTick, upcomingRuns, type CatchUp, type Schedule } from "./scheduleMath.js";
+import { nextRun, planAutomationTick, ScheduleError, upcomingRuns, type CatchUp, type Schedule } from "./scheduleMath.js";
 
 type ThreadCreator = {
   create(userId: string, channelId: string, input: { title: string; body: string; targetId?: string }, createdBy?: string, routineId?: string | null): Promise<{ thread: unknown }>;
+  createRoutineOccurrence(client: Pick<pg.PoolClient, "query">, userId: string, channelId: string, input: { title: string; body: string; targetId?: string }, routineId: string): Promise<{ dispatch(): Promise<void> }>;
   tick(now?: Date): Promise<number>;
 };
 type RoutineRow = {
@@ -151,11 +152,13 @@ export class ChannelRoutines {
     return created.thread;
   }
 
-  /** Atomic per-row claim and schedule advance; thread creation uses the shared Channels delivery path. */
+  /** Atomically records each occurrence's thread, first message, schedule advance, and run history. */
   async tickDue(now: Date, limit = 50): Promise<number> {
     let fired = 0;
     for (let i = 0; i < limit; i++) {
       const client = await this.pool.connect();
+      let dispatch: (() => Promise<void>) | null = null;
+      let stopAfterFailure = false;
       try {
         await client.query("BEGIN");
         const due = (await client.query("SELECT r.*,c.user_id,c.owner_session_id,c.project_id FROM floq_channel_routines r JOIN floq_channels c ON c.id=r.channel_id WHERE r.enabled AND r.next_run_at IS NOT NULL AND r.next_run_at<=$1 AND c.archived_at IS NULL ORDER BY r.next_run_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED", [now.toISOString()])).rows[0] as RoutineRow | undefined;
@@ -164,21 +167,33 @@ export class ChannelRoutines {
           const schedule = scheduleOf(due);
           const plan = planAutomationTick({ enabled: due.enabled, schedule, nextRunAt: due.next_run_at === null ? null : new Date(due.next_run_at), catchUp: due.catch_up as CatchUp, now });
           if (plan.action === "wait") { await client.query("ROLLBACK"); break; }
-          await client.query("UPDATE floq_channel_routines SET next_run_at=$2 WHERE id=$1", [due.id, plan.nextRunAt?.toISOString() ?? null]);
           if (plan.action === "skip") await client.query("UPDATE floq_channel_routines SET last_status='skipped',updated_at=now() WHERE id=$1", [due.id]);
           else {
-            await client.query("COMMIT");
-            await this.fire(due, now, plan.missed ? "caught_up" : "ok", plan.missed ? now : new Date(due.next_run_at!));
-            fired++;
-            continue;
+            const labelAt = plan.missed ? now : new Date(due.next_run_at!);
+            const timezone = schedule.kind === "recurring" ? schedule.timezone : Intl.DateTimeFormat().resolvedOptions().timeZone;
+            const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(labelAt);
+            const created = await this.threads.createRoutineOccurrence(client, due.user_id, due.channel_id, {
+              title: `${due.title} - ${localDate}`.slice(0, 200), body: due.instructions,
+              ...(due.target_session_id ? { targetId: due.target_session_id } : {}),
+            }, due.id);
+            dispatch = created.dispatch;
+            await client.query("UPDATE floq_channel_routines SET next_run_at=$2,last_run_at=$3,last_status=$4,run_count=run_count+1,updated_at=now() WHERE id=$1", [due.id, plan.nextRunAt?.toISOString() ?? null, now.toISOString(), plan.missed ? "caught_up" : "ok"]);
           }
+          if (plan.action === "skip") await client.query("UPDATE floq_channel_routines SET next_run_at=$2,updated_at=now() WHERE id=$1", [due.id, plan.nextRunAt?.toISOString() ?? null]);
           await client.query("COMMIT");
+          if (dispatch) fired++;
         } catch (error) {
+          dispatch = null;
           await client.query("ROLLBACK").catch(() => undefined);
           log.warn("channel_routine.tick_failed", { routineId: due.id, error: String(error).slice(0, 160) });
-          await this.pool.query("UPDATE floq_channel_routines SET next_run_at=NULL,last_status=$2,updated_at=now() WHERE id=$1", [due.id, ("error: " + (error instanceof Error ? error.message : String(error))).slice(0, 200)]);
+          const errorStatus = ("error: " + (error instanceof Error ? error.message : String(error))).slice(0, 200);
+          if (error instanceof ScheduleError) await this.pool.query("UPDATE floq_channel_routines SET next_run_at=NULL,last_status=$2,updated_at=now() WHERE id=$1", [due.id, errorStatus]);
+          else await this.pool.query("UPDATE floq_channel_routines SET last_status=$2,updated_at=now() WHERE id=$1", [due.id, errorStatus]);
+          stopAfterFailure = true;
         }
       } finally { client.release(); }
+      if (dispatch) await dispatch().catch((error) => log.warn("channel_routine.dispatch_failed", { error: String(error).slice(0, 160) }));
+      if (stopAfterFailure) break;
     }
     return fired;
   }

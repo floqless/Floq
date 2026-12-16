@@ -49,6 +49,14 @@ async function waitForDelivery(deliveries: string[]) {
   for (let i = 0; i < 100; i++) { if (deliveries.length) return; await new Promise((resolve) => setTimeout(resolve, 10)); }
   assert.fail("thread delivery did not start");
 }
+async function waitForReply(f: Awaited<ReturnType<typeof fixture>>, threadId: string) {
+  for (let i = 0; i < 200; i++) {
+    const messages = await f.channels.messages("u1", f.channel.id, 0, 100, threadId);
+    if (messages.messages.some((message) => message.authorKind === "agent" && message.body === "ack")) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("thread reply did not persist");
+}
 
 test("routine preview returns five normalized ISO occurrences for a recurring schedule", () => {
 	assert.deepEqual(routinePreview({ kind: "recurring", freq: "daily", time: "09:00", timezone: "UTC", startDate: "2027-01-01" }, new Date("2027-01-01T00:00:00Z")), {
@@ -82,6 +90,7 @@ test("due catch_up once advances the schedule and creates a targeted instruction
   assert.equal(state.rows[0]!.last_status, "caught_up");
   await waitForDelivery(f.deliveries);
   assert.deepEqual(f.deliveries, [targetId]);
+  await waitForReply(f, rows.rows[0]!.id as string);
 });
 
 test("due catch_up skip advances without a thread, while an owner targeted routine routes to its owner", async (t) => {
@@ -96,4 +105,37 @@ test("due catch_up skip advances without a thread, while an owner targeted routi
   assert.equal(await f.routines.tickDue(new Date("2027-01-03T10:00:00Z")), 1);
   await waitForDelivery(f.deliveries);
   assert.deepEqual(f.deliveries, [ownerId]);
+  const thread = await f.pool.query("SELECT id FROM floq_channel_threads LIMIT 1");
+  await waitForReply(f, thread.rows[0]!.id as string);
+});
+
+test("failed routine thread insertion rolls back the due occurrence and leaves it retryable", async (t) => {
+  const f = await fixture(t);
+  await insertDue(f, "once", targetId);
+  await f.db.exec(`
+    CREATE FUNCTION fail_routine_message() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.body = 'Review the build' THEN RAISE EXCEPTION 'forced message failure'; END IF; RETURN NEW; END; $$;
+    CREATE TRIGGER fail_routine_message BEFORE INSERT ON floq_channel_messages FOR EACH ROW EXECUTE FUNCTION fail_routine_message();
+  `);
+  assert.equal(await f.routines.tickDue(new Date("2027-01-03T10:00:00Z")), 0);
+  assert.equal((await f.pool.query("SELECT count(*)::int n FROM floq_channel_threads")).rows[0]!.n, 0);
+  const afterFailure = await f.pool.query("SELECT next_run_at,run_count FROM floq_channel_routines WHERE id=$1", [routineId]);
+  assert.equal(new Date(afterFailure.rows[0]!.next_run_at as string).toISOString(), "2027-01-01T09:00:00.000Z");
+  assert.equal(afterFailure.rows[0]!.run_count, 0);
+  await f.db.exec("DROP TRIGGER fail_routine_message ON floq_channel_messages; DROP FUNCTION fail_routine_message();");
+  assert.equal(await f.routines.tickDue(new Date("2027-01-03T10:00:00Z")), 1);
+  const thread = await f.pool.query("SELECT id FROM floq_channel_threads LIMIT 1");
+  assert.equal(thread.rows.length, 1);
+  await waitForReply(f, thread.rows[0]!.id as string);
+});
+
+test("a routine's explicit target takes precedence over agent mentions in its instructions", async (t) => {
+  const f = await fixture(t);
+  await insertDue(f, "once", targetId);
+  await f.pool.query("UPDATE floq_channel_routines SET instructions='Review this and tell @Owner' WHERE id=$1", [routineId]);
+  const result = await f.routines.runNow("u1", f.channel.id, routineId, new Date("2027-01-03T10:00:00Z"));
+  await waitForDelivery(f.deliveries);
+  assert.equal(f.deliveries[0], targetId);
+  const thread = result.thread as { id: string };
+  await waitForReply(f, thread.id);
 });
