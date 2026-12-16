@@ -29,6 +29,7 @@ import type {
   ClaudeOAuthResult,
   ClaudeConnectors,
   ClaudeOAuthStart,
+  ProvidersUsageAccounts,
   DevicePoll,
   PortRequest,
   ApprovalRequest,
@@ -968,6 +969,8 @@ export class RuntimeClient {
   claudeConnectors = (refresh = false) => this.call<ClaudeConnectors>("GET", "/v1/claude/connectors" + (refresh ? "?refresh=1" : ""));
 
   providersUsage = () => this.call<ProvidersUsage>("GET", "/v1/providers/usage");
+
+  providersUsageAccounts = () => this.call<ProvidersUsageAccounts>("GET", "/v1/providers/usage/accounts");
 
   claudeOAuthStart = () => this.call<ClaudeOAuthStart>("POST", "/v1/providers/claude/oauth/start", {});
 

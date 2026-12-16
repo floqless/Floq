@@ -694,6 +694,22 @@ export interface ProviderUsage {
 
 export type ProvidersUsage = Record<UsageProviderId, ProviderUsage | null>;
 
+export interface ProviderUsageAccount {
+  provider: UsageProviderId;
+  id: string;
+  label: string;
+  plan: string | null;
+  active: boolean;
+  state: "connected" | "disconnected";
+  windows: UsageWindow[];
+  fetchedAt: string | null;
+  error?: string | null;
+}
+
+export interface ProvidersUsageAccounts {
+  accounts: ProviderUsageAccount[];
+}
+
 /** A TCP port a session's processes are listening on (runtime host side). */
 export interface SessionPort {
   port: number;

@@ -1,17 +1,16 @@
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { IconRefresh } from "@tabler/icons-react";
 import { formatDistanceToNowStrict } from "date-fns";
 import { cn } from "cn";
 import IconBrandClaude from "@/components/ui/brand/IconBrandClaude";
 import IconBrandCodex from "@/components/ui/brand/IconBrandCodex";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { RuntimeError } from "@/lib/runtime/client";
 import { useProvidersUsage } from "@/hooks/use-providers-usage";
 import { useRuntime } from "@/lib/runtime/store";
-import type { UsageProviderId, ProviderUsage, ProvidersUsage, UsageWindow } from "@/lib/runtime/types";
+import type { UsageProviderId, ProvidersUsage, ProviderUsageAccount, UsageWindow } from "@/lib/runtime/types";
 
 const NAME: Record<UsageProviderId, string> = { claude: "Claude", codex: "Codex" };
 
@@ -110,120 +109,55 @@ function WindowRow({ window }: { window: UsageWindow }) {
     );
 }
 
-function UsagePopoverContent({
-    id,
-    data,
-    isRefreshing,
-    refresh,
-}: {
-    id: UsageProviderId;
-    data: ProviderUsage;
-    isRefreshing: boolean;
-    refresh: () => Promise<void>;
-}) {
-    const [, tick] = useState(0);
-    useEffect(() => {
-        const timer = setInterval(() => tick((n) => n + 1), 30_000);
-        return () => clearInterval(timer);
-    }, []);
-
-    return (
-        <PopoverContent align="start" side="top" sideOffset={8} className="w-[300px] gap-0 overflow-hidden p-0">
-            <div className="flex items-center gap-2 px-3 pt-3">
-                <BrandIcon id={id} size={14} />
-                <p className="text-xs font-medium">{NAME[id]}{data.accountLabel ? ` · ${data.accountLabel}` : ""}</p>
-                {data.plan && <Badge variant="secondary">{data.plan}</Badge>}
-                <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label="Refresh usage"
-                    className="ml-auto -mr-1 text-muted-foreground"
-                    disabled={isRefreshing}
-                    onClick={() => void refresh()}
-                >
-                    <IconRefresh size={12} className={cn(isRefreshing && "animate-spin")} />
-                </Button>
-            </div>
-            <Separator className="mt-3" />
-            <div className="flex flex-col gap-3 px-3 py-3">
-                {data.windows.length > 0 ? (
-                    data.windows.map((w) => <WindowRow key={w.id} window={w} />)
-                ) : data.error ? (
-                    <p className="text-[11px] text-muted-foreground">Usage unavailable: {data.error}</p>
-                ) : (
-                    <Skeleton className="h-9 w-full" />
-                )}
-                {data.windows.length > 0 && data.error && <p className="text-[10px] text-muted-foreground">{data.error}</p>}
-            </div>
-            <Separator />
-            <div className="flex items-center justify-between px-3 py-1.5">
-                <span className="text-[10px] text-muted-foreground">
-                    {data.fetchedAt ? `Updated ${formatDistanceToNowStrict(new Date(data.fetchedAt), { addSuffix: true })}` : "Not updated yet"}
-                </span>
-            </div>
-        </PopoverContent>
-    );
-}
-
-function UsageItem({
-    id,
-    data,
-    isRefreshing,
-    refresh,
-}: {
-    id: UsageProviderId;
-    data: ProviderUsage;
-    isRefreshing: boolean;
-    refresh: () => Promise<void>;
-}) {
-    const [open, setOpen] = useState(false);
-    const top = mostConstraining(data.windows);
-    const percent = top ? Math.max(0, Math.min(100, top.usedPercent)) : null;
-    const { bar, text } = tone(percent ?? 0);
-
-    return (
-        <Popover
-            open={open}
-            onOpenChange={(next) => {
-                setOpen(next);
-                if (next) void refresh();
-            }}
-        >
-            <PopoverTrigger asChild>
-                <Button variant="ghost" size="xs"
-                    type="button"
-                    title={top ? tooltip(id, top) : data.error ? `${NAME[id]} usage unavailable: ${data.error}` : NAME[id] + " usage"}
-                    aria-label={`Show ${NAME[id]} usage details`}
-                    className={cn("gap-1.5 px-2 text-[11px] leading-none text-muted-foreground tabular-nums", open && "bg-muted text-foreground")}
-                >
-                    <BrandIcon id={id} />
-                    <span className="h-1 w-10 shrink-0 self-center overflow-hidden rounded-full bg-foreground/10">
-                        <span className={cn("block h-full rounded-full transition-all", bar)} style={{ width: `${percent ?? 0}%` }} />
-                    </span>
-                    <span className={cn("leading-none", text)}>{percent === null ? "—" : `${Math.round(percent)}%`}</span>
-                    {!top && data.error && <span className="leading-none text-muted-foreground/80">unavailable</span>}
-                    {top && (
-                        <span className="leading-none text-muted-foreground/80">
-                            {windowTag(top)}
-                            {compact(top.resetsAt) ? " · " + compact(top.resetsAt) : ""}
-                        </span>
-                    )}
-                </Button>
-            </PopoverTrigger>
-            <UsagePopoverContent id={id} data={data} isRefreshing={isRefreshing} refresh={refresh} />
-        </Popover>
-    );
-}
-
 /** Footer items: one per connected provider. Hidden when signed out or the runtime has no usage endpoint. */
 export function UsageMeters() {
     const { client } = useRuntime();
     const { usage, unsupported, isRefreshing, refresh } = useProvidersUsage();
     if (!client || unsupported || !usage) return null;
-    return <UsageMetersView usage={usage} isRefreshing={isRefreshing} refresh={refresh} />;
+    return <UsageMetersView usage={usage} isRefreshing={isRefreshing} refresh={refresh} fetchAccounts={() => client.providersUsageAccounts()} />;
 }
 
-export function UsageMetersView({ usage, isRefreshing, refresh }: { usage: ProvidersUsage; isRefreshing: boolean; refresh: () => Promise<void> }) {
+export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts }: { usage: ProvidersUsage; isRefreshing: boolean; refresh: () => Promise<void>; fetchAccounts: () => Promise<{ accounts: ProviderUsageAccount[] }> }) {
+    const [open, setOpen] = useState(false);
+    const [focused, setFocused] = useState<UsageProviderId>("claude");
+    const [accounts, setAccounts] = useState<ProviderUsageAccount[] | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [loadError, setLoadError] = useState<string | null>(null);
+    const [legacyFallback, setLegacyFallback] = useState(false);
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
+    const requestRef = useRef(0);
+    const load = async () => {
+        const request = ++requestRef.current;
+        setLoading(true);
+        setLoadError(null);
+        try {
+            const result = await fetchAccounts();
+            if (request === requestRef.current) {
+                setAccounts(result.accounts);
+                setLegacyFallback(false);
+            }
+        } catch (error) {
+            if (error instanceof RuntimeError && (error.status === 404 || error.status === 405)) {
+                if (request === requestRef.current) {
+                    setAccounts((Object.keys(usage) as UsageProviderId[]).flatMap((provider) => {
+                        const data = usage[provider];
+                        return data?.connected ? [{ provider, id: provider, label: data.accountLabel ?? `${NAME[provider]} account`, plan: data.plan ?? null, active: true, state: "connected" as const, windows: data.windows, fetchedAt: data.fetchedAt ?? null, error: data.error }] : [];
+                    }));
+                    setLegacyFallback(true);
+                }
+            } else {
+                if (request === requestRef.current) setLoadError(error instanceof Error ? error.message : "Could not load account usage.");
+            }
+        } finally {
+            if (request === requestRef.current) setLoading(false);
+        }
+    };
+    const openFor = (provider: UsageProviderId, trigger: HTMLButtonElement) => {
+        triggerRef.current = trigger;
+        setFocused(provider);
+        setOpen(true);
+        void load();
+    };
 
     const stamps = (["claude", "codex"] as const)
         .map((id) => usage[id]?.fetchedAt)
@@ -245,10 +179,58 @@ export function UsageMetersView({ usage, isRefreshing, refresh }: { usage: Provi
             </Button>
             {(["claude", "codex"] as const).map((id) => {
                 const data = usage[id];
-                return data?.connected ? (
-                    <UsageItem key={id} id={id} data={data} isRefreshing={isRefreshing} refresh={refresh} />
-                ) : null;
+                if (!data?.connected) return null;
+                const top = mostConstraining(data.windows);
+                const percent = top ? Math.max(0, Math.min(100, top.usedPercent)) : null;
+                const { bar, text } = tone(percent ?? 0);
+                return <Button key={id} variant="ghost" size="xs" type="button" title={top ? tooltip(id, top) : data.error ? `${NAME[id]} usage unavailable: ${data.error}` : NAME[id] + " usage"} aria-label={`Show ${NAME[id]} usage details`} onClick={(event) => openFor(id, event.currentTarget)} className="gap-1.5 px-2 text-[11px] leading-none text-muted-foreground tabular-nums">
+                    <BrandIcon id={id} />
+                    <span className="h-1 w-10 shrink-0 self-center overflow-hidden rounded-full bg-foreground/10"><span className={cn("block h-full rounded-full transition-all", bar)} style={{ width: `${percent ?? 0}%` }} /></span>
+                    <span className={cn("leading-none", text)}>{percent === null ? "—" : `${Math.round(percent)}%`}</span>
+                    {!top && data.error && <span className="leading-none text-muted-foreground/80">unavailable</span>}
+                    {top && <span className="leading-none text-muted-foreground/80">{windowTag(top)}{compact(top.resetsAt) ? " · " + compact(top.resetsAt) : ""}</span>}
+                </Button>;
             })}
+            <Dialog open={open} onOpenChange={setOpen}>
+                <DialogContent onCloseAutoFocus={(event) => { event.preventDefault(); triggerRef.current?.focus(); }} className="max-h-[85vh] w-[min(94vw,42rem)] max-w-2xl gap-0 overflow-hidden p-0 sm:max-w-2xl">
+                    <DialogHeader className="border-b px-5 py-4 pr-12">
+                        <DialogTitle>Account usage</DialogTitle>
+                        <DialogDescription>Usage limits across connected Claude and Codex accounts.</DialogDescription>
+                    </DialogHeader>
+                    <div className="max-h-[65vh] overflow-y-auto px-5 py-4">
+                        {loading && accounts === null ? <div role="status" aria-label="Loading account usage" className="space-y-4">{[0, 1].map((i) => <Skeleton key={i} className="h-24 w-full" />)}</div> : loadError && accounts === null ? <div className="flex items-center justify-between gap-3 py-5 text-sm"><span className="text-muted-foreground">{loadError}</span><Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button></div> : <div className="space-y-5">
+                            {legacyFallback && <p className="rounded-lg bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground">This runtime only reports usage for active accounts.</p>}
+                            {loadError && <p role="alert" className="text-[11px] text-muted-foreground">Refresh failed: {loadError}</p>}
+                            {([focused, focused === "claude" ? "codex" : "claude"] as const).map((provider) => {
+                                const providerAccounts = (accounts ?? []).filter((account) => account.provider === provider);
+                                return <section key={provider} aria-label={`${NAME[provider]} accounts`} className="space-y-2">
+                                    <h3 className="flex items-center gap-2 text-xs font-semibold text-muted-foreground"><BrandIcon id={provider} size={14} />{NAME[provider]}<span className="font-normal">{providerAccounts.length ? `${providerAccounts.length} ${providerAccounts.length === 1 ? "account" : "accounts"}` : "No accounts"}</span></h3>
+                                    {providerAccounts.map((account) => <AccountUsageCard key={account.id} account={account} />)}
+                                </section>;
+                            })}
+                        </div>}
+                    </div>
+                    <div className="flex items-center justify-between border-t px-5 py-2.5">
+                        <span className="text-[10px] text-muted-foreground">{accounts?.length ? `${accounts.length} accounts` : ""}</span>
+                        <Button variant="outline" size="sm" disabled={loading} onClick={() => void load()}><IconRefresh size={14} className={cn("mr-1.5", loading && "animate-spin")} />Refresh</Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
         </div>
     );
+}
+
+function AccountUsageCard({ account }: { account: ProviderUsageAccount }) {
+    const stale = account.fetchedAt && Date.now() - new Date(account.fetchedAt).getTime() > 5 * 60_000;
+    return <article className="rounded-xl border bg-card/60 px-3.5 py-3">
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-medium">{account.label}</span>
+            {account.plan && <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground">{account.plan}</span>}
+            <span className="rounded-md border px-1.5 py-0.5 text-[10px] text-muted-foreground">{account.active ? account.provider === "codex" ? "Default" : "Active" : "Standby"}</span>
+            {account.state === "disconnected" && <span className="text-[10px] text-muted-foreground">Disconnected</span>}
+        </div>
+        {account.state === "disconnected" ? <p className="text-[11px] text-muted-foreground">Account is disconnected.</p> : account.windows.length ? <div className="space-y-3">{account.windows.map((window) => <WindowRow key={window.id} window={window} />)}</div> : <p className="text-[11px] text-muted-foreground">{account.error ?? "Usage unavailable"}</p>}
+        {account.error && account.windows.length > 0 && <p className="mt-2 text-[10px] text-muted-foreground">{account.error}</p>}
+        <p className="mt-2 text-[10px] text-muted-foreground">{stale ? "Stale · " : ""}{account.fetchedAt ? `Updated ${formatDistanceToNowStrict(new Date(account.fetchedAt), { addSuffix: true })}` : "Not updated yet"}</p>
+    </article>;
 }
