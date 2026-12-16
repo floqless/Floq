@@ -1,46 +1,30 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import { RuntimeError } from "@/lib/runtime/client";
 import { useRuntime } from "@/lib/runtime/store";
-import type { ProvidersUsage } from "@/lib/runtime/types";
+import { USAGE_TTL_MS, useCachedResource, usageCacheFor } from "@/lib/usage-cache";
 
-const POLL_MS = 60_000;
-
-/** Subscription usage limits. Polls every 60s while visible; `unsupported` when the runtime has no endpoint. */
+/** Subscription usage limits from the app-wide cache: every reader shares one reading; it is refetched when older than 60s while visible, or on refresh(). */
 export function useProvidersUsage() {
     const { client } = useRuntime();
-    const [usage, setUsage] = useState<ProvidersUsage | null>(null);
-    const [unsupported, setUnsupported] = useState(false);
-    const [isRefreshing, setRefreshing] = useState(false);
+    const resource = client ? usageCacheFor(client).usage : null;
+    const state = useCachedResource(resource);
 
     const refresh = useCallback(async () => {
-        if (!client) return;
-        setRefreshing(true);
-        try {
-            setUsage(await client.providersUsage());
-            setUnsupported(false);
-        } catch (e) {
-            if (e instanceof RuntimeError && (e.status === 404 || e.status === 405)) setUnsupported(true);
-        } finally {
-            setRefreshing(false);
-        }
-    }, [client]);
+        await resource?.load(true).catch(() => {});
+    }, [resource]);
 
     useEffect(() => {
-        if (!client) {
-            setUsage(null);
-            return;
-        }
-        void refresh();
-        const timer = setInterval(() => {
-            if (document.visibilityState === "visible") void refresh();
-        }, POLL_MS);
-        const onVisible = () => document.visibilityState === "visible" && void refresh();
-        document.addEventListener("visibilitychange", onVisible);
+        if (!resource) return;
+        const tick = () => { if (document.visibilityState === "visible") void resource.load().catch(() => {}); };
+        tick();
+        const timer = setInterval(tick, USAGE_TTL_MS);
+        document.addEventListener("visibilitychange", tick);
         return () => {
             clearInterval(timer);
-            document.removeEventListener("visibilitychange", onVisible);
+            document.removeEventListener("visibilitychange", tick);
         };
-    }, [client, refresh]);
+    }, [resource]);
 
-    return { usage, unsupported, isRefreshing, refresh };
+    const unsupported = state.error instanceof RuntimeError && (state.error.status === 404 || state.error.status === 405);
+    return { usage: client ? state.data : null, unsupported, isRefreshing: state.loading, refresh };
 }

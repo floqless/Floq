@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IconRefresh } from "@tabler/icons-react";
 import { formatDistanceToNowStrict } from "date-fns";
 import { cn } from "cn";
@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { RuntimeError } from "@/lib/runtime/client";
 import { useProvidersUsage } from "@/hooks/use-providers-usage";
 import { useRuntime } from "@/lib/runtime/store";
+import { useCachedResource, usageCacheFor } from "@/lib/usage-cache";
 import {
     USAGE_ERROR_TEXT,
     USAGE_PROVIDERS,
@@ -80,25 +81,29 @@ function WindowRow({ window }: { window: UsageWindow }) {
 export function UsageMeters() {
     const { client } = useRuntime();
     const { usage, unsupported, isRefreshing, refresh } = useProvidersUsage();
-    if (!client || unsupported || !usage) return null;
-    return <UsageMetersView usage={usage} isRefreshing={isRefreshing} refresh={refresh} fetchAccounts={() => client.providersUsageAccounts()} />;
+    const accountsResource = client ? usageCacheFor(client).accounts : null;
+    const cachedAccounts = useCachedResource(accountsResource).data?.accounts ?? null;
+    if (!client || !accountsResource || unsupported || !usage) return null;
+    return <UsageMetersView usage={usage} isRefreshing={isRefreshing} refresh={refresh} cachedAccounts={cachedAccounts} fetchAccounts={(force) => accountsResource.load(force)} />;
 }
 
-export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts }: { usage: ProvidersUsage; isRefreshing: boolean; refresh: () => Promise<void>; fetchAccounts: () => Promise<{ accounts: ProviderUsageAccount[] }> }) {
+export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, cachedAccounts = null }: { usage: ProvidersUsage; isRefreshing: boolean; refresh: () => Promise<void>; fetchAccounts: (force?: boolean) => Promise<{ accounts: ProviderUsageAccount[] }>; cachedAccounts?: ProviderUsageAccount[] | null }) {
     const [open, setOpen] = useState(false);
     const [focused, setFocused] = useState<UsageProviderId>("claude");
-    const [accounts, setAccounts] = useState<ProviderUsageAccount[] | null>(null);
+    const [accounts, setAccounts] = useState<ProviderUsageAccount[] | null>(cachedAccounts);
+    // Another screen (LLM Providers) refreshed the shared cache: show its reading here too.
+    useEffect(() => { if (cachedAccounts) setAccounts(cachedAccounts); }, [cachedAccounts]);
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [legacyFallback, setLegacyFallback] = useState(false);
     const triggerRef = useRef<HTMLButtonElement | null>(null);
     const requestRef = useRef(0);
-    const load = async () => {
+    const load = async (force = false) => {
         const request = ++requestRef.current;
         setLoading(true);
         setLoadError(null);
         try {
-            const result = await fetchAccounts();
+            const result = await fetchAccounts(force);
             if (request === requestRef.current) {
                 setAccounts(result.accounts);
                 setLegacyFallback(false);
@@ -168,7 +173,7 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts }:
                         <DialogDescription>Usage limits across connected accounts.</DialogDescription>
                     </DialogHeader>
                     <div className="max-h-[65vh] overflow-y-auto overscroll-contain px-5 py-4">
-                        {loading && accounts === null ? <div role="status" aria-label="Loading account usage" className="space-y-4">{[0, 1].map((i) => <Skeleton key={i} className="h-24 w-full" />)}</div> : loadError && accounts === null ? <div className="flex items-center justify-between gap-3 py-5 text-sm"><span className="text-muted-foreground">{loadError}</span><Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button></div> : <div className="space-y-5">
+                        {loading && accounts === null ? <div role="status" aria-label="Loading account usage" className="space-y-4">{[0, 1].map((i) => <Skeleton key={i} className="h-24 w-full" />)}</div> : loadError && accounts === null ? <div className="flex items-center justify-between gap-3 py-5 text-sm"><span className="text-muted-foreground">{loadError}</span><Button size="sm" variant="outline" onClick={() => void load(true)}>Retry</Button></div> : <div className="space-y-5">
                             {legacyFallback && <p className="rounded-lg bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground">This runtime only reports usage for active accounts.</p>}
                             {loadError && <p role="alert" className="text-[11px] text-muted-foreground">Refresh failed: {loadError}</p>}
                             {orderedProviders.map((provider) => {
@@ -183,7 +188,7 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts }:
                     </div>
                     <div className="flex items-center justify-between border-t px-5 py-2.5">
                         <span className="text-[10px] text-muted-foreground tabular-nums">{accounts?.length ? `${accounts.length} accounts` : ""}</span>
-                        <Button variant="outline" size="sm" disabled={loading} onClick={() => void load()}><IconRefresh size={14} aria-hidden="true" className={cn("mr-1.5", loading && "animate-spin motion-reduce:animate-none [.floq-reduced-motion_&]:animate-none")} />Refresh</Button>
+                        <Button variant="outline" size="sm" disabled={loading} onClick={() => void load(true)}><IconRefresh size={14} aria-hidden="true" className={cn("mr-1.5", loading && "animate-spin motion-reduce:animate-none [.floq-reduced-motion_&]:animate-none")} />Refresh</Button>
                     </div>
                 </DialogContent>
             </Dialog>

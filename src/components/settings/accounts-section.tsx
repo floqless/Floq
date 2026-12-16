@@ -27,7 +27,8 @@ import {
 } from "@/lib/provider-usage";
 import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
-import type { ClaudeAccount, CodexAccount, LoginProviderId, ProviderUsageAccount, UserSettings } from "@/lib/runtime/types";
+import { useCachedResource, usageCacheFor } from "@/lib/usage-cache";
+import type { ClaudeAccount, CodexAccount, LoginProviderId, UserSettings } from "@/lib/runtime/types";
 import { SETTING_FOCUS_EVENT, peekSettingFocus } from "@/lib/settings-index";
 import { AcpAgentsGroup } from "./acp-agents-group";
 import ConnectProviderDialog from "./connect-provider-dialog";
@@ -107,10 +108,6 @@ export default function AccountsSection({ settings, onChange }: { settings: User
     const [busyKey, setBusyKey] = useState<string | null>(null);
     const [claudeAccounts, setClaudeAccounts] = useState<ClaudeAccount[] | null>(null);
     const [codexAccounts, setCodexAccounts] = useState<CodexAccount[] | null>(null);
-    const [usageAccounts, setUsageAccounts] = useState<ProviderUsageAccount[] | null>(null);
-    const [usageLoading, setUsageLoading] = useState(false);
-    const [usageUnsupported, setUsageUnsupported] = useState(false);
-    const [usageFailed, setUsageFailed] = useState(false);
     const [revision, setRevision] = useState(0);
     const [confirmDisconnect, setConfirmDisconnect] = useState<LoginProviderId | null>(null);
     const [confirmRemoveAccount, setConfirmRemoveAccount] = useState<MergedProviderAccount | null>(null);
@@ -165,33 +162,20 @@ export default function AccountsSection({ settings, onChange }: { settings: User
         return () => { active = false; };
     }, [client, revision, codexConnected]);
 
-    const loadUsageAccounts = useCallback(async () => {
-        if (typeof client.providersUsageAccounts !== "function") {
-            setUsageAccounts([]);
-            setUsageUnsupported(true);
-            setUsageFailed(false);
-            return;
-        }
-        setUsageLoading(true);
-        setUsageFailed(false);
-        try {
-            const result = await client.providersUsageAccounts();
-            setUsageAccounts(result.accounts);
-            setUsageUnsupported(false);
-        } catch (error) {
-            if (error instanceof RuntimeError && (error.status === 404 || error.status === 405)) {
-                setUsageUnsupported(true);
-                setUsageFailed(false);
-            } else {
-                setUsageFailed(true);
-            }
-        } finally {
-            setUsageLoading(false);
-        }
-    }, [client]);
+    // Usage comes from the app-wide cache shared with the footer: opening this screen shows the last reading at once
+    // and only refetches when it is older than a minute, on Refresh, or after an account change (revision).
+    const usageResource = typeof client.providersUsageAccounts === "function" ? usageCacheFor(client).accounts : null;
+    const usageState = useCachedResource(usageResource);
+    const usageAccounts = usageResource ? usageState.data?.accounts ?? null : [];
+    const usageLoading = usageState.loading;
+    const usageUnsupported = !usageResource || (usageState.error instanceof RuntimeError && (usageState.error.status === 404 || usageState.error.status === 405));
+    const usageFailed = !usageUnsupported && usageState.error != null && usageState.data === null;
+    const loadUsageAccounts = useCallback(async (force = false) => {
+        await usageResource?.load(force).catch(() => {});
+    }, [usageResource]);
 
     useEffect(() => {
-        void loadUsageAccounts();
+        void loadUsageAccounts(revision > 0);
         const onFocus = () => void loadUsageAccounts();
         window.addEventListener("focus", onFocus);
         return () => window.removeEventListener("focus", onFocus);
@@ -528,7 +512,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                         installed={providerInstalled("claude")}
                         statusReady={Boolean(status) && !statusUnsupported}
                         busyKey={busyKey}
-                        onRefreshUsage={() => void loadUsageAccounts()}
+                        onRefreshUsage={() => void loadUsageAccounts(true)}
                         onSetActive={(slot) => void activateClaudeAccount(slot)}
                         onRename={(slot, label) => void renameClaudeAccount(slot, label)}
                         onReorder={(slots) => void reorderClaudeAccounts(slots)}
@@ -558,7 +542,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                         installed={providerInstalled("codex")}
                         statusReady={Boolean(status) && !statusUnsupported}
                         busyKey={busyKey}
-                        onRefreshUsage={() => void loadUsageAccounts()}
+                        onRefreshUsage={() => void loadUsageAccounts(true)}
                         onReorder={reorderCodexAccounts}
                         onRelogin={(account) => setConnecting({ id: "codex", addAccount: account.id !== "primary" })}
                         onRequestRemove={(account) => setConfirmRemoveAccount(account)}
@@ -603,7 +587,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                         installed={providerInstalled("antigravity")}
                         statusReady={Boolean(status) && !statusUnsupported}
                         busyKey={busyKey}
-                        onRefreshUsage={() => void loadUsageAccounts()}
+                        onRefreshUsage={() => void loadUsageAccounts(true)}
                         onRelogin={() => setConnecting({ id: "antigravity" })}
                         onRequestRemove={(account) => setConfirmRemoveAccount(account)}
                         onAddAccount={() => setConnecting({ id: "antigravity" })}
