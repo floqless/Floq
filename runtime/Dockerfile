@@ -200,7 +200,12 @@ RUN [ "$FLOQ_BROWSER" = 1 ] || rm -rf /opt/floq/browsers /opt/floq/playwright-mc
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/floq/browsers
 # Build checks (FLOQ_BROWSER=1): every shared library resolves, the emoji and CJK fonts are visible to fontconfig, VERSION.json exists.
 RUN if [ "$FLOQ_BROWSER" = 1 ]; then \
-      exe="$(ls /opt/floq/browsers/chromium-*/chrome-linux64/chrome)" \
+      case "$(dpkg --print-architecture)" in \
+        amd64) chrome_dir=chrome-linux64 ;; \
+        arm64) chrome_dir=chrome-linux-arm64 ;; \
+        *) echo "unsupported architecture for Chromium" >&2; exit 1 ;; \
+      esac; \
+      exe="$(ls /opt/floq/browsers/chromium-*/"$chrome_dir"/chrome)" \
       && ! ldd "$exe" | grep 'not found' \
       && fc-list | grep -qi 'Noto Color Emoji' && fc-list | grep -qi 'Noto Sans CJK' \
       && test -s /opt/floq/browsers/VERSION.json \

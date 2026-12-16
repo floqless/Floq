@@ -468,6 +468,11 @@
   filter: drop-shadow(0 12px 14px rgb(28 38 54 / 0.14)) drop-shadow(0 2px 3px rgb(28 38 54 / 0.16)) drop-shadow(0 0 0.6px rgb(28 38 54 / 0.4));
 }
 
+/* Modal dialogs disable pointer events on the body. Keep visible toast cards interactive above them. */
+.toaster [data-sonner-toast][data-visible="true"][data-removed="false"] {
+  pointer-events: auto;
+}
+
 .dark .toaster[data-sonner-toaster] {
   --toast-bg: #0b0b0d;
   --toast-fg: #f5f5f7;

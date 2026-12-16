@@ -48,15 +48,16 @@ const CAST_STALL_MS = 2000, CAST_CHECK_MS = 500, CAST_REFRESH_MS = 5000;
 const log = (event: string, extra: Record<string, unknown> = {}) => process.stderr.write(JSON.stringify({ at: new Date().toISOString(), event, ...extra }) + "\n");
 const out = (msg: Record<string, unknown>) => process.stdout.write(JSON.stringify(msg) + "\n");
 
-function findChromium(): string {
+export function findChromium(browsers = BROWSERS, arch: string = process.arch): string {
   const given = process.env.FLOQ_BROWSER_EXECUTABLE;
   if (given) return given;
-  const dirs = existsSync(BROWSERS) ? readdirSync(BROWSERS).filter((d) => /^chromium-\d+$/.test(d)).sort() : [];
+  const dirs = existsSync(browsers) ? readdirSync(browsers).filter((d) => /^chromium-\d+$/.test(d)).sort() : [];
+  const directory = arch === "arm64" ? "chrome-linux-arm64" : "chrome-linux64";
   for (const d of dirs.reverse()) {
-    const exe = join(BROWSERS, d, "chrome-linux64", "chrome");
+    const exe = join(browsers, d, directory, "chrome");
     if (existsSync(exe)) return exe;
   }
-  throw new Error("no chromium build under " + BROWSERS);
+  throw new Error("no chromium build for " + arch + " under " + browsers);
 }
 
 /** Remove a SingletonLock left by a crashed Chromium, but only when the pid in it is gone from this sandbox. */

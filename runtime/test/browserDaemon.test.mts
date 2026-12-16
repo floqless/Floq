@@ -9,13 +9,25 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import WebSocket from "ws";
 import { ControlLock, USER_CONTROL_MESSAGE, isReadOnlyCdp, agentToken, FrameDecoder, encodeFrame, isChallengeUrl, isPrivateAddress, normalizeNavUrl, shouldBlockHost, tokenMatches, validateControl } from "../dist/image/floq-browserd-core.mjs";
-import { chromiumArgs, clientEnvFlags, findXvfb, readClientEnv, sandboxAttempts, sandboxFailureReason, sandboxPolicy, shortcutCommand, userNsHint } from "../dist/image/floq-browserd.mjs";
+import { chromiumArgs, clientEnvFlags, findChromium, findXvfb, readClientEnv, sandboxAttempts, sandboxFailureReason, sandboxPolicy, shortcutCommand, userNsHint } from "../dist/image/floq-browserd.mjs";
 import { formatBrowserStatus } from "../dist/image/floq-args.mjs";
 
 const DAEMON = fileURLToPath(new URL("../dist/image/floq-browserd.mjs", import.meta.url));
 const MCP = fileURLToPath(new URL("../dist/image/floq-browser-mcp.mjs", import.meta.url));
 const FAKE = fileURLToPath(new URL("./fixtures/fakeChromium.mjs", import.meta.url));
 const TID = "C711BB681855D07964DB653782FFBE88";
+
+test("findChromium selects the installed browser for the runtime architecture", (t) => {
+  const browsers = mkdtempSync(join(tmpdir(), "floq-browser-layout-"));
+  t.after(() => rmSync(browsers, { recursive: true, force: true }));
+  for (const [arch, directory] of [["x64", "chrome-linux64"], ["arm64", "chrome-linux-arm64"]] as const) {
+    const install = join(browsers, "chromium-1255", directory);
+    mkdirSync(install, { recursive: true });
+    const executable = join(install, "chrome");
+    writeFileSync(executable, "");
+    assert.equal(findChromium(browsers, arch), executable);
+  }
+});
 
 // ------------------------------------------------------------------ validators
 

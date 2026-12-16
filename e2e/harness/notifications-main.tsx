@@ -4,6 +4,7 @@ import ReactDOM from "react-dom/client";
 import "@/index.css";
 import "./font-shim";
 import { Toaster } from "@/components/ui/sonner";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { RuntimeContext } from "@/lib/runtime/store";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { NotificationsProvider } from "@/components/notifications/notifications-provider";
@@ -51,6 +52,14 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <div className="flex h-10 items-center justify-end border-b bg-background px-3 text-foreground glass-surface"><NotificationBell /></div>
         <NotificationToaster />
         <Toaster />
+        {q.has("dialog") && (
+          <Dialog defaultOpen>
+            <DialogContent>
+              <DialogTitle>Settings</DialogTitle>
+              <DialogDescription>Test notification actions while a modal is open.</DialogDescription>
+            </DialogContent>
+          </Dialog>
+        )}
       </NotificationsProvider>
     </TooltipProvider>
   </RuntimeContext.Provider>,

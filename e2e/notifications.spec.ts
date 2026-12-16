@@ -100,6 +100,19 @@ test('toast action button fires and marks read; clear empties the center', async
   await expect(page.getByTestId('notification-empty')).toBeVisible();
 });
 
+test('toast actions are clickable while a modal dialog is open', async ({ page }) => {
+  await open(page, '?dialog');
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await expect(dialog).toBeVisible();
+  await frame(page, note({ level: 'warning', title: 'Build details', action: { kind: 'url', target: 'https://example.test/build', label: 'Open log' } }));
+  const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Build details' });
+  await toast.getByRole('button', { name: 'Open log', includeHidden: true }).click({ timeout: 3000 });
+  await expect.poll(async () => (await calls(page)).find((c) => c.name === 'open')?.args[0]).toBe('https://example.test/build');
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(dialog).toBeHidden();
+});
+
 for (const theme of ['light', 'dark']) {
   test(`screenshots ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
