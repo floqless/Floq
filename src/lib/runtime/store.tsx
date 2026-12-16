@@ -14,7 +14,7 @@ import { ProjectRefreshCoordinator } from "./project-refresh";
 import { loadAutoResumeOnClick, runtimePollInterval, usePerformancePrefs } from "@/lib/prefs";
 import { savePendingSetupEmail } from "@/lib/local-runtime";
 import { runViewTransition } from "@/lib/view-transition";
-import { canTransitionViewChange, moveEntry, pluginEntry, pushEntry, type AppView } from "@/lib/view-visibility";
+import { canTransitionViewChange, moveEntry, normalizeView, pluginEntry, pushEntry, type AppView } from "@/lib/view-visibility";
 import { useUndoDelete } from "@/lib/use-undo-delete";
 import { loadUserPreferences, saveUserPreferences, userPreferenceKey, USER_PREFERENCE_DEFAULTS, type UserPreferencePatch, type UserPreferences } from "@/lib/user-preferences";
 import type { AuthUser, RuntimeInfo, RuntimeProject, SessionSummary, Organization, ProjectDeleteResult } from "./types";
@@ -169,7 +169,7 @@ interface RuntimeContextValue {
   pluginViewId: string | null;
   /** Select a project and open its Agent Canvas. */
   openCanvas: (projectId: string, workspaceId?: string | null) => void;
-  navigate: (view: View, arg?: string | null) => void;
+  navigate: (view: View | "tasks", arg?: string | null) => void;
   openSettings: (section?: string) => void;
   settingsSection: string;
   settingsOpen: boolean;
@@ -262,7 +262,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
 
-  const navigate = useCallback((next: View, arg?: string | null) => {
+  const navigate = useCallback((requested: View | "tasks", arg?: string | null) => {
+    const next = normalizeView(requested);
     const h = historyRef.current;
     if (next === "plugin" && !pluginEntry(arg)) return;
     const entry: HistoryEntry = {

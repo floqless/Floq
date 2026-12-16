@@ -946,9 +946,14 @@ export interface Channel {
   id: string;
   name: string;
   projectId: string | null;
-  ownerId: string;
+  /** Null for a channel without an owner: messages without an @mention get a system hint instead of a delivery. */
+  ownerId: string | null;
   memberIds: string[];
   archived: boolean;
+  /** Paused channels store messages but deliver nothing until resumed. */
+  paused?: boolean;
+  /** The one default channel per project ("floq task" and quick add land here). */
+  isDefault?: boolean;
   lastMessageAt: string | null;
   unread: number;
 }
@@ -962,9 +967,11 @@ export interface CreateChannelInput {
 
 export interface UpdateChannelInput {
   name?: string;
-  ownerId?: string;
+  ownerId?: string | null;
   memberIds?: string[];
   archived?: boolean;
+  paused?: boolean;
+  isDefault?: boolean;
 }
 
 export interface ChannelMessage {
@@ -975,11 +982,86 @@ export interface ChannelMessage {
   body: string;
   mentions: string[];
   createdAt: string;
+  /** Null or absent = the main timeline. */
+  threadId?: string | null;
+  /** emoji -> authors ("user" or a session id). */
+  reactions?: Record<string, string[]>;
 }
 
 export interface ChannelMessagesResult {
   messages: ChannelMessage[];
   working: string[];
+}
+
+export type ThreadStatus = "open" | "in_progress" | "blocked" | "done" | "cancelled";
+export type ThreadPriority = "low" | "normal" | "high" | "urgent";
+
+/** A task in a channel. Mirrors GET /v1/channels/:id/threads. */
+export interface ChannelThreadInfo {
+  id: string;
+  channelId: string;
+  title: string;
+  status: ThreadStatus;
+  priority: ThreadPriority;
+  assigneeId: string | null;
+  dueAt: string | null;
+  runAt: string | null;
+  routineId: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  lastMessageAt: string | null;
+  messageCount: number;
+  /** Board order inside a status column (float midpoint). Absent on runtimes that do not send it. */
+  position?: number;
+}
+
+export interface CreateThreadInput {
+  title: string;
+  body?: string;
+  priority?: ThreadPriority;
+  assigneeId?: string | null;
+  dueAt?: string | null;
+  runAt?: string | null;
+}
+
+export interface UpdateThreadInput {
+  title?: string;
+  status?: ThreadStatus;
+  priority?: ThreadPriority;
+  assigneeId?: string | null;
+  dueAt?: string | null;
+  runAt?: string | null;
+  position?: number;
+}
+
+export interface ChannelRoutine {
+  id: string;
+  channelId: string;
+  title: string;
+  instructions: string;
+  enabled: boolean;
+  schedule: import("@/lib/project-tasks").Schedule;
+  catchUp: import("@/lib/project-tasks").CatchUp;
+  /** Null = the channel owner. */
+  targetId: string | null;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  runCount: number;
+  createdAt: string;
+  updatedAt: string;
+  upcoming: string[];
+}
+
+export interface RoutineInput {
+  title: string;
+  instructions: string;
+  enabled: boolean;
+  schedule: import("@/lib/project-tasks").Schedule;
+  catchUp: import("@/lib/project-tasks").CatchUp;
+  targetId: string | null;
 }
 
 

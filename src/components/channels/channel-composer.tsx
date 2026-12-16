@@ -98,6 +98,14 @@ interface ChannelComposerProps {
   channelName: string;
   owner: SessionSummary | undefined;
   members: SessionSummary[];
+  /** Overrides who an unmentioned message goes to (a thread's assignee). Falls back to the owner. */
+  defaultTarget?: SessionSummary;
+  /** Separates drafts: one per channel, or one per thread. Defaults to the channel id. */
+  draftScope?: string;
+  placeholder?: string;
+  label?: string;
+  /** Text under the box when nothing would receive the message. */
+  noTargetHint?: string;
   archived: boolean;
   sending: boolean;
   onSend: (body: string) => Promise<boolean>;
@@ -109,17 +117,23 @@ export default function ChannelComposer({
   channelName,
   owner,
   members,
+  defaultTarget,
+  draftScope,
+  placeholder,
+  label,
+  noTargetHint,
   archived,
   sending,
   onSend,
   onUnarchive,
 }: ChannelComposerProps) {
+  const scope = draftScope ?? channelId;
   const [mention, setMention] = useState<MentionState | null>(null);
   const mentionRef = useRef<MentionState | null>(null);
   mentionRef.current = mention;
 
-  const latest = useRef({ channelId, members, sending, onSend });
-  latest.current = { channelId, members, sending, onSend };
+  const latest = useRef({ channelId: scope, members, sending, onSend });
+  latest.current = { channelId: scope, members, sending, onSend };
   const sendRef = useRef<() => void>(() => undefined);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -127,7 +141,7 @@ export default function ChannelComposer({
     extensions: [
       StarterKit.configure({ heading: false, horizontalRule: false, link: { openOnClick: false, autolink: true } }),
       Placeholder.configure({
-        placeholder: `Message #${channelName}…  @ to mention a member`,
+        placeholder: placeholder ?? `Message #${channelName}…  @ to mention a member`,
       }),
       Mention.configure({
         HTMLAttributes: { class: "rounded bg-muted px-1 font-medium text-foreground" },
@@ -180,10 +194,10 @@ export default function ChannelComposer({
       }),
     ],
     editable: !archived,
-    content: readDraft(channelId),
+    content: readDraft(scope),
     editorProps: {
       attributes: {
-        "aria-label": `Message #${channelName}`,
+        "aria-label": label ?? `Message #${channelName}`,
         class:
           "min-h-[2.25rem] max-h-[32vh] overflow-y-auto px-1 py-1 text-sm leading-relaxed outline-none [&_a]:text-primary-text [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[12px] [&_p]:my-0 [&_pre]:my-1 [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-[12px] [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:text-muted-foreground/70 [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
       },
@@ -231,9 +245,10 @@ export default function ChannelComposer({
     }),
   });
 
+  const fallback = defaultTarget ?? owner;
   const route = useMemo(
-    () => resolveChannelRoute(state?.text ?? "", owner?.id ?? "", members),
-    [state?.text, owner?.id, members],
+    () => resolveChannelRoute(state?.text ?? "", fallback?.id ?? null, members),
+    [state?.text, fallback?.id, members],
   );
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
@@ -255,9 +270,9 @@ export default function ChannelComposer({
     return (
       <div className="shrink-0 border-t border-border bg-card/60 px-4 py-3 sm:px-6">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-4 py-2.5 text-sm">
-          <span className="text-muted-foreground">This channel is archived. Unarchive it to continue messaging.</span>
+          <span className="text-muted-foreground">This channel is archived. Restore it to continue messaging.</span>
           <Button type="button" variant="outline" size="sm" onClick={onUnarchive}>
-            Unarchive
+            Restore
           </Button>
         </div>
       </div>
@@ -275,9 +290,9 @@ export default function ChannelComposer({
             <span className="min-w-0 truncate">
               {route.mode === "mentions" && targetNames.length > 0
                 ? `To: ${targetNames.join(", ")}`
-                : owner
-                  ? `To: ${owner.title} (owner)`
-                  : "Select an owner to route messages"}
+                : fallback
+                  ? `To: ${fallback.title} (${defaultTarget ? "assignee" : "owner"})`
+                  : (noTargetHint ?? "No owner: @mention an agent to deliver this")}
             </span>
             <div className="flex shrink-0 items-center gap-2">
               <span className="hidden text-[11px] sm:inline">Enter to send · Shift+Enter for new line</span>

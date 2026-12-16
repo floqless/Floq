@@ -1,4 +1,5 @@
-import type { Channel, ChannelAuthorKind, ChannelMessage, SessionSummary } from "./runtime/types.ts";
+import type { Channel, ChannelAuthorKind, ChannelMessage, ChannelRoutine, ChannelThreadInfo, SessionSummary, ThreadPriority, ThreadStatus } from "./runtime/types.ts";
+import { describeSchedule, dropPosition } from "./project-tasks.ts";
 
 export const CHANNELS_UNAVAILABLE_MESSAGE = "Channels need runtime v1.0.72 or newer";
 export const MAX_CHANNEL_NAME_LEN = 80;
@@ -93,7 +94,7 @@ export function parseChannelMentions(
 /** Determines which channel members a user message will route to: @mentions if present, else the owner. */
 export function resolveChannelRoute(
   body: string,
-  ownerId: string,
+  ownerId: string | null | undefined,
   members: readonly Pick<SessionSummary, "id" | "title">[],
 ): { mode: "mentions" | "owner"; targetIds: string[] } {
   const mentioned = parseChannelMentions(body, members);
@@ -162,7 +163,7 @@ export function mergeChannelMessages(
   let changed = false;
   for (const m of incoming) {
     const prev = byKey.get(m.id);
-    if (!prev || prev.body !== m.body || Number(prev.seq) !== Number(m.seq)) {
+    if (!prev || prev.body !== m.body || Number(prev.seq) !== Number(m.seq) || reactionsKey(prev.reactions) !== reactionsKey(m.reactions)) {
       byKey.set(m.id, m);
       changed = true;
     }
@@ -207,4 +208,193 @@ export function formatMessageTime(iso: string | null | undefined): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return "";
   return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+// ---------- reactions ----------
+
+export const REACTION_AUTHOR_USER = "user";
+/** The quick set in the hover bar. Any other emoji can be added through "More". */
+export const DEFAULT_REACTIONS = ["👍", "✅", "👀", "❤️", "🎉"] as const;
+
+export type Reactions = Record<string, string[]>;
+
+function reactionsKey(reactions: Reactions | undefined): string {
+  if (!reactions) return "";
+  return Object.keys(reactions).sort().map((emoji) => `${emoji}:${(reactions[emoji] ?? []).slice().sort().join(",")}`).join("|");
+}
+
+/** Adds or removes `author` on `emoji`. Pure: returns a new map and drops emptied emoji. */
+export function toggleReaction(reactions: Reactions | undefined, emoji: string, author = REACTION_AUTHOR_USER): Reactions {
+  const next: Reactions = {};
+  for (const [key, authors] of Object.entries(reactions ?? {})) next[key] = [...authors];
+  const authors = next[emoji] ?? [];
+  if (authors.includes(author)) {
+    const rest = authors.filter((a) => a !== author);
+    if (rest.length > 0) next[emoji] = rest;
+    else delete next[emoji];
+  } else {
+    next[emoji] = [...authors, author];
+  }
+  return next;
+}
+
+export interface ReactionChip { emoji: string; count: number; mine: boolean; authors: string[] }
+
+/** Chips under a message, in the order the emoji were first used. Emoji without authors are skipped. */
+export function reactionChips(reactions: Reactions | undefined, me = REACTION_AUTHOR_USER): ReactionChip[] {
+  return Object.entries(reactions ?? {})
+    .filter(([, authors]) => authors.length > 0)
+    .map(([emoji, authors]) => ({ emoji, count: authors.length, mine: authors.includes(me), authors }));
+}
+
+// ---------- threads ----------
+
+export const THREAD_STATUSES: readonly ThreadStatus[] = ["open", "in_progress", "blocked", "done", "cancelled"];
+/** Board columns. Cancelled threads are archived off the board. */
+export const THREAD_BOARD_STATUSES = ["open", "in_progress", "blocked", "done"] as const;
+export type ThreadBoardStatus = (typeof THREAD_BOARD_STATUSES)[number];
+export const THREAD_PRIORITIES: readonly ThreadPriority[] = ["low", "normal", "high", "urgent"];
+
+export const THREAD_STATUS_LABEL: Record<ThreadStatus, string> = {
+  open: "Open", in_progress: "In progress", blocked: "Blocked", done: "Done", cancelled: "Cancelled",
+};
+export const THREAD_PRIORITY_LABEL: Record<ThreadPriority, string> = { low: "Low", normal: "Normal", high: "High", urgent: "Urgent" };
+const PRIORITY_RANK: Record<ThreadPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
+
+/** Board order: explicit position first, then priority, then oldest first. Threads without a position sort after those with one. */
+export function sortThreads(threads: readonly ChannelThreadInfo[]): ChannelThreadInfo[] {
+  return [...threads].sort((a, b) => {
+    const ap = a.position ?? Number.POSITIVE_INFINITY;
+    const bp = b.position ?? Number.POSITIVE_INFINITY;
+    if (ap !== bp) return ap < bp ? -1 : 1;
+    return PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+  });
+}
+
+export function groupThreadsByStatus(threads: readonly ChannelThreadInfo[]): Record<ThreadBoardStatus, ChannelThreadInfo[]> {
+  const out: Record<ThreadBoardStatus, ChannelThreadInfo[]> = { open: [], in_progress: [], blocked: [], done: [] };
+  for (const thread of sortThreads(threads)) if (thread.status in out) out[thread.status as ThreadBoardStatus].push(thread);
+  return out;
+}
+
+/** The PATCH for dropping `thread` at `index` of column `status` (index counts the column without the moved thread). */
+export function threadMovePatch(
+  threads: readonly ChannelThreadInfo[],
+  thread: Pick<ChannelThreadInfo, "id">,
+  status: ThreadStatus,
+  index?: number,
+): { status: ThreadStatus; position: number } {
+  const column = sortThreads(threads).filter((t) => t.status === status && t.id !== thread.id);
+  const at = index === undefined ? column.length : Math.max(0, Math.min(index, column.length));
+  return { status, position: dropPosition(column.map((t) => ({ position: t.position ?? 0 })), at) };
+}
+
+export function isThreadClosed(status: ThreadStatus): boolean {
+  return status === "done" || status === "cancelled";
+}
+
+export function isThreadOverdue(thread: Pick<ChannelThreadInfo, "dueAt" | "status">, now = Date.now()): boolean {
+  return !!thread.dueAt && !isThreadClosed(thread.status) && Date.parse(thread.dueAt) < now;
+}
+
+/** True while a thread waits for its run_at (the scheduler delivers it then). */
+export function isThreadScheduled(thread: Pick<ChannelThreadInfo, "runAt" | "status">, now = Date.now()): boolean {
+  return thread.status === "open" && !!thread.runAt && Date.parse(thread.runAt) > now;
+}
+
+/** Messages of the main timeline only. */
+export function mainTimelineMessages(messages: readonly ChannelMessage[]): ChannelMessage[] {
+  return messages.filter((m) => !m.threadId);
+}
+
+export type TimelineItem =
+  | { kind: "group"; group: ChannelMessageGroup }
+  | { kind: "thread"; thread: ChannelThreadInfo };
+
+/**
+ * The main timeline: message groups with a thread preview at the moment each thread was started.
+ * Threads that began before the first loaded message come first; threads without a parseable date go last.
+ */
+export function buildTimeline(messages: readonly ChannelMessage[], threads: readonly ChannelThreadInfo[]): TimelineItem[] {
+  const main = [...mainTimelineMessages(messages)].sort((a, b) => Number(a.seq) - Number(b.seq));
+  const pending = [...threads].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const items: TimelineItem[] = [];
+  let segment: ChannelMessage[] = [];
+  const flush = () => {
+    for (const group of groupChannelMessages(segment)) items.push({ kind: "group", group });
+    segment = [];
+  };
+  let next = 0;
+  for (const message of main) {
+    while (next < pending.length && pending[next].createdAt <= message.createdAt) {
+      flush();
+      items.push({ kind: "thread", thread: pending[next++] });
+    }
+    segment.push(message);
+  }
+  flush();
+  while (next < pending.length) items.push({ kind: "thread", thread: pending[next++] });
+  return items;
+}
+
+/** Who a thread message goes to: @mentions, then the assignee, then the owner. */
+export function resolveThreadRoute(
+  body: string,
+  assigneeId: string | null | undefined,
+  ownerId: string | null | undefined,
+  members: readonly Pick<SessionSummary, "id" | "title">[],
+): { mode: "mentions" | "assignee" | "owner" | "none"; targetIds: string[] } {
+  const mentioned = parseChannelMentions(body, members);
+  if (mentioned.length > 0) return { mode: "mentions", targetIds: mentioned };
+  if (assigneeId) return { mode: "assignee", targetIds: [assigneeId] };
+  if (ownerId) return { mode: "owner", targetIds: [ownerId] };
+  return { mode: "none", targetIds: [] };
+}
+
+/** The channel quick add and "floq task" use: the flagged default, else null. */
+export function defaultChannelFor(channels: readonly Channel[], projectId: string | null): Channel | null {
+  const live = channels.filter((c) => !c.archived && c.isDefault);
+  return live.find((c) => c.projectId === projectId) ?? (projectId ? null : live[0] ?? null);
+}
+
+// ---------- quick add intent ----------
+
+/** The command palette asks Channels to open "New thread" (the view may not be mounted yet, so the request is parked). */
+export const NEW_THREAD_INTENT_KEY = "floq.channels.intent.newThread";
+export const NEW_THREAD_EVENT = "floq:new-thread";
+
+export function requestNewThread(): void {
+  try { sessionStorage.setItem(NEW_THREAD_INTENT_KEY, "1"); } catch { /* optional */ }
+  try { window.dispatchEvent(new Event(NEW_THREAD_EVENT)); } catch { /* not in a browser */ }
+}
+
+/** True once per request. */
+export function consumeNewThreadIntent(): boolean {
+  try {
+    if (sessionStorage.getItem(NEW_THREAD_INTENT_KEY) !== "1") return false;
+    sessionStorage.removeItem(NEW_THREAD_INTENT_KEY);
+    return true;
+  } catch { return false; }
+}
+
+// ---------- routines ----------
+
+/** One line for the routine list: when it runs. */
+export function routineSummary(routine: Pick<ChannelRoutine, "schedule">): string {
+  return describeSchedule(routine.schedule);
+}
+
+export function routineLastStatusLabel(status: string | null): string {
+  if (!status) return "Never ran";
+  if (status.startsWith("error")) return status.replace(/^error:?\s*/, "Error: ") || "Error";
+  const known: Record<string, string> = {
+    ok: "Last run started a thread", manual: "Last run was started by hand", caught_up: "Caught up after downtime", skipped: "A missed run was skipped",
+  };
+  return known[status] ?? status;
+}
+
+/** "Standup - 2026-12-16", the title the runtime gives a routine's thread. Used only for the preview in the editor. */
+export function routineThreadTitle(title: string, now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${title.trim() || "Routine"} - ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }

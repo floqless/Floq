@@ -88,6 +88,12 @@ import type {
   ChannelMessagesResult,
   CreateChannelInput,
   UpdateChannelInput,
+  ChannelThreadInfo,
+  CreateThreadInput,
+  UpdateThreadInput,
+  ThreadStatus,
+  ChannelRoutine,
+  RoutineInput,
 } from "./types";
 import type { GitChanges, GitFileDiff } from "./git-review";
 import type { ArtifactListing, FileContent, FileListing } from "./workspace-files";
@@ -100,7 +106,7 @@ function skillFileParams(skill: { scope: string; projectId?: string | null; prov
   return params;
 }
 
-import type { CatchUp, ProjectAutomation, ProjectTask, ProjectTaskEvent, ProjectTaskSettings, Schedule, TaskPriority } from "@/lib/project-tasks";
+import type { CatchUp, Schedule } from "@/lib/project-tasks";
 
 export interface PluginUploadResult { uploadId: string; size: number; filename: string; mime: string; expiresAt?: number | string }
 
@@ -554,47 +560,7 @@ export class RuntimeClient {
 
   // --- task sources (plugins) ---
 
-  // --- project tasks + automations ---
-
-  projectTasks(projectId?: string): Promise<{ tasks: ProjectTask[]; settings: Record<string, ProjectTaskSettings> }> {
-    return this.call("GET", `/v1/tasks${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`);
-  }
-  async createProjectTask(projectId: string, input: { title: string; description?: string; priority?: TaskPriority; dueAt?: string | null; runAt?: string | null; assigneeSessionId?: string | null }): Promise<ProjectTask> {
-    return (await this.call<{ task: ProjectTask }>("POST", `/v1/projects/${encodeURIComponent(projectId)}/tasks`, input)).task;
-  }
-  async updateProjectTask(projectId: string, taskId: string, patch: Partial<Pick<ProjectTask, "title" | "description" | "status" | "priority" | "dueAt" | "runAt" | "assigneeSessionId" | "position">>): Promise<ProjectTask> {
-    return (await this.call<{ task: ProjectTask }>("PATCH", `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`, patch)).task;
-  }
-  async deleteProjectTask(projectId: string, taskId: string): Promise<void> {
-    await this.call("DELETE", `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`);
-  }
-  async projectTaskEvents(projectId: string, taskId: string): Promise<ProjectTaskEvent[]> {
-    return (await this.call<{ events: ProjectTaskEvent[] }>("GET", `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/events`)).events;
-  }
-  async commentProjectTask(projectId: string, taskId: string, text: string): Promise<ProjectTaskEvent[]> {
-    return (await this.call<{ events: ProjectTaskEvent[] }>("POST", `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/events`, { text })).events;
-  }
-  async saveProjectTaskSettings(projectId: string, input: { autoAgent: boolean; agentSessionId?: string | null }): Promise<ProjectTaskSettings> {
-    return (await this.call<{ settings: ProjectTaskSettings }>("PUT", `/v1/projects/${encodeURIComponent(projectId)}/task-settings`, input)).settings;
-  }
-  async automations(projectId?: string): Promise<ProjectAutomation[]> {
-    return (await this.call<{ automations: ProjectAutomation[] }>("GET", `/v1/automations${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`)).automations;
-  }
-  async previewSchedule(schedule: Schedule): Promise<string[]> {
-    return (await this.call<{ upcoming: string[] }>("POST", "/v1/automations/preview", { schedule })).upcoming;
-  }
-  async createAutomation(projectId: string, input: { title: string; instructions: string; enabled: boolean; schedule: Schedule; catchUp: CatchUp }): Promise<ProjectAutomation> {
-    return (await this.call<{ automation: ProjectAutomation }>("POST", `/v1/projects/${encodeURIComponent(projectId)}/automations`, input)).automation;
-  }
-  async updateAutomation(projectId: string, id: string, patch: Partial<{ title: string; instructions: string; enabled: boolean; schedule: Schedule; catchUp: CatchUp }>): Promise<ProjectAutomation> {
-    return (await this.call<{ automation: ProjectAutomation }>("PATCH", `/v1/projects/${encodeURIComponent(projectId)}/automations/${encodeURIComponent(id)}`, patch)).automation;
-  }
-  async deleteAutomation(projectId: string, id: string): Promise<void> {
-    await this.call("DELETE", `/v1/projects/${encodeURIComponent(projectId)}/automations/${encodeURIComponent(id)}`);
-  }
-  async runAutomation(projectId: string, id: string): Promise<ProjectTask> {
-    return (await this.call<{ task: ProjectTask }>("POST", `/v1/projects/${encodeURIComponent(projectId)}/automations/${encodeURIComponent(id)}/run`)).task;
-  }
+  // Project tasks and automations moved into Channels (threads and routines); their old REST writes answer 410.
 
   async taskSources(): Promise<TaskSourceInfo[]> {
     return (await this.call<{ sources: TaskSourceInfo[] }>("GET", "/v1/task-sources")).sources;
@@ -1345,16 +1311,64 @@ export class RuntimeClient {
   updateChannel = async (id: string, patch: UpdateChannelInput): Promise<Channel> =>
     (await this.call<{ channel: Channel }>("PATCH", `/v1/channels/${encodeURIComponent(id)}`, patch)).channel;
 
-  channelMessages = (id: string, options: { after?: number; limit?: number } = {}): Promise<ChannelMessagesResult> => {
+  channelMessages = (id: string, options: { after?: number; limit?: number; threadId?: string } = {}): Promise<ChannelMessagesResult> => {
     const params = new URLSearchParams();
+    if (options.threadId) params.set("threadId", options.threadId);
     if (options.after !== undefined) params.set("after", String(options.after));
     if (options.limit !== undefined) params.set("limit", String(options.limit));
     const qs = params.toString();
     return this.call<ChannelMessagesResult>("GET", `/v1/channels/${encodeURIComponent(id)}/messages${qs ? `?${qs}` : ""}`);
   };
 
-  sendChannelMessage = async (id: string, body: string): Promise<ChannelMessage> =>
-    (await this.call<{ message: ChannelMessage }>("POST", `/v1/channels/${encodeURIComponent(id)}/messages`, { body })).message;
+  sendChannelMessage = async (id: string, body: string, threadId?: string | null): Promise<ChannelMessage> =>
+    (await this.call<{ message: ChannelMessage }>("POST", `/v1/channels/${encodeURIComponent(id)}/messages`, { body, ...(threadId ? { threadId } : {}) })).message;
+
+  /** Adds the user's reaction. Resolves the updated message when the runtime sends it. */
+  addChannelReaction = async (id: string, messageId: string, emoji: string): Promise<ChannelMessage | null> =>
+    (await this.call<{ message?: ChannelMessage }>("POST", `/v1/channels/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/reactions`, { emoji }))?.message ?? null;
+
+  removeChannelReaction = async (id: string, messageId: string, emoji: string): Promise<ChannelMessage | null> =>
+    (await this.call<{ message?: ChannelMessage }>("DELETE", `/v1/channels/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/reactions`, { emoji }))?.message ?? null;
+
+  channelThreads = async (id: string, status?: ThreadStatus): Promise<ChannelThreadInfo[]> =>
+    (await this.call<{ threads: ChannelThreadInfo[] }>("GET", `/v1/channels/${encodeURIComponent(id)}/threads${status ? `?status=${status}` : ""}`)).threads;
+
+  /** Threads across the project's channels (the "All threads" board). */
+  projectThreads = async (options: { projectId?: string | null; status?: ThreadStatus; assignee?: string } = {}): Promise<ChannelThreadInfo[]> => {
+    const params = new URLSearchParams();
+    if (options.projectId) params.set("projectId", options.projectId);
+    if (options.status) params.set("status", options.status);
+    if (options.assignee) params.set("assignee", options.assignee);
+    const qs = params.toString();
+    return (await this.call<{ threads: ChannelThreadInfo[] }>("GET", `/v1/threads${qs ? `?${qs}` : ""}`)).threads;
+  };
+
+  createThread = async (id: string, input: CreateThreadInput): Promise<ChannelThreadInfo> =>
+    (await this.call<{ thread: ChannelThreadInfo }>("POST", `/v1/channels/${encodeURIComponent(id)}/threads`, input)).thread;
+
+  updateThread = async (id: string, threadId: string, patch: UpdateThreadInput): Promise<ChannelThreadInfo> =>
+    (await this.call<{ thread: ChannelThreadInfo }>("PATCH", `/v1/channels/${encodeURIComponent(id)}/threads/${encodeURIComponent(threadId)}`, patch)).thread;
+
+  channelRoutines = async (id: string): Promise<ChannelRoutine[]> =>
+    (await this.call<{ routines: ChannelRoutine[] }>("GET", `/v1/channels/${encodeURIComponent(id)}/routines`)).routines;
+
+  createRoutine = async (id: string, input: RoutineInput): Promise<ChannelRoutine> =>
+    (await this.call<{ routine: ChannelRoutine }>("POST", `/v1/channels/${encodeURIComponent(id)}/routines`, input)).routine;
+
+  updateRoutine = async (id: string, routineId: string, patch: Partial<RoutineInput>): Promise<ChannelRoutine> =>
+    (await this.call<{ routine: ChannelRoutine }>("PATCH", `/v1/channels/${encodeURIComponent(id)}/routines/${encodeURIComponent(routineId)}`, patch)).routine;
+
+  deleteRoutine = async (id: string, routineId: string): Promise<void> => {
+    await this.call("DELETE", `/v1/channels/${encodeURIComponent(id)}/routines/${encodeURIComponent(routineId)}`);
+  };
+
+  /** Next runs for a schedule, computed by the scheduler's own math. */
+  previewRoutineSchedule = async (id: string, schedule: Schedule, catchUp?: CatchUp): Promise<string[]> =>
+    (await this.call<{ upcoming: string[] }>("POST", `/v1/channels/${encodeURIComponent(id)}/routines/preview`, { schedule, ...(catchUp ? { catchUp } : {}) })).upcoming;
+
+  /** Runs the routine now: creates its thread and routes it. */
+  runRoutine = async (id: string, routineId: string): Promise<ChannelThreadInfo | null> =>
+    (await this.call<{ thread?: ChannelThreadInfo }>("POST", `/v1/channels/${encodeURIComponent(id)}/routines/${encodeURIComponent(routineId)}/run`, {}))?.thread ?? null;
 
   stopChannel = async (id: string): Promise<void> => {
     await this.call("POST", `/v1/channels/${encodeURIComponent(id)}/stop`, {});

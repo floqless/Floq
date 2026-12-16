@@ -102,3 +102,52 @@
   padding: 0.4rem 0.65rem;
   vertical-align: top;
 }
+
+
+/* === Threads: board columns, cards and rows. Hairline borders on system tokens; no gradients, glow or shadows. === */
+
+.threads-column {
+  border: 1px solid var(--border);
+  background-color: color-mix(in oklab, var(--muted) 45%, var(--background));
+  transition: border-color 120ms ease-out, background-color 120ms ease-out;
+}
+.threads-column[data-drop="true"] {
+  border-style: dashed;
+  border-color: var(--ring);
+}
+
+.thread-card {
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  transition: border-color 120ms ease-out, opacity 120ms ease-out;
+}
+.thread-card:hover { border-color: color-mix(in oklab, var(--foreground) 22%, var(--border)); }
+.thread-card[data-open="true"] { border-color: var(--ring); }
+.thread-card[data-dragging="true"] { opacity: 0.4; }
+.thread-card[draggable="true"] { cursor: grab; }
+.thread-card[draggable="true"]:active { cursor: grabbing; }
+.thread-card:has(.thread-card-open:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+.thread-row { transition: background-color 120ms ease-out; }
+.thread-row:hover { background-color: color-mix(in oklab, var(--muted) 60%, transparent); }
+.thread-row[data-open="true"] { background-color: var(--accent); }
+.thread-row:has(.thread-card-open:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+/* Where a dragged card lands; nets to zero inside the column gap so nothing shifts while dragging. */
+.thread-drop-line {
+  height: 2px;
+  margin: -4px 4px;
+  border-radius: 999px;
+  background-color: var(--ring);
+}
+
+@media (forced-colors: active) {
+  .threads-column, .thread-card { border-color: CanvasText; background: Canvas; }
+  .threads-column[data-drop="true"] { border-color: Highlight; }
+  .thread-drop-line { background: Highlight; }
+  .thread-card:has(.thread-card-open:focus-visible) { outline-color: Highlight; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .threads-column, .thread-card, .thread-row { transition: none; }
+}
+.floq-reduced-motion :is(.threads-column, .thread-card, .thread-row) { transition: none; }

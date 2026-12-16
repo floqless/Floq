@@ -4,24 +4,28 @@ import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Pick } from "./task-ui";
+import { Pick } from "./thread-ui";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RuntimeError } from "@/lib/runtime/client";
+import { AgentAvatar } from "@/components/agents/agent-avatar";
+import { routineThreadTitle } from "@/lib/channels";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import {
   WEEKDAY_NAMES, browserTimezone, defaultScheduleForm, describeSchedule, formToSchedule, formatWhen, scheduleToForm, validateAutomationForm, validateScheduleForm,
-  type CatchUp, type FormErrors, type ProjectAutomation, type RecurringFreq, type ScheduleForm,
+  type CatchUp, type FormErrors, type RecurringFreq, type ScheduleForm,
 } from "@/lib/project-tasks";
+import type { Channel, ChannelRoutine, SessionSummary } from "@/lib/runtime/types";
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  automation: ProjectAutomation | null;
-  projectId: string | null;
-  projects: { id: string; label: string }[];
+  routine: ChannelRoutine | null;
+  channel: Channel;
+  /** Channel members that can run the routine. */
+  members: SessionSummary[];
   onSaved: () => void;
 }
 
@@ -31,20 +35,21 @@ function Field({ label, id, error, hint, children }: { label: string; id: string
   return <div className="space-y-1.5"><Label htmlFor={id}>{label}</Label>{children}{hint && !error && <p className="text-xs text-muted-foreground">{hint}</p>}{error && <p id={`${id}-err`} role="alert" className="text-xs text-destructive">{error}</p>}</div>;
 }
 
-export default function AutomationEditor({ open, onClose, automation, projectId, projects, onSaved }: Props) {
+export default function RoutineEditor({ open, onClose, routine, channel, members, onSaved }: Props) {
   return <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-    <DialogContent className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">{open && <Form key={automation?.id ?? "new"} automation={automation} projectId={projectId} projects={projects} onClose={onClose} onSaved={onSaved} />}</DialogContent>
+    <DialogContent className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">{open && <Form key={routine?.id ?? "new"} routine={routine} channel={channel} members={members} onClose={onClose} onSaved={onSaved} />}</DialogContent>
   </Dialog>;
 }
 
-function Form({ automation, projectId, projects, onClose, onSaved }: Omit<Props, "open">) {
+function Form({ routine, channel, members, onClose, onSaved }: Omit<Props, "open">) {
   const { client } = useRuntime();
-  const [title, setTitle] = useState(automation?.title ?? "");
-  const [instructions, setInstructions] = useState(automation?.instructions ?? "");
-  const [enabled, setEnabled] = useState(automation?.enabled ?? true);
-  const [catchUp, setCatchUp] = useState<CatchUp>(automation?.catchUp ?? "once");
-  const [project, setProject] = useState(automation?.projectId ?? projectId ?? projects[0]?.id ?? "");
-  const [form, setForm] = useState<ScheduleForm>(() => (automation ? scheduleToForm(automation.schedule) : defaultScheduleForm()));
+  const [title, setTitle] = useState(routine?.title ?? "");
+  const [instructions, setInstructions] = useState(routine?.instructions ?? "");
+  const [enabled, setEnabled] = useState(routine?.enabled ?? true);
+  const [catchUp, setCatchUp] = useState<CatchUp>(routine?.catchUp ?? "once");
+  const [targetId, setTargetId] = useState(routine?.targetId ?? "");
+  const [form, setForm] = useState<ScheduleForm>(() => (routine ? scheduleToForm(routine.schedule) : defaultScheduleForm()));
+  const owner = members.find((m) => m.id === channel.ownerId);
   const [serverErrors, setServerErrors] = useState<FormErrors>({});
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -64,23 +69,23 @@ function Form({ automation, projectId, projects, onClose, onSaved }: Omit<Props,
     if (!client || !schedule) { setUpcoming(null); setPreviewError(null); return; }
     let live = true;
     const timer = setTimeout(() => {
-      client.previewSchedule(schedule).then((u) => { if (live) { setUpcoming(u); setPreviewError(null); } })
+      client.previewRoutineSchedule(channel.id, schedule, catchUp).then((u) => { if (live) { setUpcoming(u); setPreviewError(null); } })
         .catch((e) => { if (live) { setUpcoming(null); setPreviewError(errorMessage(e)); } });
     }, 250);
     return () => { live = false; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, JSON.stringify(schedule)]);
+  }, [client, channel.id, catchUp, JSON.stringify(schedule)]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
-    if (Object.keys(localErrors).length || !schedule || !client || !project) return;
+    if (Object.keys(localErrors).length || !schedule || !client) return;
     setSaving(true);
     try {
-      const body = { title: title.replace(/\s+/g, " ").trim(), instructions, enabled, schedule, catchUp };
-      if (automation) await client.updateAutomation(automation.projectId, automation.id, body);
-      else await client.createAutomation(project, body);
-      toast.success(automation ? "Automation saved" : "Automation created");
+      const body = { title: title.replace(/\s+/g, " ").trim(), instructions, enabled, schedule, catchUp, targetId: targetId || null };
+      if (routine) await client.updateRoutine(channel.id, routine.id, body);
+      else await client.createRoutine(channel.id, body);
+      toast.success(routine ? "Routine saved" : "Routine created");
       onSaved(); onClose();
     } catch (err) {
       const field = err instanceof RuntimeError && typeof err.details?.field === "string" ? err.details.field : null;
@@ -95,19 +100,25 @@ function Form({ automation, projectId, projects, onClose, onSaved }: Omit<Props,
   return (
     <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
       <DialogHeader className="border-b px-6 pt-6 pb-4">
-        <DialogTitle>{automation ? "Edit automation" : "New automation"}</DialogTitle>
-        <DialogDescription>Creates a task on a schedule. If “Agents work on tasks” is on for the project, its agent starts the task right away.</DialogDescription>
+        <DialogTitle>{routine ? "Edit routine" : "New routine"}</DialogTitle>
+        <DialogDescription>Starts a thread in #{channel.name} on a schedule and sends the instructions to the agent.</DialogDescription>
       </DialogHeader>
 
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
         <section aria-labelledby="auto-what" className="space-y-3">
           <h3 id="auto-what" className="text-sm font-medium">What the agent does</h3>
           <div className="settings-group space-y-4 [&>div]:p-0!" style={{ padding: "16px 18px" }}>
-            {!automation && !projectId && <Field label="Project" id="auto-project"><Pick id="auto-project" className="w-full" value={project} onChange={setProject} options={projects.map((p) => ({ value: p.id, label: p.label }))} /></Field>}
-            <Field label="Name" id="title" error={err("title")}><Input id="title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Monthly billing report" autoFocus={!automation} {...invalid("title")} /></Field>
-            <Field label="Instructions" id="instructions" error={err("instructions")} hint="This becomes the task description. Markdown works.">
+                        <Field label="Name" id="title" error={err("title")}><Input id="title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Monthly billing report" autoFocus={!routine} {...invalid("title")} /></Field>
+            <Field label="Instructions" id="instructions" error={err("instructions")} hint="This is the first message of each thread. Markdown works.">
               <Textarea id="instructions" rows={4} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="What should the agent do each time, and what should it hand back?" className="min-h-24" {...invalid("instructions")} />
             </Field>
+            <Field label="Runs as" id="routine-target" hint={`The thread goes to this agent. By default that is the channel owner${owner ? ` (${owner.title})` : ""}.`}>
+              <Pick id="routine-target" className="w-full" value={targetId} onChange={setTargetId} options={[
+                { value: "", label: owner ? `Channel owner (${owner.title})` : "Channel owner" },
+                ...members.filter((m) => m.id !== channel.ownerId).map((m) => ({ value: m.id, label: <><AgentAvatar session={m} size={16} /><span className="truncate">{m.title}</span></> })),
+              ]} />
+            </Field>
+            <p className="text-xs text-muted-foreground">Each thread is titled “{routineThreadTitle(title || "Routine")}”.</p>
           </div>
         </section>
 
@@ -209,7 +220,7 @@ function Form({ automation, projectId, projects, onClose, onSaved }: Omit<Props,
 
       <DialogFooter className="items-center border-t px-6 py-3.5 sm:justify-between">
         <p className="text-xs text-destructive" role={errorCount ? "alert" : undefined}>{errorCount ? `Fix ${errorCount === 1 ? "1 field" : `${errorCount} fields`} to save.` : ""}</p>
-        <div className="flex gap-2"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? "Saving…" : automation ? "Save" : "Create automation"}</Button></div>
+        <div className="flex gap-2"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? "Saving…" : routine ? "Save" : "Create routine"}</Button></div>
       </DialogFooter>
     </form>
   );

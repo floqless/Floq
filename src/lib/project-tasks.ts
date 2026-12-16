@@ -240,7 +240,7 @@ export interface AutomationFormValues { title: string; instructions: string; sch
 export function validateAutomationForm(values: AutomationFormValues, now = new Date()): FormErrors {
   const errors = validateScheduleForm(values.schedule, now);
   const title = values.title.replace(/\s+/g, " ").trim();
-  if (!title) errors.title = "Give the automation a name.";
+  if (!title) errors.title = "Give the routine a name.";
   else if (title.length > 160) errors.title = "Use 160 characters or fewer.";
   if (values.instructions.length > 20_000) errors.instructions = "Use 20000 characters or fewer.";
   return errors;
