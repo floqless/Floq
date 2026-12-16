@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { isTauri } from "@tauri-apps/api/core";
 import {
     IconAdjustmentsAlt, IconBrandGithub, IconBuilding, IconCreditCard, IconFolder, IconGauge, IconHome, IconInfoCircle,
-    IconKey, IconLock, IconMessages, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
+    IconKey, IconLock, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
     IconWorldWww, IconX,
 } from "@tabler/icons-react";
 import { useIsAdmin } from "@/components/settings/use-admin";
@@ -20,7 +20,6 @@ import {
 } from "@/components/ui/command";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { projectLabel } from "@/lib/runtime/projects";
-import { requestNewThread } from "@/lib/channels";
 import { useRuntime } from "@/lib/runtime/store";
 
 const SECTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
@@ -93,12 +92,6 @@ export default function CommandPalette() {
                         <CommandItem onSelect={run(() => navigate("home"))}>
                             <IconHome />
                             Home
-                        </CommandItem>
-                        <CommandItem onSelect={run(() => navigate("channels"))}>
-                            <IconMessages />Channels
-                        </CommandItem>
-                        <CommandItem value="New thread in #default" onSelect={run(() => { navigate("channels"); requestNewThread(); })}>
-                            <IconPlus />New thread in #default
                         </CommandItem>
                         <CommandItem onSelect={run(() => navigate("skills"))}>
                             <IconSparkles />

@@ -34,14 +34,14 @@ export default function OrgSwitcher() {
                             size="lg"
                             tooltip={`${name} · ${subline}`}
                             data-testid="org-switcher"
-                            className="h-14 rounded-[12px] group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0"
+                            className="h-11 rounded-[8px] group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0"
                         >
-                            <OrganizationAvatar name={active ? organizationLabel(active) : "?"} seed={active?.id} imageUrl={active?.imageUrl} className="size-9 rounded-[10px]" />
+                            <OrganizationAvatar name={active ? organizationLabel(active) : "?"} seed={active?.id} imageUrl={active?.imageUrl} className="size-8 rounded-[8px]" />
                             <div className="grid min-w-0 flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden">
-                                <span className="truncate text-sm font-semibold">{name}</span>
-                                <span className="truncate text-xs text-muted-foreground">{subline}</span>
+                                <span className="truncate text-[13px] font-semibold">{name}</span>
+                                <span className="truncate text-[11px] text-muted-foreground">{subline}</span>
                             </div>
-                            <IconSelector className="ml-auto size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" />
+                            <IconSelector stroke={1.5} className="ml-auto size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" />
                         </SidebarMenuButton>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent side="bottom" align="start" className="w-60">

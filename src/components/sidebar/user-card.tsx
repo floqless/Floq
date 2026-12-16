@@ -50,17 +50,17 @@ export default function UserCard() {
                             size="lg"
                             tooltip={name}
                             aria-label={name}
-                            className="h-12 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0"
+                            className="h-10 rounded-[8px] group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0"
                         >
-                            <Avatar size="sm" className="size-8">
+                            <Avatar size="sm" className="size-7">
                                 <AvatarFallback>{initials(short)}</AvatarFallback>
                                 <AvatarBadge className={online ? "bg-emerald-500" : "bg-muted-foreground"} />
                                 {pendingInvites > 0 && <span role="img" aria-label={`${pendingInvites} pending organization invitation${pendingInvites === 1 ? "" : "s"}`} className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-primary ring-2 ring-sidebar" data-testid="invitation-badge" />}
                             </Avatar>
                             <div className="grid min-w-0 flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden">
-                                <span className="truncate text-sm font-semibold" title={name}>{short}</span>
+                                <span className="truncate text-[13px] font-medium" title={name}>{short}</span>
                             </div>
-                            <IconSelector className="ml-auto size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" />
+                            <IconSelector stroke={1.5} className="ml-auto size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" />
                         </SidebarMenuButton>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent side="top" align="start" className="w-64">

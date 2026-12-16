@@ -1,4 +1,4 @@
-import { IconHome, IconLock, IconMessages, IconSearch, IconSparkles, IconTerminal2 } from "@tabler/icons-react";
+import { IconHome, IconLock, IconSearch, IconSparkles, IconTerminal2 } from "@tabler/icons-react";
 import { Kbd } from "@/components/ui/kbd";
 import {
     Sidebar,
@@ -23,7 +23,6 @@ import { resolvePluginIcon } from "@/plugins/icons";
 
 const NAV: { view: View; label: string; icon: typeof IconHome }[] = [
     { view: "home", label: "Home", icon: IconHome },
-    { view: "channels", label: "Channels", icon: IconMessages },
     { view: "skills", label: "Skills & MCP", icon: IconSparkles },
     { view: "secrets", label: "Secrets", icon: IconLock },
     { view: "terminal", label: "Terminal", icon: IconTerminal2 },
@@ -46,13 +45,13 @@ export function AppSidebar() {
                     <OrgSwitcher />
                     <SidebarMenu>
                         <SidebarMenuItem>
-                            <div className="floq-surface sidebar-search min-w-0 rounded-[10px]">
+                            <div className="floq-surface sidebar-search min-w-0 rounded-[8px]">
                                 <SidebarMenuButton
                                     tooltip="Search"
-                                    className="h-9 rounded-[inherit] border-0 bg-transparent text-muted-foreground shadow-none hover:bg-transparent"
+                                    className="h-8 rounded-[inherit] border-0 bg-transparent text-[13px] text-muted-foreground shadow-none hover:bg-transparent"
                                     onClick={() => { setOpenMobile(false); setSearchOpen(true); }}
                                 >
-                                    <IconSearch />
+                                    <IconSearch stroke={1.5} />
                                     <span>Search</span>
                                     <Kbd className="ml-auto group-data-[collapsible=icon]:hidden">Ctrl K</Kbd>
                                 </SidebarMenuButton>
@@ -63,17 +62,17 @@ export function AppSidebar() {
                 <SidebarContent>
                     <SidebarGroup>
                         <SidebarGroupContent>
-                            <SidebarMenu className="sidebar-nav gap-1 group-data-[collapsible=icon]:gap-0">
+                            <SidebarMenu className="sidebar-nav gap-0.5 group-data-[collapsible=icon]:gap-0">
                                 {NAV.map((item) => (
                                     <SidebarMenuItem key={item.view}>
                                         <SidebarMenuButton
                                             tooltip={item.label}
                                             isActive={view === item.view}
                                             aria-current={view === item.view ? "page" : undefined}
-                                            className="h-9"
+                                            className="h-8 text-[13px]"
                                             onClick={() => { navigate(item.view); setOpenMobile(false); }}
                                         >
-                                            <item.icon />
+                                            <item.icon stroke={1.5} />
                                             <span>{item.label}</span>
                                         </SidebarMenuButton>
                                     </SidebarMenuItem>
@@ -81,8 +80,8 @@ export function AppSidebar() {
                             </SidebarMenu>
                             {pluginViews.length > 0 && (
                                 <>
-                                    <SidebarSeparator className="mx-0 my-2" />
-                                    <SidebarMenu aria-label="Plugins" className="sidebar-nav gap-1 group-data-[collapsible=icon]:gap-0">
+                                    <SidebarSeparator className="mx-0 my-1.5" />
+                                    <SidebarMenu aria-label="Plugins" className="sidebar-nav gap-0.5 group-data-[collapsible=icon]:gap-0">
                                         {pluginViews.map((item) => {
                                             const id = `${item.pluginId}/${item.viewId}`;
                                             const active = view === "plugin" && pluginViewId === id;
@@ -94,10 +93,10 @@ export function AppSidebar() {
                                                         isActive={active}
                                                         aria-current={active ? "page" : undefined}
                                                         data-plugin-nav={id}
-                                                        className="h-8"
+                                                        className="h-8 text-[13px]"
                                                         onClick={() => { navigate("plugin", id); setOpenMobile(false); }}
                                                     >
-                                                        <Icon />
+                                                        <Icon stroke={1.5} />
                                                         <span>{item.label}</span>
                                                     </SidebarMenuButton>
                                                 </SidebarMenuItem>

@@ -1,8 +1,8 @@
 // Pure view rules shared by App and the history/transition logic. Relative imports only (runs under plain node tests).
 export type AppView = "home" | "channels" | "skills" | "secrets" | "canvas" | "terminal" | "session" | "plugin";
 
-/** The old "Tasks & Automations" page moved into Channels (threads and routines). Anything that still asks for "tasks" lands there. */
-export const normalizeView = (view: AppView | "tasks"): AppView => (view === "tasks" ? "channels" : view);
+/** Legacy "tasks" and "channels" routes land on Home while Channels is hidden from navigation. */
+export const normalizeView = (view: AppView | "tasks"): AppView => (view === "tasks" || view === "channels" ? "home" : view);
 
 /** Plugin view ids look like `<pluginId>/<viewId>`. */
 export const PLUGIN_VIEW_ARG = /^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/;

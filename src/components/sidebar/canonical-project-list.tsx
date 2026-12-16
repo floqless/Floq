@@ -53,7 +53,7 @@ import { useProjectFoldersSync } from "@/lib/use-project-folders-sync";
 
 const ProjectImageChooser = lazy(() => import("@/components/projects/project-image-chooser").then((module) => ({ default: module.ProjectImageChooser })));
 const CTX = "w-56";
-const ROW_OPEN = "rounded-md data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground";
+const ROW_OPEN = "rounded-[8px] data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground";
 const MENU = "w-48 min-w-[192px] whitespace-nowrap";
 type EditState = { kind: "project"; project: RuntimeProject } | null;
 
@@ -78,6 +78,7 @@ export default function CanonicalProjectList() {
   const legacyRepos = useRecentRepos(scope);
   const legacyWorkspaceMeta = useWorkspaceProjectMeta(scope);
   const migrationAttempt = useRef<string | null>(null);
+  const [projectsSectionOpen, setProjectsSectionOpen] = useState(true);
   const [edit, setEdit] = useState<EditState>(null);
   const [name, setName] = useState("");
   const [imageChoice, setImageChoice] = useState<ProjectImageChoice>({ imageUrl: null, iconName: null, iconColor: null, error: null, busy: false });
@@ -278,11 +279,11 @@ export default function CanonicalProjectList() {
     return <SidebarMenuItem key={project.id}>
       <div className="group/project">
         <ContextMenu><ContextMenuTrigger asChild><DndRow kind="project" itemId={project.id} className={cn("group/project-row canonical-project-row", ROW_OPEN)}>
-          <SidebarMenuButton asChild isActive={canvasProjectId === project.id} className="h-8 pr-8! text-[13px] font-medium"><DndButton title={`${project.cwd} · open canvas`} onClick={() => openCanvas(project.id)}>
+          <SidebarMenuButton asChild isActive={canvasProjectId === project.id} className="h-8 pr-8! text-[13px]"><DndButton title={`${project.cwd} · open canvas`} onClick={() => openCanvas(project.id)}>
             <ProjectMark project={project} className="text-muted-foreground [&:is(img)]:bg-sidebar-accent/40 [&:is(img)]:ring-1 [&:is(img)]:ring-sidebar-border/70" /><span className="min-w-0 flex-1 truncate">{project.displayName?.trim() || project.name}</span>
             <ProjectStatusSlot status={projectStatus(projectCounts.get(project.id), projectMemory.get(project.id))} />
           </DndButton></SidebarMenuButton>
-          <DropdownMenu><DropdownMenuTrigger asChild><RowAction slot="chevron" reveal="md:group-hover/project-row:opacity-100 md:group-focus-within/project-row:opacity-100" aria-label={`Actions for ${project.displayName || project.name}`}><IconDots /></RowAction></DropdownMenuTrigger>
+          <DropdownMenu><DropdownMenuTrigger asChild><RowAction slot="chevron" reveal="md:group-hover/project-row:opacity-100 md:group-focus-within/project-row:opacity-100" aria-label={`Actions for ${project.displayName || project.name}`}><IconDots stroke={1.5} /></RowAction></DropdownMenuTrigger>
             <DropdownMenuContent side="right" align="start" className={MENU}>
               <DropdownMenuItem onClick={() => openProjectEdit(project)}><IconPencil />Project settings</DropdownMenuItem>
               <DropdownMenuItem onClick={() => { selectProject(project.id); setNewAgentOpen(true); }}><IconPlus />New agent here</DropdownMenuItem>
@@ -330,17 +331,17 @@ export default function CanonicalProjectList() {
       <Collapsible open={expanded} onOpenChange={(open) => setFolderExpanded(folder.id, open)} className="group/folder">
         <ContextMenu><ContextMenuTrigger asChild><DndRow kind="folder" itemId={folder.id} className={cn("group/folder-row", ROW_OPEN)}>
           {renamingFolder === folder.id
-            ? <div className="flex h-8 items-center gap-2 px-2"><IconFolder className="size-4 shrink-0 text-muted-foreground" /><InlineRename initial={folder.name} label="Folder name" onCommit={(value) => renameFolder(folder, value)} onCancel={() => setRenamingFolder(null)} /></div>
+            ? <div className="flex h-8 items-center gap-2 px-2"><IconFolder stroke={1.5} className="size-4 shrink-0 text-muted-foreground" /><InlineRename initial={folder.name} label="Folder name" onCommit={(value) => renameFolder(folder, value)} onCancel={() => setRenamingFolder(null)} /></div>
             : <>
-              <CollapsibleTrigger asChild><SidebarMenuButton asChild className="h-8 pr-20! text-[13px] font-medium"><DndButton title={`${folder.name} · ${members.length} ${members.length === 1 ? "project" : "projects"}`}>
-                {expanded ? <IconFolderOpen className="text-muted-foreground" /> : <IconFolder className="text-muted-foreground" />}<span className="min-w-0 flex-1 truncate">{folder.name}</span>
+              <CollapsibleTrigger asChild><SidebarMenuButton asChild className="h-8 pr-20! text-[13px]"><DndButton title={`${folder.name} · ${members.length} ${members.length === 1 ? "project" : "projects"}`}>
+                {expanded ? <IconFolderOpen stroke={1.5} className="text-muted-foreground" /> : <IconFolder stroke={1.5} className="text-muted-foreground" />}<span className="min-w-0 flex-1 truncate">{folder.name}</span>
               </DndButton></SidebarMenuButton></CollapsibleTrigger>
               <span aria-hidden className="pointer-events-none absolute top-1/2 right-7 flex size-6 -translate-y-1/2 items-center justify-center text-[11px] tabular-nums text-muted-foreground transition-opacity md:group-hover/folder-row:opacity-0 md:group-focus-within/folder-row:opacity-0 md:group-has-aria-expanded/folder-row:opacity-0">{members.length}</span>
-              <DropdownMenu><DropdownMenuTrigger asChild><RowAction slot="second" reveal="md:group-hover/folder-row:opacity-100 md:group-focus-within/folder-row:opacity-100" aria-label={`Actions for ${folder.name}`}><IconDots /></RowAction></DropdownMenuTrigger>
+              <DropdownMenu><DropdownMenuTrigger asChild><RowAction slot="second" reveal="md:group-hover/folder-row:opacity-100 md:group-focus-within/folder-row:opacity-100" aria-label={`Actions for ${folder.name}`}><IconDots stroke={1.5} /></RowAction></DropdownMenuTrigger>
                 <DropdownMenuContent side="right" align="start" className={MENU}><DropdownMenuItem onClick={() => startNewProject(folder.id)}><IconPlus />New project here…</DropdownMenuItem><DropdownMenuItem onClick={() => startImportRepo(folder.id)}><IconGitBranch />Import repository here…</DropdownMenuItem><DropdownMenuItem onClick={() => createFolder(undefined, folder.id)}><IconFolderPlus />New subfolder</DropdownMenuItem><DropdownMenuItem onSelect={menu.rename}><IconPencil />Rename folder</DropdownMenuItem><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onClick={menu.remove}><IconTrash />Delete folder</DropdownMenuItem></DropdownMenuContent>
               </DropdownMenu>
-              <RowAction slot="third" reveal="md:group-hover/folder-row:opacity-100 md:group-focus-within/folder-row:opacity-100" aria-label={`New subfolder in ${folder.name}`} title="New subfolder" onClick={(event) => { event.stopPropagation(); createFolder(undefined, folder.id); }}><IconFolderPlus /></RowAction>
-              <CollapsibleTrigger asChild><RowAction slot="chevron" aria-label={`${expanded ? "Collapse" : "Expand"} ${folder.name}`}><IconChevronRight className="transition-transform motion-reduce:transition-none group-data-[state=open]/folder:rotate-90" /></RowAction></CollapsibleTrigger>
+              <RowAction slot="third" reveal="md:group-hover/folder-row:opacity-100 md:group-focus-within/folder-row:opacity-100" aria-label={`New subfolder in ${folder.name}`} title="New subfolder" onClick={(event) => { event.stopPropagation(); createFolder(undefined, folder.id); }}><IconFolderPlus stroke={1.5} /></RowAction>
+              <CollapsibleTrigger asChild><RowAction slot="chevron" aria-label={`${expanded ? "Collapse" : "Expand"} ${folder.name}`}><IconChevronRight stroke={1.5} className="transition-transform motion-reduce:transition-none group-data-[state=open]/folder:rotate-90" /></RowAction></CollapsibleTrigger>
             </>}
         </DndRow></ContextMenuTrigger>
           <ContextMenuContent className={CTX}>
@@ -353,7 +354,7 @@ export default function CanonicalProjectList() {
             <ContextMenuItem variant="destructive" onClick={menu.remove}><IconTrash />Delete folder (keep projects)</ContextMenuItem>
           </ContextMenuContent></ContextMenu>
         <CollapsibleContent>
-          <ul className="ml-3 flex min-w-0 flex-col border-l border-sidebar-border/60">
+          <ul className="ml-3 flex min-w-0 flex-col gap-0.5 border-l border-sidebar-border/60 pl-1">
             {entries.length ? entries.map((entry) => entry.kind === "project" ? (projectsById.get(entry.id) ? renderProject(projectsById.get(entry.id)!) : null) : (foldersById.get(entry.id) ? renderFolder(foldersById.get(entry.id)!) : null)) : <li><ContextMenu><ContextMenuTrigger asChild><div><EmptyFolderDrop folderId={folder.id}><span className="flex h-8 items-center px-2 text-xs text-muted-foreground">Drop items here</span></EmptyFolderDrop></div></ContextMenuTrigger>
               <ContextMenuContent className={CTX}>
                 <ContextMenuItem onClick={() => startNewProject(folder.id)}><IconPlus />New project here…</ContextMenuItem>
@@ -373,12 +374,24 @@ export default function CanonicalProjectList() {
 
   return <>
     <SidebarGroup className="group-data-[collapsible=icon]:hidden">
-      <div className="flex h-8 items-center justify-between gap-2 px-2 mb-1">
-      <h2 className="text-xs font-medium text-muted-foreground">Projects</h2>
-      <div className="flex items-center gap-0.5">
-      <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="size-6 text-muted-foreground" aria-label="Refresh projects" disabled={projectsLoading} onClick={() => void retryProjects().catch(() => {})}><IconRefresh className={cn("size-3.5", projectsLoading && "animate-spin motion-reduce:animate-none")} /></Button></TooltipTrigger><TooltipContent>Refresh projects</TooltipContent></Tooltip>
-      <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="size-6 text-muted-foreground" aria-label="New folder" onClick={() => createFolder()}><IconFolderPlus className="size-3.5" /></Button></TooltipTrigger><TooltipContent>New folder</TooltipContent></Tooltip>
-      <DropdownMenu><Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="size-6 text-muted-foreground" aria-label="Add to projects"><IconPlus className="size-3.5" /></Button></DropdownMenuTrigger></TooltipTrigger><TooltipContent>Add to projects</TooltipContent></Tooltip>
+      <Collapsible open={projectsSectionOpen} onOpenChange={setProjectsSectionOpen}>
+      <div className="mb-1 flex h-7 items-center justify-between gap-2">
+      <h2 className="min-w-0">
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            aria-expanded={projectsSectionOpen}
+            className="inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          >
+            <span>Projects</span>
+            <IconChevronRight aria-hidden stroke={1.5} className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", projectsSectionOpen && "rotate-90")} />
+          </button>
+        </CollapsibleTrigger>
+      </h2>
+      <div className="flex items-center gap-0.5 pr-1">
+      <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="size-6 rounded-[6px] text-muted-foreground" aria-label="Refresh projects" disabled={projectsLoading} onClick={() => void retryProjects().catch(() => {})}><IconRefresh stroke={1.5} className={cn("size-3.5", projectsLoading && "animate-spin motion-reduce:animate-none")} /></Button></TooltipTrigger><TooltipContent>Refresh projects</TooltipContent></Tooltip>
+      <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="size-6 rounded-[6px] text-muted-foreground" aria-label="New folder" onClick={() => createFolder()}><IconFolderPlus stroke={1.5} className="size-3.5" /></Button></TooltipTrigger><TooltipContent>New folder</TooltipContent></Tooltip>
+      <DropdownMenu><Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="size-6 rounded-[6px] text-muted-foreground" aria-label="Add to projects"><IconPlus stroke={1.5} className="size-3.5" /></Button></DropdownMenuTrigger></TooltipTrigger><TooltipContent>Add to projects</TooltipContent></Tooltip>
         <DropdownMenuContent align="start" side="right" className={MENU}>
           <DropdownMenuItem onClick={() => setNewAgentOpen(true)}><IconPlus />New agent</DropdownMenuItem>
           <DropdownMenuItem onClick={() => startNewProject(null)}><IconBoxMultiple />New project…</DropdownMenuItem>
@@ -388,14 +401,15 @@ export default function CanonicalProjectList() {
       </DropdownMenu>
       </div>
       </div>
+      <CollapsibleContent>
       <SidebarGroupContent>
         {projects.length === 0 && projectsError ? null : (!loaded || projectsLoading) && projects.length === 0 ? <LoadingState label="Loading projects…" className="px-2 py-6 text-xs" /> : projects.length === 0 ? <p className="px-2 py-6 text-center text-xs text-muted-foreground">No projects found</p> :
           <ProjectDnd layout={layout} onLayout={(next) => saveLayout(scope, next)} isFolderExpanded={(id) => folderExpanded[id] ?? true} onExpandFolder={(id) => setFolderExpanded(id, true)}
             labelOf={(kind, id) => kind === "folder" ? foldersById.get(id)?.name ?? "folder" : projectsById.get(id) ? projectLabel(projectsById.get(id)!) : "project"}
-            renderOverlay={(kind, id) => <div className="flex h-8 w-56 items-center gap-2 rounded-md border border-sidebar-border bg-popover px-2 text-[13px] font-medium text-popover-foreground shadow-md">
-              {kind === "folder" ? <IconFolder className="size-4 shrink-0 text-muted-foreground" /> : projectsById.get(id) ? <ProjectMark project={projectsById.get(id)!} className="text-muted-foreground" /> : null}
+            renderOverlay={(kind, id) => <div className="flex h-8 w-56 items-center gap-2 rounded-[8px] border border-sidebar-border bg-popover px-2 text-[13px] font-medium text-popover-foreground shadow-md">
+              {kind === "folder" ? <IconFolder stroke={1.5} className="size-4 shrink-0 text-muted-foreground" /> : projectsById.get(id) ? <ProjectMark project={projectsById.get(id)!} className="text-muted-foreground" /> : null}
               <span className="min-w-0 flex-1 truncate">{kind === "folder" ? foldersById.get(id)?.name : projectsById.get(id) ? projectLabel(projectsById.get(id)!) : ""}</span></div>}>
-          <SidebarMenu>
+          <SidebarMenu className="gap-0.5">
             {layout.root.map((entry) => {
               if (entry.kind === "project") { const project = projectsById.get(entry.id); return project ? renderProject(project) : null; }
               const folder = foldersById.get(entry.id);
@@ -405,6 +419,8 @@ export default function CanonicalProjectList() {
           </SidebarMenu></ProjectDnd>}
         {projectsError && <div role="status" className="mt-2 flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground"><span className="min-w-0">{projects.length ? "Projects may be out of date" : "Could not load projects"}</span><Button variant="ghost" size="sm" className="h-6 shrink-0 px-1.5 text-xs" disabled={projectsLoading} onClick={() => void retryProjects().catch(() => {})}>Retry</Button></div>}
       </SidebarGroupContent>
+      </CollapsibleContent>
+      </Collapsible>
     </SidebarGroup>
 
     <CloneDialog open={repoOpen} onOpenChange={setRepoOpen} onClone={async (repo) => { const project = await createProject({ gitUrl: repo.url, name: repo.label }); placeNewProject(project); await refreshProjects(); }} />

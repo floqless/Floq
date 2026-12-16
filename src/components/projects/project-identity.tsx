@@ -27,9 +27,9 @@ export function ProjectMark({ project, className }: { project: MarkProject; clas
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const loaded = useCatalog(!!project.iconName);
   const Glyph: Icon | undefined = project.iconName ? loaded?.projectIconByName(project.iconName)?.Icon : undefined;
-  if (Glyph) return <Glyph aria-hidden style={project.iconColor ? { color: project.iconColor } : undefined} className={cn("size-4 shrink-0", className)} />;
+  if (Glyph) return <Glyph aria-hidden stroke={1.5} style={project.iconColor ? { color: project.iconColor } : undefined} className={cn("size-4 shrink-0", className)} />;
   const url = project.imageUrl && failedUrl !== project.imageUrl ? project.imageUrl : null;
   return url
     ? <img src={url} alt="" referrerPolicy="no-referrer" onError={() => setFailedUrl(project.imageUrl)} className={cn("size-4 shrink-0 rounded-sm object-cover", className)} />
-    : <IconBox className={cn("size-4 shrink-0", className)} />;
+    : <IconBox aria-hidden stroke={1.5} className={cn("size-4 shrink-0", className)} />;
 }

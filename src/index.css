@@ -1160,29 +1160,34 @@
   pointer-events: none;
 }
 
-[data-slot="sidebar-header"] { padding: 12px 10px 8px; }
-[data-slot="sidebar-content"] { padding: 4px 10px 8px; }
-[data-slot="sidebar-footer"] { padding: 8px 10px 10px; }
-[data-sidebar="menu-button"] { border-radius: 10px; transition: background-color 140ms ease, color 140ms ease; }
+[data-slot="sidebar-header"] { padding: 8px 8px 6px; }
+[data-slot="sidebar-content"] { padding: 2px 8px 8px; }
+[data-slot="sidebar-footer"] { padding: 6px 8px 8px; }
+[data-sidebar="menu-button"] { border-radius: 8px; transition: background-color 140ms ease, color 140ms ease; }
 [data-sidebar="menu-button"][data-active="true"] {
   color: var(--sidebar-foreground);
   background: var(--sidebar-accent);
   box-shadow: none;
 }
-[data-sidebar="menu-button"][data-active="true"] > svg {
+[data-sidebar="menu-button"] > svg {
   color: var(--muted-foreground);
+  transition: color 140ms ease;
+}
+[data-sidebar="menu-button"]:hover > svg,
+[data-sidebar="menu-button"][data-active="true"] > svg {
+  color: var(--sidebar-foreground);
 }
 
 /* Sidebar row states: native-sidebar subtle. Hover is a faint neutral wash, the selected row a slightly stronger one:
    no border, no shadow, no accent outline. Expanded folders and open menus get no fill of their own. */
 :root {
-  --glass-row-hover: rgb(28 38 54 / 0.04);
-  --glass-row-active: rgb(28 38 54 / 0.055);
+  --glass-row-hover: rgb(28 38 54 / 0.045);
+  --glass-row-active: rgb(28 38 54 / 0.085);
   --glass-row-edge: rgb(28 38 54 / 0.10);
 }
 :root.dark {
-  --glass-row-hover: rgb(255 255 255 / 0.04);
-  --glass-row-active: rgb(255 255 255 / 0.07);
+  --glass-row-hover: rgb(255 255 255 / 0.05);
+  --glass-row-active: rgb(255 255 255 / 0.09);
   --glass-row-edge: rgb(255 255 255 / 0.10);
 }
 [data-slot="sidebar-inner"] [data-sidebar="menu-button"]:hover { background-color: var(--glass-row-hover); }
