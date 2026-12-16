@@ -8,6 +8,14 @@ identifier = "allow-main-commands"
 description = "Allow the main window to use the existing application and desktop commands."
 commands.allow = [
   "set_runtime_origin",
+  "local_runtime_status",
+  "local_runtime_pull",
+  "local_runtime_start",
+  "local_runtime_stop",
+  "local_runtime_update",
+  "local_runtime_remove",
+  "local_runtime_logs",
+  "local_runtime_setup_token",
   "get_memory_details",
   "inspect_dropped_file",
   "read_dropped_image",

@@ -2,6 +2,7 @@ mod egress;
 mod port_forward;
 mod island;
 mod desktop;
+mod local_runtime;
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -1149,6 +1150,14 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             set_runtime_origin,
+            local_runtime::local_runtime_status,
+            local_runtime::local_runtime_pull,
+            local_runtime::local_runtime_start,
+            local_runtime::local_runtime_stop,
+            local_runtime::local_runtime_update,
+            local_runtime::local_runtime_remove,
+            local_runtime::local_runtime_logs,
+            local_runtime::local_runtime_setup_token,
             get_memory_details,
             inspect_dropped_file,
             read_dropped_image,
