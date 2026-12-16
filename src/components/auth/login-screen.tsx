@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { isTauri } from "@tauri-apps/api/core";
@@ -608,7 +608,8 @@ export default function LoginScreen() {
                     ? "Enter your password to continue."
                     : "Connect to your Floq Runtime to run agents in the cloud.";
 
-    function handleLocalReady(resolution: LocalRuntimeAuthResolution) {
+    // Progress changes re-render this screen. Keep the child’s startup effect stable.
+    const handleLocalReady = useCallback((resolution: LocalRuntimeAuthResolution) => {
         setServerUrl(resolution.url);
         setEmail(resolution.email);
         setMode("remote");
@@ -619,7 +620,7 @@ export default function LoginScreen() {
             setPrefilledSetupToken(null);
             setStep("email");
         }
-    }
+    }, []);
 
     const localChoiceSummary = localStatus
         ? localStatus.installed
