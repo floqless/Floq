@@ -1,7 +1,7 @@
 // Sticky notes on the canvas: a React Flow node type plus the hook that keeps them in sync with the runtime.
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useConnection, BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, Position, useNodesState, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps } from "@xyflow/react";
-import { IconBrain, IconLink, IconNote, IconPencil, IconShieldLock, IconTrash, IconX } from "@tabler/icons-react";
+import { IconBrain, IconLink, IconNote, IconPencil, IconPin, IconShieldLock, IconTrash, IconX } from "@tabler/icons-react";
 import type { Icon } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { useRuntime } from "@/lib/runtime/store";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
+import { canvasMemoryMetaLabel } from "@/lib/canvas-note-memory";
 import { createNoteRequest, deleteNoteRequest, fetchNotes, linkNote, unlinkNote, updateNoteRequest, type CanvasNote, type NoteColor, type NoteKind, type NotePatch } from "./canvas-data";
 import { findFreeSpot, type Rect } from "./note-placement";
 import { pathOf, RESIZER_ABOVE, route, SIDE_STRIP_CLASS, SIDE_STRIP_STYLE, useRect } from "./wire-edge";
@@ -87,6 +88,7 @@ const NoteCard = memo(function NoteCard({ data, selected }: NodeProps<NoteNode>)
   const [colorOpen, setColorOpen] = useState(false);
   const [kindOpen, setKindOpen] = useState(false);
   const kind = KINDS[note.kind ?? "note"] ?? KINDS.note;
+  const memoryMeta = canvasMemoryMetaLabel(note);
   const KindIcon = kind.icon;
   useEffect(() => {
     if (!colorOpen) return;
@@ -309,6 +311,13 @@ const NoteCard = memo(function NoteCard({ data, selected }: NodeProps<NoteNode>)
           onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") event.currentTarget.blur(); }}
           className="nodrag nopan nowheel relative min-h-0 flex-1 resize-none bg-transparent p-2.5 text-[13px] leading-relaxed outline-none placeholder:text-muted-foreground/60"
         />
+        {memoryMeta && <div className="relative flex shrink-0 items-center gap-1 border-t px-1.5 py-1 text-[10px] text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate" title={memoryMeta}>{memoryMeta}</span>
+          <select aria-label="Memory type" title="Memory type" value={note.memoryType ?? "fact"} onChange={(event) => ctx.patch(note.id, { type: event.target.value as "fact" | "decision" | "procedure" | "episode" })} className="nodrag nopan max-w-20 rounded border bg-background/70 px-1 py-0.5 text-[10px]">
+            {(["fact", "decision", "procedure", "episode"] as const).map((type) => <option key={type} value={type}>{type}</option>)}
+          </select>
+          <button type="button" aria-label={note.memoryPinned ? "Unpin memory" : "Pin memory"} aria-pressed={note.memoryPinned === true} title={note.memoryPinned ? "Unpin memory" : "Pin memory"} onClick={() => ctx.patch(note.id, { pinned: !note.memoryPinned })} className={cn("nodrag nopan rounded p-0.5 hover:bg-accent", note.memoryPinned && "text-primary")}><IconPin aria-hidden size={12} /></button>
+        </div>}
       </div>
     </div>
   );
@@ -354,7 +363,7 @@ export const NoteWireEdgeView = memo(function NoteWireEdgeView({ id, source, tar
 });
 export const noteEdgeTypes = { "note-wire": NoteWireEdgeView };
 
-const sameNote = (a: CanvasNote, b: CanvasNote) => a.updatedAt === b.updatedAt && a.linkedSessionIds.join("\n") === b.linkedSessionIds.join("\n");
+const sameNote = (a: CanvasNote, b: CanvasNote) => a.updatedAt === b.updatedAt && a.memoryUpdatedAt === b.memoryUpdatedAt && a.memoryPinned === b.memoryPinned && a.memoryType === b.memoryType && a.memoryAuthor === b.memoryAuthor && a.linkedSessionIds.join("\n") === b.linkedSessionIds.join("\n");
 
 /** Notes of one project: polled every 5s, optimistic edits with rollback, never clobbering a note being edited or dragged. */
 export interface NotePlacement {
@@ -455,7 +464,7 @@ export function useCanvasNotes(client: RuntimeClient | null, projectId: string |
     updateNoteRequest(client, id, change)
       .then((saved) => {
         if (!saved?.updatedAt) return;
-        apply(id, { updatedAt: saved.updatedAt, ...("title" in change ? { title: saved.title ?? null, agentNoteName: saved.agentNoteName ?? null } : {}) });
+        apply(id, { updatedAt: saved.updatedAt, memoryId: saved.memoryId, memoryType: saved.memoryType, memoryPinned: saved.memoryPinned, memoryAuthor: saved.memoryAuthor, memoryUpdatedAt: saved.memoryUpdatedAt, ...("title" in change ? { title: saved.title ?? null, agentNoteName: saved.agentNoteName ?? null } : {}) });
       })
       .catch((error) => {
         const revert: Partial<CanvasNote> = {};
@@ -497,7 +506,7 @@ export function useCanvasNotes(client: RuntimeClient | null, projectId: string |
   revealRef.current = reveal;
   useEffect(() => () => clearTimeout(highlightTimer.current), []);
 
-  const add = useCallback(async (input: { x: number; y: number; text?: string; color?: NoteColor; kind?: NoteKind; w?: number; h?: number; agentNoteName?: string; title?: string }) => {
+  const add = useCallback(async (input: { x: number; y: number; text?: string; color?: NoteColor; kind?: NoteKind; w?: number; h?: number; agentNoteName?: string; title?: string; memoryId?: string }) => {
     if (!client || !projectId) return;
     try {
       const note = await createNoteRequest(client, projectId, { w: NOTE_DEFAULT.width, h: NOTE_DEFAULT.height, ...input });

@@ -74,3 +74,27 @@ test("floq note write appears on the writer's project canvas, wired, unplaced; e
   assert.equal(restored.title, "acme-api-wrapper");
   assert.equal((await orch.noteRead(U, "acme-api-wrapper")).content, "edited on canvas");
 });
+
+test("canvas cards create, update, and forget a linked project memory", async (t) => {
+  const { db, pool } = await setup();
+  t.after(() => db.close());
+  await db.query(`INSERT INTO floq_projects (id, user_id, name, cwd) VALUES ($1, $2, 'proj', '/w')`, [P1, U]);
+  const calls: Array<{ op: string; id?: string; input?: unknown }> = [];
+  const memory = { id: "33333333-3333-4333-8333-333333333333", type: "fact", pinned: false, author: null as string | null, title: "API fact", text: "The API is stable", updatedAt: "2026-01-01T00:00:00.000Z" };
+  const notes = new CanvasNotes(pool as never);
+  notes.memories = {
+    available: () => true,
+    add: async (_ctx, input) => { calls.push({ op: "add", input }); return { id: memory.id, action: "added" }; },
+    update: async (_ctx, id, patch) => { calls.push({ op: "update", id, input: patch }); Object.assign(memory, patch, { updatedAt: "2026-01-02T00:00:00.000Z" }); return { ...memory } as never; },
+    forget: async (_ctx, id) => { calls.push({ op: "forget", id }); return {} as never; },
+    get: async () => ({ ...memory }) as never,
+  };
+
+  const card = await notes.create(U, P1, { x: 12, y: 34, title: "API fact", text: "The API is stable" });
+  assert.equal(card.memoryId, "33333333-3333-4333-8333-333333333333");
+  assert.deepEqual(calls[0], { op: "add", input: { text: "The API is stable", title: "API fact", type: "fact", pinned: false, scope: "project" } });
+  await notes.patch(U, card.id, { text: "The API is versioned", title: "Versioned API" });
+  assert.deepEqual(calls[1], { op: "update", id: card.memoryId, input: { text: "The API is versioned", title: "Versioned API" } });
+  await notes.remove(U, card.id);
+  assert.deepEqual(calls[2], { op: "forget", id: card.memoryId });
+});

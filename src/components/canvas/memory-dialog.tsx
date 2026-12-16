@@ -26,6 +26,7 @@ interface Props {
   projectName: string;
   client: RuntimeClient | null;
   onClose: () => void;
+  onPlaceMemory?: (id: string) => void;
 }
 
 type Panel = { kind: "view"; id: string } | { kind: "edit"; id: string } | { kind: "new" } | null;
@@ -52,7 +53,7 @@ function statusTitle(status: MemoryStatus | null): string {
 }
 
 /** Per-project agent memory: a searchable list and an interactive similarity graph, with one shared detail pane. */
-export default function MemoryDialog({ projectId, projectName, client, onClose }: Props) {
+export default function MemoryDialog({ projectId, projectName, client, onClose, onPlaceMemory }: Props) {
   const [view, setView] = useState<"list" | "graph">(readView);
   const [query, setQuery] = useState("");
   const [type, setType] = useState<MemoryType | "">("");
@@ -255,7 +256,7 @@ export default function MemoryDialog({ projectId, projectName, client, onClose }
                       {!filtering && client && <Button type="button" size="sm" variant="outline" onClick={() => setPanel({ kind: "new" })}><IconPlus aria-hidden />New memory</Button>}
                     </Empty>
                   ) : (
-                    <MemoryList items={shown} activeId={activeId} openId={openId} searching={q !== ""} onOpen={open} onActive={setActiveId} reduceMotion={reduceMotion} />
+                    <MemoryList items={shown} activeId={activeId} openId={openId} searching={q !== ""} onOpen={open} onActive={setActiveId} reduceMotion={reduceMotion} onPlace={onPlaceMemory} />
                   )
                 ) : (
                   <MemoryGraphView memories={all} graph={graph.data} loading={graph.loading && !graph.data} source={graph.source} matches={matches} selectedId={openId} onSelect={open} />

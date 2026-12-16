@@ -38,6 +38,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { copyText } from "@/lib/clipboard";
+import { MEMORY_DISABLED_HINT } from "@/lib/canvas-note-memory";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import { subscribeCanvasReveal } from "@/lib/canvas-reveal";
 import { recruitCounts, setOrchestrator } from "@/lib/runtime/orchestrator";
@@ -538,11 +539,19 @@ function AgentCanvas() {
   const [memoryEnabled, setMemoryEnabled] = useState(false);
   // status.enabled is the stable switch (FLOQ_REDIS_URL set): it does not flap while Redis blips, unlike status.redis.
   const [memoryConfigured, setMemoryConfigured] = useState(false);
+  const [memoryStatusKnown, setMemoryStatusKnown] = useState(false);
   useEffect(() => {
     let alive = true;
-    client?.memoryStatus().then((s) => { if (alive) { setMemoryEnabled(s.redis); setMemoryConfigured(s.enabled ?? s.redis); } }).catch(() => { if (alive) setMemoryEnabled(false); });
+    client?.memoryStatus().then((s) => { if (alive) { setMemoryEnabled(s.redis); setMemoryConfigured(s.enabled ?? s.redis); setMemoryStatusKnown(true); } }).catch(() => { if (alive) { setMemoryEnabled(false); setMemoryStatusKnown(true); } });
     return () => { alive = false; };
   }, [client]);
+  const placeMemory = useCallback((memoryId: string) => {
+    const rect = wrapRef.current?.getBoundingClientRect();
+    const center = screenToFlowPosition({ x: (rect?.left ?? 0) + (rect?.width ?? 600) / 2, y: (rect?.top ?? 0) + (rect?.height ?? 400) / 2 });
+    void notes.add({ x: Math.round(center.x - NOTE_DEFAULT.width / 2), y: Math.round(center.y - NOTE_DEFAULT.height / 2), kind: "memory", memoryId }).then((card) => {
+      if (card) { setMemoryOpen(false); toast.success("Memory placed on the canvas", { description: card.title || card.text.slice(0, 80) }); }
+    });
+  }, [notes.add, screenToFlowPosition]);
   const noteCtxValue = useMemo(() => ({ ...notes.ctxValue, hideMemoryKind: memoryConfigured }), [notes.ctxValue, memoryConfigured]);
   const [activityFilter, setActivityFilter] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -1236,6 +1245,7 @@ function AgentCanvas() {
               colorMode={canvasTheme}
               proOptions={{ hideAttribution: true }}
             >
+              {memoryStatusKnown && !memoryConfigured && activeProjectId && <Panel position="top-left"><p className="max-w-xs rounded-md border bg-background/90 px-2.5 py-1.5 text-[11px] text-muted-foreground shadow-sm">{MEMORY_DISABLED_HINT}</p></Panel>}
               <EmptyCanvasViewport empty={emptyCanvas} projectId={activeProjectId} />
               <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
               <FloorBands floors={floors} />
@@ -1327,7 +1337,7 @@ function AgentCanvas() {
       />
 
       {memoryOpen && memoryEnabled && activeProjectId && (
-        <MemoryDialog projectId={activeProjectId} projectName={projectName} client={client} onClose={() => setMemoryOpen(false)} />
+        <MemoryDialog projectId={activeProjectId} projectName={projectName} client={client} onClose={() => setMemoryOpen(false)} onPlaceMemory={placeMemory} />
       )}
 
       <AlertDialog open={deleteAsk !== null} onOpenChange={(open) => { if (!open) setDeleteAsk(null); }}>

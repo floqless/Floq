@@ -544,8 +544,13 @@ export interface CanvasNote {
   placed?: boolean;
   createdAt: string;
   updatedAt: string;
+  memoryId?: string | null;
+  memoryType?: MemoryType | null;
+  memoryPinned?: boolean;
+  memoryAuthor?: string | null;
+  memoryUpdatedAt?: string | null;
 }
-export interface CanvasNoteInput { text?: string; color?: NoteColor; kind?: NoteKind; x?: number; y?: number; w?: number; h?: number; agentNoteName?: string; title?: string | null }
+export interface CanvasNoteInput { text?: string; color?: NoteColor; kind?: NoteKind; x?: number; y?: number; w?: number; h?: number; agentNoteName?: string; title?: string | null; type?: MemoryType; pinned?: boolean; memoryId?: string }
 /** Live frame on the `/v1/events` socket and items of GET /v1/projects/:id/events. */
 export interface AgentMessageEvent {
   type: "agent-message";

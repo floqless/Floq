@@ -512,6 +512,11 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     ALTER TABLE canvas_notes DROP CONSTRAINT IF EXISTS canvas_notes_kind_check;
     ALTER TABLE canvas_notes ADD CONSTRAINT canvas_notes_kind_check CHECK (kind IN ('note','memory','system'));
     ALTER TABLE canvas_notes ADD COLUMN IF NOT EXISTS author TEXT;
+    ALTER TABLE canvas_notes ADD COLUMN IF NOT EXISTS memory_id UUID;
+    ALTER TABLE canvas_notes ADD COLUMN IF NOT EXISTS memory_type TEXT;
+    ALTER TABLE canvas_notes ADD COLUMN IF NOT EXISTS memory_pinned BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE canvas_notes ADD COLUMN IF NOT EXISTS memory_author TEXT;
+    ALTER TABLE canvas_notes ADD COLUMN IF NOT EXISTS memory_updated_at TIMESTAMPTZ;
     CREATE INDEX IF NOT EXISTS canvas_notes_kind_idx ON canvas_notes(user_id, project_id) WHERE kind <> 'note';
     CREATE UNIQUE INDEX IF NOT EXISTS canvas_notes_agent_name_idx ON canvas_notes(user_id, COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid), agent_note_name) WHERE agent_note_name IS NOT NULL;
     CREATE TABLE IF NOT EXISTS agent_wired_memory (

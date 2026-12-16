@@ -1,12 +1,12 @@
 import { memo, useEffect, useRef } from "react";
-import { IconPin, IconWorld } from "@tabler/icons-react";
+import { IconNote, IconPin, IconWorld } from "@tabler/icons-react";
 import { dateParts } from "@/lib/memory-dates";
 import type { Memory } from "@/lib/runtime/types";
 import { bodyOf, titleOf, TYPE_META, typeColor, typeInk } from "./memory-meta";
 
-interface RowProps { m: Memory; active: boolean; open: boolean; score: boolean; reduceMotion: boolean; onOpen: (id: string) => void }
+interface RowProps { m: Memory; active: boolean; open: boolean; score: boolean; reduceMotion: boolean; onOpen: (id: string) => void; onPlace?: (id: string) => void }
 
-const Row = memo(function Row({ m, active, open, score, reduceMotion, onOpen }: RowProps) {
+const Row = memo(function Row({ m, active, open, score, reduceMotion, onOpen, onPlace }: RowProps) {
   const invalid = m.invalidatedAt !== null;
   const meta = TYPE_META[m.type] ?? TYPE_META.fact;
   const TypeIcon = meta.icon;
@@ -32,6 +32,7 @@ const Row = memo(function Row({ m, active, open, score, reduceMotion, onOpen }: 
         </p>
       </div>
       <div className="flex flex-col items-end gap-1 pt-0.5">
+        {onPlace && !invalid && <button type="button" aria-label={`Place ${titleOf(m)} on canvas`} title="Place on canvas" className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" onClick={(e) => { e.stopPropagation(); onPlace(m.id); }}><IconNote aria-hidden size={14} /></button>}
         <time className="text-[11px] leading-5 whitespace-nowrap text-muted-foreground tabular-nums" dateTime={when.iso} title={when.valid ? `Updated ${when.absolute}` : "Update time unknown"} data-testid="row-time">{when.relative}</time>
         {score && typeof m.score === "number" && <span className="mem-count" title="Relevance">{m.score.toFixed(2)}</span>}
       </div>
@@ -39,10 +40,10 @@ const Row = memo(function Row({ m, active, open, score, reduceMotion, onOpen }: 
   );
 });
 
-interface Props { items: Memory[]; activeId: string | null; openId: string | null; searching: boolean; reduceMotion?: boolean; onOpen: (id: string) => void; onActive: (id: string) => void }
+interface Props { items: Memory[]; activeId: string | null; openId: string | null; searching: boolean; reduceMotion?: boolean; onOpen: (id: string) => void; onActive: (id: string) => void; onPlace?: (id: string) => void }
 
 /** Listbox with a roving cursor: arrows move, Enter opens. Rows use content-visibility so hundreds stay cheap. */
-export function MemoryList({ items, activeId, openId, searching, reduceMotion = false, onOpen, onActive }: Props) {
+export function MemoryList({ items, activeId, openId, searching, reduceMotion = false, onOpen, onActive, onPlace }: Props) {
   const ref = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (!activeId) return;
@@ -64,7 +65,7 @@ export function MemoryList({ items, activeId, openId, searching, reduceMotion = 
         else if (e.key === "End") { e.preventDefault(); if (items.length) onActive(items[items.length - 1].id); }
         else if (e.key === "Enter" && activeId) { e.preventDefault(); onOpen(activeId); }
       }}>
-      {items.map((m) => <Row key={m.id} m={m} active={m.id === activeId} open={m.id === openId} score={searching} reduceMotion={reduceMotion} onOpen={onOpen} />)}
+      {items.map((m) => <Row key={m.id} m={m} active={m.id === activeId} open={m.id === openId} score={searching} reduceMotion={reduceMotion} onOpen={onOpen} onPlace={onPlace} />)}
     </ul>
   );
 }

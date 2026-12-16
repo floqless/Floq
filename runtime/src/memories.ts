@@ -61,7 +61,7 @@ export interface Memory {
 export interface MemoryEvent { sessionId: string | null; actor: MemoryActor; action: string; before: unknown; after: unknown; at: string }
 
 /** Who is acting and which project they are in. `anyProject` (the user's app) lifts the project restriction. */
-export interface MemoryCtx { userId: string; projectId: string | null; sessionId?: string | null; actor: MemoryActor; author?: string | null; anyProject?: boolean }
+export interface MemoryCtx { userId: string; projectId: string | null; sessionId?: string | null; actor: MemoryActor; author?: string | null; anyProject?: boolean; /** Set only after CanvasNotes has verified a sticky card's explicit link/project access. */ cardAuthorized?: boolean }
 
 export interface MigrationStatus { done: boolean; notes: number; added: number; pinned: number; at: string | null }
 export interface MemoryStatus { enabled: boolean; redis: boolean; backend: "redis" | "dragonfly" | null; embeddings: "local" | "openai" | "off"; model: string; ready: boolean; /** every memory carries a vector of the current model (hybrid search is on) */ vectors: boolean; migration: MigrationStatus | null }
@@ -510,7 +510,7 @@ export class MemoryService {
 
   /** Agents cannot change what the user wrote. */
   private requireWritable(ctx: MemoryCtx, m: Stored): void {
-    if (ctx.actor === "agent" && isUserOwned(m)) throw new HttpError(403, "memory_user_owned", "This memory was written by the user; agents cannot change it");
+    if (ctx.actor === "agent" && !ctx.cardAuthorized && isUserOwned(m)) throw new HttpError(403, "memory_user_owned", "This memory was written by the user; agents cannot change it");
   }
 
   async get(ctx: MemoryCtx, id: unknown): Promise<Memory> {
@@ -872,6 +872,7 @@ export class MemoryService {
     return this.guard(async () => {
       const before = await this.accessible({ ...ctx, anyProject: true }, rawId);
       await this.gateRelease(this.gateKey(before.userId, before.projectId ?? NONE, before.contentHash), before.id);
+      await this.pool.query("UPDATE canvas_notes SET memory_id = NULL, memory_type = NULL, memory_pinned = false, memory_author = NULL, memory_updated_at = NULL WHERE user_id = $1 AND memory_id = $2", [before.userId, before.id]);
       await this.cmd("DEL", "mem:" + before.id, "memev:" + before.id);
       this.pinnedChanged(ctx, before, null);
       return publicMemory(before);

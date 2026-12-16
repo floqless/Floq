@@ -1,8 +1,7 @@
 import type pg from "pg";
 import { HttpError, badRequest, conflict, notFound } from "./errors.js";
 import { log } from "./logger.js";
-import type { MemoryCtx, MemoryInput } from "./memories.js";
-import { splitFacts } from "./memoryImport.js";
+import type { Memory, MemoryCtx, MemoryInput, MemoryType } from "./memories.js";
 
 export const NOTE_COLORS = ["yellow", "blue", "green", "pink", "purple", "gray"] as const;
 export type NoteColor = (typeof NOTE_COLORS)[number];
@@ -32,6 +31,12 @@ export interface CanvasNote {
   placed: boolean;
   createdAt: string;
   updatedAt: string;
+  /** The Redis project memory this card represents, when the memory store is available. */
+  memoryId: string | null;
+  memoryType: MemoryType | null;
+  memoryPinned: boolean;
+  memoryAuthor: string | null;
+  memoryUpdatedAt: string | null;
 }
 
 export const NOTE_MAX_TEXT = 20_000;
@@ -40,7 +45,7 @@ export const NOTE_MAX_SIZE = 2000;
 export const NOTE_MAX_COORD = 1e7;
 export const MAX_NOTES_PER_PROJECT = 500;
 
-export interface NoteFields { text?: string; color?: NoteColor; kind?: NoteKind; x?: number; y?: number; w?: number; h?: number; agentNoteName?: string; title?: string | null }
+export interface NoteFields { text?: string; color?: NoteColor; kind?: NoteKind; x?: number; y?: number; w?: number; h?: number; agentNoteName?: string; title?: string | null; type?: MemoryType; pinned?: boolean; memoryId?: string }
 export const NOTE_MAX_TITLE = 80;
 const AGENT_NOTE_NAME = /^[\w .-]{1,80}$/;
 
@@ -67,6 +72,18 @@ export function parseNoteFields(body: unknown, needPosition: boolean): NoteField
     if (typeof b.kind !== "string" || !(NOTE_KINDS as readonly string[]).includes(b.kind)) throw badRequest("kind must be one of " + NOTE_KINDS.join(", "), "invalid_note");
     out.kind = b.kind as NoteKind;
   }
+  if (b.type !== undefined) {
+    if (typeof b.type !== "string" || !["fact", "decision", "procedure", "episode"].includes(b.type)) throw badRequest("type must be fact, decision, procedure, or episode", "invalid_note");
+    out.type = b.type as MemoryType;
+  }
+  if (b.pinned !== undefined) {
+    if (typeof b.pinned !== "boolean") throw badRequest("pinned must be a boolean", "invalid_note");
+    out.pinned = b.pinned;
+  }
+  if (b.memoryId !== undefined) {
+    if (typeof b.memoryId !== "string" || !UUID.test(b.memoryId)) throw badRequest("memoryId must be a memory id", "invalid_note");
+    out.memoryId = b.memoryId.toLowerCase();
+  }
   for (const key of ["x", "y"] as const) {
     if (b[key] !== undefined) out[key] = finite(key, b[key], -NOTE_MAX_COORD, NOTE_MAX_COORD);
     else if (needPosition) throw badRequest(key + " is required", "invalid_note");
@@ -91,7 +108,7 @@ export function parseNoteFields(body: unknown, needPosition: boolean): NoteField
 }
 
 const UUID = /^[0-9a-f-]{36}$/i;
-const COLS = `n.id, n.project_id, n.text, n.color, n.kind, n.author, n.x, n.y, n.w, n.h, n.agent_note_name, n.user_title, n.placed, n.created_at, n.updated_at,
+const COLS = `n.id, n.project_id, n.text, n.color, n.kind, n.author, n.x, n.y, n.w, n.h, n.agent_note_name, n.user_title, n.placed, n.created_at, n.updated_at, n.memory_id, n.memory_type, n.memory_pinned, n.memory_author, n.memory_updated_at,
     COALESCE((SELECT array_agg(l.session_id::text ORDER BY l.created_at) FROM canvas_note_links l WHERE l.note_id = n.id), '{}') AS linked`;
 
 function toNote(r: Record<string, unknown>): CanvasNote {
@@ -112,12 +129,23 @@ function toNote(r: Record<string, unknown>): CanvasNote {
     placed: r.placed !== false,
     createdAt: new Date(r.created_at as string).toISOString(),
     updatedAt: new Date(r.updated_at as string).toISOString(),
+    memoryId: (r.memory_id as string | null) ?? null,
+    memoryType: (r.memory_type as MemoryType | null) ?? null,
+    memoryPinned: r.memory_pinned === true,
+    memoryAuthor: (r.memory_author as string | null) ?? null,
+    memoryUpdatedAt: r.memory_updated_at ? new Date(r.memory_updated_at as string).toISOString() : null,
   };
 }
 
 export class CanvasNotes {
   /** Set when agent memory is enabled: `sticky new --kind memory` then stores a memory instead of a card. */
-  memories?: { available(): boolean; add(ctx: MemoryCtx, input: MemoryInput): Promise<{ id: string; action: string }> };
+  memories?: {
+    available(): boolean;
+    add(ctx: MemoryCtx, input: MemoryInput): Promise<{ id: string; action: string }>;
+    update(ctx: MemoryCtx, id: string, patch: { text?: unknown; title?: unknown; type?: unknown; pinned?: unknown }): Promise<Memory>;
+    forget(ctx: MemoryCtx, id: string, reason?: unknown): Promise<Memory>;
+    get(ctx: MemoryCtx, id: string): Promise<Memory>;
+  };
   constructor(private readonly pool: pg.Pool) {}
 
   /** "none" addresses the scratch canvas (project_id NULL). A real project must belong to the user. */
@@ -136,7 +164,9 @@ export class CanvasNotes {
       `SELECT ${COLS} FROM canvas_notes n WHERE n.user_id = $1 AND n.project_id IS NOT DISTINCT FROM $2::uuid ORDER BY n.created_at`,
       [userId, project],
     );
-    return r.rows.map(toNote);
+    const notes = r.rows.map(toNote);
+    if (!this.memories?.available()) return notes;
+    return Promise.all(notes.map((note) => note.memoryId ? this.get(userId, note.id).catch(() => note) : note));
   }
 
   /**
@@ -164,7 +194,7 @@ export class CanvasNotes {
    */
   async mirrorAgentNote(userId: string, sessionId: string, name: string): Promise<CanvasNote | null> {
     const a = (await this.pool.query("SELECT content FROM agent_notes WHERE user_id = $1 AND name = $2", [userId, name])).rows[0] as { content: string } | undefined;
-    const s = UUID.test(sessionId) ? (await this.pool.query("SELECT project_id FROM agent_sessions WHERE id = $1 AND user_id = $2", [sessionId, userId])).rows[0] as { project_id: string | null } | undefined : undefined;
+    const s = UUID.test(sessionId) ? (await this.pool.query("SELECT project_id, title FROM agent_sessions WHERE id = $1 AND user_id = $2", [sessionId, userId])).rows[0] as { project_id: string | null; title: string } | undefined : undefined;
     if (!a || !s) return null;
     const text = a.content.slice(0, NOTE_MAX_TEXT);
     await this.pool.query("UPDATE canvas_notes SET text = $3, updated_at = now() WHERE user_id = $1 AND agent_note_name = $2 AND text <> $3", [userId, name, text]);
@@ -182,6 +212,19 @@ export class CanvasNotes {
       if (!row) return null;
     }
     await this.pool.query("INSERT INTO canvas_note_links (note_id, session_id, user_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", [row.id, sessionId, userId]);
+    if (this.memories?.available()) {
+      const card = await this.get(userId, row.id);
+      const ctx: MemoryCtx = { userId, projectId: project, sessionId, actor: "agent", author: s.title || "agent", cardAuthorized: true };
+      if (card.memoryId && !text.trim()) {
+        await this.memories.forget(ctx, card.memoryId, "Canvas card cleared");
+        await this.pool.query("UPDATE canvas_notes SET memory_id = NULL, memory_type = NULL, memory_pinned = false, memory_author = NULL, memory_updated_at = NULL WHERE id = $1", [row.id]);
+      } else if (card.memoryId) await this.memories.update(ctx, card.memoryId, { text, title: name });
+      else if (text.trim()) {
+        const memory = await this.memories.add(ctx, { text, title: name, type: "fact", pinned: false, scope: "project" });
+        const saved = await this.memories.get(ctx, memory.id);
+        await this.pool.query("UPDATE canvas_notes SET memory_id = $2, memory_type = $3, memory_pinned = $4, memory_author = $5, memory_updated_at = $6 WHERE id = $1", [row.id, saved.id, saved.type, saved.pinned, saved.author, saved.updatedAt]);
+      }
+    }
     return this.get(userId, row.id);
   }
 
@@ -190,9 +233,23 @@ export class CanvasNotes {
     const project = await this.scope(userId, projectId);
     const count = await this.pool.query("SELECT count(*)::int AS n FROM canvas_notes WHERE user_id = $1 AND project_id IS NOT DISTINCT FROM $2::uuid", [userId, project]);
     if (count.rows[0].n >= MAX_NOTES_PER_PROJECT) throw badRequest("Note limit reached (" + MAX_NOTES_PER_PROJECT + ")", "too_many_notes");
+    let memory: { id: string; action: string } | null = null;
+    let memoryDetails: Memory | null = null;
+    const title = f.agentNoteName ?? f.title ?? "";
+    if (f.memoryId && (!project || !this.memories?.available())) throw new HttpError(503, "memory_unavailable", "That memory cannot be placed because the project memory store is unavailable");
+    if (f.memoryId && project && this.memories?.available()) {
+      memoryDetails = await this.memories.get({ userId, projectId: project, actor: "user" }, f.memoryId);
+      memory = { id: memoryDetails.id, action: "linked" };
+    } else if (project && (f.kind ?? "note") !== "system" && this.memories?.available() && f.text?.trim()) {
+      const ctx: MemoryCtx = { userId, projectId: project, actor: author ? "agent" : "user", author };
+      memory = await this.memories.add(ctx, { text: f.text, title, type: f.type ?? "fact", pinned: f.pinned ?? false, scope: "project" });
+      memoryDetails = await this.memories.get({ userId, projectId: project, actor: author ? "agent" : "user", author }, memory.id);
+    }
+    const memoryText = memoryDetails?.text ?? f.text ?? "";
+    const memoryTitle = memoryDetails?.title || title;
     const r = await this.pool.query(
-      "INSERT INTO canvas_notes (user_id, project_id, text, color, x, y, w, h, agent_note_name, user_title, kind, author) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",
-      [userId, project, f.text ?? "", f.color ?? "yellow", f.x, f.y, f.w ?? 240, f.h ?? 160, f.agentNoteName ?? null, f.agentNoteName ? null : (f.title ?? null), f.kind ?? "note", author],
+      "INSERT INTO canvas_notes (user_id, project_id, text, color, x, y, w, h, agent_note_name, user_title, kind, author, memory_id, memory_type, memory_pinned, memory_author, memory_updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now()) RETURNING id",
+      [userId, project, memoryText, f.color ?? "yellow", f.x, f.y, f.w ?? 240, f.h ?? 160, f.agentNoteName ?? null, f.agentNoteName ? null : (memoryTitle || null), f.kind ?? "note", author, memory?.id ?? null, memoryDetails?.type ?? (memory ? (f.type ?? "fact") : null), memoryDetails?.pinned ?? (f.pinned ?? false), memoryDetails?.author ?? author],
     ).catch((e) => { throw f.agentNoteName && (e as { code?: string }).code === "23505" ? badRequest("A note named " + f.agentNoteName + " is already on this canvas", "duplicate_note") : e; });
     if (f.agentNoteName) await this.pushToAgentNote(userId, f.agentNoteName, f.text ?? "");
     return this.get(userId, r.rows[0].id);
@@ -200,16 +257,30 @@ export class CanvasNotes {
 
   async get(userId: string, id: string): Promise<CanvasNote> {
     if (!UUID.test(id)) throw notFound("Note not found");
-    const r = await this.pool.query(`SELECT ${COLS} FROM canvas_notes n WHERE n.id = $1 AND n.user_id = $2`, [id, userId]);
+    let r = await this.pool.query(`SELECT ${COLS} FROM canvas_notes n WHERE n.id = $1 AND n.user_id = $2`, [id, userId]);
     if (!r.rows[0]) throw notFound("Note not found");
-    return toNote(r.rows[0]);
+    let note = toNote(r.rows[0]);
+    if (note.memoryId && this.memories?.available()) {
+      const m = await this.memories.get({ userId, projectId: note.projectId, actor: "user" }, note.memoryId);
+      if (note.text !== m.text || (note.title ?? "") !== m.title || note.memoryType !== m.type || note.memoryPinned !== m.pinned || note.memoryAuthor !== m.author || note.memoryUpdatedAt !== m.updatedAt) {
+        await this.pool.query(
+          `UPDATE canvas_notes SET text = $2, user_title = CASE WHEN agent_note_name IS NULL THEN NULLIF($3, '') ELSE user_title END,
+             memory_type = $4, memory_pinned = $5, memory_author = $6, memory_updated_at = $7, updated_at = now()
+           WHERE id = $1 AND user_id = $8`,
+          [id, m.text, m.title, m.type, m.pinned, m.author, m.updatedAt, userId],
+        );
+        r = await this.pool.query(`SELECT ${COLS} FROM canvas_notes n WHERE n.id = $1 AND n.user_id = $2`, [id, userId]);
+        note = toNote(r.rows[0]);
+      }
+    }
+    return note;
   }
 
-  async patch(userId: string, id: string, body: unknown): Promise<CanvasNote> {
+  async patch(userId: string, id: string, body: unknown, actor: "user" | "agent" = "user", sessionId: string | null = null): Promise<CanvasNote> {
     if (!UUID.test(id)) throw notFound("Note not found");
     const f = parseNoteFields(body, false);
     if (f.agentNoteName !== undefined) delete f.agentNoteName; // a card never changes which agent note it mirrors
-    const current = f.title !== undefined ? await this.get(userId, id) : undefined;
+    const current = await this.get(userId, id);
     let renamed = false;
     if (f.title !== undefined && current) {
       if (current.agentNoteName) {
@@ -234,6 +305,38 @@ export class CanvasNotes {
     }
     if (f.x !== undefined || f.y !== undefined) sets.push("placed = true");
     if (f.title !== undefined && current && !current.agentNoteName) { values.push(f.title); sets.push("user_title = $" + values.length); }
+    if (f.type !== undefined) { values.push(f.type); sets.push("memory_type = $" + values.length); }
+    if (f.pinned !== undefined) { values.push(f.pinned); sets.push("memory_pinned = $" + values.length); }
+    if (this.memories?.available() && current.projectId && (f.text !== undefined || f.title !== undefined || f.type !== undefined || f.pinned !== undefined)) {
+      const ctx: MemoryCtx = { userId, projectId: current.projectId, actor, sessionId, author: current.author, cardAuthorized: actor === "agent" };
+      const nextText = f.text ?? current.text;
+      if (current.memoryId && f.text !== undefined && !f.text.trim()) {
+        const references = await this.pool.query("SELECT count(*)::int AS n FROM canvas_notes WHERE user_id = $1 AND memory_id = $2 AND id <> $3", [userId, current.memoryId, id]);
+        if (references.rows[0].n === 0) await this.memories.forget(ctx, current.memoryId, "Canvas card cleared");
+        sets.push("memory_id = NULL", "memory_type = NULL", "memory_pinned = false", "memory_author = NULL", "memory_updated_at = NULL");
+      } else if (current.memoryId) {
+        await this.memories.update(ctx, current.memoryId, {
+          ...(f.text !== undefined ? { text: f.text } : {}),
+          ...(f.title !== undefined ? { title: f.title ?? "" } : {}),
+          ...(f.type !== undefined ? { type: f.type } : {}),
+          ...(f.pinned !== undefined ? { pinned: f.pinned } : {}),
+        });
+        sets.push("memory_updated_at = now()");
+      } else if (nextText.trim()) {
+        const linked = await this.memories.add(ctx, {
+          text: nextText,
+          title: f.title ?? current.title ?? "",
+          type: f.type ?? current.memoryType ?? "fact",
+          pinned: f.pinned ?? current.memoryPinned,
+          scope: "project",
+        });
+        values.push(linked.id); sets.push("memory_id = $" + values.length);
+        values.push(f.type ?? current.memoryType ?? "fact"); sets.push("memory_type = $" + values.length);
+        values.push(f.pinned ?? current.memoryPinned); sets.push("memory_pinned = $" + values.length);
+        values.push(current.author); sets.push("memory_author = $" + values.length);
+        sets.push("memory_updated_at = now()");
+      }
+    }
     if (renamed && current?.agentNoteName && f.title) {
       await this.pool.query("UPDATE agent_notes SET name = $3, updated_at = now() WHERE user_id = $1 AND name = $2", [userId, current.agentNoteName, f.title]);
       await this.pool.query("UPDATE canvas_notes SET agent_note_name = $3, updated_at = now() WHERE user_id = $1 AND agent_note_name = $2", [userId, current.agentNoteName, f.title]);
@@ -258,9 +361,13 @@ export class CanvasNotes {
   }
 
   /** Returns the sessions the note was wired to, so their wired context can be refreshed. */
-  async remove(userId: string, id: string): Promise<string[]> {
+  async remove(userId: string, id: string, actor: "user" | "agent" = "user", sessionId: string | null = null): Promise<string[]> {
     if (!UUID.test(id)) throw notFound("Note not found");
     const note = await this.get(userId, id);
+    if (note.memoryId && this.memories?.available()) {
+      const references = await this.pool.query("SELECT count(*)::int AS n FROM canvas_notes WHERE user_id = $1 AND memory_id = $2 AND id <> $3", [userId, note.memoryId, id]);
+      if (references.rows[0].n === 0) await this.memories.forget({ userId, projectId: note.projectId, actor, sessionId, cardAuthorized: actor === "agent" }, note.memoryId, "Canvas card deleted");
+    }
     const r = await this.pool.query("DELETE FROM canvas_notes WHERE id = $1 AND user_id = $2", [id, userId]);
     if (!r.rowCount) throw notFound("Note not found");
     if (note.agentNoteName) {
@@ -346,7 +453,7 @@ export class CanvasNotes {
     if (note.kind === "system") throw new HttpError(403, "system_note_readonly", "This is a system note (rules for all agents): only the user can edit or delete it. Ask the user, or put your own notes in a memory or regular note");
     if (typeof text !== "string") throw badRequest("text required", "invalid_note");
     const next = append && note.text ? note.text + (note.text.endsWith("\n") ? "" : "\n") + text : text;
-    return this.patch(userId, note.id, { text: next });
+    return this.patch(userId, note.id, { text: next }, "agent", sessionId);
   }
 
   /** `floq sticky delete`: removes a note or memory card the agent can see. System notes are the user's rules; a card the agent cannot see is reported as missing. */
@@ -355,7 +462,7 @@ export class CanvasNotes {
     try { note = await this.agentRead(userId, sessionId, id); }
     catch (e) { if (e instanceof HttpError && e.status === 403) throw notFound("Note not found"); throw e; }
     if (note.kind === "system") throw new HttpError(403, "system_note_readonly", "This is a system note (rules for all agents): only the user can edit or delete it. Ask the user, or delete one of your own memory or regular notes");
-    const sessionIds = await this.remove(userId, note.id);
+    const sessionIds = await this.remove(userId, note.id, "agent", sessionId);
     return { note, sessionIds };
   }
 
@@ -380,6 +487,13 @@ export class CanvasNotes {
   async agentNoteDelete(userId: string, name: unknown): Promise<{ sessionIds: string[] }> {
     if (typeof name !== "string" || !AGENT_NOTE_NAME.test(name)) throw badRequest("note name must be 1-80 chars of letters, digits, space, . _ -", "invalid_note");
     const links = await this.pool.query("SELECT DISTINCT k.session_id FROM canvas_note_links k JOIN canvas_notes n ON n.id = k.note_id WHERE n.user_id = $1 AND n.agent_note_name = $2", [userId, name]);
+    if (this.memories?.available()) {
+      const memoryRows = await this.pool.query("SELECT id, project_id, memory_id FROM canvas_notes WHERE user_id = $1 AND agent_note_name = $2 AND memory_id IS NOT NULL", [userId, name]);
+      for (const card of memoryRows.rows as Array<{ id: string; project_id: string | null; memory_id: string }>) {
+        const remaining = await this.pool.query("SELECT count(*)::int AS n FROM canvas_notes WHERE user_id = $1 AND memory_id = $2 AND agent_note_name IS DISTINCT FROM $3", [userId, card.memory_id, name]);
+        if (remaining.rows[0].n === 0) await this.memories.forget({ userId, projectId: card.project_id, actor: "user" }, card.memory_id, "Canvas card deleted");
+      }
+    }
     const cards = await this.pool.query("DELETE FROM canvas_notes WHERE user_id = $1 AND agent_note_name = $2", [userId, name]);
     const row = await this.pool.query("DELETE FROM agent_notes WHERE user_id = $1 AND name = $2", [userId, name]);
     if (!row.rowCount && !cards.rowCount) throw notFound("No shared note named " + name + " (see: floq note list)");
@@ -393,20 +507,6 @@ export class CanvasNotes {
     const input = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
     // `system` notes are the user's rules for every agent in every project: agents can never mint them.
     if (input.kind === "system") throw new HttpError(403, "system_note_readonly", "System notes are the user's rules for all agents: only the user can create them. Use kind memory or a regular note");
-    // Memory enabled: durable project facts live in the memory store. Unreachable store or empty text: the legacy card (imported later).
-    if (input.kind === "memory" && this.memories?.available() && typeof input.text === "string" && input.text.trim()) {
-      try {
-        const ctx: MemoryCtx = { userId, projectId: s.project_id ?? null, sessionId, actor: "agent", author: s.title || "agent" };
-        let first: { id: string; action: string } | null = null;
-        for (const fact of splitFacts(input.text)) { const r = await this.memories.add(ctx, { text: fact, type: "fact", scope: "project" }); first ??= r; }
-        if (first) {
-          const now = new Date().toISOString();
-          return { id: first.id, projectId: s.project_id ?? null, text: input.text, color: "yellow", kind: "memory", author: s.title || "agent", x: 0, y: 0, w: 240, h: 160, linkedSessionIds: [], title: null, agentNoteName: null, placed: true, createdAt: now, updatedAt: now, redirected: "memory" } as CanvasNote & { redirected: "memory" };
-        }
-      } catch (error) {
-        if (!(error instanceof HttpError && error.status === 503)) throw error;
-      }
-    }
     const anchor = (await this.agentList(userId, sessionId)).filter((n) => n.projectId === (s.project_id ?? null)).pop();
     const note = await this.create(userId, s.project_id ?? "none", { w: 240, h: 160, ...input, x: input.x ?? (anchor ? anchor.x + anchor.w + 30 : 0), y: input.y ?? (anchor ? anchor.y : 0) }, s.title || "agent");
     return note.kind === "note" ? this.link(userId, note.id, sessionId) : note;

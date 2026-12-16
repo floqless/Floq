@@ -23,6 +23,33 @@ export interface ImportTarget {
 }
 export type RawCommand = (...args: Array<string | number>) => Promise<unknown>;
 
+/** Link existing project cards to durable memories without removing or changing the original canvas rows. */
+export async function migrateCanvasNotesToMemories(pool: pg.Pool, memories: ImportTarget): Promise<number> {
+  if (!memories.enabled() || !memories.available()) return 0;
+  const rows = (await pool.query(
+    `SELECT id, user_id, project_id, text, author, COALESCE(agent_note_name, user_title, '') AS title
+     FROM canvas_notes WHERE project_id IS NOT NULL AND kind <> 'system' AND memory_id IS NULL
+       AND length(btrim(text)) > 0 ORDER BY user_id, created_at`,
+  )).rows as Array<{ id: string; user_id: string; project_id: string; text: string; author: string | null; title: string }>;
+  let linked = 0;
+  for (const note of rows) {
+    try {
+      const ctx: MemoryCtx = { userId: note.user_id, projectId: note.project_id, actor: note.author ? "agent" : "user", author: note.author };
+      const result = await memories.add(ctx, { text: note.text, title: note.title, type: "fact", pinned: false, scope: "project" });
+      await pool.query(
+        `UPDATE canvas_notes SET memory_id = $2, memory_type = 'fact', memory_pinned = false,
+           memory_author = $3, memory_updated_at = now() WHERE id = $1 AND memory_id IS NULL`,
+        [note.id, result.id, note.author],
+      );
+      linked++;
+    } catch (error) {
+      if (!memories.available()) return linked;
+      log.warn("memory.canvas_note_migration_failed", { noteId: note.id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
+    }
+  }
+  return linked;
+}
+
 const BULLET = /^\s*(?:[-*•]|\d+[.)])\s+/;
 
 /** One fact per blank-line paragraph; a paragraph with two or more bullets becomes one fact per bullet. Each fact <= MEMORY_MAX_TEXT. */
@@ -93,7 +120,7 @@ export function startMemoryImport(pool: pg.Pool, memories: ImportTarget, raw: Ra
   const tick = async () => {
     if (stopped) return;
     let ok = false;
-    try { ok = await importMemoryNotes(pool, memories, raw); }
+    try { await migrateCanvasNotesToMemories(pool, memories); ok = await importMemoryNotes(pool, memories, raw); }
     catch (error) { log.warn("memory.import_failed", { error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }); }
     if (!ok && !stopped) { timer = setTimeout(() => void tick(), intervalMs); timer.unref?.(); }
   };
