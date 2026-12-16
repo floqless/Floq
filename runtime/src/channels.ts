@@ -37,6 +37,8 @@ export class Channels {
   private delivered = new Set<string>();
   private turnRoots = new Map<string, string>();
   private roots = new Map<string, { hops: number; active: number; capPosted: boolean }>();
+  /** One channel turn per agent at a time: two queued messages to a busy agent would otherwise both capture its next reply. */
+  private targetQueues = new Map<string, Promise<void>>();
   constructor(private pool: pg.Pool, private manager: Manager, private orchestrator: Orchestrator) {}
 
   private async channel(userId: string, id: string, includeArchived = false): Promise<ChannelRow> {
@@ -120,10 +122,19 @@ export class Channels {
     if (mentions.length) for (const target of mentions) void this.deliver(userId,c,target,`post:${message.id}`,body.trim(),rootId,authorId);
     return { message };
   }
-  private async deliver(userId: string, c: ChannelRow, targetId: string, deliveryId: string, text: string, rootId: string, fromId?: string) {
-    if (fromId === targetId) return;
+  private deliver(userId: string, c: ChannelRow, targetId: string, deliveryId: string, text: string, rootId: string, fromId?: string): Promise<void> {
+    // Count the root before queueing: the parent's turn may finish (and would drop an idle root) before this delivery starts.
     const root = this.roots.get(rootId) ?? { hops: 0, active: 0, capPosted: false };
-    this.roots.set(rootId,root); root.active++;
+    this.roots.set(rootId, root); root.active++;
+    const queueKey = userId + ":" + targetId;
+    const next = (this.targetQueues.get(queueKey) ?? Promise.resolve()).then(() => this.deliverNow(userId, c, targetId, deliveryId, text, rootId, fromId)).catch(() => undefined);
+    this.targetQueues.set(queueKey, next);
+    void next.then(() => { if (this.targetQueues.get(queueKey) === next) this.targetQueues.delete(queueKey); });
+    return next;
+  }
+  private async deliverNow(userId: string, c: ChannelRow, targetId: string, deliveryId: string, text: string, rootId: string, fromId?: string) {
+    const root = this.roots.get(rootId)!;
+    if (fromId === targetId) { root.active--; if (!root.active) this.roots.delete(rootId); return; }
     if (fromId) {
       if (root.hops >= 20) {
         if (!root.capPosted) { root.capPosted = true; await this.insertMessage(c.id,"system",null,"Stopped routing after 20 agent-to-agent handoffs."); }
@@ -160,6 +171,7 @@ export class Channels {
       active.delete(targetId); if (!active.size) this.working.delete(c.id);
       if (this.turnRoots.get(turnKey) === rootId) this.turnRoots.delete(turnKey);
       root.active--; if (!root.active) this.roots.delete(rootId);
+      this.delivered.delete(onceKey);
     }
   }
   async stop(userId: string, id: string) {
