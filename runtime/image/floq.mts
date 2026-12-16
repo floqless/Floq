@@ -13,6 +13,7 @@
 //   floq wait <UUID|Name> [--timeout S] [--chars N|--full]   block until the agent is idle, print its last reply
 //   floq check <UUID|Name> [--chars N|--full]   status line plus the agent's last full reply (terminal tail while it works)
 //   floq note list | read N | write N TEXT | append N TEXT | delete N
+//   floq channel list | read ID [--after SEQ] | post ID TEXT|--file PATH
 //   floq memory add "TEXT"|- [--title T] [--type fact|decision|procedure|episode] [--user] [--pin] | search "QUERY" [--type T] [--k N] | list [--type T] [--pinned] | read ID | update ID [--text T|-] [--title T] [--type T] [--pin|--unpin] | forget ID [--reason R]   long-term project memory
 //   floq sticky list | read ID | write ID TEXT|- | append ID TEXT|- | delete ID | new [TEXT|-] [--color C] [--kind note|memory|system]   canvas notes: wired to this agent, plus the project's memory/system notes
 //   floq recruit "Name" [--provider claude|codex|opencode|antigravity] [--model ID] [--cwd DIR] [--role ID|TEXT] [--isolated] [--skill NAME[,NAME]]   (orchestrator only)
@@ -723,6 +724,27 @@ switch (command) {
     } else if (sub === "delete" && name && text.length === 0) {
       await call("notes/delete", { name });
       console.log("ok");
+    } else usage();
+    break;
+  }
+  case "channel": {
+    const [sub, id, ...parts] = positional;
+    if (sub === "list" && id === undefined) {
+      const r = await call<{ channels: { id: string; name: string; projectId: string | null }[] }>("channels/list");
+      for (const c of r.channels) console.log(`${c.id}  ${c.name}${c.projectId ? `  project ${c.projectId}` : ""}`);
+      if (!r.channels.length) console.log("no channels");
+    } else if (sub === "read" && id && parts.length === 0) {
+      const after = named.after === undefined ? 0 : Number(named.after);
+      if (!Number.isSafeInteger(after) || after < 0) { console.error("floq: --after must be a non-negative integer"); process.exit(2); }
+      const r = await call<{ messages: { seq: number; authorKind: string; authorId: string | null; body: string; createdAt: string }[]; working: string[] }>("channels/read", { id, after });
+      for (const m of r.messages) console.log(`#${m.seq} ${m.authorKind}${m.authorId ? ` ${m.authorId}` : ""}  ${m.body}`);
+      if (!r.messages.length) console.log("no new messages");
+      if (r.working.length) console.error("working: " + r.working.join(", "));
+    } else if (sub === "post" && id && ((parts.length > 0 && named.file === undefined) || (parts.length === 0 && typeof named.file === "string"))) {
+      let body: string;
+      try { body = typeof named.file === "string" ? readBriefFile(named.file) : parts.join(" "); } catch (error) { console.error("floq: " + errorMessage(error)); process.exit(2); }
+      await call("channels/post", { id, body });
+      console.log("posted");
     } else usage();
     break;
   }

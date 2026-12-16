@@ -45,6 +45,32 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
       last_active_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       slept_at TIMESTAMPTZ
     );
+    CREATE TABLE IF NOT EXISTS floq_channels (
+      id UUID PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      project_id UUID,
+      name TEXT NOT NULL,
+      owner_session_id UUID NOT NULL,
+      archived_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS floq_channels_user_idx ON floq_channels(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS floq_channel_members (
+      channel_id UUID NOT NULL REFERENCES floq_channels(id) ON DELETE CASCADE,
+      session_id UUID NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+      PRIMARY KEY(channel_id, session_id)
+    );
+    CREATE TABLE IF NOT EXISTS floq_channel_messages (
+      id UUID PRIMARY KEY,
+      channel_id UUID NOT NULL REFERENCES floq_channels(id) ON DELETE CASCADE,
+      seq BIGSERIAL NOT NULL,
+      author_kind TEXT NOT NULL CHECK (author_kind IN ('user','agent','system')),
+      author_session_id UUID,
+      body TEXT NOT NULL,
+      mentions UUID[] NOT NULL DEFAULT '{}',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS floq_channel_messages_channel_seq_idx ON floq_channel_messages(channel_id, seq);
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS provider_session_id TEXT;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS codex_account_id TEXT;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS title_locked BOOLEAN NOT NULL DEFAULT FALSE;

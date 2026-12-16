@@ -700,6 +700,33 @@ export class Orchestrator {
     return { status: "done", output: turn?.reply ? await this.scrub(userId, [targetId], turn.reply) : "" };
   }
 
+  /** Background capture for a channel delivery. Unlike askExternal, this watches up to 30 minutes and never blocks an HTTP request. */
+  async watchChannelTurn(userId: string, targetId: string, afterPrompts: number, timeoutMs: number, waitForPrompt = false): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }> {
+    const deadline = Date.now() + Math.min(Math.max(timeoutMs, 1_000), 30 * 60_000);
+    let live = this.manager.findLive(targetId, userId);
+    while (!live?.isAlive && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, POLL_MS));
+      live = this.manager.findLive(targetId, userId);
+    }
+    if (!live?.isAlive) return { status: "exit", output: "" };
+    // A queued delivery may be waiting behind an already-running turn. Do not capture that turn's reply; wait until
+    // the outbox types this delivery and it appears as a new transcript prompt.
+    while (waitForPrompt && (this.manager.readAgentTurn(targetId, userId)?.prompts ?? 0) <= afterPrompts && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, POLL_MS));
+      live = this.manager.findLive(targetId, userId);
+      if (!live?.isAlive) {
+        while (!live?.isAlive && Date.now() < deadline) { await new Promise((r) => setTimeout(r, POLL_MS)); live = this.manager.findLive(targetId, userId); }
+      }
+    }
+    if (Date.now() >= deadline) return { status: "timeout", output: "" };
+    if (!live?.isAlive) return { status: "exit", output: "" };
+    const { why, turn } = await this.awaitTurn(live, userId, afterPrompts, deadline - Date.now(), Date.now());
+    if (why === "done" && turn?.reply) return { status: "done", output: await this.scrub(userId, [targetId], turn.reply) };
+    if (why === "waiting-for-input") return { status: "waiting-for-input", output: "" };
+    if (why === "timeout") return { status: "timeout", output: "" };
+    return { status: "exit", output: "" };
+  }
+
   /**
    * Subagent -> orchestrator, structured and cheap (`floq progress`, `floq ask-parent`). Stored per session with a
    * cursor. `blocked`, `done` and questions are also pushed as ONE line into the parent's terminal (via the outbox,

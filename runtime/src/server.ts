@@ -71,6 +71,7 @@ import { UpdateService, updatesConfigFromEnv } from "./updates.js";
 import { ProjectTasks } from "./projectTasks.js";
 import { Automations } from "./automations.js";
 import { resolveTimeZone } from "./timezone.js";
+import { Channels } from "./channels.js";
 
 const startedAt = new Date().toISOString();
 const SESSION_PATH = /^\/v1\/sessions\/([\w-]+)(?:\/(stream|input|resize|interrupt|resume|sleep|ready))?$/;
@@ -134,6 +135,7 @@ function toolkitProvider(provider: string): "claude" | "codex" {
 }
 
 export function createRuntimeServer({ config, setupToken: setupTokenDep, manager, auth, settings, github, vault, orchestrator, links, notes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, projectTasks: sharedProjectTasks, automations: sharedAutomations, shards, plugins, whatsapp, browser, browserLinks, notifications: sharedNotifications }: Deps) {
+  const channels = new Channels(pool, manager, orchestrator);
   const projectTasks = sharedProjectTasks ?? new ProjectTasks(pool);
   const automations = sharedAutomations ?? new Automations(pool, projectTasks);
   const sessionCreates = new IdempotencyCache<Awaited<ReturnType<SessionManager["create"]>>>();
@@ -911,6 +913,12 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           if (typeof body.name === "string") await notes.mirrorAgentNote(userId, sessionId, body.name).catch((e) => log.warn("note.mirror.failed", { userId, error: String(e) }));
           return send(res, 200, written);
         }
+        case "channels/list":
+          return send(res, 200, await channels.agentList(userId, sessionId));
+        case "channels/read":
+          return send(res, 200, await channels.agentRead(userId, sessionId, String(body.id ?? ""), Math.max(0, Number(body.after) || 0)));
+        case "channels/post":
+          return send(res, 200, await channels.postAgent(userId, String(body.id ?? ""), sessionId, body.body));
         default:
           throw notFound();
       }
@@ -1051,6 +1059,29 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     const orgHeader = req.headers["x-floq-organization"];
     let activeOrgPromise: Promise<string> | undefined;
     const activeOrg = () => (activeOrgPromise ??= organizations.resolveActive(userId, Array.isArray(orgHeader) ? orgHeader[0] : orgHeader));
+
+    // Floq Channels: user scoped team chats. Message delivery and transcript collection run in background watchers.
+    if (url.pathname === "/v1/channels" && method === "GET") return send(res, 200, await channels.list(userId, url.searchParams.get("projectId")));
+    if (url.pathname === "/v1/channels" && method === "POST") {
+      const body = await readJson<Record<string, unknown>>(req);
+      if (typeof body.projectId === "string") await manager.requireProject(userId, await activeOrg(), body.projectId);
+      return send(res, 201, await channels.create(userId, body));
+    }
+    const channelMatch = /^\/v1\/channels\/([0-9a-f-]{36})(?:\/(messages|stop))?$/i.exec(url.pathname);
+    if (channelMatch) {
+      const id = channelMatch[1]!;
+      if (!channelMatch[2] && method === "PATCH") return send(res, 200, await channels.patch(userId, id, await readJson<Record<string, unknown>>(req)));
+      if (channelMatch[2] === "messages" && method === "GET") {
+        const after = Math.max(0, Number(url.searchParams.get("after")) || 0);
+        const limit = clampInt(Number(url.searchParams.get("limit")) || 100, 1, 100);
+        return send(res, 200, await channels.messages(userId,id,after,limit));
+      }
+      if (channelMatch[2] === "messages" && method === "POST") {
+        const body = await readJson<Record<string, unknown>>(req);
+        return send(res, 201, await channels.postUser(userId,id,body.body));
+      }
+      if (channelMatch[2] === "stop" && method === "POST") return send(res, 200, await channels.stop(userId,id));
+    }
 
     if (url.pathname === "/v1/ag-ui/tokens" && method === "GET") return send(res, 200, { tokens: await agUiTokens.list(userId) });
     if (url.pathname === "/v1/ag-ui/tokens" && method === "POST") {
