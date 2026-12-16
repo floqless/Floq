@@ -10,6 +10,7 @@ import { cn } from "cn";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import type { FileEntry, FileListing } from "@/lib/runtime/workspace-files";
 import { errorMessage } from "@/lib/runtime/store";
+import { workspaceFileCreateParent } from "@/lib/workspace-file-target";
 import { FileIcon, FolderIcon } from "./file-icons";
 import { buildTreeStatus, hasGitChanges, publishGitChanges, STATUS_BADGE_TONE, STATUS_NAME_TONE, useGitChanges } from "./git-status";
 import { GROUP_LETTER, type ChangeGroup } from "./diff-parse";
@@ -122,6 +123,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
   const [selected, setSelected] = useState<string | null>(null);
   const [dialogPath, setDialogPath] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [treeFocused, setTreeFocused] = useState(false);
   const [menuItem, setMenuItem] = useState<FileEntry | null>(null);
@@ -197,16 +199,10 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
     for (const target of targets) client.gitChanges(target.sessionId).then((result) => publishGitChanges(target.id, result)).catch(() => {});
   }
 
-  /** The folder a new item goes into: the folder itself, or the parent of a file. */
-  const parentOf = (item: FileEntry) => {
-    if (item.type === "dir") return item.path;
-    const { id, rel } = splitTreePath(item.path);
-    return treePath(id, rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
-  };
-
   function startCreate(kind: "file" | "dir", anchor?: FileEntry | null) {
-    const base = anchor ?? nodes.find((node) => node.item.path === (cursor ?? selected))?.item ?? (selected ? { name: "", path: selected, type: "file" as const } : undefined);
-    const parent = base ? parentOf(base) : treePath(targets[0]?.id ?? "", "");
+    const path = anchor?.path ?? hovered ?? cursor ?? selected;
+    const base = anchor ?? nodes.find((node) => node.item.path === path)?.item;
+    const parent = workspaceFileCreateParent(base, treePath(targets[0]?.id ?? "", ""));
     if (!targets.some((target) => target.id === splitTreePath(parent).id)) return;
     creatingRef.current = { parent, kind }; // set now so the closing context menu does not steal focus back
     setQuery("");
@@ -414,7 +410,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
                 const { rel: itemRel } = splitTreePath(item.path);
                 const dir = itemRel.includes("/") ? itemRel.slice(0, itemRel.lastIndexOf("/")) : "";
                 return (
-                  <div key={item.path} id={`files-row-${index}`} data-tree-path={item.path} role="treeitem" aria-selected={selected === item.path} title={splitTreePath(item.path).rel || item.name} onClick={() => activate(item)} className={cn("flex h-6 min-w-0 cursor-pointer items-center gap-1.5 px-2 text-xs hover:bg-muted/60", selected === item.path && "bg-accent text-accent-foreground", treeFocused && cursor === item.path && "ring-1 ring-ring ring-inset")}>
+                  <div key={item.path} id={`files-row-${index}`} data-tree-path={item.path} role="treeitem" aria-selected={selected === item.path} title={splitTreePath(item.path).rel || item.name} onPointerEnter={() => setHovered(item.path)} onClick={() => activate(item)} className={cn("flex h-6 min-w-0 cursor-pointer items-center gap-1.5 px-2 text-xs hover:bg-muted/60", selected === item.path && "bg-accent text-accent-foreground", treeFocused && cursor === item.path && "ring-1 ring-ring ring-inset")}>
                     {item.type === "dir" ? <FolderIcon /> : <FileIcon name={item.name} />}
                     <span className={cn("min-w-0 truncate", nameTone(statusOf(item)))}>{item.name}</span>
                     {dir && <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{dir}</span>}
@@ -454,6 +450,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
                   aria-selected={selected === item.path}
                   title={splitTreePath(item.path).rel || item.name}
                   onClick={() => activate(item)}
+                  onPointerEnter={() => setHovered(item.path)}
                   style={{ paddingLeft: pad }}
                   className={cn("relative flex h-6 cursor-pointer items-center gap-1 pr-2 text-xs hover:bg-muted/60", selected === item.path && "bg-accent text-accent-foreground", treeFocused && cursor === item.path && "ring-1 ring-ring ring-inset")}
                 >
