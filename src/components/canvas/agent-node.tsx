@@ -102,7 +102,7 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
           <Button type="button" variant="ghost" size="icon-xs" className="nodrag nopan size-7 shrink-0" aria-label={collapsed ? "Expand" : "Collapse"} title={collapsed ? "Expand mirror" : "Collapse mirror"} onClick={() => ctx.toggleCollapse(id)}>
             {collapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
           </Button>
-          <span className="inline-flex shrink-0" title={STATE_LABEL[session.state].text}><AgentAvatar session={session} size={20} /></span>
+          <span className="inline-flex shrink-0" title={STATE_LABEL[session.state].text}><AgentAvatar session={session} size={20} badge={false} /></span>
           <ProviderMark provider={session.provider} />
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={[session.title, parentNote, decisionHint].filter(Boolean).join(" · ")}>{session.title}</span>
           <ActivityIndicator session={session} />

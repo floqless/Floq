@@ -401,7 +401,7 @@ export default function TerminalPanel() {
                         >
                             {split && session && (
                                 <div className="absolute inset-x-0 top-0 z-20 flex h-7 items-center gap-1.5 border-b border-border bg-background px-2 text-xs">
-                                    <AgentAvatar session={session} size={20} />
+                                    <AgentAvatar session={session} size={20} badge={false} />
                                     <ProviderMark provider={session.provider} />
                                     <span className={cn("size-1.5 shrink-0 rounded-full", STATE_DOT[session.state])} title={session.state} />
                                     <span className="min-w-0 flex-1 truncate">{session.title}</span>

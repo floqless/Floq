@@ -19,7 +19,7 @@ function surfaceColor(el: HTMLElement | null): string | null {
  * tucked fully inside the bottom-right corner, ringed in the surrounding surface colour so it never smudges
  * the eyes. Settings > Appearance > Robot avatars off shows the provider logo alone.
  */
-export function AgentAvatar({ session, size = 20, className }: { session: { id: string; provider: ProviderId }; size?: number; className?: string }) {
+export function AgentAvatar({ session, size = 20, className, badge: showBadge = true }: { session: { id: string; provider: ProviderId }; size?: number; className?: string; /** false where the provider logo already sits next to the avatar */ badge?: boolean }) {
     const [pref] = useAvatarPreference();
     const ref = useRef<HTMLSpanElement>(null);
     useLayoutEffect(() => {
@@ -32,10 +32,10 @@ export function AgentAvatar({ session, size = 20, className }: { session: { id: 
     return (
         <span ref={ref} data-agent-avatar={session.id} className={cn("relative inline-block shrink-0", className)} style={{ width: size, height: size }}>
             <span className="block size-full" dangerouslySetInnerHTML={{ __html: robotAvatarSvg(session.id, size >= 24) }} />
-            <span data-avatar-badge="" className="absolute right-0 bottom-0 grid place-items-center rounded-full bg-[var(--avatar-ring,var(--card))]"
+            {showBadge && <span data-avatar-badge="" className="absolute right-0 bottom-0 grid place-items-center rounded-full bg-[var(--avatar-ring,var(--card))]"
                 style={{ width: badge, height: badge, padding: ring }}>
                 <ProviderIcon provider={session.provider} className="size-full" />
-            </span>
+            </span>}
         </span>
     );
 }

@@ -56,7 +56,7 @@ export default function TerminalDialog({ session, waking, onClose, onFullView, o
         {session && (
           <>
             <FloqSurface className="terminal-dialog-toolbar flex h-12 shrink-0 items-center gap-2 rounded-t-[inherit] rounded-b-none border-b border-border/70 px-3">
-              <AgentAvatar session={session} size={20} />
+              <AgentAvatar session={session} size={20} badge={false} />
               <ProviderMark provider={session.provider} />
               <DialogTitle className="min-w-0 flex-1 truncate text-sm font-medium leading-none" title={session.title}>{session.title}</DialogTitle>
               <DialogDescription className="sr-only">{PROVIDER_LABEL[session.provider]} terminal</DialogDescription>
