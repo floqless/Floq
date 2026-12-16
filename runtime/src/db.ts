@@ -615,6 +615,7 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     WHERE jsonb_typeof(s.settings) IS DISTINCT FROM 'object'
        OR jsonb_typeof(s.settings->'__kv') IS DISTINCT FROM 'object'
   `);
+
 }
 
 /**
@@ -777,5 +778,67 @@ async function migrateOrganizations(pool: pg.Pool): Promise<void> {
       agent_session_id UUID,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+  `);
+  // Channels own the new task and automation model. Legacy tables remain intact;
+  // legacy ids make this startup migration safe to run repeatedly.
+  await pool.query(`
+    ALTER TABLE floq_channels ALTER COLUMN owner_session_id DROP NOT NULL;
+    ALTER TABLE floq_channels ADD COLUMN IF NOT EXISTS paused BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE floq_channels ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE;
+    CREATE UNIQUE INDEX IF NOT EXISTS floq_channels_default_project_idx ON floq_channels(project_id) WHERE is_default;
+    ALTER TABLE floq_channel_messages ADD COLUMN IF NOT EXISTS thread_id UUID;
+    ALTER TABLE floq_channel_messages ADD COLUMN IF NOT EXISTS reactions JSONB NOT NULL DEFAULT '{}'::jsonb;
+    CREATE TABLE IF NOT EXISTS floq_channel_threads (
+      id UUID PRIMARY KEY, channel_id UUID NOT NULL REFERENCES floq_channels(id) ON DELETE CASCADE,
+      title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','in_progress','blocked','done','cancelled')),
+      priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('low','normal','high','urgent')),
+      assignee_session_id UUID, due_at TIMESTAMPTZ, run_at TIMESTAMPTZ, created_by TEXT NOT NULL,
+      routine_id UUID, legacy_task_id UUID UNIQUE, position DOUBLE PRECISION NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), completed_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS floq_channel_threads_channel_idx ON floq_channel_threads(channel_id,status,position);
+    CREATE INDEX IF NOT EXISTS floq_channel_threads_run_idx ON floq_channel_threads(run_at) WHERE status='open' AND run_at IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS floq_channel_routines (
+      id UUID PRIMARY KEY, channel_id UUID NOT NULL REFERENCES floq_channels(id) ON DELETE CASCADE,
+      title TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      schedule JSONB NOT NULL, catch_up TEXT NOT NULL DEFAULT 'once' CHECK(catch_up IN ('skip','once')),
+      target_session_id UUID, next_run_at TIMESTAMPTZ, last_run_at TIMESTAMPTZ, last_status TEXT,
+      run_count INTEGER NOT NULL DEFAULT 0, legacy_automation_id UUID UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS floq_channel_routines_due_idx ON floq_channel_routines(next_run_at) WHERE enabled AND next_run_at IS NOT NULL;
+  `);
+  await pool.query(`
+    INSERT INTO floq_channels(id,user_id,project_id,name,owner_session_id,is_default)
+    SELECT gen_random_uuid(), p.user_id, p.id, 'Tasks',
+      CASE WHEN EXISTS(SELECT 1 FROM agent_sessions s WHERE s.id=ps.agent_session_id AND s.archived_at IS NULL) THEN ps.agent_session_id ELSE NULL END,
+      TRUE
+    FROM floq_projects p LEFT JOIN project_task_settings ps ON ps.project_id=p.id
+    WHERE EXISTS(SELECT 1 FROM project_tasks t WHERE t.project_id=p.id)
+       OR EXISTS(SELECT 1 FROM automations a WHERE a.project_id=p.id)
+    ON CONFLICT DO NOTHING;
+    INSERT INTO floq_channel_threads(id,channel_id,title,status,priority,assignee_session_id,due_at,run_at,created_by,routine_id,legacy_task_id,position,created_at,updated_at,completed_at)
+    SELECT t.id,c.id,t.title,CASE WHEN t.status='todo' THEN 'open' ELSE t.status END,t.priority,t.assignee_session_id,t.due_at,t.run_at,t.created_by,t.automation_id,t.id,t.position,t.created_at,t.updated_at,t.completed_at
+    FROM project_tasks t JOIN floq_channels c ON c.project_id=t.project_id AND c.is_default
+    WHERE NOT EXISTS(SELECT 1 FROM floq_channel_threads x WHERE x.legacy_task_id=t.id);
+    INSERT INTO floq_channel_messages(id,channel_id,thread_id,author_kind,body,created_at)
+    SELECT gen_random_uuid(),c.id,t.id,'user',t.description,t.created_at FROM project_tasks t
+    JOIN floq_channel_threads th ON th.legacy_task_id=t.id JOIN floq_channels c ON c.id=th.channel_id
+    WHERE length(t.description)>0 AND NOT EXISTS(SELECT 1 FROM floq_channel_messages m WHERE m.thread_id=th.id);
+    INSERT INTO floq_channel_messages(id,channel_id,thread_id,author_kind,body,created_at)
+    SELECT gen_random_uuid(),c.id,th.id,'system',e.actor || ': ' || e.text,e.at
+    FROM task_events e JOIN floq_channel_threads th ON th.legacy_task_id=e.task_id JOIN floq_channels c ON c.id=th.channel_id
+    WHERE NOT EXISTS(SELECT 1 FROM floq_channel_messages m WHERE m.thread_id=th.id AND m.body=e.actor || ': ' || e.text AND m.created_at=e.at);
+    INSERT INTO floq_channel_routines(id,channel_id,title,instructions,enabled,schedule,catch_up,target_session_id,next_run_at,last_run_at,last_status,run_count,legacy_automation_id,created_at,updated_at)
+    SELECT a.id,c.id,a.title,a.instructions,a.enabled,a.schedule,a.catch_up,c.owner_session_id,a.next_run_at,a.last_run_at,a.last_status,a.run_count,a.id,a.created_at,a.updated_at
+    FROM automations a JOIN floq_channels c ON c.project_id=a.project_id AND c.is_default
+    WHERE NOT EXISTS(SELECT 1 FROM floq_channel_routines r WHERE r.legacy_automation_id=a.id);
+    INSERT INTO floq_channel_members(channel_id,session_id)
+    SELECT c.id,t.assignee_session_id FROM floq_channels c JOIN project_tasks t ON t.project_id=c.project_id
+    JOIN agent_sessions s ON s.id=t.assignee_session_id AND s.archived_at IS NULL
+    WHERE c.is_default AND t.assignee_session_id IS NOT NULL ON CONFLICT DO NOTHING;
+    INSERT INTO floq_channel_members(channel_id,session_id)
+    SELECT c.id,c.owner_session_id FROM floq_channels c JOIN agent_sessions s ON s.id=c.owner_session_id AND s.archived_at IS NULL
+    WHERE c.is_default AND c.owner_session_id IS NOT NULL ON CONFLICT DO NOTHING;
   `);
 }
