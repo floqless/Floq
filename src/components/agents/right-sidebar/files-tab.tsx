@@ -10,7 +10,7 @@ import { cn } from "cn";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import type { FileEntry, FileListing } from "@/lib/runtime/workspace-files";
 import { errorMessage } from "@/lib/runtime/store";
-import { workspaceFileCreateParent } from "@/lib/workspace-file-target";
+import { workspaceFileCreateParent, workspaceFileCreateTarget } from "@/lib/workspace-file-target";
 import { FileIcon, FolderIcon } from "./file-icons";
 import { buildTreeStatus, hasGitChanges, publishGitChanges, STATUS_BADGE_TONE, STATUS_NAME_TONE, useGitChanges } from "./git-status";
 import { GROUP_LETTER, type ChangeGroup } from "./diff-parse";
@@ -123,7 +123,6 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
   const [selected, setSelected] = useState<string | null>(null);
   const [dialogPath, setDialogPath] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [hovered, setHovered] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [treeFocused, setTreeFocused] = useState(false);
   const [menuItem, setMenuItem] = useState<FileEntry | null>(null);
@@ -200,8 +199,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
   }
 
   function startCreate(kind: "file" | "dir", anchor?: FileEntry | null) {
-    const path = anchor?.path ?? hovered ?? cursor ?? selected;
-    const base = anchor ?? nodes.find((node) => node.item.path === path)?.item;
+    const base = workspaceFileCreateTarget(anchor, cursor, selected, nodes.map((node) => node.item));
     const parent = workspaceFileCreateParent(base, treePath(targets[0]?.id ?? "", ""));
     if (!targets.some((target) => target.id === splitTreePath(parent).id)) return;
     creatingRef.current = { parent, kind }; // set now so the closing context menu does not steal focus back
@@ -410,10 +408,14 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
                 const { rel: itemRel } = splitTreePath(item.path);
                 const dir = itemRel.includes("/") ? itemRel.slice(0, itemRel.lastIndexOf("/")) : "";
                 return (
-                  <div key={item.path} id={`files-row-${index}`} data-tree-path={item.path} role="treeitem" aria-selected={selected === item.path} title={splitTreePath(item.path).rel || item.name} onPointerEnter={() => setHovered(item.path)} onClick={() => activate(item)} className={cn("flex h-6 min-w-0 cursor-pointer items-center gap-1.5 px-2 text-xs hover:bg-muted/60", selected === item.path && "bg-accent text-accent-foreground", treeFocused && cursor === item.path && "ring-1 ring-ring ring-inset")}>
+                  <div key={item.path} id={`files-row-${index}`} data-tree-path={item.path} role="treeitem" aria-selected={selected === item.path} title={splitTreePath(item.path).rel || item.name} onClick={() => activate(item)} className={cn("group flex h-6 min-w-0 cursor-pointer items-center gap-1.5 px-2 text-xs hover:bg-muted/60", selected === item.path && "bg-accent text-accent-foreground", treeFocused && cursor === item.path && "ring-1 ring-ring ring-inset")}>
                     {item.type === "dir" ? <FolderIcon /> : <FileIcon name={item.name} />}
-                    <span className={cn("min-w-0 truncate", nameTone(statusOf(item)))}>{item.name}</span>
+                    <span className={cn("min-w-0 flex-1 truncate", nameTone(statusOf(item)))}>{item.name}</span>
                     {dir && <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{dir}</span>}
+                    {item.type === "dir" && <>
+                      <Button type="button" variant="ghost" size="icon-xs" aria-label={`New file in ${item.name}`} title={`New file in ${item.name}`} className="size-5 shrink-0 p-0 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100" onKeyDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); startCreate("file", item); }}><IconFilePlus /></Button>
+                      <Button type="button" variant="ghost" size="icon-xs" aria-label={`New folder in ${item.name}`} title={`New folder in ${item.name}`} className="size-5 shrink-0 p-0 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100" onKeyDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); startCreate("dir", item); }}><IconFolderPlus /></Button>
+                    </>}
                   </div>
                 );
               })
@@ -450,15 +452,18 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
                   aria-selected={selected === item.path}
                   title={splitTreePath(item.path).rel || item.name}
                   onClick={() => activate(item)}
-                  onPointerEnter={() => setHovered(item.path)}
                   style={{ paddingLeft: pad }}
-                  className={cn("relative flex h-6 cursor-pointer items-center gap-1 pr-2 text-xs hover:bg-muted/60", selected === item.path && "bg-accent text-accent-foreground", treeFocused && cursor === item.path && "ring-1 ring-ring ring-inset")}
+                  className={cn("group relative flex h-6 cursor-pointer items-center gap-1 pr-2 text-xs hover:bg-muted/60", selected === item.path && "bg-accent text-accent-foreground", treeFocused && cursor === item.path && "ring-1 ring-ring ring-inset")}
                 >
                   {Array.from({ length: depth }, (_, guide) => <span key={guide} aria-hidden className="absolute inset-y-0 border-l border-border/60" style={{ left: BASE_PAD + guide * INDENT + 6 }} />)}
                   {isDir ? <IconChevronRight aria-hidden className={cn("size-3 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-90")} /> : <span aria-hidden className="size-3 shrink-0" />}
                   {isDir ? <FolderIcon open={open} /> : <FileIcon name={item.name} />}
                   <span className={cn("min-w-0 flex-1 truncate", nameTone(statusOf(item)))}>{item.name}</span>
                   <StatusMark status={statusOf(item)} />
+                  {isDir && <>
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label={`New file in ${item.name}`} title={`New file in ${item.name}`} className="size-5 shrink-0 p-0 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100" onKeyDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); startCreate("file", item); }}><IconFilePlus /></Button>
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label={`New folder in ${item.name}`} title={`New folder in ${item.name}`} className="size-5 shrink-0 p-0 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100" onKeyDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); startCreate("dir", item); }}><IconFolderPlus /></Button>
+                  </>}
                 </div>
               );
             });
