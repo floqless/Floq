@@ -324,6 +324,7 @@ void manager.resumeAfterBoot((userId) => settings.profile(userId))
   .catch((error) => log.error("runtime.boot_resume_failed", { error: error instanceof Error ? error.message.slice(0, 200) : String(error) }));
 
 // Channel scheduler: routines create threads and scheduled threads are delivered here; legacy task dispatch is retired.
+await schedulerChannels.recoverPending().catch((error) => log.warn("channels.pending_recovery_failed", { error: String(error).slice(0, 160) }));
 const taskScheduler = new TaskScheduler(pool, channelRoutines, schedulerThreads, { firstDelayMs: 20_000 });
 taskScheduler.start();
 
