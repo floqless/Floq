@@ -812,39 +812,56 @@ async function migrateChannelThreads(pool: pg.Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS floq_channel_routines_due_idx ON floq_channel_routines(next_run_at) WHERE enabled AND next_run_at IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS floq_channel_legacy_migrations (
+      project_id UUID PRIMARY KEY REFERENCES floq_projects(id) ON DELETE CASCADE,
+      migrated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
   `);
   const legacy = await pool.query("SELECT to_regclass('project_tasks') IS NOT NULL AND to_regclass('automations') IS NOT NULL AND to_regclass('task_events') IS NOT NULL AND to_regclass('project_task_settings') IS NOT NULL AS ok");
   if (!legacy.rows[0]?.ok) return;
+  // A single multi-statement query runs in one implicit transaction. This keeps
+  // the marker and copy atomic while working with both pg.Pool and query-only adapters.
   await pool.query(`
+    SELECT pg_advisory_xact_lock(764382910);
+    CREATE TEMP TABLE floq_channel_legacy_migration_projects ON COMMIT DROP AS
+      SELECT p.id FROM floq_projects p
+      WHERE (EXISTS(SELECT 1 FROM project_tasks t WHERE t.project_id=p.id)
+          OR EXISTS(SELECT 1 FROM automations a WHERE a.project_id=p.id))
+        AND NOT EXISTS(SELECT 1 FROM floq_channel_legacy_migrations m WHERE m.project_id=p.id);
+    INSERT INTO floq_channel_legacy_migrations(project_id)
+      SELECT id FROM floq_channel_legacy_migration_projects;
     INSERT INTO floq_channels(id,user_id,project_id,name,owner_session_id,is_default)
     SELECT gen_random_uuid(), p.user_id, p.id, 'Tasks',
       CASE WHEN EXISTS(SELECT 1 FROM agent_sessions s WHERE s.id=ps.agent_session_id AND s.archived_at IS NULL) THEN ps.agent_session_id ELSE NULL END,
       TRUE
     FROM floq_projects p LEFT JOIN project_task_settings ps ON ps.project_id=p.id
-    WHERE EXISTS(SELECT 1 FROM project_tasks t WHERE t.project_id=p.id)
-       OR EXISTS(SELECT 1 FROM automations a WHERE a.project_id=p.id)
+    WHERE p.id IN (SELECT id FROM floq_channel_legacy_migration_projects)
     ON CONFLICT DO NOTHING;
     INSERT INTO floq_channel_threads(id,channel_id,title,status,priority,assignee_session_id,due_at,run_at,created_by,routine_id,legacy_task_id,position,created_at,updated_at,completed_at)
     SELECT t.id,c.id,t.title,CASE WHEN t.status='todo' THEN 'open' ELSE t.status END,t.priority,t.assignee_session_id,t.due_at,t.run_at,t.created_by,t.automation_id,t.id,t.position,t.created_at,t.updated_at,t.completed_at
     FROM project_tasks t JOIN floq_channels c ON c.project_id=t.project_id AND c.is_default
-    WHERE NOT EXISTS(SELECT 1 FROM floq_channel_threads x WHERE x.legacy_task_id=t.id);
+    WHERE t.project_id IN (SELECT id FROM floq_channel_legacy_migration_projects)
+      AND NOT EXISTS(SELECT 1 FROM floq_channel_threads x WHERE x.legacy_task_id=t.id);
     INSERT INTO floq_channel_messages(id,channel_id,thread_id,author_kind,body,created_at)
     SELECT gen_random_uuid(),c.id,t.id,'user',t.description,t.created_at FROM project_tasks t
     JOIN floq_channel_threads th ON th.legacy_task_id=t.id JOIN floq_channels c ON c.id=th.channel_id
-    WHERE length(t.description)>0 AND NOT EXISTS(SELECT 1 FROM floq_channel_messages m WHERE m.thread_id=th.id);
+    WHERE t.project_id IN (SELECT id FROM floq_channel_legacy_migration_projects) AND length(t.description)>0 AND NOT EXISTS(SELECT 1 FROM floq_channel_messages m WHERE m.thread_id=th.id);
     INSERT INTO floq_channel_messages(id,channel_id,thread_id,author_kind,body,created_at)
     SELECT gen_random_uuid(),c.id,th.id,'system',e.actor || ': ' || e.text,e.at
     FROM task_events e JOIN floq_channel_threads th ON th.legacy_task_id=e.task_id JOIN floq_channels c ON c.id=th.channel_id
-    WHERE NOT EXISTS(SELECT 1 FROM floq_channel_messages m WHERE m.thread_id=th.id AND m.body=e.actor || ': ' || e.text AND m.created_at=e.at);
+    WHERE th.channel_id IN (SELECT id FROM floq_channels WHERE project_id IN (SELECT id FROM floq_channel_legacy_migration_projects))
+      AND NOT EXISTS(SELECT 1 FROM floq_channel_messages m WHERE m.thread_id=th.id AND m.body=e.actor || ': ' || e.text AND m.created_at=e.at)
+    ORDER BY e.id;
     INSERT INTO floq_channel_routines(id,channel_id,title,instructions,enabled,schedule,catch_up,target_session_id,next_run_at,last_run_at,last_status,run_count,legacy_automation_id,created_at,updated_at)
     SELECT a.id,c.id,a.title,a.instructions,a.enabled,a.schedule,a.catch_up,c.owner_session_id,a.next_run_at,a.last_run_at,a.last_status,a.run_count,a.id,a.created_at,a.updated_at
     FROM automations a JOIN floq_channels c ON c.project_id=a.project_id AND c.is_default
-    WHERE NOT EXISTS(SELECT 1 FROM floq_channel_routines r WHERE r.legacy_automation_id=a.id);
+    WHERE a.project_id IN (SELECT id FROM floq_channel_legacy_migration_projects) AND NOT EXISTS(SELECT 1 FROM floq_channel_routines r WHERE r.legacy_automation_id=a.id);
     INSERT INTO floq_channel_members(channel_id,session_id)
     SELECT c.id,t.assignee_session_id FROM floq_channels c JOIN project_tasks t ON t.project_id=c.project_id
     JOIN agent_sessions s ON s.id=t.assignee_session_id AND s.archived_at IS NULL
-    WHERE c.is_default AND t.assignee_session_id IS NOT NULL ON CONFLICT DO NOTHING;
+    WHERE c.project_id IN (SELECT id FROM floq_channel_legacy_migration_projects) AND c.is_default AND t.assignee_session_id IS NOT NULL ON CONFLICT DO NOTHING;
     INSERT INTO floq_channel_members(channel_id,session_id)
     SELECT c.id,c.owner_session_id FROM floq_channels c JOIN agent_sessions s ON s.id=c.owner_session_id AND s.archived_at IS NULL
-    WHERE c.is_default AND c.owner_session_id IS NOT NULL ON CONFLICT DO NOTHING;
-  `);}
+    WHERE c.project_id IN (SELECT id FROM floq_channel_legacy_migration_projects) AND c.is_default AND c.owner_session_id IS NOT NULL ON CONFLICT DO NOTHING;
+  `);
+}
