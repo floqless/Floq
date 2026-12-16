@@ -29,6 +29,17 @@ test("recognizes only the latest turn's structured usage-limit error", () => {
   }
 });
 
+test("inspect switches accounts for the current Codex CLI usage-limit error event", async () => {
+  const f = fixture();
+  // Current Codex CLI writes the rejection as event_msg/error with the diagnostic
+  // beside the user-facing message, rather than task_complete/error.
+  f.transcript.text = JSON.stringify({ timestamp: new Date(now).toISOString(), type: "event_msg", payload: {
+    type: "error", message: "You've hit your usage limit. Upgrade to Pro or try again at 11:00 AM.", codex_error_info: "usage_limit_exceeded",
+  } });
+  await f.service.inspect(f.started);
+  assert.deepEqual(f.calls, { checked: [second], switches: [second], proceeded: [second] });
+});
+
 test("accepts independent Codex account preferences and preserves legacy settings", () => {
   const legacy = defaultUsageFallback();
   assert.deepEqual(parseUsageFallback(legacy), legacy);
@@ -60,7 +71,7 @@ function fixture() {
     proceed: async (session, failure) => {
       assert.equal(session.id, source.id);
       assert.ok(session.codexAccountId);
-      assert.equal(failure.turnId, "turn-1");
+      assert.ok(failure.turnId === "turn-1" || failure.turnId === `error:${new Date(now).toISOString()}`);
       calls.proceeded.push(session.codexAccountId);
     },
   };

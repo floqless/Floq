@@ -49,16 +49,20 @@ export function codexQuotaFailure(text: string): CodexQuotaFailure | null {
   const lines = text.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
-    if (!/"(?:task_complete|turn_complete|task_started|turn_started|turn_aborted|user_message)"/.test(line)) continue;
+    if (!/"(?:task_complete|turn_complete|task_started|turn_started|turn_aborted|user_message|error)"/.test(line)) continue;
     try {
       const record = JSON.parse(line);
       if (record?.type !== "event_msg") continue;
       const payload = record.payload;
       if (["task_started", "turn_started", "turn_aborted", "user_message"].includes(payload?.type)) return null;
-      if (payload?.type !== "task_complete" && payload?.type !== "turn_complete") continue;
-      if (payload.error?.codex_error_info !== "usage_limit_exceeded" || typeof payload.turn_id !== "string" || !payload.turn_id) return null;
+      if (payload?.type !== "task_complete" && payload?.type !== "turn_complete" && payload?.type !== "error") continue;
+      const error = payload.type === "error" ? payload : payload.error;
+      if (error?.codex_error_info !== "usage_limit_exceeded") return null;
       const timestamp = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
-      return Number.isFinite(timestamp) ? { turnId: payload.turn_id, timestamp } : null;
+      // Codex CLI's durable error event omits turn_id; timestamp is unique and
+      // remains stable across transcript reads for revalidation after restart.
+      const turnId = typeof payload.turn_id === "string" && payload.turn_id ? payload.turn_id : `error:${record.timestamp}`;
+      return Number.isFinite(timestamp) ? { turnId, timestamp } : null;
     } catch { /* Ignore a partial or malformed JSONL record. */ }
   }
   return null;
