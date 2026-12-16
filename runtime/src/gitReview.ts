@@ -41,7 +41,7 @@ interface CommandResult { stdout: Buffer; code: number }
 export class GitReview {
   constructor(private readonly manager: SessionManager, private readonly shards: ShardService) {}
 
-  async changes(userId: string, sessionId: string): Promise<GitChanges> {
+  async changes(userId: string, sessionId: string | { cwd: string }): Promise<GitChanges> {
     const { root, handle } = await this.repository(userId, sessionId);
     const [status, branch] = await Promise.all([
       this.git(root, ["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"], STATUS_LIMIT_BYTES, true, handle),
@@ -57,7 +57,7 @@ export class GitReview {
     };
   }
 
-  async diff(userId: string, sessionId: string, requestedPath: unknown): Promise<GitFileDiff> {
+  async diff(userId: string, sessionId: string | { cwd: string }, requestedPath: unknown): Promise<GitFileDiff> {
     if (typeof requestedPath !== "string" || !requestedPath || requestedPath.length > 4096 || requestedPath.includes("\0")) {
       throw badRequest("Choose a changed file to inspect", "invalid_change_path");
     }
@@ -112,12 +112,12 @@ export class GitReview {
     };
   }
 
-  private async repository(userId: string, sessionId: string): Promise<{ root: string; handle: ShardHandle }> {
+  private async repository(userId: string, sessionId: string | { cwd: string }): Promise<{ root: string; handle: ShardHandle }> {
     // manager.get performs the owner-scoped lookup and deliberately returns no host paths.
-    const session = await this.manager.get(sessionId, userId);
+    const cwd = typeof sessionId === "string" ? (await this.manager.get(sessionId, userId)).cwd : sessionId.cwd;
     const handle = await this.shards.wake(userId);
     const home = await realpath(handle.mountPath);
-    const sessionRoot = await realpath(this.shards.driver.hostPath(handle, session.cwd)).catch(() => null);
+    const sessionRoot = await realpath(this.shards.driver.hostPath(handle, cwd)).catch(() => null);
     if (!sessionRoot || !isWithin(home, sessionRoot)) throw notFound("The project folder is unavailable");
     const stat = await lstat(sessionRoot).catch(() => null);
     if (!stat?.isDirectory()) throw notFound("The project folder is unavailable");

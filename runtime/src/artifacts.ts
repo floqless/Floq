@@ -61,20 +61,21 @@ export function artifactsGuidance(dir: string, provider: "claude" | "codex" | st
 export class Artifacts {
   constructor(private readonly manager: SessionManager, private readonly shards: ShardService) {}
 
-  private async root(userId: string, sessionId: string): Promise<{ root: string; dir: string }> {
-    const session = await this.manager.get(sessionId, userId);
+  private async root(userId: string, sessionId: string, project = false): Promise<{ root: string; dir: string }> {
+    const projectId = project ? sessionId : (await this.manager.get(sessionId, userId)).projectId;
+    if (project && !(await this.manager.project(userId, projectId ?? ""))) throw notFound("Project not found");
     const handle = await this.shards.wake(userId);
-    const host = ensureArtifactsDir(handle as ShardHandle, session.projectId);
+    const host = ensureArtifactsDir(handle as ShardHandle, projectId);
     // The agent can swap ~/Artifacts for a symlink after the lstat walk; the resolved root must be exactly <home>/Artifacts/<id>.
     const home = await realpath((handle as ShardHandle).mountPath).catch(() => null);
     const root = await realpath(host).catch(() => null);
-    if (!home || !root || root !== join(home, artifactsRel(session.projectId))) throw notFound();
+    if (!home || !root || root !== join(home, artifactsRel(projectId))) throw notFound();
     if (!(await lstat(root).catch(() => null))?.isDirectory()) throw notFound();
-    return { root, dir: this.shards.driver.homePath(handle) + "/" + artifactsRel(session.projectId) };
+    return { root, dir: this.shards.driver.homePath(handle) + "/" + artifactsRel(projectId) };
   }
 
-  async list(userId: string, sessionId: string): Promise<ArtifactListing> {
-    const { root, dir } = await this.root(userId, sessionId);
+  async list(userId: string, sessionId: string, project = false): Promise<ArtifactListing> {
+    const { root, dir } = await this.root(userId, sessionId, project);
     const entries: ArtifactEntry[] = [];
     let scanned = 0;
     let truncated = false;
@@ -118,8 +119,8 @@ export class Artifacts {
     return { dir, entries: entries.slice(0, LIST_LIMIT), truncated: truncated || entries.length > LIST_LIMIT };
   }
 
-  async read(userId: string, sessionId: string, requested: unknown) {
-    const { root } = await this.root(userId, sessionId);
+  async read(userId: string, sessionId: string, requested: unknown, project = false) {
+    const { root } = await this.root(userId, sessionId, project);
     const { rel, real } = await resolveInside(root, requested);
     if (!rel) throw badRequest("Choose a file to read", "invalid_file_path");
     const handle = await openWithin(root, real);
@@ -136,22 +137,23 @@ export class Artifacts {
   }
 
   /** Owner-scoped check at link issue time; returns the claim path. */
-  async authorizeDownload(userId: string, sessionId: string, requested: unknown): Promise<string> {
-    await this.manager.get(sessionId, userId);
+  async authorizeDownload(userId: string, sessionId: string, requested: unknown, project = false): Promise<string> {
+    if (!project) await this.manager.get(sessionId, userId);
+    else if (!(await this.manager.project(userId, sessionId))) throw notFound("Project not found");
     const rel = cleanRelativePath(requested);
     if (!rel) throw badRequest("Choose a file to download", "invalid_file_path");
     return ARTIFACT_LINK_PREFIX + rel;
   }
 
-  download(userId: string, sessionId: string, claimPath: string, res: ServerResponse, rangeHeader?: string): Promise<void> {
+  download(userId: string, sessionId: string, claimPath: string, res: ServerResponse, rangeHeader?: string, project = false): Promise<void> {
     if (!claimPath.startsWith(ARTIFACT_LINK_PREFIX)) throw notFound();
-    return this.manager.withUserShardActivity(userId, () => this.serve(userId, sessionId, claimPath.slice(ARTIFACT_LINK_PREFIX.length), res, rangeHeader));
+    return this.manager.withUserShardActivity(userId, () => this.serve(userId, sessionId, claimPath.slice(ARTIFACT_LINK_PREFIX.length), res, rangeHeader, project));
   }
 
-  transcode(userId: string, sessionId: string, claimPath: string, startSeconds: number, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  transcode(userId: string, sessionId: string, claimPath: string, startSeconds: number, req: IncomingMessage, res: ServerResponse, project = false): Promise<void> {
     if (!claimPath.startsWith(ARTIFACT_LINK_PREFIX)) throw notFound();
     return this.manager.withUserShardActivity(userId, async () => {
-      const { root } = await this.root(userId, sessionId);
+      const { root } = await this.root(userId, sessionId, project);
       const { real } = await resolveInside(root, claimPath.slice(ARTIFACT_LINK_PREFIX.length));
       const handle = await this.shards.wake(userId);
       const open = async () => {
@@ -163,8 +165,8 @@ export class Artifacts {
     });
   }
 
-  private async serve(userId: string, sessionId: string, requested: string, res: ServerResponse, rangeHeader?: string): Promise<void> {
-    const { root } = await this.root(userId, sessionId);
+  private async serve(userId: string, sessionId: string, requested: string, res: ServerResponse, rangeHeader?: string, project = false): Promise<void> {
+    const { root } = await this.root(userId, sessionId, project);
     const { rel, real } = await resolveInside(root, requested);
     const common = { "Content-Type": downloadContentType(basename(rel)), "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" };
     const handle = await openWithin(root, real);

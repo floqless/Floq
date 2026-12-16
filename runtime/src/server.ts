@@ -1060,6 +1060,30 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       return workspaceFiles.download(claims.u, claims.s, claims.p, res, typeof req.headers.range === "string" ? req.headers.range : undefined);
     }
 
+    const projectFileDownload = /^\/v1\/projects\/([\w-]+)\/files\/download$/.exec(url.pathname);
+    if (projectFileDownload && method === "GET") {
+      if (!workspaceFiles) throw notFound();
+      const claims = downloadLinks.redeem(url.searchParams.get("t"), "ws");
+      if (!claims || claims.s !== projectFileDownload[1]) throw new HttpError(401, "invalid_download_link", "This download link has expired. Try again.");
+      let link: { cwd: string; path: string };
+      try { link = JSON.parse(claims.p) as typeof link; } catch { throw new HttpError(401, "invalid_download_link", "This download link has expired. Try again."); }
+      const result = link.cwd
+        ? await pool.query("SELECT cwd FROM floq_project_workspaces WHERE id=$1 AND project_id=$2 AND user_id=$3 AND available IS DISTINCT FROM FALSE", [link.cwd, projectFileDownload[1], claims.u])
+        : await pool.query("SELECT cwd FROM floq_projects WHERE id=$1 AND user_id=$2", [projectFileDownload[1], claims.u]);
+      const cwd = result.rows[0]?.cwd;
+      if (typeof cwd !== "string" || !cwd || cwd.startsWith("/") || cwd.split(/[\\/]/).includes("..")) throw notFound("Project workspace not found");
+      if (url.searchParams.get("transcode") === "1") return workspaceFiles.transcode(claims.u, { cwd }, link.path, parseStart(url.searchParams.get("start")), req, res);
+      return workspaceFiles.download(claims.u, { cwd }, link.path, res, typeof req.headers.range === "string" ? req.headers.range : undefined);
+    }
+    const projectArtifactDownload = /^\/v1\/projects\/([\w-]+)\/artifacts\/download$/.exec(url.pathname);
+    if (projectArtifactDownload && method === "GET") {
+      if (!artifacts) throw notFound();
+      const claims = downloadLinks.redeem(url.searchParams.get("t"), "art");
+      if (!claims || claims.s !== projectArtifactDownload[1]) throw new HttpError(401, "invalid_download_link", "This download link has expired. Try again.");
+      if (url.searchParams.get("transcode") === "1") return artifacts.transcode(claims.u, claims.s, claims.p, parseStart(url.searchParams.get("start")), req, res, true);
+      return artifacts.download(claims.u, claims.s, claims.p, res, typeof req.headers.range === "string" ? req.headers.range : undefined, true);
+    }
+
     const artifactDownload = /^\/v1\/sessions\/([\w-]+)\/artifacts\/download$/.exec(url.pathname);
     if (artifactDownload && method === "GET") {
       if (!artifacts) throw notFound();
@@ -1122,6 +1146,15 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     const orgHeader = req.headers["x-floq-organization"];
     let activeOrgPromise: Promise<string> | undefined;
     const activeOrg = () => (activeOrgPromise ??= organizations.resolveActive(userId, Array.isArray(orgHeader) ? orgHeader[0] : orgHeader));
+    const projectWorkspaceCwd = async (projectId: string, workspaceId: string | null): Promise<string> => {
+      await manager.requireProject(userId, await activeOrg(), projectId);
+      const result = workspaceId
+        ? await pool.query("SELECT cwd FROM floq_project_workspaces WHERE id=$1 AND project_id=$2 AND user_id=$3 AND available IS DISTINCT FROM FALSE", [workspaceId, projectId, userId])
+        : await pool.query("SELECT cwd FROM floq_projects WHERE id=$1 AND user_id=$2", [projectId, userId]);
+      const cwd = result.rows[0]?.cwd;
+      if (typeof cwd !== "string" || !cwd || cwd.startsWith("/") || cwd.split(/[\\/]/).includes("..")) throw notFound("Project workspace not found");
+      return cwd;
+    };
 
     // Floq Channels: user scoped team chats. Message delivery and transcript collection run in background watchers.
     // Channel routines REST (Slice B); kept separate from the thread route block.
@@ -1883,6 +1916,67 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     if (changesMatch && method === "GET") {
       if (changesMatch[2] === "changes") return send(res, 200, await gitReview.changes(userId, changesMatch[1]));
       return send(res, 200, await gitReview.diff(userId, changesMatch[1], url.searchParams.get("path")));
+    }
+
+    const projectFilesMatch = /^\/v1\/projects\/([\w-]+)\/files$/.exec(url.pathname);
+    if (projectFilesMatch && method === "GET") {
+      if (!workspaceFiles) throw notFound();
+      const cwd = await projectWorkspaceCwd(projectFilesMatch[1], url.searchParams.get("workspace"));
+      return send(res, 200, await workspaceFiles.list(userId, { cwd }, url.searchParams.get("path")));
+    }
+    const projectFileContent = /^\/v1\/projects\/([\w-]+)\/files\/content$/.exec(url.pathname);
+    if (projectFileContent && method === "GET") {
+      if (!workspaceFiles) throw notFound();
+      const cwd = await projectWorkspaceCwd(projectFileContent[1], url.searchParams.get("workspace"));
+      return send(res, 200, await workspaceFiles.read(userId, { cwd }, url.searchParams.get("path")));
+    }
+    const projectFileCreate = /^\/v1\/projects\/([\w-]+)\/files$/.exec(url.pathname);
+    if (projectFileCreate && method === "POST") {
+      if (!workspaceFiles) throw notFound();
+      const body = await readJson<{ path?: unknown; name?: unknown; kind?: unknown; workspace?: unknown }>(req, 16 * 1024);
+      const cwd = await projectWorkspaceCwd(projectFileCreate[1], typeof body.workspace === "string" ? body.workspace : null);
+      return send(res, 201, await workspaceFiles.create(userId, { cwd }, body));
+    }
+    const projectFileLink = /^\/v1\/projects\/([\w-]+)\/files\/download-link$/.exec(url.pathname);
+    if (projectFileLink && method === "POST") {
+      if (!workspaceFiles) throw notFound();
+      const body = await readJson<{ path?: unknown; workspace?: unknown }>(req, 16 * 1024);
+      const workspaceId = typeof body.workspace === "string" ? body.workspace : null;
+      const cwd = await projectWorkspaceCwd(projectFileLink[1], workspaceId);
+      const path = await workspaceFiles.authorizeDownload(userId, { cwd }, body.path);
+      const { token, expiresAt } = downloadLinks.issue({ userId, authSessionId, sessionId: projectFileLink[1], path: JSON.stringify({ cwd: workspaceId ?? "", path }), audience: "ws" });
+      return send(res, 200, { url: `/v1/projects/${projectFileLink[1]}/files/download?t=${token}`, expiresAt });
+    }
+    const projectArtifacts = /^\/v1\/projects\/([\w-]+)\/artifacts$/.exec(url.pathname);
+    if (projectArtifacts) {
+      if (!artifacts) throw notFound();
+      await manager.requireProject(userId, await activeOrg(), projectArtifacts[1]);
+      if (method === "GET") return send(res, 200, await artifacts.list(userId, projectArtifacts[1], true));
+    }
+    const projectArtifactLink = /^\/v1\/projects\/([\w-]+)\/artifacts\/download-link$/.exec(url.pathname);
+    if (projectArtifactLink && method === "POST") {
+      if (!artifacts) throw notFound();
+      await manager.requireProject(userId, await activeOrg(), projectArtifactLink[1]);
+      const body = await readJson<{ path?: unknown }>(req);
+      const path = await artifacts.authorizeDownload(userId, projectArtifactLink[1], body.path, true);
+      const { token, expiresAt } = downloadLinks.issue({ userId, authSessionId, sessionId: projectArtifactLink[1], path, audience: "art" });
+      return send(res, 200, { url: `/v1/projects/${projectArtifactLink[1]}/artifacts/download?t=${token}`, expiresAt });
+    }
+    const projectChanges = /^\/v1\/projects\/([\w-]+)\/changes$/.exec(url.pathname);
+    if (projectChanges && method === "GET") {
+      const cwd = await projectWorkspaceCwd(projectChanges[1], url.searchParams.get("workspace"));
+      const path = url.searchParams.get("path");
+      return send(res, 200, path ? await gitReview.diff(userId, { cwd }, path) : await gitReview.changes(userId, { cwd }));
+    }
+    const projectConversations = /^\/v1\/projects\/([\w-]+)\/conversations$/.exec(url.pathname);
+    if (projectConversations && method === "GET") {
+      await manager.requireProject(userId, await activeOrg(), projectConversations[1]);
+      const sessionRows = await pool.query("SELECT id FROM agent_sessions WHERE user_id=$1 AND (project_id=$2 OR workspace_id IN (SELECT id FROM floq_project_workspaces WHERE project_id=$2 AND user_id=$1)) ORDER BY created_at DESC", [userId, projectConversations[1]]);
+      const sessions = await Promise.all(sessionRows.rows.map(async (row) => {
+        const session = await manager.get(String(row.id), userId);
+        return { ...session, conversations: await manager.conversations(session.id, userId) };
+      }));
+      return send(res, 200, { sessions });
     }
 
     const filesMatch = /^\/v1\/sessions\/([\w-]+)\/files(\/content)?$/.exec(url.pathname);

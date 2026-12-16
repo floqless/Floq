@@ -16,6 +16,7 @@ import { createWorkspaceEntry, type CreatedEntry } from "./workspaceWrite.js";
 const LIST_LIMIT = 2_000;
 const LIST_SCAN_LIMIT = 50_000;
 const READ_LIMIT_BYTES = 512 * 1024;
+export type WorkspaceRootRef = string | { cwd: string };
 export const HIDDEN_NAMES = new Set([".git", "node_modules"]);
 export const ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 export const ZIP_MAX_ENTRIES = 50_000;
@@ -137,7 +138,7 @@ export const transcodeLimiter = new TranscodeLimiter();
 export class WorkspaceFiles {
   constructor(private readonly manager: SessionManager, private readonly shards: ShardService) {}
 
-  async list(userId: string, sessionId: string, requested: unknown): Promise<FileListing> {
+  async list(userId: string, sessionId: WorkspaceRootRef, requested: unknown): Promise<FileListing> {
     const root = await this.root(userId, sessionId);
     const { rel, real } = await resolveInside(root, requested);
     const realRoot = await realpath(root).catch(() => null);
@@ -180,7 +181,7 @@ export class WorkspaceFiles {
     return { path: rel, entries: entries.slice(0, LIST_LIMIT), truncated: truncated || entries.length > LIST_LIMIT };
   }
 
-  async read(userId: string, sessionId: string, requested: unknown): Promise<FileContent> {
+  async read(userId: string, sessionId: WorkspaceRootRef, requested: unknown): Promise<FileContent> {
     const root = await this.root(userId, sessionId);
     const { rel, real } = await resolveInside(root, requested);
     if (!rel) throw badRequest("Choose a file to read", "invalid_file_path");
@@ -204,15 +205,15 @@ export class WorkspaceFiles {
 
 
   /** Create an empty file or folder in a workspace folder, owned by the sandbox user. Same owner scoping as read/list. */
-  async create(userId: string, sessionId: string, body: { path?: unknown; name?: unknown; kind?: unknown }): Promise<CreatedEntry> {
+  async create(userId: string, sessionId: WorkspaceRootRef, body: { path?: unknown; name?: unknown; kind?: unknown }): Promise<CreatedEntry> {
     const root = await this.root(userId, sessionId);
     const handle = await this.shards.wake(userId);
     return createWorkspaceEntry(root, body.path, body.name, body.kind, (handle as { uid?: number }).uid);
   }
 
   /** Owner-scoped check done when a download link is issued: the session must be the user's and the path well formed. */
-  async authorizeDownload(userId: string, sessionId: string, requested: unknown): Promise<string> {
-    await this.manager.get(sessionId, userId);
+  async authorizeDownload(userId: string, sessionId: WorkspaceRootRef, requested: unknown): Promise<string> {
+    if (typeof sessionId === "string") await this.manager.get(sessionId, userId);
     return cleanRelativePath(requested);
   }
 
@@ -220,12 +221,12 @@ export class WorkspaceFiles {
    * Stream a file (with Range) or a directory (as a zip) to `res`. The shard stays awake until the stream ends, and
    * every opened descriptor is re-verified to be inside the workspace root. Throws HttpErrors before headers are sent.
    */
-  download(userId: string, sessionId: string, requested: unknown, res: ServerResponse, rangeHeader?: string): Promise<void> {
+  download(userId: string, sessionId: WorkspaceRootRef, requested: unknown, res: ServerResponse, rangeHeader?: string): Promise<void> {
     return this.manager.withUserShardActivity(userId, () => this.serveDownload(userId, sessionId, requested, res, rangeHeader));
   }
 
   /** Same auth and path resolution as download(), but the file is converted to fragmented MP4 with ffmpeg while streaming. */
-  transcode(userId: string, sessionId: string, requested: unknown, startSeconds: number, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  transcode(userId: string, sessionId: WorkspaceRootRef, requested: unknown, startSeconds: number, req: IncomingMessage, res: ServerResponse): Promise<void> {
     return this.manager.withUserShardActivity(userId, async () => {
       const root = await this.root(userId, sessionId);
       const realRoot = await realpath(root);
@@ -240,7 +241,7 @@ export class WorkspaceFiles {
     });
   }
 
-  private async serveDownload(userId: string, sessionId: string, requested: unknown, res: ServerResponse, rangeHeader?: string): Promise<void> {
+  private async serveDownload(userId: string, sessionId: WorkspaceRootRef, requested: unknown, res: ServerResponse, rangeHeader?: string): Promise<void> {
     const root = await this.root(userId, sessionId);
     const realRoot = await realpath(root);
     const { rel, real } = await resolveInside(root, requested);
@@ -347,12 +348,12 @@ export class WorkspaceFiles {
     }
   }
 
-  private async root(userId: string, sessionId: string): Promise<string> {
+  private async root(userId: string, sessionId: WorkspaceRootRef): Promise<string> {
     // manager.get performs the owner-scoped lookup and deliberately returns no host paths.
-    const session = await this.manager.get(sessionId, userId);
+    const cwd = typeof sessionId === "string" ? (await this.manager.get(sessionId, userId)).cwd : sessionId.cwd;
     const handle = await this.shards.wake(userId);
     const home = await realpath(handle.mountPath);
-    const root = await realpath(this.shards.driver.hostPath(handle, session.cwd)).catch(() => null);
+    const root = await realpath(this.shards.driver.hostPath(handle, cwd)).catch(() => null);
     if (!root || !isWithin(home, root)) throw notFound("The project folder is unavailable");
     const info = await lstat(root).catch(() => null);
     if (!info?.isDirectory()) throw notFound("The project folder is unavailable");
