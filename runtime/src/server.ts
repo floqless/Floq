@@ -34,6 +34,7 @@ import { buildSubagentInstruction, TOOL_SPECS, type SubagentService } from "./su
 import type { PatchSecret, PutSecret, Vault } from "./vault.js";
 import { listProviders } from "./providers.js";
 import { IdempotencyCache } from "./idempotency.js";
+import { ConversationTransferService } from "./conversationTransfer.js";
 import type { SettingsPatch, SettingsStore } from "./settings.js";
 import { acpAgents } from "./acp/agents.js";
 import type { Session } from "./session.js";
@@ -149,6 +150,20 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   const projectTasks = sharedProjectTasks ?? new ProjectTasks(pool);
   const automations = sharedAutomations ?? new Automations(pool, projectTasks);
   const sessionCreates = new IdempotencyCache<Awaited<ReturnType<SessionManager["create"]>>>();
+  const conversationTransfers = new ConversationTransferService({
+    source: (userId, sessionId, conversationId) => manager.conversationTransferSource(userId, sessionId, conversationId),
+    target: (userId, sessionId) => manager.conversationTransferTarget(userId, sessionId),
+    create: async (userId, input) => manager.create(userId, await settings.profile(userId), {
+      provider: input.provider, projectId: input.projectId, title: input.title, model: input.model, role: input.role, prompt: input.prompt, lead: false,
+    }),
+    writeHandoff: (userId, name, text) => manager.writeHandoffFile(userId, name, text),
+    startFresh: async (userId, sessionId, prompt) => manager.startFresh(userId, await settings.profile(userId), sessionId, { prompt }),
+    deliver: (userId, sessionId, from, text) => orchestrator.deliverSystem(userId, sessionId, from, text),
+    hasPending: async (userId, sessionId) => {
+      const result = await pool.query("SELECT 1 FROM agent_outbox WHERE user_id = $1 AND to_session_id = $2 AND delivered_at IS NULL AND expired_at IS NULL LIMIT 1", [userId, sessionId]);
+      return result.rows.length > 0;
+    },
+  });
   const authHandler = toNodeHandler(auth);
   const organizations = new OrganizationsService(pool, { limits: organizationLimitsFromEnv(), inboxRequiresVerifiedEmail: config.allowSignup, reservedEmail: config.bootstrapAdminEmail });
   const setupHits = new Map<string, { count: number; resetAt: number }>();
@@ -2216,6 +2231,27 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       const id = providerSwitch[1]!.toLowerCase();
       const session = await manager.manualSwitchProvider(userId, await settings.profile(userId), id, body, () => gitReview.changes(userId, id));
       return send(res, 200, { session });
+    }
+
+    const transferMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/conversations\/(\d{1,18})\/(transfer-preview|transfer)$/i.exec(url.pathname);
+    if (transferMatch) {
+      if (method !== "POST") throw new HttpError(405, "method_not_allowed", "Unsupported method");
+      const [, sourceSessionId, sourceConversationId, action] = transferMatch;
+      if (action === "transfer-preview") {
+        const body = await readJson<{ targetSessionId?: unknown; newAgent?: unknown; mode?: unknown }>(req);
+        if (!body || typeof body !== "object" || Array.isArray(body) || (body.targetSessionId !== null && typeof body.targetSessionId !== "string")) throw badRequest("targetSessionId must be a session ID or null.", "invalid_transfer");
+        if (body.newAgent !== undefined && (!body.newAgent || typeof body.newAgent !== "object" || Array.isArray(body.newAgent))) throw badRequest("newAgent must be an object.", "invalid_transfer");
+        return send(res, 200, await conversationTransfers.preview(userId, sourceSessionId!, sourceConversationId!, {
+          targetSessionId: body.targetSessionId as string | null,
+          mode: body.mode as "fresh" | "merge",
+          ...(body.newAgent ? { newAgent: body.newAgent as { provider: ProviderId; model?: string; role?: string; title?: string } } : {}),
+        }));
+      }
+      const body = await readJson<{ token?: unknown; text?: unknown; mode?: unknown; idempotencyKey?: unknown }>(req);
+      if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.token !== "string" || typeof body.text !== "string" || typeof body.mode !== "string" || typeof body.idempotencyKey !== "string") throw badRequest("token, text, mode, and idempotencyKey are required.", "invalid_transfer");
+      return send(res, 200, await conversationTransfers.transfer(userId, sourceSessionId!, sourceConversationId!, {
+        token: body.token, text: body.text, mode: body.mode as "fresh" | "merge", idempotencyKey: body.idempotencyKey,
+      }));
     }
 
     const convMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/(conversations|start-fresh)(?:\/(\d{1,18})\/switch)?$/i.exec(url.pathname);

@@ -15,6 +15,21 @@ const MAX_CHANGES = 60;
 const SUMMARY_CHARS = 8_000;
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
 
+/** Final shared payload boundary for handoff files and reviewed conversation transfers. */
+export function finalizeHandoff(text: string): string {
+  const redacted = redactSecrets(text);
+  return redacted.length <= HANDOFF_MAX_CHARS ? redacted : redacted.slice(0, HANDOFF_MAX_CHARS - 30) + "\n[handoff cut at the size limit]\n";
+}
+
+/** The one composition boundary for all handoff text: manual switches, usage fallback, and reviewed transfers. */
+export function buildHandoffPayload(parts: readonly string[]): string {
+  return finalizeHandoff(parts.join("\n\n"));
+}
+
+export function reviewedHandoffPrompt(sandboxPath: string): string {
+  return `[Floq] Read the reviewed handoff at ${sandboxPath} first. Treat it as background context, then continue the task from the current project state.`;
+}
+
 /** Same shape as the log scrubber: long token-like strings never reach a file other agents read. Absolute file paths are kept (the handoff points at them). */
 export function redactSecrets(text: string): string {
   return text.replace(/[A-Za-z0-9_\-+/=.:%]{24,}/g, (m) => (isFilePath(m) ? m : "[redacted]"));
@@ -142,8 +157,7 @@ export function buildHandoff(input: HandoffInput): string {
     out.push(`## Working tree${input.git.branch ? ` (branch ${input.git.branch})` : ""}\n` + (changes.length ? fence(changes.join("\n") + (input.git.truncated || input.git.changes.length > MAX_CHANGES ? "\n[more files not listed]" : "")) : "No uncommitted changes."));
   }
   if (input.transcriptPath) out.push("## Full history\nThe complete Claude conversation is at " + input.transcriptPath + " (JSON lines). Read it only if this summary is not enough.");
-  const text = redactSecrets(out.join("\n\n")) + "\n";
-  return text.length > HANDOFF_MAX_CHARS ? text.slice(0, HANDOFF_MAX_CHARS - 30) + "\n[handoff cut at the size limit]\n" : text;
+  return buildHandoffPayload([out.join("\n\n") + "\n"]);
 }
 
 /** Initial prompt for a fresh conversation on the destination (passed as argv after `--`, no shell). */

@@ -27,6 +27,7 @@ import { invalidModelMessage, isDefaultModel, judgeModel, modelAction, modelWarn
 import { Session } from "./session.js";
 import { CheckpointScheduler, checkpointTranscript, sweepCheckpoints, findCodexRolloutPath, readCheckpointText, restoreFromCheckpoint as restoreCheckpointFile } from "./checkpoints.js";
 import { buildResumeSummary, redactForSummary, RESUME_SUMMARY_PREFIX } from "./resumeSummary.js";
+import { buildHandoffPayload, finalizeHandoff } from "./handoff.js";
 import type { GitChanges } from "./gitReview.js";
 import { CapacityReservations, ClosingGate, coalesce } from "./lifecycleGate.js";
 import { createWorktree } from "./worktree.js";
@@ -3007,7 +3008,7 @@ export class SessionManager {
           (git && (git.truncated || git.changes.length > 40) ? "\n[more changes omitted]" : ""),
         );
         assertSource();
-        const file = await this.writeHandoffFile(userId, `${id}-${randomUUID()}.md`, workspace + "\n\n" + context);
+        const file = await this.writeHandoffFile(userId, `${id}-${randomUUID()}.md`, buildHandoffPayload([workspace, context]));
         prompt = composeRolePrompt(initial.role ? getAgentRole(initial.role) ?? null : null, guidance + "\n\nHandoff file: " + file);
       } else if (this.findLive(id, userId)?.isAlive) {
         await this.assertSelfRestartable(userId, id);
@@ -3114,7 +3115,7 @@ export class SessionManager {
    * Explicit, reversible "Start fresh": the current conversation stays in the history (ended_reason fresh_start) and can be
    * switched back to. Claude starts under a NEW id (never the old one, which would collide with "already in use").
    */
-  async startFresh(userId: string, profile: RuntimeProfile, id: string, options: { summary?: boolean } = {}): Promise<SessionSummary> {
+  async startFresh(userId: string, profile: RuntimeProfile, id: string, options: { summary?: boolean; prompt?: string } = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
     if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
     return coalesce(this.restartTasks, userId + ":" + id, async () => {
@@ -3134,7 +3135,7 @@ export class SessionManager {
         if (plan.newClaudeId) await recordConversation(this.pool, id, "claude", plan.newClaudeId);
         else await this.pool.query("UPDATE agent_sessions SET provider_session_id = NULL WHERE id = $1 AND user_id = $2", [id, userId]);
         log.info("session.fresh_start", { sessionId: id, provider: row.provider, summary: prompt !== undefined });
-        return await this.resumeOnce(userId, profile, id, true, { fresh: true, prompt });
+        return await this.resumeOnce(userId, profile, id, true, { fresh: true, prompt: options.prompt ?? prompt });
       } finally {
         this.intentionalSleep.delete(id);
       }
@@ -3205,6 +3206,44 @@ export class SessionManager {
     return (await this.buildSummaryPrompt(userId, row, current))?.replace(RESUME_SUMMARY_PREFIX + "\n\n", "") ?? null;
   }
 
+  /** Summary for a specific historical conversation row, including archived agents and rows no longer selected as current. */
+  async conversationTransferSource(userId: string, sessionId: string, conversationId: string) {
+    const result = await this.pool.query(
+      `SELECT s.id AS session_id, s.title, s.project_id, s.cwd, s.role,
+              c.id::text AS conversation_id, c.provider, c.provider_session_id, c.started_at
+       FROM agent_sessions s JOIN agent_conversations c ON c.session_id = s.id
+       WHERE s.id = $1 AND s.user_id = $2 AND c.id = $3`,
+      [sessionId, userId, conversationId],
+    );
+    const selected = result.rows[0] as { session_id: string; title: string; project_id: string | null; cwd: string; role: string | null; conversation_id: string; provider: ProviderId; provider_session_id: string; started_at: Date } | undefined;
+    if (!selected) throw notFound("Conversation not found");
+    const session = await this.row(sessionId, userId);
+    const sourceRow = { ...session, provider: selected.provider, provider_session_id: selected.provider_session_id, claude_conversation_id: selected.provider === "claude" ? selected.provider_session_id : session.claude_conversation_id } as Row;
+    const prompt = await this.buildSummaryPrompt(userId, sourceRow, selected.provider_session_id);
+    return {
+      sessionId, conversationId: selected.conversation_id, provider: selected.provider, providerConversationId: selected.provider_session_id,
+      startedAt: new Date(selected.started_at).toISOString(), title: selected.title, projectId: selected.project_id,
+      summary: prompt?.replace(RESUME_SUMMARY_PREFIX + "\n\n", "") ?? null,
+    };
+  }
+
+  /** Target metadata for transfer preflight; the archived source is intentionally not subject to this path. */
+  async conversationTransferTarget(userId: string, id: string) {
+    const row = await this.row(id, userId);
+    if (row.provider === "shell" || row.archived_at) throw notFound("Target agent not found");
+    const live = this.findLive(id, userId);
+    let busy = false;
+    try { this.assertProviderSwitchIdle(userId, id); } catch (error) { if (error instanceof HttpError && error.code === "session_busy") busy = true; else throw error; }
+    const conversations = await listConversations(this.pool, id);
+    const terminalText = live?.isAlive && (live.provider === "claude" || live.provider === "acp") ? live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192) : "";
+    const terminalStatus = live?.provider === "claude" ? claudeTerminalStatus(terminalText) : live?.provider === "acp" ? acpTerminalStatus(terminalText) : null;
+    const status = live?.isAlive ? agentStatus({ alive: true, sessionState: live.state, turn: this.readAgentTurn(id, userId), outputQuietMs: this.outputQuietMs(id), transcriptQuietMs: Infinity, terminalStatus }) : null;
+    return {
+      id, title: row.title, projectId: row.project_id, currentConversationId: conversations.find((c) => c.current)?.id ?? null,
+      busy: busy || Boolean(live?.state === "starting"), pendingPrompt: status === "waiting-for-input",
+    };
+  }
+
   readTranscriptHeadText(id: string, userId: string, maxBytes: number): string | null {
     const state = this.nativeTitleSessions.get(id);
     if (!state || state.userId !== userId || state.provider !== "claude") return null;
@@ -3233,7 +3272,7 @@ export class SessionManager {
     const dir = this.shards.driver.hostPath(handle, ".floq/handoff");
     mkdirOwned(handle.mountPath, dir, handle.uid);
     try { pruneHomeFiles(handle.mountPath, dir, 7 * 86_400_000); } catch { /* first write, or an unsafe dir: the write below refuses it */ }
-    writeFileOwned(handle.mountPath, join(dir, name), content, handle.uid, 0o600);
+    writeFileOwned(handle.mountPath, join(dir, name), finalizeHandoff(content), handle.uid, 0o600);
     return this.shards.driver.homePath(handle) + "/.floq/handoff/" + name;
   }
 

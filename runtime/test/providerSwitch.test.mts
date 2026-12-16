@@ -104,6 +104,7 @@ test("provider switching preserves agent metadata, history and other rows throug
   assert.equal((await history()).find((row) => row.provider === "codex").endedReason, "provider_switch");
   assert.match(events.at(-1)?.[4].prompt, /\/home\/agent\/\.floq\/handoff\//);
   assert.ok(events.some(([kind, text]) => kind === "handoff" && String(text).includes("Existing task summary")));
+  assert.equal(events.filter(([kind]) => kind === "handoff").at(-1)?.[1], "# Provider handoff\n\nSource provider: codex\nWorking directory: /workspace\n\nExisting task summary");
 
   failLaunch = true;
   await assert.rejects(change({ provider: "opencode" }), { code: "provider_switch_failed" });
