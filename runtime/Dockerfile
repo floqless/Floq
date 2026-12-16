@@ -91,13 +91,13 @@ RUN set -eu; \
     rm -f "/tmp/$f"; \
     chmod 755 /usr/local/bin/gocryptfs; \
     gocryptfs -version | grep -q "gocryptfs v${GOCRYPTFS_VERSION}"
-# Antigravity CLI (agy) 1.5.9 from the pinned upstream tarball (no npm package). The build fails if the sha512 differs.
+# Antigravity CLI (agy) 1.5.32 from the pinned upstream tarball (no npm package). This includes the documented `agy usage --json` command; the build fails if the sha512 differs.
 # The CLI self-updates in the background; AGY_CLI_DISABLE_AUTO_UPDATE is forced for sessions (providers.ts forcedSessionEnv).
-ARG AGY_VERSION=1.5.9
-ARG AGY_URL_AMD64=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.9-4515810895593472/linux-x64/cli_linux_x64.tar.gz
-ARG AGY_SHA512_AMD64=d01eb13ba7750eed18907f1ae8860864371e0ad9064415e8d033d22b4bd7b9b4e4c7f962058520b452d67db1c33163d9a889d55a7dffa159596ec6cd91a87b79
-ARG AGY_URL_ARM64=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.9-4515810895593472/linux-arm/cli_linux_arm64.tar.gz
-ARG AGY_SHA512_ARM64=16c632a09b81f598f7652bc11180861f9d2ee4408ffa161dadc83b2010de7a9cd055e97b4b46cd01903e35c0e8bf21d8262462ba7c5f168cc6dada9ac3d522c0
+ARG AGY_VERSION=1.5.32
+ARG AGY_URL_AMD64=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-x64/cli_linux_x64.tar.gz
+ARG AGY_SHA512_AMD64=f6ad9a71eaedf44327e9923336b5997566d2c42a960871b7dc900b38fd6a8087b37f5d2a69d155ef885292c76de655cd70d0c4c29c9e0f5592bb7f6895125545
+ARG AGY_URL_ARM64=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-arm/cli_linux_arm64.tar.gz
+ARG AGY_SHA512_ARM64=b70c88fcc428517080a2b3978b517a85bcbded6ce90d72feb7b377ee3561536fcb58a18e4a250cc853ca2ee06a338a592541c940ae51c905bf6beec41232ee16
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
       amd64) url="$AGY_URL_AMD64"; sha="$AGY_SHA512_AMD64" ;; \

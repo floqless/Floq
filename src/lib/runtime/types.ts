@@ -616,8 +616,8 @@ export type ClientFrame =
 
 /** Providers with a subscription / account login. Antigravity signs in with a Google account (agy keeps the token itself). */
 export type LoginProviderId = "claude" | "codex" | "antigravity";
-/** Providers with a usage meter and a Floq-side credential refresh. */
-export type UsageProviderId = "claude" | "codex";
+/** Providers with per-account usage meters (including Antigravity). */
+export type UsageProviderId = "claude" | "codex" | "antigravity";
 
 export interface ProviderLoginStatus {
   connected: boolean;
@@ -626,7 +626,7 @@ export interface ProviderLoginStatus {
   plan?: string | null;
 }
 
-export type ProvidersStatus = Record<UsageProviderId, ProviderLoginStatus> & { antigravity?: ProviderLoginStatus };
+export type ProvidersStatus = Record<"claude" | "codex", ProviderLoginStatus> & { antigravity?: ProviderLoginStatus };
 
 export interface GithubRepo {
   fullName: string;
@@ -692,8 +692,9 @@ export interface ProviderUsage {
   accountLabel?: string;
 }
 
-export type ProvidersUsage = Record<UsageProviderId, ProviderUsage | null>;
+export type ProvidersUsage = Record<"claude" | "codex", ProviderUsage | null> & { antigravity?: ProviderUsage | null };
 
+/** Stable GET /v1/providers/usage/accounts row: one login per provider, with its own windows, fetchedAt, and optional row error. */
 export interface ProviderUsageAccount {
   provider: UsageProviderId;
   id: string;

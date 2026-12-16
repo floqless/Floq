@@ -441,6 +441,13 @@ export class ClaudeAccounts {
     return this.loadUsage(userId, slot, false);
   }
 
+  /** Per-slot cached usage and its fetch time for the cross-provider account usage view. */
+  async usageDetailsOf(userId: string, slot: string): Promise<{ windows: UsageWindow[] | null; fetchedAt: string | null }> {
+    const windows = await this.loadUsage(userId, slot, false);
+    const entry = this.usageCache.get(userId + ":" + slot);
+    return { windows, fetchedAt: entry && entry.at > 0 ? new Date(entry.at).toISOString() : null };
+  }
+
   /**
    * Usage fetched at or after `since` (ms epoch): asks the API now when the cache is older, but never while a rate-limit backoff runs.
    * Null when the API cannot answer: a stale value must never stand in for a fresh one (the caller then falls back to the CLI's banner).
