@@ -22,3 +22,13 @@ test('inbox merges sources newest first and keeps read and pending state user sc
   assert.deepEqual(seen.at(-1), ['u1','decision','d1']);
   await assert.rejects(() => markInboxRead(pool as never, 'u2', ['d:d1!']));
 });
+
+test('WhatsApp plugin notifications stay out of the inbox (the chat row already shows them)', async () => {
+  let notifSql = '';
+  const pool = { async query(sql: string) {
+    if (sql.includes('agent_notifications')) notifSql = sql;
+    return { rows: [], rowCount: 0 };
+  }};
+  await listInbox(pool as never, 'u1', 100);
+  assert.match(notifSql, /extra->'plugin'->>'id'.*<> 'waha'/);
+});
