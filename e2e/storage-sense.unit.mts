@@ -3,6 +3,7 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildCategoryRows,
+  analysisNeedsRefresh,
   compactStatusLine,
   topReclaimable,
   computeDiskSummary,
@@ -22,6 +23,7 @@ import {
   type Entry,
   type StorageSenseState,
 } from "../src/plugins/storage-sense/helpers.ts";
+import { readCachedState, writeCachedState } from "../src/plugins/storage-sense/cache.ts";
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -90,6 +92,21 @@ test("formatRelativeTime, formatDuration, and formatAbsoluteDate handle valid an
     formatAbsoluteDate("2026-12-15T11:30:00.000Z", { locale: "en-US", timeZone: "UTC" }),
     /Dec 15/,
   );
+});
+
+test("analysis refresh waits until the cached report is 30 minutes old", () => {
+  const now = Date.parse("2026-12-15T12:00:00.000Z");
+  assert.equal(analysisNeedsRefresh(null, now), false);
+  assert.equal(analysisNeedsRefresh({ at: new Date(now - 29 * 60_000).toISOString() }, now), false);
+  assert.equal(analysisNeedsRefresh({ at: new Date(now - 30 * 60_000).toISOString() }, now), true);
+  assert.equal(analysisNeedsRefresh({ at: "invalid" }, now), true);
+});
+
+test("the module cache retains state for a panel remount", () => {
+  const pluginId = "storage-sense-cache-remount-test";
+  const state = makeState({ analysis: { at: "2026-12-15T11:00:00.000Z", report: null as never } });
+  writeCachedState(pluginId, state);
+  assert.equal(readCachedState(pluginId), state);
 });
 
 test("rule formats day and MB thresholds in plain English", () => {

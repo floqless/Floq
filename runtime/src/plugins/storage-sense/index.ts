@@ -184,7 +184,10 @@ export default definePlugin({
       ]) as [{ totalBytes: number; freeBytes: number } | null, number | null, number | null | undefined, StorageSenseReport | null | undefined, { at: string; report: StorageSenseReport } | null | undefined, { at: number } | null | undefined, unknown, HistoryItem[], unknown];
       // Reads serve the last stored snapshots immediately. Scans start only from explicit actions or the scheduler.
       const current = activity.get(userId);
-      const running = current && Date.now() - current.startedAt < ACTIVITY_MAX_MS ? current : analyzing.has(userId) ? { kind: "scan" as const, trigger: "manual" as const, startedAt: Date.now(), progress: undefined } : null;
+      // Keep the original start time when another panel attaches to the scan. A fresh timestamp
+      // here made every newly mounted panel look like it had just started from zero.
+      const scanStartedAt = scannedAt.get(userId);
+      const running = current && Date.now() - current.startedAt < ACTIVITY_MAX_MS ? current : analyzing.has(userId) && scanStartedAt !== undefined ? { kind: "scan" as const, trigger: "manual" as const, startedAt: scanStartedAt, progress: undefined } : null;
       const last = (await readKv(userId, "lastResult")) as LastRunSummary | null | undefined;
       const lastRun = typeof lastRunAt === "number" ? lastRunAt : null;
       return {

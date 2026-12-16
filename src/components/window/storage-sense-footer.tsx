@@ -39,7 +39,7 @@ export function StorageSenseFooterButton() {
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" side="top" className="w-80 max-w-[calc(100vw-1rem)] overflow-hidden p-3" data-testid="storage-sense-popover">
-          <StorageSensePanel pluginId={ID} onState={onState} compact onOpenFull={openFull} />
+          <StorageSensePanel pluginId={ID} onState={onState} compact autoAnalyze onOpenFull={openFull} />
         </PopoverContent>
         {/* Loads the state once while closed, so the button can show free space. */}
         {!open && !state && <span hidden><StorageSensePanel pluginId={ID} onState={onState} /></span>}
@@ -54,7 +54,7 @@ export function StorageSenseFooterButton() {
           </DialogHeader>
           <ScrollArea className="min-h-0 flex-1 max-h-[calc(85vh-5.25rem)]">
             <div className="min-w-0 px-5 py-4">
-              <StorageSensePanel pluginId={ID} onState={onState} expanded inDialog />
+              <StorageSensePanel pluginId={ID} onState={onState} expanded inDialog autoAnalyze />
             </div>
           </ScrollArea>
         </DialogContent>

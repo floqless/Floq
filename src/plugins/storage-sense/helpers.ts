@@ -164,6 +164,18 @@ export interface CategoryMeta {
 }
 
 export const ACTIVITY_MAX_MS = 15 * 60_000;
+export const ANALYSIS_MAX_AGE_MS = 30 * 60_000;
+
+/** True when an existing report should be refreshed after the visible panel opens. */
+export function analysisNeedsRefresh(
+  analysis: { at: string } | null | undefined,
+  now = Date.now(),
+  maxAgeMs = ANALYSIS_MAX_AGE_MS,
+): boolean {
+  if (!analysis) return false;
+  const at = Date.parse(analysis.at);
+  return !Number.isFinite(at) || now - at >= maxAgeMs;
+}
 
 export const CATEGORY_LIST: readonly CategoryMeta[] = [
   {

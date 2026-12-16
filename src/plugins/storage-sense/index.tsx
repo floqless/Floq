@@ -20,6 +20,7 @@ import {
   ACTIVITY_MAX_MS,
   CATEGORY_BY_KEY,
   createThrottle,
+  analysisNeedsRefresh,
   explainError,
   formatBytes,
   type CategoryId,
@@ -39,6 +40,7 @@ export function StorageSensePanel({
   expanded,
   compact,
   inDialog,
+  autoAnalyze,
   onOpenFull,
 }: {
   pluginId: string;
@@ -46,6 +48,7 @@ export function StorageSensePanel({
   expanded?: boolean;
   compact?: boolean;
   inDialog?: boolean;
+  autoAnalyze?: boolean;
   onOpenFull?: () => void;
 }) {
   const api = usePluginApi(pluginId);
@@ -61,6 +64,7 @@ export function StorageSensePanel({
   const [cancelling, setCancelling] = useState(false);
   const [cancelSupported, setCancelSupported] = useState(true);
   const [liveEvent, setLiveEvent] = useState<ReportEventPayload | null>(null);
+  const autoAnalyzeChecked = useRef(false);
 
   const onStateRef = useRef(onState);
   onStateRef.current = onState;
@@ -196,6 +200,14 @@ export function StorageSensePanel({
       if (mountedRef.current) setBusy(null);
     }
   }, [api, pluginId, applyState]);
+
+  // Visible panels refresh an old report on open. The footer's hidden state reader omits this
+  // prop, so mounting it to populate the button can never start a disk scan.
+  useEffect(() => {
+    if (!autoAnalyze || !state || autoAnalyzeChecked.current) return;
+    autoAnalyzeChecked.current = true;
+    if (analysisNeedsRefresh(state.analysis)) void scan();
+  }, [autoAnalyze, state, scan]);
 
   const clean = useCallback(
     async (categories: string[]) => {

@@ -9,6 +9,10 @@ function fake(awake: string[]) {
   const runs: unknown[] = [];
   const logs: unknown[] = [];
   let failWith: Error | null = null;
+  let releaseUsage!: () => void;
+  const usageGate = new Promise<void>((resolve) => { releaseUsage = resolve; });
+  let usageStarted = false;
+  let holdUsage = false;
   const ctx: any = {
     kv: { get: async (u: string, k: string) => kv.get(u + k), set: async (u: string, k: string, v: unknown) => { kv.set(u + k, v); } },
     settings: { get: async () => ({}) },
@@ -20,10 +24,11 @@ function fake(awake: string[]) {
     httpError: (s: number, c: string, m: string) => new Error(c + m),
     storageSense: {
       awakeUserIds: () => awake, freePercent: async () => 23.5, notify: async () => undefined,
+      measureUsage: async () => { usageStarted = true; if (holdUsage) await usageGate; return { at: Date.now(), items: [], totalBytes: 0, durationMs: 1 }; },
       run: async (_u: string, _c: unknown, o: any) => { runs.push(o); if (failWith) throw failWith; return { at: new Date().toISOString(), dryRun: o.dryRun, trigger: o.trigger, durationMs: 1, partial: false, freedBytes: 0, freePercentBefore: 23.5, counts: { removed: 0, kept: 0, failed: 0, attention: 0 }, entries: [] }; },
     },
   };
-  return { ctx, kv, routes, scheduled, runs, logs, fail: (e: Error | null) => { failWith = e; } };
+  return { ctx, kv, routes, scheduled, runs, logs, releaseUsage, holdUsage: () => { holdUsage = true; }, get usageStarted() { return usageStarted; }, fail: (e: Error | null) => { failWith = e; } };
 }
 const autos = (f: { runs: unknown[] }) => f.runs.filter((r: any) => r.trigger !== "manual").length;
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise<void>((r) => setImmediate(r)); };
@@ -111,4 +116,35 @@ test("a first preview before any run still never lets automatic mode end without
     const state = await f.routes.get("GET/state")!({ userId: "u" });
     assert.ok(state.report && state.lastRunAt);
   } finally { await plugin.stop?.(); mock.timers.reset(); }
+});
+
+test("a second reader attaches to the same running analysis with its original start time", async () => {
+  const f = fake(["u"]);
+  try {
+    await plugin.start!(f.ctx);
+    f.holdUsage();
+    await f.routes.get("POST/scan")!({ userId: "u" });
+    await flush();
+    assert.equal(f.usageStarted, true);
+    const first = await f.routes.get("GET/state")!({ userId: "u" });
+    assert.ok(first.activity);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await f.routes.get("POST/scan")!({ userId: "u" });
+    const second = await f.routes.get("GET/state")!({ userId: "u" });
+    assert.equal(second.activity.startedAt, first.activity.startedAt);
+    f.releaseUsage();
+    await flush();
+  } finally { f.releaseUsage(); await plugin.stop?.(); }
+});
+
+test("a new reader receives the last finished analysis from the per-user report store", async () => {
+  const f = fake(["u"]);
+  try {
+    await plugin.start!(f.ctx);
+    f.releaseUsage();
+    await f.routes.get("POST/run")!({ userId: "u", body: { dryRun: true } });
+    const reader = await f.routes.get("GET/state")!({ userId: "u" });
+    assert.ok(reader.analysis);
+    assert.equal(reader.analysis.report.dryRun, true);
+  } finally { await plugin.stop?.(); }
 });
