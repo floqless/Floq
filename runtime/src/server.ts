@@ -1591,7 +1591,15 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         // Several logins: which one is in use and which are limited or unknown (from cached values only; never a request).
         if (accounts.length > 1) all.claude = { ...all.claude, accounts: await claudeAccounts.usageSummary(userId).catch(() => []) };
       }
-      return send(res, 200, all);
+      // Antigravity quota for the footer when it is linked (same cached reading as the per-account view).
+      let antigravity: Record<string, unknown> | null = null;
+      if (await manager.antigravityConnected(userId).catch(() => false)) {
+        const quota = await antigravityUsage(userId).catch(() => null);
+        antigravity = quota
+          ? { connected: true, plan: null, fetchedAt: quota.fetchedAt, windows: quota.windows, ...(quota.error ? { error: quota.error } : {}) }
+          : { connected: true, plan: null, fetchedAt: null, windows: [], error: "Could not load usage" };
+      }
+      return send(res, 200, { ...all, antigravity });
     }
     if (method === "GET" && url.pathname === "/v1/providers/usage/accounts") {
       const accounts = await buildProviderUsageAccounts({
