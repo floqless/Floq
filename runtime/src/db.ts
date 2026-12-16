@@ -588,6 +588,7 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     );
   `);
   await migrateOrganizations(pool);
+  await migrateChannelThreads(pool);
   // Last: its triggers need agent_sessions and agent_progress.
   await pool.query(MODEL_OUTCOMES_SQL);
   // Older plugin KV writes could concatenate an array when __kv was JSON null. Fold array entries in order
@@ -779,6 +780,10 @@ async function migrateOrganizations(pool: pg.Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
   `);
+}
+
+/** Channel threads/routines schema (always) and the legacy tasks/automations copy (only where those tables exist). */
+async function migrateChannelThreads(pool: pg.Pool): Promise<void> {
   // Channels own the new task and automation model. Legacy tables remain intact;
   // legacy ids make this startup migration safe to run repeatedly.
   await pool.query(`
@@ -808,6 +813,8 @@ async function migrateOrganizations(pool: pg.Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS floq_channel_routines_due_idx ON floq_channel_routines(next_run_at) WHERE enabled AND next_run_at IS NOT NULL;
   `);
+  const legacy = await pool.query("SELECT to_regclass('project_tasks') IS NOT NULL AND to_regclass('automations') IS NOT NULL AND to_regclass('task_events') IS NOT NULL AND to_regclass('project_task_settings') IS NOT NULL AS ok");
+  if (!legacy.rows[0]?.ok) return;
   await pool.query(`
     INSERT INTO floq_channels(id,user_id,project_id,name,owner_session_id,is_default)
     SELECT gen_random_uuid(), p.user_id, p.id, 'Tasks',
@@ -840,5 +847,4 @@ async function migrateOrganizations(pool: pg.Pool): Promise<void> {
     INSERT INTO floq_channel_members(channel_id,session_id)
     SELECT c.id,c.owner_session_id FROM floq_channels c JOIN agent_sessions s ON s.id=c.owner_session_id AND s.archived_at IS NULL
     WHERE c.is_default AND c.owner_session_id IS NOT NULL ON CONFLICT DO NOTHING;
-  `);
-}
+  `);}

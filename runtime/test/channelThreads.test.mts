@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { PGlite } from "@electric-sql/pglite";
+import { migrateApp } from "../src/db.ts";
+import { Channels, parseThreadStatus } from "../src/channels.ts";
+import { ChannelThreads } from "../src/channelThreads.ts";
+
+const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+async function fixture(t: test.TestContext, reply = () => "ok") {
+  const db = new PGlite(); t.after(() => db.close());
+  const pool = { async query(sql: string, params?: unknown[]) { if (!params?.length) { const all = await db.exec(sql); const last = all[all.length - 1]; return { rows: last?.rows ?? [], rowCount: last?.rows?.length ?? 0 }; } const r = await db.query(sql, params); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
+  await db.exec(`CREATE TABLE "user" (id TEXT PRIMARY KEY); INSERT INTO "user" VALUES ('u1')`);
+  await migrateApp(pool as never);
+  for (let i = 0; i < 2; i++) await pool.query("INSERT INTO agent_sessions(id,user_id,provider,title,cwd,state,cols,rows) VALUES($1,'u1','claude',$2,'/tmp','sleeping',80,24)", [ids[i], ["Lead", "Writer"][i]]);
+  const delivered: Array<{ target: string; prompt: string }> = [];
+  const manager = { readAgentTurn() { return { prompts: 0 }; }, findLive() { return undefined; } };
+  const orch = { async deliverSystem(_u: string, target: string, _f: unknown, prompt: string) { delivered.push({ target, prompt }); return "delivered" as const; }, async watchChannelTurn() { return { status: "done" as const, output: reply() }; } };
+  const channels = new Channels(pool as never, manager as never, orch as never);
+  const threads = new ChannelThreads(pool as never, channels);
+  const channel = (await channels.create("u1", { name: "Build", memberIds: ids, ownerId: ids[0] })).channel;
+  return { pool, channels, threads, delivered, channel };
+}
+async function waitUntil(fn: () => Promise<boolean> | boolean) { for (let i = 0; i < 200; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail("timeout"); }
+const tmsgs = async (f: Awaited<ReturnType<typeof fixture>>, tid: string) => (await f.channels.messages("u1", f.channel.id, 0, 100, tid)).messages;
+
+test("parseThreadStatus extracts the STATUS line", () => {
+  assert.deepEqual(parseThreadStatus("all good\nSTATUS: done"), { body: "all good", status: "done" });
+  assert.deepEqual(parseThreadStatus("hmm"), { body: "hmm", status: null });
+});
+
+test("thread create routes to owner, posts reply in thread, status in_progress then done, main timeline untouched", async (t) => {
+  const f = await fixture(t, () => "finished\nSTATUS: done");
+  const { thread } = await f.threads.create("u1", f.channel.id, { title: "Fix bug", body: "please fix" });
+  assert.equal(thread.position, 1);
+  await waitUntil(async () => (await f.threads.list("u1", f.channel.id)).threads[0]?.status === "done");
+  assert.match(f.delivered[0]!.prompt, new RegExp("\\[Channel #Build > Thread: Fix bug \\(" + thread.id + "\\)\\]"));
+  const m = await tmsgs(f, thread.id);
+  assert.ok(m.some((x) => x.authorKind === "agent" && x.body === "finished"));
+  assert.ok(m.some((x) => x.authorKind === "system" && x.body.includes("open → in_progress")));
+  assert.ok(m.some((x) => x.authorKind === "system" && x.body.includes("in_progress → done")));
+  assert.equal((await f.channels.messages("u1", f.channel.id)).messages.length, 0);
+  const listed = (await f.threads.listAll("u1", null, "done")).threads;
+  assert.equal(listed.length, 1); assert.ok(listed[0]!.messageCount >= 3); assert.ok(listed[0]!.lastMessageAt);
+});
+
+test("thread routing prefers mentions, then assignee, then owner", async (t) => {
+  const f = await fixture(t);
+  const a = await f.threads.create("u1", f.channel.id, { title: "A", body: "hi", assigneeId: ids[1] });
+  await waitUntil(() => f.delivered.length === 1); assert.equal(f.delivered[0]!.target, ids[1]);
+  await f.channels.postUser("u1", f.channel.id, "@Lead look", a.thread.id);
+  await waitUntil(() => f.delivered.length === 2); assert.equal(f.delivered[1]!.target, ids[0]);
+});
+
+test("reassign delivers the last user message to the new assignee", async (t) => {
+  const f = await fixture(t);
+  const { thread } = await f.threads.create("u1", f.channel.id, { title: "R", body: "do it" });
+  await waitUntil(() => f.delivered.length === 1);
+  await f.threads.patch("u1", f.channel.id, thread.id, { assigneeId: ids[1] });
+  await waitUntil(() => f.delivered.length === 2);
+  assert.equal(f.delivered[1]!.target, ids[1]); assert.match(f.delivered[1]!.prompt, /do it/);
+});
+
+test("paused channel stores messages and delivers on resume, in order", async (t) => {
+  const f = await fixture(t);
+  await f.channels.patch("u1", f.channel.id, { paused: true });
+  await f.channels.postUser("u1", f.channel.id, "one"); await f.channels.postUser("u1", f.channel.id, "two");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(f.delivered.length, 0);
+  assert.equal((await f.channels.messages("u1", f.channel.id)).messages.filter((m) => m.authorKind === "user").length, 2);
+  await f.channels.patch("u1", f.channel.id, { paused: false });
+  await waitUntil(() => f.delivered.length === 2);
+  assert.match(f.delivered[0]!.prompt, /one/); assert.match(f.delivered[1]!.prompt, /two/);
+});
+
+test("null owner posts the pick-an-owner system message", async (t) => {
+  const f = await fixture(t);
+  await f.channels.patch("u1", f.channel.id, { ownerId: null });
+  await f.channels.postUser("u1", f.channel.id, "hello");
+  const m = (await f.channels.messages("u1", f.channel.id)).messages;
+  assert.ok(m.some((x) => x.authorKind === "system" && x.body === "Pick an owner or @mention an agent"));
+  assert.equal(f.delivered.length, 0);
+});
+
+test("reactions add and remove, returning the message", async (t) => {
+  const f = await fixture(t);
+  const { message } = await f.channels.postUser("u1", f.channel.id, "hi");
+  const a = await f.threads.react("u1", f.channel.id, message.id as string, "👍", true);
+  assert.deepEqual(a.message.reactions, { "👍": ["user"] });
+  const b = await f.threads.react("u1", f.channel.id, message.id as string, "👍", false);
+  assert.deepEqual(b.message.reactions, {});
+});
+
+test("future run_at defers delivery until tick", async (t) => {
+  const f = await fixture(t);
+  const when = new Date(Date.now() + 60_000);
+  const { thread } = await f.threads.create("u1", f.channel.id, { title: "Later", body: "later work", runAt: when.toISOString() });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(f.delivered.length, 0);
+  assert.equal(await f.threads.tick(new Date()), 0);
+  assert.equal(await f.threads.tick(new Date(when.getTime() + 1000)), 1);
+  await waitUntil(() => f.delivered.length === 1);
+  assert.match(f.delivered[0]!.prompt, /later work/);
+  assert.equal((await f.threads.list("u1", f.channel.id)).threads[0]!.id, thread.id);
+});

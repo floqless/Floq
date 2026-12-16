@@ -16,6 +16,25 @@ export function resolveChannelMentions(body: string, members: ChannelMember[]): 
   return [...found];
 }
 
+/** Thread routing: explicit mentions, then the assignee, then the channel owner. */
+export function routeTargets(mentions: string[], members: ChannelMember[], assigneeId: string | null, ownerId: string | null): string[] {
+  if (mentions.length) return mentions;
+  if (assigneeId && members.some((m) => m.id === assigneeId)) return [assigneeId];
+  return ownerId ? [ownerId] : [];
+}
+
+export const NO_OWNER_MESSAGE = "Pick an owner or @mention an agent";
+
+export function parseThreadStatus(reply: string): { body: string; status: "done" | "blocked" | null } {
+  let status: "done" | "blocked" | null = null;
+  const body = reply.split("\n").filter((line) => {
+    const m = /^\s*STATUS:\s*(done|blocked)\s*$/i.exec(line);
+    if (m) { status = m[1]!.toLowerCase() as "done" | "blocked"; return false; }
+    return true;
+  }).join("\n").trim();
+  return { body, status };
+}
+
 export function routeUserMessage(body: string, members: ChannelMember[], ownerId: string): string[] {
   const mentions = resolveChannelMentions(body, members);
   return mentions.length ? mentions : [ownerId];
@@ -30,7 +49,9 @@ type Manager = {
   readAgentTurn(id: string, userId: string): { prompts: number; status?: string } | null;
   findLive(id: string, userId: string): { isAlive: boolean; interrupt(): void } | undefined;
 };
-type ChannelRow = { id: string; user_id: string; project_id: string | null; name: string; owner_session_id: string; archived_at: Date | string | null; created_at: Date | string; };
+type ChannelRow = { id: string; user_id: string; project_id: string | null; name: string; owner_session_id: string | null; paused?: boolean; is_default?: boolean; archived_at: Date | string | null; created_at: Date | string; };
+export type ThreadRow = { id: string; channel_id: string; title: string; status: string; priority: string; assignee_session_id: string | null; due_at: Date | string | null; run_at: Date | string | null; created_by: string; routine_id: string | null; position: number; created_at: Date | string; updated_at: Date | string; completed_at: Date | string | null };
+type Pending = { userId: string; c: ChannelRow; targetId: string; deliveryId: string; text: string; rootId: string; fromId?: string; threadId?: string | null };
 
 export class Channels {
   private working = new Map<string, Set<string>>();
@@ -41,18 +62,37 @@ export class Channels {
   private targetQueues = new Map<string, Promise<void>>();
   constructor(private pool: pg.Pool, private manager: Manager, private orchestrator: Orchestrator) {}
 
-  private async channel(userId: string, id: string, includeArchived = false): Promise<ChannelRow> {
+  private pausedChannels = new Set<string>();
+  /** Deliveries stored while a channel is paused, flushed in order on resume. */
+  private pending = new Map<string, Pending[]>();
+
+  async channel(userId: string, id: string, includeArchived = false): Promise<ChannelRow> {
     const r = await this.pool.query(`SELECT * FROM floq_channels WHERE id=$1 AND user_id=$2${includeArchived ? "" : " AND archived_at IS NULL"}`, [id, userId]);
     if (!r.rows[0]) throw notFound("Channel not found");
-    return r.rows[0] as ChannelRow;
+    const row = r.rows[0] as ChannelRow;
+    if (row.paused) this.pausedChannels.add(id); else this.pausedChannels.delete(id);
+    return row;
   }
-  private async members(userId: string, channelId: string): Promise<ChannelMember[]> {
+  async thread(channelId: string, threadId: string): Promise<ThreadRow> {
+    if (!UUID.test(threadId)) throw badRequest("threadId must be a UUID", "invalid_thread");
+    const r = await this.pool.query("SELECT * FROM floq_channel_threads WHERE id=$1 AND channel_id=$2", [threadId, channelId]);
+    if (!r.rows[0]) throw notFound("Thread not found");
+    return r.rows[0] as ThreadRow;
+  }
+  /** Moves a thread to a new status and records the change as a system message inside the thread. */
+  async setThreadStatus(channelId: string, threadId: string, status: string, actor?: string): Promise<boolean> {
+    const r = await this.pool.query("UPDATE floq_channel_threads t SET status=$3,updated_at=now(),completed_at=CASE WHEN $3 IN ('done','cancelled') THEN now() ELSE NULL END FROM (SELECT status FROM floq_channel_threads WHERE id=$1 AND channel_id=$2) o WHERE t.id=$1 AND t.channel_id=$2 AND t.status<>$3 RETURNING o.status old_status", [threadId, channelId, status]);
+    if (!r.rows[0]) return false;
+    await this.insertMessage(channelId, "system", null, `${actor ? actor + ": s" : "S"}tatus ${(r.rows[0] as { old_status: string }).old_status} → ${status}`, [], threadId);
+    return true;
+  }
+  async members(userId: string, channelId: string): Promise<ChannelMember[]> {
     const r = await this.pool.query(`SELECT s.id, s.title FROM floq_channel_members m JOIN agent_sessions s ON s.id=m.session_id WHERE m.channel_id=$1 AND s.user_id=$2 AND s.provider<>'shell' AND s.archived_at IS NULL ORDER BY s.created_at`, [channelId, userId]);
     return r.rows as ChannelMember[];
   }
   async list(userId: string, projectId?: string | null) {
     const rows = await this.pool.query(`SELECT c.*, COALESCE((SELECT array_agg(m.session_id::text ORDER BY m.session_id) FROM floq_channel_members m WHERE m.channel_id=c.id), '{}') member_ids, (SELECT max(created_at) FROM floq_channel_messages x WHERE x.channel_id=c.id) last_message_at FROM floq_channels c WHERE c.user_id=$1 AND ($2::uuid IS NULL OR c.project_id=$2) ORDER BY c.created_at DESC`, [userId, projectId ?? null]);
-    return { channels: (rows.rows as Array<Record<string, unknown>>).map((r) => ({ id: r.id, name: r.name, projectId: r.project_id, ownerId: r.owner_session_id, memberIds: r.member_ids, archived: r.archived_at !== null, lastMessageAt: r.last_message_at, unread: 0 })) };
+    return { channels: (rows.rows as Array<Record<string, unknown>>).map((r) => ({ id: r.id, name: r.name, projectId: r.project_id, ownerId: r.owner_session_id, memberIds: r.member_ids, archived: r.archived_at !== null, paused: r.paused === true, isDefault: r.is_default === true, lastMessageAt: r.last_message_at, unread: 0 })) };
   }
   private async validateMembers(userId: string, ids: unknown): Promise<ChannelMember[]> {
     if (!Array.isArray(ids) || !ids.length || ids.length > 50 || ids.some((id) => typeof id !== "string" || !UUID.test(id))) throw badRequest("memberIds must contain 1-50 agent UUIDs", "invalid_channel");
@@ -65,79 +105,101 @@ export class Channels {
   async create(userId: string, input: Record<string, unknown>) {
     if (typeof input.name !== "string" || !input.name.trim() || input.name.trim().length > 80) throw badRequest("name must be 1-80 characters", "invalid_channel");
     const members = await this.validateMembers(userId, input.memberIds);
-    if (typeof input.ownerId !== "string" || !members.some((m) => m.id === input.ownerId)) throw badRequest("ownerId must be one of the channel members", "invalid_channel");
+    if (input.ownerId !== undefined && input.ownerId !== null && (typeof input.ownerId !== "string" || !members.some((m) => m.id === input.ownerId))) throw badRequest("ownerId must be one of the channel members", "invalid_channel");
     const projectId = input.projectId === undefined || input.projectId === null ? null : input.projectId;
     if (projectId !== null && (typeof projectId !== "string" || !UUID.test(projectId))) throw badRequest("projectId must be a UUID", "invalid_channel");
     if (projectId) await this.pool.query("SELECT id FROM floq_projects WHERE id=$1 AND user_id=$2", [projectId, userId]).then((r) => { if (!r.rows[0]) throw badRequest("projectId must be your project", "invalid_channel"); });
     const id = randomUUID();
-    await this.pool.query("INSERT INTO floq_channels(id,user_id,project_id,name,owner_session_id) VALUES($1,$2,$3,$4,$5)", [id, userId, projectId, input.name.trim(), input.ownerId]);
+    await this.pool.query("INSERT INTO floq_channels(id,user_id,project_id,name,owner_session_id) VALUES($1,$2,$3,$4,$5)", [id, userId, projectId, input.name.trim(), input.ownerId ?? null]);
     for (const m of members) await this.pool.query("INSERT INTO floq_channel_members(channel_id,session_id) VALUES($1,$2)", [id, m.id]);
-    return { channel: { id, name: input.name.trim(), projectId, ownerId: input.ownerId, memberIds: members.map((m) => m.id), archived: false, lastMessageAt: null, unread: 0 } };
+    return { channel: { id, name: input.name.trim(), projectId, ownerId: input.ownerId ?? null, memberIds: members.map((m) => m.id), archived: false, paused: false, isDefault: false, lastMessageAt: null, unread: 0 } };
   }
   async patch(userId: string, id: string, input: Record<string, unknown>) {
     const c = await this.channel(userId, id, true);
     let members = await this.members(userId, id);
     if (input.memberIds !== undefined) members = await this.validateMembers(userId, input.memberIds);
     const owner = input.ownerId === undefined ? c.owner_session_id : input.ownerId;
-    if (typeof owner !== "string" || !members.some((m) => m.id === owner)) throw badRequest("ownerId must be one of the channel members", "invalid_channel");
+    if (owner !== null && (typeof owner !== "string" || !members.some((m) => m.id === owner))) throw badRequest("ownerId must be one of the channel members", "invalid_channel");
+    if (input.paused !== undefined && typeof input.paused !== "boolean") throw badRequest("paused must be a boolean", "invalid_channel");
+    if (input.isDefault !== undefined && typeof input.isDefault !== "boolean") throw badRequest("isDefault must be a boolean", "invalid_channel");
+    const paused = input.paused ?? c.paused === true;
+    const isDefault = input.isDefault ?? c.is_default === true;
+    if (isDefault && c.project_id && !c.is_default) await this.pool.query("UPDATE floq_channels SET is_default=FALSE WHERE project_id=$1 AND user_id=$2 AND id<>$3", [c.project_id, userId, id]);
     if (input.name !== undefined && (typeof input.name !== "string" || !input.name.trim() || input.name.trim().length > 80)) throw badRequest("name must be 1-80 characters", "invalid_channel");
     if (input.archived !== undefined && typeof input.archived !== "boolean") throw badRequest("archived must be a boolean", "invalid_channel");
-    await this.pool.query("UPDATE floq_channels SET name=$3,owner_session_id=$4,archived_at=CASE WHEN $5 THEN COALESCE(archived_at,now()) ELSE NULL END WHERE id=$1 AND user_id=$2", [id,userId,input.name === undefined ? c.name : (input.name as string).trim(),owner,input.archived ?? (c.archived_at !== null)]);
+    await this.pool.query("UPDATE floq_channels SET name=$3,owner_session_id=$4,archived_at=CASE WHEN $5 THEN COALESCE(archived_at,now()) ELSE NULL END,paused=$6,is_default=$7 WHERE id=$1 AND user_id=$2", [id,userId,input.name === undefined ? c.name : (input.name as string).trim(),owner,input.archived ?? (c.archived_at !== null),paused,isDefault]);
+    if (paused) this.pausedChannels.add(id); else this.pausedChannels.delete(id);
+    if (c.paused && !paused) void this.flushPending(id);
     if (input.memberIds !== undefined) {
       await this.pool.query("DELETE FROM floq_channel_members WHERE channel_id=$1", [id]);
       for (const m of members) await this.pool.query("INSERT INTO floq_channel_members(channel_id,session_id) VALUES($1,$2)", [id,m.id]);
     }
-    return { channel: { id, name: input.name === undefined ? c.name : (input.name as string).trim(), projectId: c.project_id, ownerId: owner, memberIds: members.map((m) => m.id), archived: input.archived ?? (c.archived_at !== null), lastMessageAt: null, unread: 0 } };
+    return { channel: { id, name: input.name === undefined ? c.name : (input.name as string).trim(), projectId: c.project_id, ownerId: owner, memberIds: members.map((m) => m.id), archived: input.archived ?? (c.archived_at !== null), paused, isDefault, lastMessageAt: null, unread: 0 } };
   }
-  private async insertMessage(channelId: string, authorKind: string, authorId: string | null, body: string, mentions: string[] = []) {
-    const r = await this.pool.query("INSERT INTO floq_channel_messages(id,channel_id,author_kind,author_session_id,body,mentions) VALUES($1,$2,$3,$4,$5,$6::uuid[]) RETURNING id,seq,author_kind,author_session_id,body,mentions,created_at", [randomUUID(),channelId,authorKind,authorId,body,mentions]);
+  private async flushPending(channelId: string) {
+    const items = this.pending.get(channelId) ?? [];
+    this.pending.delete(channelId);
+    for (const p of items) void this.deliver(p.userId, p.c, p.targetId, p.deliveryId, p.text, p.rootId, p.fromId, p.threadId);
+  }
+  async insertMessage(channelId: string, authorKind: string, authorId: string | null, body: string, mentions: string[] = [], threadId: string | null = null) {
+    const r = await this.pool.query("INSERT INTO floq_channel_messages(id,channel_id,author_kind,author_session_id,body,mentions,thread_id) VALUES($1,$2,$3,$4,$5,$6::uuid[],$7) RETURNING id,seq,author_kind,author_session_id,body,mentions,created_at,thread_id,reactions", [randomUUID(),channelId,authorKind,authorId,body,mentions,threadId]);
+    if (threadId) await this.pool.query("UPDATE floq_channel_threads SET updated_at=now() WHERE id=$1", [threadId]);
     return this.toMessage(r.rows[0] as Record<string, unknown>);
   }
-  private toMessage(r: Record<string, unknown>) { return { id: r.id, seq: Number(r.seq), authorKind: r.author_kind, authorId: r.author_session_id, body: r.body, mentions: r.mentions, createdAt: new Date(r.created_at as string).toISOString() }; }
-  async messages(userId: string, id: string, after = 0, limit = 100) {
+  toMessage(r: Record<string, unknown>) { return { id: r.id, seq: Number(r.seq), authorKind: r.author_kind, authorId: r.author_session_id, body: r.body, mentions: r.mentions, threadId: (r.thread_id as string | null) ?? null, reactions: (r.reactions as Record<string, string[]> | null) ?? {}, createdAt: new Date(r.created_at as string).toISOString() }; }
+  async messages(userId: string, id: string, after = 0, limit = 100, threadId: string | null = null) {
     await this.channel(userId,id,true);
-    const r = await this.pool.query("SELECT id,seq,author_kind,author_session_id,body,mentions,created_at FROM floq_channel_messages WHERE channel_id=$1 AND seq>$2 ORDER BY seq LIMIT $3", [id,after,limit]);
+    if (threadId) await this.thread(id, threadId);
+    const r = await this.pool.query(`SELECT id,seq,author_kind,author_session_id,body,mentions,created_at,thread_id,reactions FROM floq_channel_messages WHERE channel_id=$1 AND seq>$2 AND ${threadId ? "thread_id=$4" : "thread_id IS NULL"} ORDER BY seq LIMIT $3`, threadId ? [id,after,limit,threadId] : [id,after,limit]);
     return { messages: (r.rows as Array<Record<string, unknown>>).map((x) => this.toMessage(x)), working: [...(this.working.get(id) ?? [])] };
   }
-  async postUser(userId: string, id: string, body: unknown) {
+  async postUser(userId: string, id: string, body: unknown, threadId: string | null = null) {
     if (typeof body !== "string" || !body.trim() || body.length > 20_000) throw badRequest("body must be 1-20000 characters", "invalid_channel_message");
     const c = await this.channel(userId,id);
     const members = await this.members(userId,id);
     if (!members.length) throw badRequest("Channel has no active members", "invalid_channel");
+    const thread = threadId ? await this.thread(id, threadId) : null;
     const mentioned = resolveChannelMentions(body, members);
-    const message = await this.insertMessage(id,"user",null,body.trim(),mentioned);
-    const targets = mentioned.length ? mentioned : [c.owner_session_id];
-    const rootId = `${id}:user:${message.id}`;
-    for (const target of targets) void this.deliver(userId,c,target,`user:${message.id}`,body.trim(),rootId);
+    const message = await this.insertMessage(id,"user",null,body.trim(),mentioned,thread?.id ?? null);
+    await this.route(userId,c,members,thread,`user:${message.id}`,body.trim(),mentioned);
     return { message };
   }
-  async postAgent(userId: string, id: string, authorId: string, body: unknown) {
+  /** Routes a message: mentions, then (in a thread) the assignee, then the owner. With no target, posts the pick-an-owner hint. */
+  async route(userId: string, c: ChannelRow, members: ChannelMember[], thread: ThreadRow | null, deliveryId: string, text: string, mentioned: string[], forced?: string[]) {
+    const targets = forced ?? (thread ? routeTargets(mentioned, members, thread.assignee_session_id, c.owner_session_id) : (mentioned.length ? mentioned : c.owner_session_id ? [c.owner_session_id] : []));
+    if (!targets.length) { await this.insertMessage(c.id,"system",null,NO_OWNER_MESSAGE,[],thread?.id ?? null); return; }
+    const rootId = `${c.id}:${deliveryId}`;
+    for (const target of targets) void this.deliver(userId,c,target,deliveryId,text,rootId,undefined,thread?.id ?? null);
+  }
+  async postAgent(userId: string, id: string, authorId: string, body: unknown, threadId: string | null = null) {
     const c = await this.channel(userId,id);
     const members = await this.members(userId,id);
     if (!members.some((m) => m.id === authorId)) throw notFound("Channel not found");
     if (typeof body !== "string" || !body.trim() || body.length > 20_000) throw badRequest("body must be 1-20000 characters", "invalid_channel_message");
+    if (threadId) await this.thread(id, threadId);
     const mentions = resolveChannelMentions(body,members).filter((id) => id !== authorId);
-    const message = await this.insertMessage(id,"agent",authorId,body.trim(),mentions);
+    const message = await this.insertMessage(id,"agent",authorId,body.trim(),mentions,threadId);
     const rootId = this.turnRoots.get(`${id}:${authorId}`) ?? `${id}:post:${message.id}`;
-    if (mentions.length) for (const target of mentions) void this.deliver(userId,c,target,`post:${message.id}`,body.trim(),rootId,authorId);
+    if (mentions.length) for (const target of mentions) void this.deliver(userId,c,target,`post:${message.id}`,body.trim(),rootId,authorId,threadId);
     return { message };
   }
-  private deliver(userId: string, c: ChannelRow, targetId: string, deliveryId: string, text: string, rootId: string, fromId?: string): Promise<void> {
+  deliver(userId: string, c: ChannelRow, targetId: string, deliveryId: string, text: string, rootId: string, fromId?: string, threadId: string | null = null): Promise<void> {
+    if (this.pausedChannels.has(c.id)) { const q = this.pending.get(c.id) ?? []; q.push({ userId, c, targetId, deliveryId, text, rootId, fromId, threadId }); this.pending.set(c.id, q); return Promise.resolve(); }
     // Count the root before queueing: the parent's turn may finish (and would drop an idle root) before this delivery starts.
     const root = this.roots.get(rootId) ?? { hops: 0, active: 0, capPosted: false };
     this.roots.set(rootId, root); root.active++;
     const queueKey = userId + ":" + targetId;
-    const next = (this.targetQueues.get(queueKey) ?? Promise.resolve()).then(() => this.deliverNow(userId, c, targetId, deliveryId, text, rootId, fromId)).catch(() => undefined);
+    const next = (this.targetQueues.get(queueKey) ?? Promise.resolve()).then(() => this.deliverNow(userId, c, targetId, deliveryId, text, rootId, fromId, threadId)).catch(() => undefined);
     this.targetQueues.set(queueKey, next);
     void next.then(() => { if (this.targetQueues.get(queueKey) === next) this.targetQueues.delete(queueKey); });
     return next;
   }
-  private async deliverNow(userId: string, c: ChannelRow, targetId: string, deliveryId: string, text: string, rootId: string, fromId?: string) {
+  private async deliverNow(userId: string, c: ChannelRow, targetId: string, deliveryId: string, text: string, rootId: string, fromId?: string, threadId: string | null = null) {
     const root = this.roots.get(rootId)!;
     if (fromId === targetId) { root.active--; if (!root.active) this.roots.delete(rootId); return; }
     if (fromId) {
       if (root.hops >= 20) {
-        if (!root.capPosted) { root.capPosted = true; await this.insertMessage(c.id,"system",null,"Stopped routing after 20 agent-to-agent handoffs."); }
+        if (!root.capPosted) { root.capPosted = true; await this.insertMessage(c.id,"system",null,"Stopped routing after 20 agent-to-agent handoffs.",[],threadId); }
         root.active--; if (!root.active) this.roots.delete(rootId);
         return;
       }
@@ -151,7 +213,11 @@ export class Channels {
     if (!recipient) { root.active--; if (!root.active) this.roots.delete(rootId); return; }
     const author = fromId ? members.find((m) => m.id === fromId)?.title ?? "Agent" : "User";
     const titles = members.map((m) => m.title).join(", ");
-    const prompt = `[Channel #${c.name}] ${author}: ${text}\n(Your final reply is posted to the channel automatically. @Name a member to hand them work. Members: ${titles}.)`;
+    const thread = threadId ? (await this.pool.query("SELECT id,title,status FROM floq_channel_threads WHERE id=$1", [threadId])).rows[0] as { id: string; title: string; status: string } | undefined : undefined;
+    const prompt = thread
+      ? `[Channel #${c.name} > Thread: ${thread.title} (${thread.id})] ${author}: ${text}\n(Your final reply is posted to the thread automatically. End with a line "STATUS: done" or "STATUS: blocked" to set the thread status. @Name a member to hand them work. Members: ${titles}.)`
+      : `[Channel #${c.name}] ${author}: ${text}\n(Your final reply is posted to the channel automatically. @Name a member to hand them work. Members: ${titles}.)`;
+    if (thread?.status === "open") await this.setThreadStatus(c.id, thread.id, "in_progress");
     const turnKey = `${c.id}:${targetId}`;
     this.turnRoots.set(turnKey,rootId);
     const active = this.working.get(c.id) ?? new Set<string>(); active.add(targetId); this.working.set(c.id,active);
@@ -160,13 +226,17 @@ export class Channels {
       const delivery = await this.orchestrator.deliverSystem(userId,targetId,{ id: fromId ?? "user", title: author },prompt);
       const result = await this.orchestrator.watchChannelTurn(userId,targetId,before,30*60_000,delivery === "queued");
       if (result.status === "done" && result.output.trim()) {
-        const reply = result.output.trim();
-        const mentions = resolveChannelMentions(reply,members).filter((id) => id !== targetId);
-        const posted = await this.insertMessage(c.id,"agent",targetId,reply,mentions);
-        if (mentions.length) for (const next of mentions) void this.deliver(userId,c,next,`reply:${posted.id}`,reply,rootId,targetId);
-      } else await this.insertMessage(c.id,"system",null,result.status === "timeout" ? `${recipient.title} timed out` : `${recipient.title} stopped without replying`);
+        const parsed = thread ? parseThreadStatus(result.output.trim()) : { body: result.output.trim(), status: null };
+        const reply = parsed.body;
+        if (reply) {
+          const mentions = resolveChannelMentions(reply,members).filter((id) => id !== targetId);
+          const posted = await this.insertMessage(c.id,"agent",targetId,reply,mentions,threadId);
+          if (mentions.length) for (const next of mentions) void this.deliver(userId,c,next,`reply:${posted.id}`,reply,rootId,targetId,threadId);
+        }
+        if (thread && parsed.status) await this.setThreadStatus(c.id, thread.id, parsed.status, recipient.title);
+      } else await this.insertMessage(c.id,"system",null,result.status === "timeout" ? `${recipient.title} timed out` : `${recipient.title} stopped without replying`,[],threadId);
     } catch {
-      await this.insertMessage(c.id,"system",null,`${recipient.title} stopped without replying`);
+      await this.insertMessage(c.id,"system",null,`${recipient.title} stopped without replying`,[],threadId);
     } finally {
       active.delete(targetId); if (!active.size) this.working.delete(c.id);
       if (this.turnRoots.get(turnKey) === rootId) this.turnRoots.delete(turnKey);
