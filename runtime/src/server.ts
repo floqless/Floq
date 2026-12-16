@@ -1953,6 +1953,14 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       await manager.requireProject(userId, await activeOrg(), projectArtifacts[1]);
       if (method === "GET") return send(res, 200, await artifacts.list(userId, projectArtifacts[1], true));
     }
+    const projectArtifactContent = /^\/v1\/projects\/([\w-]+)\/artifacts\/content$/.exec(url.pathname);
+    if (projectArtifactContent && method === "GET") {
+      if (!artifacts) throw notFound();
+      await manager.requireProject(userId, await activeOrg(), projectArtifactContent[1]);
+      const workspaceId = url.searchParams.get("workspace");
+      if (workspaceId) await projectWorkspaceCwd(projectArtifactContent[1], workspaceId);
+      return send(res, 200, await artifacts.read(userId, projectArtifactContent[1], url.searchParams.get("path"), true));
+    }
     const projectArtifactLink = /^\/v1\/projects\/([\w-]+)\/artifacts\/download-link$/.exec(url.pathname);
     if (projectArtifactLink && method === "POST") {
       if (!artifacts) throw notFound();
