@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { parseStart } from "./transcode.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { DEFAULT_MAX_UPLOAD_BYTES } from "./attachments.js";
@@ -379,6 +380,13 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
 
     if (method === "GET" && url.pathname === "/healthz") {
       return send(res, 200, { ok: true });
+    }
+
+    if (method === "GET" && url.pathname === "/v1/ag-ui/floq-acp.mjs") {
+      const script = readFileSync(new URL("./image/floq-acp.mjs", import.meta.url));
+      res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Content-Length": script.length, "Cache-Control": "public, max-age=300" });
+      res.end(script);
+      return;
     }
 
     const agUiAgentRoute = /^\/v1\/ag-ui\/agents(?:\/([^/]+))?$/.exec(url.pathname);
