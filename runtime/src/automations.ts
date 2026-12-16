@@ -172,46 +172,8 @@ export class Automations {
    * is advanced and the task inserted atomically, so an occurrence runs at most once even with several runtimes or a
    * crash in between. Dispatching the new task to an agent is the task dispatcher's job (after this commits).
    */
-  async tickDue(now: Date, hooks: AutomationHooks, limit = 50): Promise<number> {
-    let created = 0;
-    for (let i = 0; i < limit; i++) {
-      const client = await this.pool.connect();
-      let notice: { userId: string; projectId: string; title: string; notify: boolean } | null = null;
-      try {
-        await client.query("BEGIN");
-        const due = (await client.query("SELECT * FROM automations WHERE enabled AND next_run_at IS NOT NULL AND next_run_at <= $1 ORDER BY next_run_at LIMIT 1 FOR UPDATE SKIP LOCKED", [now.toISOString()])).rows[0] as Row | undefined;
-        if (!due) { await client.query("ROLLBACK"); break; }
-        try {
-          const schedule = scheduleOf(due);
-          const plan = planAutomationTick({ enabled: due.enabled, schedule, nextRunAt: due.next_run_at, catchUp: due.catch_up as CatchUp, now });
-          if (plan.action === "wait") {
-            await client.query("ROLLBACK");
-            break; // cannot happen (the query selected a due row); never loop on it
-          }
-          await client.query("UPDATE automations SET next_run_at = $2 WHERE id = $1", [due.id, plan.nextRunAt?.toISOString() ?? null]);
-          if (plan.action === "skip") {
-            await client.query("UPDATE automations SET last_status = 'skipped', updated_at = now() WHERE id = $1", [due.id]);
-          } else {
-            await this.fire(client, due, now, plan.missed ? "caught_up" : "ok", plan.missed ? now : due.next_run_at!);
-            created++;
-            const auto = await client.query("SELECT auto_agent FROM project_task_settings WHERE project_id = $1", [due.project_id]);
-            notice = { userId: due.user_id, projectId: due.project_id, title: due.title, notify: !auto.rows[0]?.auto_agent };
-          }
-          await client.query("COMMIT");
-        } catch (error) {
-          // A broken row (corrupt schedule) must not stall the others: park it with an error status.
-          await client.query("ROLLBACK").catch(() => undefined);
-          log.warn("automation.tick_failed", { automationId: due.id, error: String(error).slice(0, 160) });
-          await this.pool.query("UPDATE automations SET next_run_at = NULL, last_status = $2, updated_at = now() WHERE id = $1", [due.id, ("error: " + (error instanceof Error ? error.message : String(error))).slice(0, 200)]);
-        }
-      } finally {
-        client.release();
-      }
-      if (notice) {
-        this.tasks.emitChanged(notice.userId, notice.projectId);
-        if (notice.notify) await hooks.notify(notice.userId, { title: "Automation created a task: " + notice.title.slice(0, 80), body: "Agents are not set to work on tasks automatically in this project, so it is waiting in the to-do list.", level: "info", projectId: notice.projectId }).catch(() => undefined);
-      }
-    }
-    return created;
+  async tickDue(_now: Date, _hooks: AutomationHooks, _limit = 50): Promise<number> {
+    // Legacy automation ticking is retired; channel routines create channel threads instead.
+    return 0;
   }
 }

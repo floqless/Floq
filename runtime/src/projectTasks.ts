@@ -308,42 +308,9 @@ export class ProjectTasks {
    * delivery puts the task back to todo, records a run_failed event (backoff) and notifies the user once.
    * At most one task per target agent per call. Returns how many were dispatched.
    */
-  async dispatchDue(now: Date, deps: DispatchDeps, limit = 25): Promise<number> {
-    const rows = (await this.pool.query(
-      `SELECT t.*, s.agent_session_id AS settings_agent,
-              (SELECT a.id FROM agent_sessions a WHERE a.user_id = t.user_id AND a.project_id = t.project_id AND a.lead AND a.archived_at IS NULL AND a.provider <> 'shell' ORDER BY a.created_at LIMIT 1) AS lead_id,
-              EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = t.id AND e.kind = 'run_failed' AND e.at > $2::timestamptz - ($3 || ' milliseconds')::interval) AS recent_failure
-         FROM project_tasks t JOIN project_task_settings s ON s.project_id = t.project_id AND s.auto_agent
-        WHERE t.status = 'todo' AND (t.run_at IS NULL OR t.run_at <= $2::timestamptz)
-        ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, t.position, t.created_at LIMIT $1`,
-      [limit, now.toISOString(), String(DISPATCH_BACKOFF_MS)],
-    )).rows as Array<Row & { user_id: string; settings_agent: string | null; lead_id: string | null; recent_failure: boolean }>;
-    const used = new Set<string>();
-    let dispatched = 0;
-    for (const row of rows) {
-      const decision = decideDispatch({ status: row.status as TaskStatus, runAt: row.run_at, autoAgent: true, now, assigneeSessionId: row.assignee_session_id, settingsAgentSessionId: row.settings_agent, leadSessionId: row.lead_id, recentFailure: row.recent_failure });
-      if (decision.action !== "dispatch") {
-        if (decision.reason === "no_target") await this.recordFailure(row.user_id, toTask(row), "No agent is available for this project's tasks (create an orchestrator or pick an agent in the task settings).", deps);
-        continue;
-      }
-      if (used.has(decision.targetSessionId)) continue;
-      const claimed = await this.pool.query("UPDATE project_tasks SET status = 'in_progress', assignee_session_id = $2, updated_at = now() WHERE id = $1 AND status = 'todo' RETURNING *", [row.id, decision.targetSessionId]);
-      if (!claimed.rows[0]) continue; // someone else claimed it
-      used.add(decision.targetSessionId);
-      const task = toTask(claimed.rows[0] as Row);
-      try {
-        const how = await deps.deliver(row.user_id, decision.targetSessionId, { id: row.id, title: "Floq tasks" }, buildDispatchText(task));
-        await this.addEvent(task.id, "system", "dispatched", `sent to agent ${decision.targetSessionId}${how === "queued" ? " (queued until it is ready)" : ""}`);
-        dispatched++;
-        this.emitChanged(row.user_id, task.projectId);
-      } catch (error) {
-        await this.pool.query("UPDATE project_tasks SET status = 'todo', assignee_session_id = $2, updated_at = now() WHERE id = $1 AND status = 'in_progress'", [row.id, row.assignee_session_id]);
-        const message = error instanceof Error ? error.message : String(error);
-        log.warn("task.dispatch_failed", { taskId: row.id, error: message.slice(0, 160) });
-        await this.recordFailure(row.user_id, task, message, deps);
-      }
-    }
-    return dispatched;
+  async dispatchDue(_now: Date, _deps: DispatchDeps, _limit = 25): Promise<number> {
+    // Legacy project-task dispatch is retired; scheduled work now uses channel threads.
+    return 0;
   }
 
   private async recordFailure(userId: string, task: Task, message: string, deps: DispatchDeps): Promise<void> {

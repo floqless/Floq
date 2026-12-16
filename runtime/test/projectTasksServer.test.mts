@@ -66,7 +66,7 @@ async function harness(t) {
   return { v1, agent, calls };
 }
 
-test("task REST routes need the user session and reach the service with the right arguments", async (t) => {
+test("legacy task REST routes remain readable and reject writes as moved to Channels", async (t) => {
   const { v1, calls } = await harness(t);
   assert.equal((await v1("", "GET", "/v1/tasks")).status, 401);
   assert.equal((await v1("garbage", "GET", "/v1/tasks")).status, 401);
@@ -74,16 +74,20 @@ test("task REST routes need the user session and reach the service with the righ
   assert.deepEqual(calls.at(-1).slice(0, 3), ["list", "owner", { projectId: P, status: "todo", organizationId: undefined }]);
   assert.equal((await v1(USER_TOKEN, "GET", "/v1/tasks")).status, 200);
   assert.equal(calls.at(-1)[2].organizationId, "org-1");
-  const created = await v1(USER_TOKEN, "POST", `/v1/projects/${P}/tasks`, { title: "Pay", priority: "high" });
-  assert.equal(created.status, 200);
-  assert.equal(created.json.task.createdBy, "user");
-  assert.equal((await v1(USER_TOKEN, "PATCH", `/v1/projects/${P}/tasks/${T}`, { status: "done" })).json.task.status, "done");
-  assert.equal((await v1(USER_TOKEN, "DELETE", `/v1/projects/${P}/tasks/${T}`)).status, 200);
+  for (const response of [
+    await v1(USER_TOKEN, "POST", `/v1/projects/${P}/tasks`, { title: "Pay", priority: "high" }),
+    await v1(USER_TOKEN, "PATCH", `/v1/projects/${P}/tasks/${T}`, { status: "done" }),
+    await v1(USER_TOKEN, "DELETE", `/v1/projects/${P}/tasks/${T}`),
+  ]) {
+    assert.equal(response.status, 410);
+    assert.equal(response.json.error.code, "moved_to_channels");
+    assert.equal(response.json.error.message, "Tasks moved to Channels");
+  }
   assert.equal((await v1(USER_TOKEN, "GET", `/v1/projects/${P}/tasks/${T}/events`)).status, 200);
-  assert.equal((await v1(USER_TOKEN, "POST", `/v1/projects/${P}/tasks/${T}/events`, { text: "hi" })).status, 200);
-  assert.equal(calls.at(-1)[4], "hi");
+  const comment = await v1(USER_TOKEN, "POST", `/v1/projects/${P}/tasks/${T}/events`, { text: "hi" });
+  assert.equal(comment.status, 410);
   const settings = await v1(USER_TOKEN, "PUT", `/v1/projects/${P}/task-settings`, { autoAgent: true, agentSessionId: null });
-  assert.deepEqual(settings.json.settings, { autoAgent: true, agentSessionId: null });
+  assert.equal(settings.status, 410);
 });
 
 test("automation REST routes", async (t) => {
@@ -91,11 +95,16 @@ test("automation REST routes", async (t) => {
   assert.equal((await v1("", "GET", "/v1/automations")).status, 401);
   assert.equal((await v1(USER_TOKEN, "GET", `/v1/automations?projectId=${P}`)).status, 200);
   const sched = { kind: "recurring", freq: "daily", time: "09:00", timezone: "UTC", startDate: "2026-01-01" };
-  assert.equal((await v1(USER_TOKEN, "POST", `/v1/projects/${P}/automations`, { title: "A", instructions: "x", enabled: true, schedule: sched })).json.automation.title, "A");
-  assert.equal((await v1(USER_TOKEN, "PATCH", `/v1/projects/${P}/automations/auto`, { enabled: false })).status, 200);
-  assert.equal((await v1(USER_TOKEN, "DELETE", `/v1/projects/${P}/automations/auto`)).status, 200);
-  assert.equal((await v1(USER_TOKEN, "POST", `/v1/projects/${P}/automations/auto/run`)).json.task.id, T);
-  assert.ok(calls.some((c) => c[0] === "arun"));
+  for (const response of [
+    await v1(USER_TOKEN, "POST", `/v1/projects/${P}/automations`, { title: "A", instructions: "x", enabled: true, schedule: sched }),
+    await v1(USER_TOKEN, "PATCH", `/v1/projects/${P}/automations/auto`, { enabled: false }),
+    await v1(USER_TOKEN, "DELETE", `/v1/projects/${P}/automations/auto`),
+    await v1(USER_TOKEN, "POST", `/v1/projects/${P}/automations/auto/run`),
+  ]) {
+    assert.equal(response.status, 410);
+    assert.equal(response.json.error.code, "moved_to_channels");
+    assert.equal(response.json.error.message, "Tasks moved to Channels");
+  }
   const preview = await v1(USER_TOKEN, "POST", "/v1/automations/preview", { schedule: { ...sched, startDate: "2030-01-01" } });
   assert.equal(preview.status, 200);
   assert.equal(preview.json.upcoming.length, 5);

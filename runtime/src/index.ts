@@ -42,6 +42,9 @@ import { TasksService } from "./tasks.js";
 import { ProjectTasks } from "./projectTasks.js";
 import { Automations } from "./automations.js";
 import { TaskScheduler } from "./taskScheduler.js";
+import { Channels } from "./channels.js";
+import { ChannelThreads } from "./channelThreads.js";
+import { ChannelRoutines } from "./channelRoutines.js";
 import { StorageSense } from "./storageSense/service.js";
 import { measureUsage } from "./storageSense/usage.js";
 import { topFolders } from "./storageSense/folders.js";
@@ -298,7 +301,10 @@ shards.onMountRecovered = async (userId) => {
 };
 const projectTasks = new ProjectTasks(pool);
 const automations = new Automations(pool, projectTasks);
-const server = createRuntimeServer({ projectTasks, automations, notifications, config, setupToken, manager, auth, settings, github, vault, orchestrator, links: agentLinks, notes: canvasNotes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, shards, plugins, whatsapp, browser, browserLinks });
+const schedulerChannels = new Channels(pool, manager, orchestrator);
+const schedulerThreads = new ChannelThreads(pool, schedulerChannels);
+const channelRoutines = new ChannelRoutines(pool, schedulerThreads);
+const server = createRuntimeServer({ projectTasks, automations, channels: schedulerChannels, channelThreads: schedulerThreads, channelRoutines, notifications, config, setupToken, manager, auth, settings, github, vault, orchestrator, links: agentLinks, notes: canvasNotes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, shards, plugins, whatsapp, browser, browserLinks });
 
 // The one synchronous CLI version check happens here, before clients connect; afterwards it only refreshes in the background.
 warmProviderVersions(config);
@@ -317,11 +323,8 @@ void manager.resumeAfterBoot((userId) => settings.profile(userId))
   .then((r) => log.info("runtime.boot_resume_done", r))
   .catch((error) => log.error("runtime.boot_resume_failed", { error: error instanceof Error ? error.message.slice(0, 200) : String(error) }));
 
-// Task scheduler: due automations create tasks, due todo tasks go to their agent (auto-agent projects only). State lives in Postgres, so a restart resumes cleanly.
-const taskScheduler = new TaskScheduler(pool, automations, projectTasks, {
-  deliver: (userId, sessionId, from, text) => orchestrator.deliverSystem(userId, sessionId, from, text),
-  notify: async (userId, n) => { await notifications.create(userId, { title: n.title, body: n.body, level: n.level, category: "agent", projectId: n.projectId }); },
-}, { firstDelayMs: 20_000 });
+// Channel scheduler: routines create threads and scheduled threads are delivered here; legacy task dispatch is retired.
+const taskScheduler = new TaskScheduler(pool, channelRoutines, schedulerThreads, { firstDelayMs: 20_000 });
 taskScheduler.start();
 
 let stopping = false;

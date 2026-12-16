@@ -72,6 +72,8 @@ import { ProjectTasks } from "./projectTasks.js";
 import { Automations } from "./automations.js";
 import { resolveTimeZone } from "./timezone.js";
 import { Channels } from "./channels.js";
+import { ChannelThreads } from "./channelThreads.js";
+import { ChannelRoutines, checkRoutineCatchUp, routinePreview } from "./channelRoutines.js";
 
 const startedAt = new Date().toISOString();
 const SESSION_PATH = /^\/v1\/sessions\/([\w-]+)(?:\/(stream|input|resize|interrupt|resume|sleep|ready))?$/;
@@ -119,6 +121,9 @@ interface Deps {
   /** Per-project task list + automations (shared with the scheduler started in index.ts); defaults are built from `pool`. */
   projectTasks?: ProjectTasks;
   automations?: Automations;
+  channels?: Channels;
+  channelThreads?: ChannelThreads;
+  channelRoutines?: ChannelRoutines;
   /** Optional so existing callers keep working; absent = the browser routes answer "unavailable". */
   plugins?: PluginHost;
   /** The built-in WhatsApp server (compose service `waha`): status routes and the "whatsapp" update target. */
@@ -134,8 +139,10 @@ function toolkitProvider(provider: string): "claude" | "codex" {
   throw badRequest("Skills and MCP servers are only managed for Claude and Codex; pass --provider claude or --provider codex");
 }
 
-export function createRuntimeServer({ config, setupToken: setupTokenDep, manager, auth, settings, github, vault, orchestrator, links, notes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, projectTasks: sharedProjectTasks, automations: sharedAutomations, shards, plugins, whatsapp, browser, browserLinks, notifications: sharedNotifications }: Deps) {
-  const channels = new Channels(pool, manager, orchestrator);
+export function createRuntimeServer({ config, setupToken: setupTokenDep, manager, auth, settings, github, vault, orchestrator, links, notes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, projectTasks: sharedProjectTasks, automations: sharedAutomations, channels: sharedChannels, channelThreads: sharedChannelThreads, channelRoutines: sharedChannelRoutines, shards, plugins, whatsapp, browser, browserLinks, notifications: sharedNotifications }: Deps) {
+  const channels = sharedChannels ?? new Channels(pool, manager, orchestrator);
+  const channelThreads = sharedChannelThreads ?? new ChannelThreads(pool, channels);
+  const channelRoutines = sharedChannelRoutines ?? new ChannelRoutines(pool, channelThreads);
   const projectTasks = sharedProjectTasks ?? new ProjectTasks(pool);
   const automations = sharedAutomations ?? new Automations(pool, projectTasks);
   const sessionCreates = new IdempotencyCache<Awaited<ReturnType<SessionManager["create"]>>>();
@@ -1061,12 +1068,45 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     const activeOrg = () => (activeOrgPromise ??= organizations.resolveActive(userId, Array.isArray(orgHeader) ? orgHeader[0] : orgHeader));
 
     // Floq Channels: user scoped team chats. Message delivery and transcript collection run in background watchers.
+    // Channel routines REST (Slice B); kept separate from the thread route block.
+    const routineRoute = /^\/v1\/channels\/([0-9a-f-]{36})\/routines(?:\/([0-9a-f-]{36})(?:\/(run))?)?$/i.exec(url.pathname);
+    if (routineRoute) {
+      const [, channelId, routineId, sub] = routineRoute;
+      if (!routineId && method === "GET") return send(res, 200, await channelRoutines.list(userId, channelId!));
+      if (!routineId && method === "POST") return send(res, 201, await channelRoutines.create(userId, channelId!, await readJson<Record<string, unknown>>(req)));
+      if (routineId && !sub && method === "PATCH") return send(res, 200, await channelRoutines.update(userId, channelId!, routineId, await readJson<Record<string, unknown>>(req)));
+      if (routineId && !sub && method === "DELETE") { await channelRoutines.remove(userId, channelId!, routineId); return send(res, 200, { ok: true }); }
+      if (routineId && sub === "run" && method === "POST") return send(res, 200, await channelRoutines.runNow(userId, channelId!, routineId));
+    }
+    const routinePreviewRoute = /^\/v1\/channels\/([0-9a-f-]{36})\/routines\/preview$/i.exec(url.pathname);
+    if (routinePreviewRoute && method === "POST") {
+      // Verify ownership even for previews, which otherwise have no database side effect.
+      await channelRoutines.list(userId, routinePreviewRoute[1]!);
+      const input = await readJson<{ schedule?: unknown; catchUp?: unknown }>(req);
+      if (input.catchUp !== undefined) checkRoutineCatchUp(input.catchUp);
+      return send(res, 200, routinePreview(input.schedule));
+    }
     if (url.pathname === "/v1/channels" && method === "GET") return send(res, 200, await channels.list(userId, url.searchParams.get("projectId")));
     if (url.pathname === "/v1/channels" && method === "POST") {
       const body = await readJson<Record<string, unknown>>(req);
       if (typeof body.projectId === "string") await manager.requireProject(userId, await activeOrg(), body.projectId);
       return send(res, 201, await channels.create(userId, body));
     }
+    // --- Channel threads, thread messages and reactions (slice A) ---
+    if (url.pathname === "/v1/threads" && method === "GET") return send(res, 200, await channelThreads.listAll(userId, url.searchParams.get("projectId"), url.searchParams.get("status"), url.searchParams.get("assignee")));
+    const threadsMatch = /^\/v1\/channels\/([0-9a-f-]{36})\/threads(?:\/([0-9a-f-]{36}))?$/i.exec(url.pathname);
+    if (threadsMatch) {
+      const [, cid, tid] = threadsMatch as unknown as [string, string, string | undefined];
+      if (!tid && method === "GET") return send(res, 200, await channelThreads.list(userId, cid, url.searchParams.get("status")));
+      if (!tid && method === "POST") return send(res, 201, await channelThreads.create(userId, cid, await readJson<Record<string, unknown>>(req)));
+      if (tid && method === "PATCH") return send(res, 200, await channelThreads.patch(userId, cid, tid, await readJson<Record<string, unknown>>(req)));
+    }
+    const reactionMatch = /^\/v1\/channels\/([0-9a-f-]{36})\/messages\/([0-9a-f-]{36})\/reactions$/i.exec(url.pathname);
+    if (reactionMatch && (method === "POST" || method === "DELETE")) {
+      const body = await readJson<Record<string, unknown>>(req);
+      return send(res, 200, await channelThreads.react(userId, reactionMatch[1]!, reactionMatch[2]!, body.emoji, method === "POST"));
+    }
+    // --- end slice A ---
     const channelMatch = /^\/v1\/channels\/([0-9a-f-]{36})(?:\/(messages|stop))?$/i.exec(url.pathname);
     if (channelMatch) {
       const id = channelMatch[1]!;
@@ -1074,11 +1114,11 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       if (channelMatch[2] === "messages" && method === "GET") {
         const after = Math.max(0, Number(url.searchParams.get("after")) || 0);
         const limit = clampInt(Number(url.searchParams.get("limit")) || 100, 1, 100);
-        return send(res, 200, await channels.messages(userId,id,after,limit));
+        return send(res, 200, await channels.messages(userId,id,after,limit,url.searchParams.get("threadId")));
       }
       if (channelMatch[2] === "messages" && method === "POST") {
         const body = await readJson<Record<string, unknown>>(req);
-        return send(res, 201, await channels.postUser(userId,id,body.body));
+        return send(res, 201, await channels.postUser(userId,id,body.body,typeof body.threadId === "string" ? body.threadId : null));
       }
       if (channelMatch[2] === "stop" && method === "POST") return send(res, 200, await channels.stop(userId,id));
     }
@@ -1926,6 +1966,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     }
 
     // Project tasks + automations (user session). Project-scoped routes are org-checked above; the cross-project lists follow the active organization.
+    if (url.pathname === "/v1/tasks" && (method === "POST" || method === "PATCH" || method === "DELETE")) throw new HttpError(410, "moved_to_channels", "Tasks moved to Channels");
     if (url.pathname === "/v1/tasks" && method === "GET") {
       const projectId = url.searchParams.get("projectId") || undefined;
       return send(res, 200, await projectTasks.list(userId, { projectId, status: url.searchParams.get("status") || undefined, organizationId: projectId ? undefined : await activeOrg() }));
@@ -1933,15 +1974,13 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     const taskRoute = /^\/v1\/projects\/([\w-]+)\/tasks(?:\/([\w-]+)(?:\/(events))?)?$/.exec(url.pathname);
     if (taskRoute) {
       const [, pid, tid, sub] = taskRoute;
-      if (!tid && method === "POST") return send(res, 200, { task: await projectTasks.create(userId, pid, await readJson<Record<string, unknown>>(req)) });
-      if (tid && !sub && method === "PATCH") return send(res, 200, { task: await projectTasks.update(userId, pid, tid, await readJson<Record<string, unknown>>(req)) });
-      if (tid && !sub && method === "DELETE") { await projectTasks.remove(userId, pid, tid); return send(res, 200, { ok: true }); }
+      if (!tid && method === "POST" || tid && !sub && (method === "PATCH" || method === "DELETE") || tid && sub === "events" && method === "POST") throw new HttpError(410, "moved_to_channels", "Tasks moved to Channels");
       if (tid && sub && method === "GET") return send(res, 200, { events: await projectTasks.events(userId, pid, tid) });
-      if (tid && sub && method === "POST") return send(res, 200, { events: await projectTasks.comment(userId, pid, tid, (await readJson<{ text?: unknown }>(req)).text) });
     }
     const taskSettingsRoute = /^\/v1\/projects\/([\w-]+)\/task-settings$/.exec(url.pathname);
-    if (taskSettingsRoute && method === "PUT") return send(res, 200, { settings: await projectTasks.putSettings(userId, taskSettingsRoute[1], await readJson<Record<string, unknown>>(req)) });
+    if (taskSettingsRoute && method === "PUT") throw new HttpError(410, "moved_to_channels", "Tasks moved to Channels");
     if (taskSettingsRoute && method === "GET") return send(res, 200, { settings: await projectTasks.getSettings(userId, taskSettingsRoute[1]) });
+    if (url.pathname === "/v1/automations" && method === "POST") throw new HttpError(410, "moved_to_channels", "Tasks moved to Channels");
     if (url.pathname === "/v1/automations" && method === "GET") {
       const projectId = url.searchParams.get("projectId") || undefined;
       return send(res, 200, { automations: await automations.list(userId, projectId, new Date(), projectId ? undefined : await activeOrg()) });
@@ -1950,10 +1989,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     const projectAutomations = /^\/v1\/projects\/([\w-]+)\/automations(?:\/([\w-]+)(?:\/(run))?)?$/.exec(url.pathname);
     if (projectAutomations) {
       const [, pid, aid, sub] = projectAutomations;
-      if (!aid && method === "POST") return send(res, 200, { automation: await automations.create(userId, pid, await readJson<Record<string, unknown>>(req)) });
-      if (aid && !sub && method === "PATCH") return send(res, 200, { automation: await automations.update(userId, pid, aid, await readJson<Record<string, unknown>>(req)) });
-      if (aid && !sub && method === "DELETE") { await automations.remove(userId, pid, aid); return send(res, 200, { ok: true }); }
-      if (aid && sub === "run" && method === "POST") return send(res, 200, await automations.runNow(userId, pid, aid));
+      if (!aid && method === "POST" || aid && !sub && (method === "PATCH" || method === "DELETE") || aid && sub === "run" && method === "POST") throw new HttpError(410, "moved_to_channels", "Tasks moved to Channels");
     }
 
     const portsMatch = /^\/v1\/sessions\/([\w-]+)\/ports$/.exec(url.pathname);
