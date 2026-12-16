@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   IconAlertTriangle,
   IconArrowLeft,
@@ -31,6 +31,7 @@ import {
 } from "@/plugins/kit";
 import { fullDate, relativeTime } from "@whatsapp-shared/chat";
 import type { InboxItem } from "./inbox-model";
+import type { ProviderId } from "@/lib/runtime/types";
 
 interface Props {
   item: InboxItem;
@@ -70,10 +71,8 @@ function AgentIdentity({
 
 function AgentMessageDetail({
   item,
-  onOpenAgent,
 }: {
   item: InboxItem;
-  onOpenAgent: () => void;
 }) {
   const { getSession, getProjectName, replyToAgent } = useInboxHost();
   const session = getSession(item.sessionId);
@@ -143,12 +142,6 @@ function AgentMessageDetail({
               <p className="wa-floq-empty-body">No additional details.</p>
             )}
             <footer className="wa-floq-card-actions">
-              {(session || item.projectId) && (
-                <Button type="button" variant="outline" size="sm" onClick={onOpenAgent}>
-                  <IconExternalLink size={15} aria-hidden="true" />
-                  Open agent
-                </Button>
-              )}
               {session && (
                 <Button
                   type="button"
@@ -215,14 +208,15 @@ function AgentMessageDetail({
 
 function DecisionDetail({
   item,
-  onOpenAgent,
+  inline = false,
 }: {
   item: InboxItem;
-  onOpenAgent: () => void;
+  inline?: boolean;
 }) {
-  const { getDecision, resolvedDecisionAnswers, answerDecision, openDecisionTerminal, getProjectName } = useInboxHost();
+  const { getDecision, getSession, resolvedDecisionAnswers, answerDecision, openDecisionTerminal, getProjectName } = useInboxHost();
   const decision: DecisionView | null = getDecision(item.refId);
   const projectName = getProjectName(item.projectId);
+  const sessionTitle = getSession(item.sessionId)?.title || item.sessionTitle || "Agent";
   const [answers, setAnswers] = useState<DecisionAnswer[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -278,24 +272,21 @@ function DecisionDetail({
   const savedAnswers = resolvedDecisionAnswers[item.refId];
 
   return (
-    <div className="wa-floq-scroll">
+    <div className={cn("wa-floq-scroll", inline && "wa-agent-inline-event")}>
       <div className="wa-floq-container">
         <article className="wa-floq-card" aria-label={item.title}>
           <header className="wa-floq-card-head">
             <div className="wa-floq-meta">
-              <span className="wa-floq-kind-badge">
-                <IconGavel size={14} aria-hidden="true" />
-                Decision
-              </span>
+              {inline ? <span className="wa-agent-event-label">Decision · {sessionTitle} · {new Date(item.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span> : <span className="wa-floq-kind-badge"><IconGavel size={14} aria-hidden="true" />Decision</span>}
               {item.pending ? (
                 <span className="wa-floq-needs-you">Needs you</span>
               ) : (
                 <span className="wa-floq-state">Answered</span>
               )}
-              <AgentIdentity sessionId={item.sessionId} sessionTitle={item.sessionTitle} size={18} />
-              {projectName && <span className="wa-floq-proj">{projectName}</span>}
+              {!inline && <AgentIdentity sessionId={item.sessionId} sessionTitle={item.sessionTitle} size={18} />}
+              {!inline && projectName && <span className="wa-floq-proj">{projectName}</span>}
             </div>
-            <time className="wa-floq-time" dateTime={item.createdAt}>{fullDate(item.createdAt)}</time>
+            {!inline && <time className="wa-floq-time" dateTime={item.createdAt}>{fullDate(item.createdAt)}</time>}
           </header>
 
           {!item.pending ? (
@@ -323,7 +314,7 @@ function DecisionDetail({
                 return (
                   <fieldset key={q.id} className="wa-dec-q">
                     <legend className="wa-dec-legend">
-                      {q.header && <span className="wa-dec-header">{q.header}</span>}
+                      {q.header && !inline && <span className="wa-dec-header">{q.header}</span>}
                       <span className="wa-floq-card-title">{q.question}</span>
                     </legend>
                     {decision.answerMode === "terminal" ? (
@@ -399,12 +390,6 @@ function DecisionDetail({
                 Open terminal
               </Button>
             )}
-            {(item.sessionId || item.projectId) && (
-              <Button type="button" variant="outline" size="sm" onClick={onOpenAgent}>
-                <IconExternalLink size={15} aria-hidden="true" />
-                Open agent
-              </Button>
-            )}
           </footer>
         </article>
       </div>
@@ -414,10 +399,10 @@ function DecisionDetail({
 
 function ApprovalDetail({
   item,
-  onOpenAgent,
+  inline = false,
 }: {
   item: InboxItem;
-  onOpenAgent: () => void;
+  inline?: boolean;
 }) {
   const { getApproval, answerApproval, getProjectName } = useInboxHost();
   const approvalItem = getApproval(item.refId);
@@ -454,30 +439,26 @@ function ApprovalDetail({
   }
 
   return (
-    <div className="wa-floq-scroll">
+    <div className={cn("wa-floq-scroll", inline && "wa-agent-inline-event")}>
       <div className="wa-floq-container">
-        <article className="wa-floq-card" data-risk={level} aria-label="Approval request">
+        <article className="wa-floq-card wa-floq-approval-card" data-risk={level} aria-label="Approval request">
           <header className="wa-floq-card-head">
             <div className="wa-floq-meta">
-              <span className="wa-floq-kind-badge">
-                <IconShieldLock size={14} aria-hidden="true" />
-                Approval
-              </span>
               {stillPending ? (
-                <span className="wa-floq-needs-you">Needs you</span>
+                <span className={inline ? "wa-floq-state" : "wa-floq-needs-you"}>Needs you</span>
               ) : (
                 <span className="wa-floq-state">
                   {outcome === "allowed" ? "Approved" : outcome === "denied" ? "Denied" : "Closed"}
                 </span>
               )}
-              {level !== "neutral" && (
+              {!inline && level !== "neutral" && (
                 <span className="wa-floq-risk">
                   <IconAlertTriangle size={13} aria-hidden="true" />
                   {RISK_LABEL[level]}
                 </span>
               )}
             </div>
-            <time className="wa-floq-time" dateTime={item.createdAt}>{fullDate(item.createdAt)}</time>
+            <time className="wa-floq-time" dateTime={item.createdAt}>{inline ? new Date(item.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : fullDate(item.createdAt)}</time>
           </header>
 
           <div className="wa-floq-agents-line">
@@ -503,11 +484,11 @@ function ApprovalDetail({
             {projectName && <span className="wa-floq-proj">{projectName}</span>}
           </div>
 
-          <pre className={cn("wa-floq-code", level !== "neutral" && "wa-floq-code-risk")}>{action}</pre>
+          <h3 className="wa-floq-card-title">{action}</h3>
           {detail && <p className="wa-floq-detail-text">{detail}</p>}
           {error && <p role="alert" className="wa-floq-error">{error}</p>}
 
-          <footer className="wa-floq-card-actions">
+          {stillPending || !inline ? <footer className="wa-floq-card-actions">
             {stillPending ? (
               <>
                 <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void decide("deny")}>
@@ -525,13 +506,7 @@ function ApprovalDetail({
                 {outcome === "allowed" ? "Approved · agent notified" : outcome === "denied" ? "Denied · agent notified" : "This approval request is closed."}
               </span>
             )}
-            {(item.sessionId || item.projectId) && (
-              <Button type="button" variant="ghost" size="sm" onClick={onOpenAgent}>
-                <IconExternalLink size={15} aria-hidden="true" />
-                Open agent
-              </Button>
-            )}
-          </footer>
+          </footer> : null}
         </article>
       </div>
     </div>
@@ -540,10 +515,8 @@ function ApprovalDetail({
 
 function NotificationDetail({
   item,
-  onOpenAgent,
 }: {
   item: InboxItem;
-  onOpenAgent: () => void;
 }) {
   const { getNotification, runNotificationAction, runPluginNotificationAction, getProjectName } = useInboxHost();
   const notification: AppNotification | null = getNotification(item.refId);
@@ -612,16 +585,179 @@ function NotificationDetail({
                 {busyAction === act.id ? "Working…" : act.label}
               </Button>
             ))}
-            {(item.sessionId || item.projectId) && notification?.action?.kind !== "agent" && (
-              <Button type="button" variant="outline" size="sm" onClick={onOpenAgent}>
-                <IconExternalLink size={15} aria-hidden="true" />
-                Open agent
-              </Button>
-            )}
           </footer>
         </article>
       </div>
     </div>
+  );
+}
+
+type AgentTimelineMessage = {
+  id: string;
+  kind: string;
+  eventKind: string | null;
+  body: string;
+  status: string | null;
+  direction: "user" | "agent" | null;
+  createdAt: string;
+  data: Record<string, unknown> | null;
+};
+
+function dayKey(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function dayLabel(value: string, now: Date) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  if (dayKey(value) === dayKey(now.toISOString())) return "Today";
+  const yesterday = new Date(now); yesterday.setDate(yesterday.getDate() - 1);
+  if (dayKey(value) === dayKey(yesterday.toISOString())) return "Yesterday";
+  return date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: date.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+}
+
+function AgentMessageBubble({ message }: { message: AgentTimelineMessage }) {
+  const html = useMemo(() => markdownToHtml(message.body || ""), [message.body]);
+  const date = new Date(message.createdAt);
+  const status = message.kind === "progress" && (message.status === "done" || message.status === "blocked") ? message.status.toUpperCase() : "";
+  return (
+    <div className="wa-agent-msg" data-direction={message.direction === "user" ? "user" : "agent"}>
+      <article className="wa-agent-bubble">
+        <div className="wa-md" dangerouslySetInnerHTML={{ __html: html }} />
+        {status && <small className="wa-agent-status">{status}</small>}
+        <time className="wa-agent-time" dateTime={message.createdAt}>{Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
+      </article>
+    </div>
+  );
+}
+
+function AgentTimelineCard({ message }: { message: AgentTimelineMessage }) {
+  const { floqItems } = useInboxHost();
+  const [kind, ...idParts] = message.id.split(":");
+  const refId = idParts.join(":");
+  if (kind !== "decision" && kind !== "approval") return null;
+  const inboxKind = kind as "decision" | "approval";
+  const item = floqItems.find((entry) => entry.kind === inboxKind && entry.refId === refId) ?? {
+    id: `${inboxKind === "decision" ? "d" : "a"}:${refId}`,
+    refId,
+    kind: inboxKind,
+    title: message.body,
+    body: null,
+    createdAt: message.createdAt,
+    read: true,
+    pending: message.status === "pending",
+    sessionId: null,
+    sessionTitle: null,
+    projectId: null,
+    level: null,
+    category: null,
+  } satisfies InboxItem;
+  return inboxKind === "decision" ? <DecisionDetail item={item} inline /> : <ApprovalDetail item={item} inline />;
+}
+
+/** Agent conversation view rendered in the same two-pane WhatsApp shell. */
+export function AgentChatDetail({ sessionId, now, onBack }: { sessionId: string; now: Date; onBack: () => void }) {
+  const { getSession, getProjectName, focusAgent, floqItems, getAgentMessages, replyToAgent, refreshFloq } = useInboxHost();
+  const session = getSession(sessionId);
+  const agentItem = floqItems.find((item) => item.sessionId === sessionId);
+  const pending = floqItems.some((item) => item.sessionId === sessionId && item.pending && (item.kind === "decision" || item.kind === "approval"));
+  const [messages, setMessages] = useState<AgentTimelineMessage[]>([]);
+  const [provider, setProvider] = useState<ProviderId | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const nearBottom = useRef(true);
+  const initialScroll = useRef(false);
+  const projectName = getProjectName(session?.projectId ?? agentItem?.projectId ?? null);
+  const liveState = pending ? "Waiting for you" : session?.state === "running" ? "Working" : session?.state === "sleeping" ? "Asleep" : "Idle";
+
+  const load = useCallback(async (initial = false) => {
+    if (initial) setLoading(true);
+    try {
+      const result = await getAgentMessages(sessionId);
+      setMessages(result.messages as AgentTimelineMessage[]);
+      setProvider(result.provider as ProviderId | null);
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load this conversation.");
+    } finally {
+      if (initial) setLoading(false);
+    }
+  }, [getAgentMessages, sessionId]);
+
+  useEffect(() => { void load(true); const timer = window.setInterval(() => void load(), 5000); return () => window.clearInterval(timer); }, [load]);
+  useLayoutEffect(() => {
+    const element = log.current;
+    if (!element) return;
+    if (!loading && !initialScroll.current) {
+      window.requestAnimationFrame(() => {
+        const current = log.current;
+        if (!current) return;
+        current.scrollTop = current.scrollHeight;
+        initialScroll.current = true;
+        nearBottom.current = true;
+      });
+    } else if (nearBottom.current) element.scrollTop = element.scrollHeight;
+  }, [messages, loading]);
+
+  const send = async () => {
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setError("");
+    try {
+      const delivered = await replyToAgent(sessionId, text);
+      if (!delivered) throw new Error("Message was not delivered.");
+      setDraft("");
+      await load();
+      void refreshFloq();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send your message.");
+    } finally {
+      setSending(false);
+      textarea.current?.focus();
+    }
+  };
+
+  let prevDay = "";
+  const title = session?.title || agentItem?.sessionTitle || "Agent";
+  const projectId = session?.projectId ?? agentItem?.projectId ?? null;
+  return (
+    <section className="wa-pane wa-chat-pane wa-floq-pane" aria-label={`${title} conversation`}>
+      <div className="wa-head wa-chat-head wa-agent-chat-head">
+        <Button type="button" variant="ghost" size="icon" className="wa-iconbtn wa-back" aria-label="Back to inbox" onClick={onBack}><IconArrowLeft size={20} aria-hidden="true" /></Button>
+        <span className="wa-floq-av wa-floq-av-agent" aria-hidden="true">
+          {session ? <AgentAvatar session={session} size={34} /> : <AgentAvatar session={{ id: sessionId, provider: provider ?? "claude" }} size={34} badge={!!provider} />}
+        </span>
+        <div className="wa-who"><b>{title}</b><span>{liveState}{projectName ? ` · ${projectName}` : ""}</span></div>
+        <div className="wa-head-actions">
+          {(session || projectId) && <Button type="button" variant="outline" size="sm" onClick={() => focusAgent(sessionId, projectId)}><IconExternalLink size={14} aria-hidden="true" />Open agent</Button>}
+        </div>
+      </div>
+      <div ref={log} className="wa-agent-log" role="log" aria-live="polite" aria-label={`${title} messages`} onScroll={(event) => {
+        const element = event.currentTarget;
+        nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+      }}>
+        {loading ? <div className="wa-center">Loading conversation…</div> : messages.map((message) => {
+          const day = dayKey(message.createdAt);
+          const separator = day !== prevDay;
+          prevDay = day;
+          return <div key={message.id}>{separator && <div className="wa-agent-day"><span>{dayLabel(message.createdAt, now)}</span></div>}{message.kind === "decision" || message.kind === "approval" ? <AgentTimelineCard message={message} /> : <AgentMessageBubble message={message} />}</div>;
+        })}
+        {!loading && messages.length === 0 && <div className="wa-center"><strong>No messages yet</strong><p>Send a message to start a conversation with this agent.</p></div>}
+        {error && <p role="alert" className="wa-floq-error">{error}</p>}
+      </div>
+      <div className="wa-agent-composer">
+        <div className="wa-agent-compose">
+          <textarea ref={textarea} aria-label={`Message ${title}`} placeholder="Message agent" value={draft} disabled={sending || !session} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+          <Button type="button" size="icon" aria-label="Send message" disabled={!draft.trim() || sending || !session} onClick={() => void send()}>{sending ? "…" : <IconArrowUp size={18} aria-hidden="true" />}</Button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -689,13 +825,13 @@ export function FloqItemDetail({ item, now, onBack }: Props) {
       </div>
 
       {item.kind === "agent-message" ? (
-        <AgentMessageDetail item={item} onOpenAgent={openAgent} />
+        <AgentMessageDetail item={item} />
       ) : item.kind === "decision" ? (
-        <DecisionDetail item={item} onOpenAgent={openAgent} />
+        <DecisionDetail item={item} />
       ) : item.kind === "approval" ? (
-        <ApprovalDetail item={item} onOpenAgent={openAgent} />
+        <ApprovalDetail item={item} />
       ) : (
-        <NotificationDetail item={item} onOpenAgent={openAgent} />
+        <NotificationDetail item={item} />
       )}
     </section>
   );

@@ -6,6 +6,7 @@ import {
   countTotalInboxUnread,
   countUnreadBySource,
   countWhatsAppUnread,
+  groupAgentInboxItems,
   filterFloqItems,
   isFloqItemId,
   markItemsRead,
@@ -48,6 +49,35 @@ test("sourceOfKind maps all four InboxItem kinds to segmented source filters", (
   assert.equal(sourceOfKind("notification"), "notifications");
 });
 
+test("groupAgentInboxItems makes one newest row per agent, counts unread, and keeps pending requests inline", () => {
+  const grouped = groupAgentInboxItems([
+    item({ id: "m:2", kind: "agent-message", title: "Agent done", body: "Finished report", createdAt: "2026-12-16T12:00:00.000Z", read: false, sessionId: "s1", sessionTitle: "Builder", provider: "codex" }),
+    item({ id: "d:1", kind: "decision", title: "Choose target", createdAt: "2026-12-16T13:00:00.000Z", pending: true, read: false, sessionId: "s1" }),
+    item({ id: "m:1", kind: "agent-message", title: "Agent blocked", body: "Need help", createdAt: "2026-12-16T11:00:00.000Z", read: true, sessionId: "s1" }),
+    item({ id: "a:closed", kind: "approval", title: "Closed action", createdAt: "2026-12-16T14:00:00.000Z", pending: false, sessionId: "s1" }),
+    item({ id: "a:2", kind: "approval", title: "Restart service", createdAt: "2026-12-16T10:00:00.000Z", pending: true, sessionId: "s2", sessionTitle: "Ops" }),
+    item({ id: "m:3", kind: "agent-message", title: "Agent done", body: "Newest report", createdAt: "2026-12-16T14:00:00.000Z", pending: false, sessionId: "s3", sessionTitle: "Newest agent" }),
+    item({ id: "n:1", kind: "notification", title: "Outside", createdAt: "2026-12-16T15:00:00.000Z", sessionId: null, sessionTitle: null }),
+  ]);
+
+  assert.deepEqual(grouped.map((chat) => chat.rowId), ["agent:s1", "agent:s2", "agent:s3"]);
+  assert.equal(grouped[0].unread, 2);
+  assert.equal(grouped[0].lastAt, "2026-12-16T13:00:00.000Z");
+  assert.equal(grouped[0].provider, "codex");
+  assert.deepEqual(grouped[0].items.map((entry) => entry.id), ["m:1", "m:2", "d:1"]);
+  assert.deepEqual(grouped[1].items.map((entry) => entry.id), ["a:2"]);
+  assert.equal(grouped[2].needsYou, false);
+});
+
+test("sessionless pending requests stay separate and resolved requests never become rows", () => {
+  const rows = mergeInboxRows([], [
+    item({ id: "d:standalone", kind: "decision", title: "Pick an option", sessionId: null, sessionTitle: null, pending: true }),
+    item({ id: "a:closed", kind: "approval", title: "Finished approval", sessionId: null, sessionTitle: null, pending: false }),
+    item({ id: "n:note", kind: "notification", title: "Build complete", sessionId: null, sessionTitle: null }),
+  ], { source: "all" });
+  assert.deepEqual(rows.map((row) => row.rowId), ["n:note", "d:standalone"]);
+});
+
 test("isFloqItemId identifies prefixed Floq ids and never matches WhatsApp JIDs", () => {
   for (const id of ["n:123", "d:abc", "a:01J", "m:42"]) assert.equal(isFloqItemId(id), true, id);
   for (const jid of ["5511987654321@c.us", "12036304@g.us", "19384@lid"]) assert.equal(isFloqItemId(jid), false, jid);
@@ -66,7 +96,7 @@ test("mergeInboxRows sorts unified All rows strictly newest-first across WhatsAp
   const merged = mergeInboxRows(chats, floq, { source: "all" });
   assert.deepEqual(
     merged.map((r) => r.rowId),
-    ["d:1", "2@c.us", "m:2", "n:3", "1@c.us"],
+    ["agent:s1", "2@c.us", "n:3", "1@c.us"],
   );
 });
 
@@ -99,12 +129,12 @@ test("mergeInboxRows filters by source, WhatsApp sub-filters, archived, and acce
     item({ id: "n:4", kind: "notification", title: "Release ready", level: "success", createdAt: "2026-12-16T10:01:00.000Z" }),
   ];
 
-  assert.deepEqual(mergeInboxRows(chats, floq, { source: "agents" }).map((r) => r.rowId), ["m:1"]);
-  assert.deepEqual(mergeInboxRows(chats, floq, { source: "decisions" }).map((r) => r.rowId), ["d:2", "a:3"]);
+  assert.deepEqual(mergeInboxRows(chats, floq, { source: "agents" }).map((r) => r.rowId), ["agent:s1"]);
+  assert.deepEqual(mergeInboxRows(chats, floq, { source: "decisions" }).map((r) => r.rowId), ["agent:s1"]);
   assert.deepEqual(mergeInboxRows(chats, floq, { source: "notifications" }).map((r) => r.rowId), ["n:4"]);
   assert.deepEqual(mergeInboxRows(chats, floq, { source: "whatsapp", waFilter: "unread" }).map((r) => r.rowId), ["u@c.us"]);
   assert.deepEqual(mergeInboxRows(chats, floq, { source: "whatsapp", waFilter: "groups" }).map((r) => r.rowId), ["g@g.us"]);
-  assert.deepEqual(mergeInboxRows(chats, floq, { source: "all", query: "migracao" }).map((r) => r.rowId), ["m:1"]);
+  assert.deepEqual(mergeInboxRows(chats, floq, { source: "all", query: "migracao" }).map((r) => r.rowId), ["agent:s1"]);
   assert.deepEqual(mergeInboxRows(chats, floq, { source: "all", query: "jose" }).map((r) => r.rowId), ["u@c.us"]);
   assert.deepEqual(mergeInboxRows(chats, floq, { source: "all", showArchived: true }).map((r) => r.rowId), ["u@c.us", "g@g.us"]);
 });
@@ -157,9 +187,10 @@ test("unread helpers count WhatsApp (excluding muted) + Floq + other accounts ac
   ];
   const floq = [
     item({ id: "m:1", kind: "agent-message", read: false }),
-    item({ id: "d:1", kind: "decision", read: false }),
+    item({ id: "d:1", kind: "decision", read: false, pending: true }),
     item({ id: "a:1", kind: "approval", read: true }),
     item({ id: "n:1", kind: "notification", read: false }),
+    item({ id: "d:closed", kind: "decision", read: false, pending: false }),
   ];
 
   assert.equal(countWhatsAppUnread(chats), 2);

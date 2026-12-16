@@ -139,8 +139,18 @@ export function useInboxHost() {
       wake: wakeSession,
       getSession: (id) => sessionsRef.current.find((s) => s.id === id),
     });
-    return res.delivered.length > 0;
+    const delivered = res.delivered.length > 0;
+    if (delivered && typeof client.recordAgentInboxMessage === "function") {
+      try { await client.recordAgentInboxMessage(sessionId, trimmed); }
+      catch (error) { toast.error("Message sent, but not saved to this conversation", { description: errorMessage(error) }); }
+    }
+    return delivered;
   }, [client, wakeSession]);
+
+  const getAgentMessages = useCallback(async (sessionId: string, before?: string) => {
+    if (!client || typeof client.agentInboxMessages !== "function") return { provider: null, messages: [] };
+    return client.agentInboxMessages(sessionId, { limit: 100, before });
+  }, [client]);
 
   const getDecision = useCallback((refId: string): DecisionView | null => {
     return decisions.find((d) => d.id === refId) ?? extraDecisions.find((d) => d.id === refId) ?? null;
@@ -211,6 +221,7 @@ export function useInboxHost() {
     getProjectName,
     focusAgent,
     replyToAgent,
+    getAgentMessages,
     getDecision,
     resolvedDecisionAnswers: resolvedDecisions,
     answerDecision,

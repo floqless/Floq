@@ -17,7 +17,39 @@ export const INBOX_CSS = `
 .wa-av-badge{position:absolute;right:-1px;bottom:-1px;display:grid;place-items:center;width:19px;height:19px;border-radius:50%;background:#25d366;color:#fff;box-shadow:0 0 0 2px var(--wa-solid)}
 .wa-av-badge svg{width:13px;height:13px;stroke-width:2}
 .wa-floq-av-agent>*{width:48px!important;height:48px!important}
-.wa-floq-needs-you{flex:none;display:inline-flex;align-items:center;min-height:20px;padding:0 8px;border-radius:10px;background:var(--wa-badge);color:var(--wa-on-accent);font-size:11px;font-weight:600;line-height:20px;white-space:nowrap}
+.wa-agent-secondary{display:block;overflow:hidden;color:var(--wa-sub);font-size:11px;font-weight:400;line-height:1.3;text-overflow:ellipsis}
+.wa-agent-chat-head .wa-floq-av{margin:0}
+.wa-agent-chat-head .wa-who{min-width:0}
+.wa-agent-chat-head .wa-who b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wa-agent-chat-head .wa-who span{display:block;color:var(--wa-sub);font-size:12px}
+.wa-agent-log{flex:1;min-height:0;overflow:auto;padding:14px 18px;background:var(--wa-solid)}
+.wa-agent-day{display:flex;justify-content:center;margin:12px 0 18px;color:var(--wa-sub);font-size:11px}
+.wa-agent-day span{padding:3px 8px;border:1px solid var(--wa-line);border-radius:4px;background:var(--wa-panel)}
+.wa-agent-msg{display:flex;margin:7px 0;align-items:flex-end}
+.wa-agent-msg[data-direction="user"]{justify-content:flex-end}
+.wa-agent-bubble{max-width:min(78%,680px);padding:9px 11px;border:1px solid var(--wa-line);border-radius:8px;background:var(--wa-panel);color:var(--wa-text);overflow-wrap:anywhere;box-shadow:0 1px 1px color-mix(in srgb,var(--wa-text) 6%,transparent)}
+.wa-agent-msg[data-direction="user"] .wa-agent-bubble{background:var(--wa-active)}
+.wa-agent-bubble .wa-md{font-size:13px;line-height:1.55}
+.wa-agent-time{display:block;margin-top:5px;color:var(--wa-sub);font-size:10px;text-align:right}
+.wa-agent-status{display:block;margin-top:4px;color:var(--wa-sub);font-size:10px;letter-spacing:.02em}
+.wa-agent-composer{flex:none;padding:10px 16px;border-top:1px solid var(--wa-line);background:var(--wa-panel)}
+.wa-agent-compose{display:flex;align-items:flex-end;gap:8px;max-width:900px;margin:auto;padding:7px 8px 7px 12px;border:1px solid var(--wa-line);border-radius:8px;background:var(--wa-field)}
+.wa-agent-compose textarea{flex:1;min-height:24px;max-height:130px;resize:none;border:0;outline:0;background:transparent;color:var(--wa-text);font:inherit;line-height:1.45}
+.wa-agent-inline-event{flex:none;overflow:visible!important;padding:0!important}
+.wa-agent-inline-event .wa-floq-container{width:100%;height:auto}
+.wa-agent-inline-event .wa-floq-card{flex:none;min-height:0;padding:12px;border:1px solid var(--wa-line);border-radius:6px;background:var(--wa-panel)}
+.wa-agent-inline-event .wa-floq-card-actions{margin-top:10px;padding-top:10px}
+.wa-agent-inline-event .wa-floq-card-head{margin-bottom:8px}
+.wa-agent-inline-event .wa-floq-card-title{margin:0;font-size:15px}
+.wa-agent-inline-event .wa-floq-code{padding:0;border:0;background:transparent;font:inherit}
+.wa-agent-inline-event .wa-dec-legend{display:grid;gap:4px}
+.wa-agent-inline-event .wa-dec-header{font-size:12px;color:var(--wa-sub)}
+.wa-agent-event-label{color:var(--wa-sub);font-size:11px;font-weight:400}
+.wa-agent-inline-event .wa-dec-q{padding-top:0;border-top:0}
+.wa-agent-inline-event .wa-dec-opt-body{display:grid;gap:3px}
+.wa-agent-inline-event .wa-dec-opt-body small{color:var(--wa-sub)}
+@media(max-width:640px){.wa-agent-log{padding:10px}.wa-agent-bubble{max-width:90%}.wa-agent-composer{padding:8px}}
+.wa-floq-needs-you{flex:none;display:inline-flex;align-items:center;min-height:20px;padding:0 8px;border-radius:4px;background:var(--wa-badge);color:var(--wa-on-accent);font-size:11px;font-weight:600;line-height:20px;white-space:nowrap}
 .wa-floq-state{flex:none;color:var(--wa-sub);font-size:12px;line-height:20px;white-space:nowrap}
 .wa-floq-state[data-tone="warn"]{color:var(--wa-danger)}
 .wa-rowwrap{position:relative;contain:layout style}

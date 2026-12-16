@@ -10,7 +10,7 @@ import { IconAlert, IconArchive, IconArrowLeft, IconBan, IconCheck, IconChecks, 
 import { IconAudio, IconCamera, IconContact, IconImage, IconMic, IconPin, IconPoll } from "./icons-composer";
 import { IconDots } from "./icons-people";
 import { countRender } from "./render-probe";
-import { INBOX_SOURCES, mergeInboxRows, type InboxItem, type InboxSourceFilter, type WhatsAppSubFilter } from "./inbox-model";
+import { INBOX_SOURCES, mergeInboxRows, type AgentInboxChat, type InboxItem, type InboxSourceFilter, type WhatsAppSubFilter } from "./inbox-model";
 
 export interface RowMenuHandlers {
   onInfo?: (chat: Chat) => void;
@@ -28,6 +28,7 @@ interface Props {
   onSource?: (source: InboxSourceFilter) => void;
   onMarkAllFloqRead?: () => void;
   getSession?: (sessionId: string | null) => SessionSummary | null;
+  getProjectName?: (projectId: string | null) => string | null;
   /** Buttons for the header (new chat, status, channels, account menu) and extras for the filter row and each row (labels, row menu). */
   actions?: ReactNode; banner?: ReactNode; overlay?: ReactNode; filterExtra?: ReactNode; rowMenuActions?: RowMenuHandlers; rowExtra?: (chat: Chat) => ReactNode; passes?: (chat: Chat) => boolean;
 }
@@ -213,6 +214,28 @@ const FloqRow = memo(function FloqRow({
   );
 });
 
+const AgentChatRow = memo(function AgentChatRow({ agent, selected, now, session, projectName, onSelect }: {
+  agent: AgentInboxChat; selected: boolean; now: Date; session: SessionSummary | null; projectName: string | null; onSelect: (id: string) => void;
+}) {
+  const secondary = projectName || session?.role || "";
+  return (
+    <li className="wa-rowwrap" data-inbox-id={agent.rowId} data-inbox-kind="agent-chat">
+      <button type="button" className={cn("wa-row", agent.unread > 0 && "wa-unread")} aria-current={selected ? "true" : undefined} onClick={() => onSelect(agent.rowId)}>
+        <span className="wa-floq-av wa-floq-av-agent" aria-hidden="true">
+          {session ? <AgentAvatar session={session} size={48} /> : <AgentAvatar session={{ id: agent.sessionId, provider: agent.provider ?? "claude" }} size={48} badge={!!agent.provider} />}
+        </span>
+        <span className="wa-body">
+          <span className="wa-line"><span className="wa-name">{agent.title}<small className="wa-agent-secondary">{secondary}</small></span><span className="wa-time">{relativeTime(agent.lastAt, now)}</span></span>
+          <span className="wa-line"><span className="wa-preview">{agent.preview}</span>
+            {agent.needsYou && <span className="wa-floq-needs-you">Needs you</span>}
+            {agent.unread > 0 && <span className="wa-pill" role="img" aria-label={`${agent.unread} unread`}>{agent.unread > 99 ? "99+" : agent.unread}</span>}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+});
+
 /** The refresh button. Its icon turns at a constant speed while a refresh is pending and stops at the end of a turn, never mid-way:
  *  the class is not tied to `pending` (a refresh often takes a few milliseconds, which would start and cut the animation over and over). */
 function RefreshButton({ pending, onRefresh }: { pending: boolean; onRefresh: () => void }) {
@@ -245,7 +268,7 @@ function RefreshButton({ pending, onRefresh }: { pending: boolean; onRefresh: ()
 export function ChatList({
   chats, error, selected, query, now, refreshing, archivedCount, showArchived,
   onQuery, onSelect, onRefresh, onArchived,
-  floqItems, floqSupported = false, floqUnreadCount = 0, source: controlledSource, onSource, onMarkAllFloqRead, getSession,
+  floqItems, floqSupported = false, floqUnreadCount = 0, source: controlledSource, onSource, onMarkAllFloqRead, getSession, getProjectName,
   actions, banner, overlay, filterExtra, rowMenuActions, rowExtra, passes: extraPass,
 }: Props) {
   countRender("chatList");
@@ -446,6 +469,8 @@ export function ChatList({
                   rowExtra={rowExtra}
                   showSourceTag={floqSupported && source === "all"}
                 />
+              ) : r.source === "agent" ? (
+                <AgentChatRow key={r.rowId} agent={r.agent} selected={selected === r.rowId} now={now} session={getSession?.(r.agent.sessionId) ?? null} projectName={getProjectName?.(r.agent.projectId) ?? null} onSelect={onSelect} />
               ) : (
                 <FloqRow
                   key={r.rowId}

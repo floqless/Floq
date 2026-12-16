@@ -41,12 +41,27 @@ else document.body.style.margin = "0";
 const fake = createFake({ state: params.get("state") ?? "ok", engine: params.get("engine") ?? "WEBJS", accounts: Number(params.get("accounts") ?? 1), import: params.get("import") ?? undefined, willImport: params.get("willImport") !== "0", historyError: params.get("historyError") ?? undefined, emit: (name, data) => dispatchPluginFrame({ type: "plugin", pluginId: "waha", name, data }) });
 const uploads = uploadHarness(fake, params.get("uploadBase"));
 const inboxItems = [
-  { id: "m:inbox-1", kind: "agent-message", title: "Build is ready for review", body: "The API migration is complete.\n\n- Tests pass locally\n- Deployment is ready when you approve the release window", createdAt: "2026-12-16T11:42:00.000Z", read: false, pending: false, sessionId: "session-build", sessionTitle: "Release agent", projectId: "project-floq", level: "success", category: null, refId: "inbox-1" },
-  { id: "d:inbox-2", kind: "decision", title: "Choose the database for staging", body: "The staging service needs a persistent store.", createdAt: "2026-12-16T11:35:00.000Z", read: false, pending: true, sessionId: "session-plan", sessionTitle: "Planning agent", projectId: "project-floq", level: null, category: null, refId: "inbox-2" },
-  { id: "a:inbox-3", kind: "approval", title: "Allow deployment to production", body: "Deploy commit 8f4a9c2 to the production workspace.", createdAt: "2026-12-16T11:21:00.000Z", read: true, pending: true, sessionId: "session-release", sessionTitle: "Release agent", projectId: "project-floq", level: "warning", category: null, refId: "inbox-3" },
+  { id: "m:inbox-1", kind: "agent-message", title: "Agent done", body: "The API migration is complete.\n\n- Tests pass locally\n- Deployment is ready when you approve the release window", createdAt: "2026-12-16T11:42:00.000Z", read: false, pending: false, sessionId: "session-build", sessionTitle: "Release agent", provider: "codex", projectId: "project-floq", level: "success", category: null, refId: "inbox-1" },
+  { id: "m:inbox-5", kind: "agent-message", title: "Agent blocked", body: "I found one choice before continuing. Which database should staging use?", createdAt: "2026-12-16T11:45:00.000Z", read: false, pending: false, sessionId: "session-build", sessionTitle: "Release agent", provider: "codex", projectId: "project-floq", level: "warning", category: null, refId: "inbox-5" },
+  { id: "d:inbox-2", kind: "decision", title: "Choose the database for staging", body: "The staging service needs a persistent store.", createdAt: "2026-12-16T11:47:00.000Z", read: false, pending: true, sessionId: "session-build", sessionTitle: "Release agent", provider: "codex", projectId: "project-floq", level: null, category: null, refId: "inbox-2" },
+  { id: "a:inbox-3", kind: "approval", title: "Deploy commit 8f4a9c2 to production", body: "Deploy to the production workspace after approval.", createdAt: "2026-12-16T11:48:00.000Z", read: true, pending: true, sessionId: "session-build", sessionTitle: "Release agent", provider: "codex", projectId: "project-floq", level: "warning", category: null, refId: "inbox-3" },
   { id: "n:inbox-4", kind: "notification", title: "Agent session completed", body: "The accessibility review finished with no blocking issues.", createdAt: "2026-12-16T10:58:00.000Z", read: false, pending: false, sessionId: null, sessionTitle: null, projectId: "project-floq", level: "info", category: "agent", refId: "inbox-4" },
 ];
-const client = { pluginFetch: (_id: string, path: string, init?: { method?: string; body?: unknown }) => uploads.pluginFetch(path, init), pluginUpload: uploads.pluginUpload, pluginUploadDelete: uploads.pluginUploadDelete, inbox: async () => inboxItems, inboxRead: async () => undefined, inboxReadAll: async () => undefined };
+const client = {
+  pluginFetch: (_id: string, path: string, init?: { method?: string; body?: unknown }) => uploads.pluginFetch(path, init), pluginUpload: uploads.pluginUpload, pluginUploadDelete: uploads.pluginUploadDelete,
+  inbox: async () => inboxItems, inboxRead: async () => undefined, inboxReadAll: async () => undefined,
+  agentInboxMessages: async () => ({ provider: "codex", messages: [
+    { id: "progress:1", kind: "progress", eventKind: "progress", body: "I finished the migration and checked the main request path.", status: null, direction: "agent", createdAt: "2026-12-16T11:40:00.000Z", data: null },
+    { id: "progress:2", kind: "progress", eventKind: "progress", body: "Build and runtime checks are passing.", status: "done", direction: "agent", createdAt: "2026-12-16T11:42:00.000Z", data: null },
+    { id: "decision:inbox-2", kind: "decision", eventKind: "decision", body: "Choose the database for staging", status: "pending", direction: "agent", createdAt: "2026-12-16T11:47:00.000Z", data: null },
+    { id: "approval:inbox-3", kind: "approval", eventKind: "approval", body: "Deploy commit 8f4a9c2 to production\nDeploy to the production workspace after approval.", status: "pending", direction: "agent", createdAt: "2026-12-16T11:48:00.000Z", data: null },
+    { id: "message:user-1", kind: "message", eventKind: "composer", body: "Please stage this and wait for my approval before production.", status: null, direction: "user", createdAt: "2026-12-16T11:50:00.000Z", data: null },
+  ] }),
+  recordAgentInboxMessage: async () => undefined,
+  sendInput: async () => undefined,
+  decisions: async () => [{ id: "inbox-2", source: "native", sessionId: "session-build", projectId: "project-floq", sessionName: "Release agent", provider: "codex", questions: [{ id: "db", header: "Staging", question: "Choose the database for staging", options: [{ id: "postgres", label: "PostgreSQL", description: "Managed relational database" }, { id: "sqlite", label: "SQLite", description: "Simple local storage" }], multiSelect: false, allowText: false }], status: "pending", createdAt: "2026-12-16T11:47:00.000Z", expiresAt: "2026-12-17T11:47:00.000Z", answerMode: "direction" }],
+  resolveDecision: async () => ({ status: "answered" }), resolveApproval: async () => ({ status: "allowed" }),
+};
 Object.assign(window, { __calls: fake.calls, __incoming: fake.incoming, __fake: fake });
 
 // The integration's UI is part of the app now (src/plugins/whatsapp): imported like the app imports it, no package, no Blob.
@@ -57,7 +72,7 @@ const plugin = { id: pkg.manifest.id, name: pkg.manifest.name, version: pkg.mani
 const runtime = {
   client, user: { id: "u1" }, navigate: () => undefined, openSettings: () => undefined,
   sessions: [
-    { id: "session-build", provider: "codex", title: "Release agent", state: "running", cwd: "/workspace/floq", projectId: "project-floq", cols: 120, rows: 32, createdAt: "2026-12-16T10:00:00.000Z", startedAt: "2026-12-16T10:00:00.000Z", endedAt: null, exitCode: null, signal: null, pid: 1, seq: 0, bufferedBytes: 0, droppedBytes: 0, resumeCount: 0, sleepReason: null },
+    { id: "session-build", provider: "codex", title: "Release agent", role: "implementer", state: "running", cwd: "/workspace/floq", projectId: "project-floq", cols: 120, rows: 32, createdAt: "2026-12-16T10:00:00.000Z", startedAt: "2026-12-16T10:00:00.000Z", endedAt: null, exitCode: null, signal: null, pid: 1, seq: 0, bufferedBytes: 0, droppedBytes: 0, resumeCount: 0, sleepReason: null },
     { id: "session-plan", provider: "codex", title: "Planning agent", state: "running", cwd: "/workspace/floq", projectId: "project-floq", cols: 120, rows: 32, createdAt: "2026-12-16T10:00:00.000Z", startedAt: "2026-12-16T10:00:00.000Z", endedAt: null, exitCode: null, signal: null, pid: 2, seq: 0, bufferedBytes: 0, droppedBytes: 0, resumeCount: 0, sleepReason: null },
   ],
   projects: [{ id: "project-floq", name: "Floq", displayName: "Floq", cwd: "/workspace/floq" }],

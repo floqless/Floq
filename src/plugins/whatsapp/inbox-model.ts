@@ -51,10 +51,55 @@ export interface ChatRowLike {
 
 export type UnifiedInboxRow<T extends ChatRowLike = ChatRowLike> =
   | { source: "whatsapp"; rowId: string; sortAt: string; unread: number; chat: T }
+  | { source: "agent"; rowId: string; sortAt: string; unread: number; agent: AgentInboxChat }
   | { source: "floq"; rowId: string; sortAt: string; unread: number; item: InboxItem };
 
+export interface AgentInboxChat {
+  rowId: string;
+  sessionId: string;
+  title: string;
+  provider: InboxItem["provider"];
+  projectId: string | null;
+  lastAt: string;
+  preview: string;
+  unread: number;
+  needsYou: boolean;
+  items: InboxItem[];
+}
+
+const isAgentAttentionItem = (item: InboxItem) => item.kind === "decision" || item.kind === "approval";
+const agentPreview = (item: InboxItem) => (item.body?.replace(/\s+/g, " ").trim() || item.title).slice(0, 200);
+
+/** Groups reports and pending requests into one conversation per session. Closed requests do not create rows. */
+export function groupAgentInboxItems(items: readonly InboxItem[]): AgentInboxChat[] {
+  const groups = new Map<string, InboxItem[]>();
+  for (const item of items) {
+    if (!item.sessionId || (item.kind !== "agent-message" && !(isAgentAttentionItem(item) && item.pending))) continue;
+    const group = groups.get(item.sessionId) ?? [];
+    group.push(item);
+    groups.set(item.sessionId, group);
+  }
+  return [...groups].map(([sessionId, entries]) => {
+    const sorted = [...entries].sort((a, b) => compareTimeDesc(b.createdAt, a.createdAt) || a.id.localeCompare(b.id));
+    const latest = sorted[sorted.length - 1]!;
+    const firstAgent = entries.find((entry) => entry.kind === "agent-message") ?? entries[0];
+    return {
+      rowId: `agent:${sessionId}`,
+      sessionId,
+      title: firstAgent.sessionTitle || firstAgent.title || "Agent",
+      provider: firstAgent.provider ?? null,
+      projectId: firstAgent.projectId,
+      lastAt: latest.createdAt,
+      preview: agentPreview(latest),
+      unread: entries.filter((entry) => !entry.read).length,
+      needsYou: entries.some((entry) => isAgentAttentionItem(entry) && entry.pending),
+      items: sorted,
+    };
+  }).sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || compareTimeDesc(a.lastAt, b.lastAt) || a.rowId.localeCompare(b.rowId));
+}
+
 const FLOQ_PREFIX = /^(?:n|d|a|m):/;
-export const isFloqItemId = (id: string): boolean => FLOQ_PREFIX.test(id);
+export const isFloqItemId = (id: string): boolean => FLOQ_PREFIX.test(id) || id.startsWith("agent:");
 
 export function sourceOfKind(kind: InboxItemKind): Exclude<InboxSourceFilter, "all" | "whatsapp"> {
   switch (kind) {
@@ -96,6 +141,7 @@ export function filterFloqItems(items: readonly InboxItem[], source: InboxSource
   if (source === "whatsapp") return [];
   return items.filter((item) => {
     if (source !== "all" && sourceOfKind(item.kind) !== source) return false;
+    if (isAgentAttentionItem(item) && !item.pending) return false;
     return matchesInboxItemQuery(item, query);
   });
 }
@@ -160,8 +206,17 @@ export function mergeInboxRows<T extends ChatRowLike>(
         .map((chat) => ({ source: "whatsapp", rowId: chat.chatId, sortAt: chat.lastAt, unread: chat.unread ?? 0, chat }))
     : [];
 
+  const agentRows: UnifiedInboxRow<T>[] = includeFloq
+    ? groupAgentInboxItems(floqItems).filter((agent) => {
+        if (options.source === "notifications") return false;
+        if (options.source === "agents" && !agent.items.some((item) => item.kind === "agent-message")) return false;
+        if (options.source === "decisions" && !agent.needsYou) return false;
+        return matchesInboxItemQuery({ title: agent.title, body: agent.preview, sessionTitle: agent.title, category: "agent" }, query);
+      }).map((agent) => ({ source: "agent", rowId: agent.rowId, sortAt: agent.lastAt, unread: agent.unread, agent }))
+    : [];
+
   const floqRows: UnifiedInboxRow<T>[] = includeFloq
-    ? filterFloqItems(floqItems, options.source, query).map((item) => ({
+    ? filterFloqItems(floqItems.filter((item) => !item.sessionId || (item.kind !== "agent-message" && !isAgentAttentionItem(item))), options.source, query).map((item) => ({
         source: "floq",
         rowId: item.id,
         sortAt: item.createdAt,
@@ -178,7 +233,11 @@ export function mergeInboxRows<T extends ChatRowLike>(
     });
   }
 
-  return [...waRows, ...floqRows].sort((a, b) => compareTimeDesc(a.sortAt, b.sortAt) || b.rowId.localeCompare(a.rowId));
+  return [...waRows, ...agentRows, ...floqRows].sort((a, b) => {
+    const attentionA = a.source === "agent" && a.agent.needsYou ? 1 : 0;
+    const attentionB = b.source === "agent" && b.agent.needsYou ? 1 : 0;
+    return attentionB - attentionA || compareTimeDesc(a.sortAt, b.sortAt) || b.rowId.localeCompare(a.rowId);
+  });
 }
 
 export function upsertInboxItem(items: readonly InboxItem[], incoming: InboxItem, limit = 200): InboxItem[] {
@@ -200,13 +259,19 @@ export function countWhatsAppUnread(chats: readonly Pick<ChatRowLike, "unread" |
   return chats.reduce((n, c) => n + (((c.unread ?? 0) > 0 || c.markedUnread === true) && !c.muted ? 1 : 0), 0);
 }
 
-export function countFloqUnread(items: readonly Pick<InboxItem, "read">[]): number {
-  return items.reduce((n, item) => n + (item.read ? 0 : 1), 0);
+type FloqUnreadItem = Pick<InboxItem, "read"> & Partial<Pick<InboxItem, "kind" | "pending">>;
+function isUnreadFloqItem(item: FloqUnreadItem): boolean {
+  if ((item.kind === "decision" || item.kind === "approval") && item.pending === false) return false;
+  return !item.read;
+}
+
+export function countFloqUnread(items: readonly FloqUnreadItem[]): number {
+  return items.reduce((n, item) => n + (isUnreadFloqItem(item) ? 1 : 0), 0);
 }
 
 export function countTotalInboxUnread(
   chats: readonly Pick<ChatRowLike, "unread" | "markedUnread" | "muted">[],
-  floqItems: readonly Pick<InboxItem, "read">[],
+  floqItems: readonly FloqUnreadItem[],
   otherAccountsUnread = 0,
 ): number {
   return countWhatsAppUnread(chats) + Math.max(0, otherAccountsUnread) + countFloqUnread(floqItems);
@@ -214,14 +279,14 @@ export function countTotalInboxUnread(
 
 export function countUnreadBySource(
   chats: readonly Pick<ChatRowLike, "unread" | "markedUnread" | "muted">[],
-  floqItems: readonly Pick<InboxItem, "kind" | "read">[],
+  floqItems: readonly FloqUnreadItem[],
 ): Record<InboxSourceFilter, number> {
   const whatsapp = countWhatsAppUnread(chats);
   let agents = 0;
   let decisions = 0;
   let notifications = 0;
   for (const item of floqItems) {
-    if (item.read) continue;
+    if (!item.kind || !isUnreadFloqItem(item)) continue;
     const src = sourceOfKind(item.kind);
     if (src === "agents") agents++;
     else if (src === "decisions") decisions++;

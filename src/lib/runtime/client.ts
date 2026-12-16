@@ -1260,6 +1260,11 @@ export class RuntimeClient {
   };
   inboxRead = (ids: string[]) => this.call<{ok:true}>('POST', '/v1/inbox/read', { ids });
   inboxReadAll = () => this.call<{ok:true}>('POST', '/v1/inbox/read-all', {});
+  agentInboxMessages = async (sessionId: string, query: { limit?: number; before?: string } = {}) => {
+    const params = new URLSearchParams(); if (query.limit) params.set('limit', String(query.limit)); if (query.before) params.set('before', query.before);
+    return this.call<{ provider: string | null; messages: Array<{ id: string; kind: string; eventKind: string | null; body: string; status: string | null; direction: 'user' | 'agent' | null; createdAt: string; data: Record<string, unknown> | null }> }>('GET', `/v1/inbox/agents/${encodeURIComponent(sessionId)}/messages${params.size ? `?${params}` : ''}`);
+  };
+  recordAgentInboxMessage = (sessionId: string, text: string) => this.call<{ message: { id: string; createdAt: string } }>('POST', `/v1/inbox/agents/${encodeURIComponent(sessionId)}/messages`, { text });
   resolveDecision = (id: string, answers: DecisionAnswer[]) => this.call<{ status: string }>("POST", `/v1/decisions/${encodeURIComponent(id)}/resolve`, { answers });
   decisionTerminal = (id: string) => this.call<{ status: string }>("POST", `/v1/decisions/${encodeURIComponent(id)}/terminal`, {});
 

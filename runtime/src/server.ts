@@ -63,7 +63,7 @@ import { PortRequests } from "./portRequests.js";
 import { Approvals } from "./approvals.js";
 import { Decisions } from "./decisions.js";
 import { Notifications, pluginAudioBytes } from "./notifications.js";
-import { listInbox, markInboxRead } from "./inbox.js";
+import { listAgentChat, listInbox, markInboxRead, storeInboxComposerMessage } from "./inbox.js";
 import { ProjectFolders } from "./projectFolders.js";
 import { neutralizeDeep } from "./approvalText.js";
 import { visibleDebugLinks } from "./debugLinks.js";
@@ -2097,6 +2097,19 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       const before = url.searchParams.get("before") || undefined;
       if (before && Number.isNaN(Date.parse(before))) throw badRequest("before must be an ISO date");
       return send(res, 200, { items: await listInbox(pool, userId, limit, before) });
+    }
+    const agentChatMatch = /^\/v1\/inbox\/agents\/([\w-]+)\/messages$/.exec(url.pathname);
+    if (agentChatMatch && method === "GET") {
+      const limit = Number(url.searchParams.get("limit")) || 100;
+      const before = url.searchParams.get("before") || undefined;
+      if (before && Number.isNaN(Date.parse(before))) throw badRequest("before must be an ISO date");
+      const session = await manager.get(agentChatMatch[1], userId);
+      return send(res, 200, { provider: session.provider ?? null, messages: await listAgentChat(pool, userId, agentChatMatch[1], limit, before) });
+    }
+    if (agentChatMatch && method === "POST") {
+      await manager.get(agentChatMatch[1], userId);
+      const body = await readJson<{ text?: unknown }>(req);
+      return send(res, 201, { message: await storeInboxComposerMessage(pool, userId, agentChatMatch[1], body.text) });
     }
     if (url.pathname === "/v1/inbox/read" && method === "POST") {
       const body = await readJson<{ ids?: unknown }>(req);

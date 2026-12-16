@@ -7,7 +7,7 @@ import { useAvatarUrl } from "./avatars";
 import { Button, Tooltip, TooltipContent, TooltipTrigger } from "@/plugins/kit";
 import { ChatList } from "./chat-list";
 import { ChatMenu } from "./chat-menu";
-import { FloqItemDetail } from "./floq-detail";
+import { AgentChatDetail, FloqItemDetail } from "./floq-detail";
 import { countWhatsAppUnread, isFloqItemId, type InboxSourceFilter } from "./inbox-model";
 import { InfoPanel } from "./info-panel";
 import { NewChatDialog } from "./new-chat";
@@ -84,7 +84,8 @@ const INBOX_UI_CSS = `
 .wa-floq-reply{max-width:720px;margin:auto;padding:8px;border:1px solid var(--wa-line);border-radius:8px}
 .wa-floq-reply-row{display:flex;align-items:flex-end;gap:8px}
 .wa-floq-reply-row textarea{flex:1;min-height:36px;max-height:120px;resize:none;border:0;outline:0;background:transparent;color:var(--wa-text);font:inherit}
-.wa-floq-code{overflow:auto;padding:12px;border:1px solid var(--wa-line);border-radius:6px;background:var(--wa-field);font:12px/1.55 var(--font-mono,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
+.wa-floq-code{margin:0 0 10px;padding:0;border:0;border-radius:0;background:transparent;color:var(--wa-text);font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.wa-floq-approval-card{flex:none!important;min-height:0!important}.wa-floq-approval-card .wa-floq-card-actions{margin-top:14px}
 .wa-md{line-height:1.65;overflow-wrap:anywhere}.wa-md :first-child{margin-top:0}.wa-md :last-child{margin-bottom:0}.wa-md p{margin:0 0 12px}.wa-md ul,.wa-md ol{margin:0 0 12px;padding-left:24px}.wa-md ul{list-style:disc}.wa-md ol{list-style:decimal}.wa-md li{display:list-item;margin:3px 0;padding-left:2px}.wa-md li::marker{color:var(--wa-sub)}
 .wa-dec-questions{display:grid;gap:18px}.wa-dec-q{display:grid;gap:10px;padding-top:14px;border-top:1px solid var(--wa-line)}
 .wa-dec-legend,.wa-dec-header{font-weight:600;color:var(--wa-text)}.wa-dec-opts{display:grid;gap:6px}
@@ -166,10 +167,17 @@ function FloqOnlyInbox({
     () => (isFloqItemId(selected) ? host.floqItems.find((x) => x.id === selected) ?? null : null),
     [host.floqItems, selected],
   );
+  const selectedAgent = selected.startsWith("agent:") ? selected.slice("agent:".length) : "";
 
   const selectItem = useCallback((id: string) => {
     setSelected(id);
     setPane("chat");
+    if (id.startsWith("agent:")) {
+      const sessionId = id.slice("agent:".length);
+      const ids = host.floqItems.filter((x) => x.sessionId === sessionId && !x.read).map((x) => x.id);
+      if (ids.length) host.markFloqRead(ids);
+      return;
+    }
     const hit = host.floqItems.find((x) => x.id === id);
     if (hit && !hit.read) host.markFloqRead([id]);
   }, [host]);
@@ -212,6 +220,7 @@ function FloqOnlyInbox({
           onSource={setSource}
           onMarkAllFloqRead={host.markAllFloqRead}
           getSession={host.getSession}
+          getProjectName={host.getProjectName}
           banner={banner}
           actions={onAddAccount ? (
             <Tooltip>
@@ -224,7 +233,9 @@ function FloqOnlyInbox({
             </Tooltip>
           ) : undefined}
         />
-        {selectedFloq ? (
+        {selectedAgent ? (
+          <AgentChatDetail key={selectedAgent} sessionId={selectedAgent} now={now} onBack={() => setPane("list")} />
+        ) : selectedFloq ? (
           <FloqItemDetail item={selectedFloq} now={now} onBack={() => setPane("list")} />
         ) : (
           <EmptyConversation session="" floqSupported />
@@ -620,6 +631,7 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
   }
 
   const floqItem = isFloqItemId(selected) ? host.floqItems.find((x) => x.id === selected) ?? null : null;
+  const agentSessionId = selected.startsWith("agent:") ? selected.slice("agent:".length) : "";
   const chat: Chat | null = selected && !isFloqItemId(selected) ? everyChat.find((c) => c.chatId === selected) ?? { chatId: selected, lastBody: "", lastAt: "", total: 0, ...hints[selected] } : null;
   const shown = shownMemo;
 
@@ -630,9 +642,9 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
         <SessionGate hasChats={(chats?.length ?? 0) + archivedCount > 0} open={connect} onClose={() => setConnect(false)} onConnected={() => { setConnect(false); void loadStatus(); }}>
         <div className="wa-panel">
           <ChatList chats={showArchived ? archived : chats} error={chatsError} selected={selected} query={query} now={now} refreshing={refreshing || host.floqLoading} archivedCount={archivedCount} showArchived={showArchived}
-            onArchived={handleArchived} onQuery={setQuery} onSelect={(id) => { if (isFloqItemId(id)) { setSelected(id); setPane("chat"); const item = host.floqItems.find((x) => x.id === id); if (item && !item.read) host.markFloqRead([id]); } else openChat(id); }} onRefresh={() => { handleRefreshChats(); void host.refreshFloq(); }}
+            onArchived={handleArchived} onQuery={setQuery} onSelect={(id) => { if (isFloqItemId(id)) { setSelected(id); setPane("chat"); if (id.startsWith("agent:")) { const sessionId = id.slice("agent:".length); const unreadIds = host.floqItems.filter((x) => x.sessionId === sessionId && !x.read).map((x) => x.id); if (unreadIds.length) host.markFloqRead(unreadIds); } else { const item = host.floqItems.find((x) => x.id === id); if (item && !item.read) host.markFloqRead([id]); } } else openChat(id); }} onRefresh={() => { handleRefreshChats(); void host.refreshFloq(); }}
             floqItems={host.floqItems} floqSupported={host.floqSupported} floqUnreadCount={host.floqUnread} source={source} onSource={setSource}
-            onMarkAllFloqRead={host.markAllFloqRead} getSession={host.getSession}
+            onMarkAllFloqRead={host.markAllFloqRead} getSession={host.getSession} getProjectName={host.getProjectName}
             rowMenuActions={rowMenuActions}
             rowExtra={renderRowLabels}
             filterExtra={features.labels ? <LabelFilter value={label} onChange={setLabel} /> : null}
@@ -648,7 +660,7 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
               </Tooltip>
               <AccountMenu onContacts={() => setSide("contacts")} />
             </>)} />
-          {floqItem ? <FloqItemDetail item={floqItem} now={now} onBack={() => { setSelected(""); setPane("list"); }} /> : chat ? (
+          {agentSessionId ? <AgentChatDetail key={agentSessionId} sessionId={agentSessionId} now={now} onBack={() => { setSelected(""); setPane("list"); }} /> : floqItem ? <FloqItemDetail item={floqItem} now={now} onBack={() => { setSelected(""); setPane("list"); }} /> : chat ? (
             <Conversation chat={chat} messages={shown} hasMore={hasMore} error={messagesError} now={now} draft={drafts.current[selected] ?? ""} sending={sendingId === selected} focusToken={selected}
               reply={replies[selected] ?? null} editing={editing} handlers={handlers} receiptPending={receiptPending} onMarkRead={sendReceipt}
               onInfo={() => setInfo((v) => !v)} menu={<>{many && account && <span className="wa-chip-acct" title={`This chat belongs to ${accountName(account)}. Replies go out from that account.`} aria-label={`Account: ${accountName(account)}`}><i style={{ "--wa-h": accountHue(account) } as CSSProperties} aria-hidden="true" /><span>{accountName(account)}</span></span>}{features.labels && chat.kind !== "group" && <LabelPicker chat={chat} />}<ChatMenu chat={chat} onInfo={() => setInfo(true)} onGone={closeChat} /></>}

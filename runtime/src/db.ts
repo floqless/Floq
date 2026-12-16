@@ -283,6 +283,14 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS agent_inbox_to_idx ON agent_inbox (to_session_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS inbox_composer_messages (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      session_id UUID NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    );
+    CREATE INDEX IF NOT EXISTS inbox_composer_messages_session_idx ON inbox_composer_messages (user_id, session_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS agent_outbox (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
