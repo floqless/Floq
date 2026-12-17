@@ -98,6 +98,7 @@ import type {
   ThreadStatus,
   ChannelRoutine,
   RoutineInput,
+  OpsStats,
 } from "./types";
 import type { GitChanges, GitFileDiff } from "./git-review";
 import type { ArtifactListing, FileContent, FileListing } from "./workspace-files";
@@ -1019,6 +1020,12 @@ export class RuntimeClient {
   claudeConnectors = (refresh = false) => this.call<ClaudeConnectors>("GET", "/v1/claude/connectors" + (refresh ? "?refresh=1" : ""));
 
   providersUsage = () => this.call<ProvidersUsage>("GET", "/v1/providers/usage");
+
+  opsStats = (range: "24h" | "7d" | "30d", projectId?: string) => {
+    const params = new URLSearchParams({ range });
+    if (projectId) params.set("projectId", projectId);
+    return this.call<OpsStats>("GET", `/v1/ops/stats?${params.toString()}`);
+  };
 
   providersUsageAccounts = () => this.call<ProvidersUsageAccounts>("GET", "/v1/providers/usage/accounts");
 

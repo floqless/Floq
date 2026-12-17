@@ -78,6 +78,7 @@ import { Channels } from "./channels.js";
 import { ChannelThreads } from "./channelThreads.js";
 import { dispatchThreadCli } from "./channelThreadsCli.js";
 import { ChannelRoutines, checkRoutineCatchUp, routinePreview } from "./channelRoutines.js";
+import { getOpsStats } from "./opsStats.js";
 
 const startedAt = new Date().toISOString();
 const SESSION_PATH = /^\/v1\/sessions\/([\w-]+)(?:\/(stream|input|resize|interrupt|resume|sleep|ready))?$/;
@@ -1603,6 +1604,12 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         antigravity = { connected: true, plan: null, fetchedAt: quota.fetchedAt, windows: quota.windows, ...(quota.error ? { error: quota.error } : {}) };
       }
       return send(res, 200, { ...all, antigravity });
+    }
+    if (method === "GET" && url.pathname === "/v1/ops/stats") {
+      const range = url.searchParams.get("range") ?? "24h";
+      if (range !== "24h" && range !== "7d" && range !== "30d") throw badRequest("range must be 24h, 7d, or 30d");
+      const projectId = url.searchParams.get("projectId") ?? undefined;
+      return send(res, 200, await getOpsStats({ userId, range, projectId, pool, manager, orgId: await activeOrg() }));
     }
     if (method === "GET" && url.pathname === "/v1/providers/usage/accounts") {
       const accounts = await buildProviderUsageAccounts({

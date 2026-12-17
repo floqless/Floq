@@ -36,6 +36,19 @@ export type KeyProviderId = "opencode" | "antigravity";
 
 export type SessionState = "starting" | "running" | "sleeping" | "exited" | "failed";
 
+export interface OpsStats {
+  range: "24h" | "7d" | "30d"; from: string; to: string; generatedAt: string; bucket: "hour" | "day";
+  totals: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; totalTokens: number; estCostUsd: number; cacheHitRate: number; cacheSavingsUsd: number; turns: number; toolCalls: number; toolErrors: number; sessionsActive: number };
+  previous: { totalTokens: number; estCostUsd: number; turns: number };
+  series: Array<{ t: string; byProvider: Partial<Record<"claude" | "codex" | "opencode" | "antigravity", { tokens: number; costUsd: number }>> }>;
+  byModel: Array<{ provider: string; model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; totalTokens: number; estCostUsd: number; turns: number }>;
+  byProject: Array<{ projectId: string | null; projectName: string; totalTokens: number; estCostUsd: number; sessions: number }>;
+  topSessions: Array<{ sessionId: string; title: string; provider: string; model: string; projectId: string | null; state: SessionState; totalTokens: number; estCostUsd: number; turns: number; toolCalls: number; lastActivityAt: string }>;
+  tools: Array<{ name: string; calls: number; errors: number }>;
+  ops: { agents: { running: number; sleeping: number; starting: number; failed: number; total: number }; createdInRange: number; failedInRange: number; decisions: { pending: number; answeredInRange: number; medianAnswerSeconds: number | null }; approvals: { pending: number; grantedInRange: number; deniedInRange: number; medianAnswerSeconds: number | null }; subagents: { awake: number; total: number }; accountSwitches: number | null };
+  coverage: { sessionsScanned: number; sessionsWithoutUsage: number; providersWithoutTokenData: string[] };
+}
+
 /** Mirrors runtime/src/modelTiers.ts ModelTier. */
 export type ModelTier = "fast" | "standard" | "strong" | "top";
 

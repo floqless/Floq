@@ -873,6 +873,20 @@ export class SessionManager {
     return { ...turnNow, mtimeMs: tail.mtimeMs, trailingAssistantText: state.provider === "claude" && endsWithAssistantText(tail.text) };
   }
 
+  /** User-scoped paths for currently attached native transcripts, already resolved through the shard's confinement rules. */
+  usageTranscriptSources(userId: string): Array<{ sessionId: string; provider: "claude" | "codex"; path: string; home: string; uid: number }> {
+    const sources: Array<{ sessionId: string; provider: "claude" | "codex"; path: string; home: string; uid: number }> = [];
+    for (const [sessionId, state] of this.nativeTitleSessions) {
+      if (state.userId !== userId || !state.providerSessionId) continue;
+      const home = this.hostHome(state.handle);
+      const path = state.provider === "claude"
+        ? claudeTranscriptPath(home, state.providerSessionId)
+        : findCodexRolloutPath(home, this.shards.driver.hostPath(state.handle, codexHomeRel(sessionId) + "/sessions"), state.handle.uid, state.providerSessionId);
+      if (path) sources.push({ sessionId, provider: state.provider, path, home, uid: state.handle.uid });
+    }
+    return sources;
+  }
+
   /** Copy the new bytes of a live Claude/Codex agent's transcript into its last-good checkpoint (skipped when the file did not change). */
   private async runCheckpoint(id: string): Promise<void> {
     const state = this.nativeTitleSessions.get(id);

@@ -26,7 +26,7 @@ function descriptorInside(fd: number, home: string): boolean {
 }
 
 /** With `home`, the opened file must also resolve inside that home and, when `uid` is given, belong to it. */
-function safeOpen(path: string, maxBytes: number, home?: string, uid?: number): { fd: number; size: number } | null {
+export function safeOpen(path: string, maxBytes: number, home?: string, uid?: number): { fd: number; size: number } | null {
   let fd: number | undefined;
   try {
     if (lstatSync(path).isSymbolicLink()) return null;
