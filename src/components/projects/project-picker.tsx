@@ -29,6 +29,9 @@ interface ProjectPickerProps {
   onAddProject: () => void;
   disabled?: boolean;
   className?: string;
+  allLabel?: string;
+  onSelectAll?: () => void;
+  hideAdd?: boolean;
 }
 
 export default function ProjectPicker({
@@ -39,6 +42,9 @@ export default function ProjectPicker({
   onAddProject,
   disabled,
   className,
+  allLabel,
+  onSelectAll,
+  hideAdd,
 }: ProjectPickerProps) {
   const selected = projects.find((project) => project.id === selectedProjectId);
   const selectedWorkspace = selected?.workspaces?.find((workspace) => workspace.id === selectedWorkspaceId);
@@ -48,7 +54,7 @@ export default function ProjectPicker({
     ? selectedWorkspace && (selectedWorkspace.isWorktree || (selectedWorkspace.branch && selectedWorkspace.branch !== "main"))
       ? `${projectName} · ${workspaceLabel}`
       : projectName
-    : "Select project";
+    : allLabel ?? "Select project";
   const hasChoices = projects.some((project) => (project.workspaces?.length ?? 0) > 1);
 
   return (
@@ -68,6 +74,8 @@ export default function ProjectPicker({
         ) : hasChoices ? (
           <DropdownMenuLabel>Projects and workspaces</DropdownMenuLabel>
         ) : null}
+        {allLabel && onSelectAll && <DropdownMenuItem onSelect={onSelectAll}><IconBox /><span>{allLabel}</span></DropdownMenuItem>}
+        {allLabel && onSelectAll && projects.length > 0 && <DropdownMenuSeparator />}
         {projects.flatMap((project) => {
           const name = project.displayName?.trim() || project.name;
           const workspaces = project.workspaces ?? [];
@@ -88,11 +96,11 @@ export default function ProjectPicker({
             </DropdownMenuItem>
           ));
         })}
-        {projects.length > 0 && <DropdownMenuSeparator />}
-        <DropdownMenuItem onSelect={onAddProject}>
+        {!hideAdd && projects.length > 0 && <DropdownMenuSeparator />}
+        {!hideAdd && <DropdownMenuItem onSelect={onAddProject}>
           <IconPlus />
           Add project
-        </DropdownMenuItem>
+        </DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );

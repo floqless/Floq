@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
     IconAlertTriangle, IconArrowRight, IconChartBar, IconCircleCheck, IconCircleX, IconClockHour4, IconCoin, IconDatabase,
@@ -13,14 +13,14 @@ import { PROVIDER_LABEL, ProviderIcon } from "@/components/agents/provider";
 import { PROVIDER_THEMES, providerThemeProps } from "@/lib/provider-theme";
 import type { ProviderId, SessionSummary } from "@/lib/runtime/types";
 import { cn } from "cn";
-import type { OpsFixture } from "./ops-fixture";
+import { formatCompact as compact, formatUsd as usd, shapeSeries } from "./ops-model";
+import type { OpsRange } from "./ops-model";
 
-const compact = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k" : String(n);
-const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: n < 100 ? 2 : 0, maximumFractionDigits: n < 100 ? 2 : 0 });
 const CHART_PROVIDERS = ["claude", "codex", "opencode", "antigravity"] as const;
 const chartConfig = Object.fromEntries(CHART_PROVIDERS.map((p) => [p, { label: PROVIDER_LABEL[p as ProviderId] ?? p, theme: { light: PROVIDER_THEMES[p].light.accent, dark: PROVIDER_THEMES[p].dark.accent } }])) as ChartConfig;
 
-function Delta({ value, invert = false }: { value: number; invert?: boolean }) {
+function Delta({ value, invert = false }: { value: number | null; invert?: boolean }) {
+    if (value === null) return <span className="font-medium text-muted-foreground">—</span>;
     const good = invert ? value < 0 : value > 0;
     return <span className={cn("font-medium tabular-nums", good ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400")}>{value > 0 ? "+" : ""}{value}%</span>;
 }
@@ -57,7 +57,7 @@ function Section({ title, aside, children, className }: { title: string; aside?:
     );
 }
 
-function BarList({ rows }: { rows: { label: React.ReactNode; value: string; pct: number; provider?: string; tone?: "warn" | "neutral" }[] }) {
+function BarList({ rows, emptyLabel = "No data in this range." }: { rows: { label: React.ReactNode; value: string; pct: number; provider?: string; tone?: "warn" | "neutral" }[]; emptyLabel?: string }) {
     return (
         <ul className="home-card grid gap-3 rounded-2xl border px-3.5 py-3">
             {rows.map((r, i) => (
@@ -66,33 +66,36 @@ function BarList({ rows }: { rows: { label: React.ReactNode; value: string; pct:
                     <Meter value={r.pct} provider={r.provider} tone={r.tone} />
                 </li>
             ))}
+            {rows.length === 0 && <li className="text-sm text-muted-foreground">{emptyLabel}</li>}
         </ul>
     );
 }
 
-export function OpsDashboard({ data, onOpenInbox, onOpenAgent }: { data: OpsFixture; onOpenInbox?: () => void; onOpenAgent?: (s: SessionSummary) => void }) {
-    const [range, setRange] = useState("7d");
+export type OpsDashboardData = ReturnType<typeof import("./ops-model").toOpsViewModel>;
+
+export function OpsDashboard({ data, range = "7d", onRangeChange, projectPicker, refreshError, onRetry, onOpenInbox, onOpenAgent }: { data: OpsDashboardData; range?: OpsRange; onRangeChange?: (range: OpsRange) => void; projectPicker?: React.ReactNode; refreshError?: string | null; onRetry?: () => void; onOpenInbox?: () => void; onOpenAgent?: (s: SessionSummary) => void }) {
     const [metric, setMetric] = useState<"tokens" | "cost">("tokens");
     const t = data.totals;
-    const maxAgent = Math.max(...data.topAgents.map((a) => a.tokens));
-    const series = useMemo(() => data.series.map((d) => ({ day: d.day, ...Object.fromEntries(CHART_PROVIDERS.map((p) => [p, metric === "tokens" ? d.tokens[p] ?? 0 : d.cost[p] ?? 0])) })), [data.series, metric]);
+    const maxAgent = Math.max(1, ...data.topAgents.map((a) => a.tokens));
+    const series = shapeSeries(data.series.statsSeries, metric, data.series.bucket);
     return (
         <div className="grid gap-10">
+            {refreshError && <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground" role="status"><IconInfoCircle className="size-4 shrink-0" />Could not refresh operations data. Showing the last result.<Button variant="ghost" size="sm" className="ml-auto h-7" onClick={onRetry}>Retry</Button></div>}
             <div className="flex flex-wrap items-center gap-2">
                 <h1 className="page-heading mr-auto font-medium text-foreground">Overview</h1>
-                <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={(v) => v && setRange(v)} aria-label="Range">
+                <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={(v) => v && onRangeChange?.(v as OpsRange)} aria-label="Range">
                     <ToggleGroupItem value="24h">24h</ToggleGroupItem><ToggleGroupItem value="7d">7 days</ToggleGroupItem><ToggleGroupItem value="30d">30 days</ToggleGroupItem>
                 </ToggleGroup>
-                <Button variant="ghost" size="sm" className="text-muted-foreground"><IconFilter />All projects<IconChevronDown className="size-3" /></Button>
+                {projectPicker ?? <Button variant="ghost" size="sm" className="text-muted-foreground"><IconFilter />All projects<IconChevronDown className="size-3" /></Button>}
             </div>
 
             <div className="-mt-6 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 @[700px]:grid-cols-[repeat(3,minmax(0,1fr))]">
-                <Kpi icon={IconChartBar} label="Tokens" value={compact(t.tokens)} sub={<><Delta value={t.tokensDelta} /> vs previous 7 days</>} />
+                <Kpi icon={IconChartBar} label="Tokens" value={compact(t.tokens)} sub={<><Delta value={t.tokensDelta} /> vs previous {range}</>} />
                 <Kpi icon={IconCoin} label="Estimated cost" hint="API list-price estimate. Subscription logins are not billed per token." value={usd(t.cost)} sub={<><Delta value={t.costDelta} invert /> · API-equivalent</>} />
                 <Kpi icon={IconDatabase} label="Cache hit" value={Math.round(t.cacheHit * 100) + "%"} sub={"Saved about " + usd(t.cacheSaved)}><span className="mt-1"><Meter value={t.cacheHit * 100} /></span></Kpi>
                 <Kpi icon={IconRobot} label="Active agents" value={<>{t.active}<span className="text-sm font-normal text-muted-foreground"> of {t.agents}</span></>} sub={t.subagents + " subagents awake"} />
                 <Kpi icon={IconClockHour4} label="Waiting on you" tone="attention" value={t.waiting} sub={t.waitingDetail} onClick={onOpenInbox} />
-                <Kpi icon={IconGauge} label="Lowest usage left" value={t.headroom + "%"} sub={t.headroomDetail}><span className="mt-1"><Meter value={100 - t.headroom} tone="warn" /></span></Kpi>
+                <Kpi icon={IconGauge} label="Lowest usage left" value={t.headroom === null ? "—" : t.headroom + "%"} sub={t.headroomDetail}>{t.headroom !== null && <span className="mt-1"><Meter value={100 - t.headroom} tone="warn" /></span>}</Kpi>
             </div>
 
             <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-10 @[860px]:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
@@ -101,7 +104,7 @@ export function OpsDashboard({ data, onOpenInbox, onOpenAgent }: { data: OpsFixt
                         <ToggleGroupItem value="tokens">Tokens</ToggleGroupItem><ToggleGroupItem value="cost">Cost</ToggleGroupItem>
                     </ToggleGroup>}>
                     <div className="home-card rounded-2xl border px-3 pb-2 pt-4">
-                        <ChartContainer config={chartConfig} className="aspect-auto h-[232px] w-full">
+                        {data.empty ? <div className="grid h-[232px] place-items-center text-sm text-muted-foreground">No token usage in this range.</div> : <ChartContainer config={chartConfig} className="aspect-auto h-[232px] w-full">
                             <BarChart data={series} margin={{ left: -8, right: 4, top: 4 }} barCategoryGap="22%">
                                 <CartesianGrid vertical={false} strokeDasharray="3 3" />
                                 <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} />
@@ -109,7 +112,7 @@ export function OpsDashboard({ data, onOpenInbox, onOpenAgent }: { data: OpsFixt
                                 <ChartTooltip cursor={false} content={<ChartTooltipContent indicator="dot" formatter={undefined} />} />
                                 {CHART_PROVIDERS.map((p, i) => <Bar key={p} dataKey={p} stackId="a" fill={"var(--color-" + p + ")"} radius={i === CHART_PROVIDERS.length - 1 ? [5, 5, 0, 0] : 0} />)}
                             </BarChart>
-                        </ChartContainer>
+                        </ChartContainer>}
                         <div className="flex flex-wrap gap-x-4 gap-y-1 px-1 pt-1 text-xs text-muted-foreground">
                             {CHART_PROVIDERS.map((p) => <span key={p} className="flex items-center gap-1.5"><ProviderIcon provider={p as ProviderId} className="size-3.5" />{PROVIDER_LABEL[p as ProviderId]}</span>)}
                         </div>
@@ -128,6 +131,7 @@ export function OpsDashboard({ data, onOpenInbox, onOpenAgent }: { data: OpsFixt
                                 ))}
                             </li>
                         ))}
+                        {data.windows.length === 0 && <li className="py-5 text-center text-sm text-muted-foreground">Usage limits are unavailable.</li>}
                     </ul>
                 </Section>
             </div>
@@ -150,6 +154,7 @@ export function OpsDashboard({ data, onOpenInbox, onOpenAgent }: { data: OpsFixt
                                 </button>
                             </li>
                         ))}
+                        {data.topAgents.length === 0 && <li className="home-card rounded-2xl border px-4 py-5 text-sm text-muted-foreground">No sessions with usage in this range.</li>}
                     </ul>
                 </Section>
 
@@ -166,13 +171,7 @@ export function OpsDashboard({ data, onOpenInbox, onOpenAgent }: { data: OpsFixt
                         <ul className="home-card grid gap-2.5 rounded-2xl border px-3.5 py-3 text-[13px]">
                             {data.events.map((e, i) => {
                                 const Icon = e.kind === "warn" ? IconAlertTriangle : e.kind === "bad" ? IconCircleX : IconCircleCheck;
-                                return (
-                                    <li key={i} className="flex items-start gap-2">
-                                        <Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", e.kind === "warn" ? "text-amber-600 dark:text-amber-400" : e.kind === "bad" ? "text-destructive" : "text-emerald-600 dark:text-emerald-400")} />
-                                        <span className="min-w-0 flex-1">{e.text}</span>
-                                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{e.at}</span>
-                                    </li>
-                                );
+                                return <li key={i} className="flex items-start gap-2"><Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", e.kind === "warn" ? "text-amber-600 dark:text-amber-400" : e.kind === "bad" ? "text-destructive" : "text-emerald-600 dark:text-emerald-400")} /><span className="min-w-0 flex-1">{e.text}</span></li>;
                             })}
                         </ul>
                     </div>
@@ -185,7 +184,7 @@ export function OpsDashboard({ data, onOpenInbox, onOpenAgent }: { data: OpsFixt
                 <Section title="Tools" aside={<span className="text-xs text-muted-foreground">Calls · errors</span>}><BarList rows={data.tools.map((x) => ({ label: <span className="font-mono text-xs">{x.name}</span>, value: x.calls + " · " + x.err + "%", pct: x.pct, tone: x.err >= 4 ? "warn" as const : "neutral" as const }))} /></Section>
             </div>
 
-            <p className="-mt-4 flex items-start gap-2 text-xs text-muted-foreground"><IconInfoCircle aria-hidden="true" className="mt-px size-3.5 shrink-0" />Token counts come from each agent's own transcript. Costs are API list-price estimates; subscription logins are not billed per token. Antigravity reports quota only, so it has no token data.<IconArrowRight className="hidden" /></p>
+            <p className="-mt-4 flex items-start gap-2 text-xs text-muted-foreground"><IconInfoCircle aria-hidden="true" className="mt-px size-3.5 shrink-0" />Token counts come from each agent's own transcript. Costs are API list-price estimates; subscription logins are not billed per token. {data.coverageProviders.length ? `${data.coverageProviders.join(", ")} ${data.coverageProviders.length === 1 ? "has" : "have"} no token data.` : "All providers reported token data."}<IconArrowRight className="hidden" /></p>
         </div>
     );
 }

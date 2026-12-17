@@ -5,7 +5,6 @@ import ReactDOM from "react-dom/client";
 import "@/index.css";
 import "./font-shim";
 import HomeView from "@/components/home/home-view";
-import { OpsDashboard } from "@/components/home/ops-dashboard";
 import { opsFixture } from "@/components/home/ops-fixture";
 import { RuntimeContext } from "@/lib/runtime/store";
 import { RuntimeError } from "@/lib/runtime/client";
@@ -33,11 +32,19 @@ const sessions = filled ? [
   session("a91e5c22-12f0-4b7b-8f3a-6d0c4e9b7a02", long ? "Haiku exploration, Sonnet implementer, Opus advisor orchestration across the whole monorepo with a very long title" : "Add rate limiting to the public API", "codex", "running", "p2", 12),
   session("c0de0000-0000-4000-8000-00000000f00d", "Fix flaky login test", "claude", "sleeping", "p1", 95),
   session("b7a1f0e2-3c4d-4e5f-8a9b-0c1d2e3f4a5b", "Redesign pricing page hero", "claude", "exited", "p3", 60 * 26),
+  session("d4e5f6a7-b8c9-4d0e-8f1a-2b3c4d5e6f70", "Redesign pricing page hero", "claude", "exited", "p3", 60 * 26),
 ] : [];
 
 const calls: Array<{ name: string; args: unknown }> = [];
 (window as unknown as { __calls: typeof calls }).__calls = calls;
 const client = {
+  opsStats: async () => opsFixture,
+  providersUsage: async () => ({
+    claude: { connected: true, windows: [{ id: "5h", label: "Max · personal", usedPercent: 41, resetsAt: null }, { id: "wk", label: "Max · weekly", usedPercent: 63, resetsAt: null }] },
+    codex: { connected: true, windows: [{ id: "wk", label: "Pro · main", usedPercent: 78, resetsAt: null }, { id: "wk2", label: "Plus · backup", usedPercent: 24, resetsAt: null }] },
+    antigravity: { connected: true, windows: [{ id: "5h", label: "Gemini 3 Pro", usedPercent: 35, resetsAt: null }, { id: "5h2", label: "Claude models", usedPercent: 12, resetsAt: null }] },
+  }),
+  providersUsageAccounts: async () => ({ accounts: [] }),
   providersStatus: async () => {
     if (noProviders) return { claude: { connected: false }, codex: { connected: false } };
     throw new RuntimeError(404, "not_found", "no status endpoint");
@@ -69,7 +76,7 @@ function App() {
   return (
     <RuntimeContext.Provider value={value}>
       <TooltipProvider>
-        <div style={{ position: "fixed", inset: 0, background: "var(--background)" }}>{q.get("dashboard") ? <HomeView dashboard={<OpsDashboard data={opsFixture} />} /> : <HomeView />}</div>
+        <div style={{ position: "fixed", inset: 0, background: "var(--background)" }}><HomeView /></div>
         <Toaster />
       </TooltipProvider>
     </RuntimeContext.Provider>
