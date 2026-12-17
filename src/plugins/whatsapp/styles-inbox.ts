@@ -36,9 +36,6 @@ export const INBOX_CSS = `
 .wa-agent-from{display:block;margin-bottom:2px;font-size:11.5px;font-weight:600;color:var(--wa-sub)}
 .wa-agent-time{display:block;margin-top:5px;color:var(--wa-sub);font-size:10px;text-align:right}
 .wa-agent-status{display:block;margin-top:4px;color:var(--wa-sub);font-size:10px;letter-spacing:.02em}
-.wa-agent-composer{flex:none;padding:10px 16px;border-top:1px solid var(--wa-line);background:var(--wa-panel)}
-.wa-agent-compose{display:flex;align-items:flex-end;gap:8px;max-width:900px;margin:auto;padding:7px 8px 7px 12px;border:1px solid var(--wa-line);border-radius:8px;background:var(--wa-field)}
-.wa-agent-compose textarea{flex:1;min-height:24px;max-height:130px;resize:none;border:0;outline:0;background:transparent;color:var(--wa-text);font:inherit;line-height:1.45}
 .wa-agent-inline-event{flex:none;overflow:visible!important;padding:0!important}
 .wa-agent-inline-event .wa-floq-container{width:100%;height:auto}
 .wa-agent-inline-event .wa-floq-card{flex:none;min-height:0;padding:12px;border:1px solid var(--wa-line);border-radius:6px;background:var(--wa-panel)}
@@ -52,7 +49,7 @@ export const INBOX_CSS = `
 .wa-agent-inline-event .wa-dec-q{padding-top:0;border-top:0}
 .wa-agent-inline-event .wa-dec-opt-body{display:grid;gap:3px}
 .wa-agent-inline-event .wa-dec-opt-body small{color:var(--wa-sub)}
-@media(max-width:640px){.wa-agent-log{padding:10px}.wa-agent-bubble{max-width:90%}.wa-agent-composer{padding:8px}}
+@media(max-width:640px){.wa-agent-log{padding:10px}.wa-agent-bubble{max-width:90%}}
 .wa-floq-needs-you{flex:none;display:inline-flex;align-items:center;min-height:20px;padding:0 8px;border-radius:4px;background:var(--wa-badge);color:var(--wa-on-accent);font-size:11px;font-weight:600;line-height:20px;white-space:nowrap}
 .wa-floq-state{flex:none;color:var(--wa-sub);font-size:12px;line-height:20px;white-space:nowrap}
 .wa-floq-state[data-tone="warn"]{color:var(--wa-danger)}

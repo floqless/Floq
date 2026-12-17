@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { normalizeAgentText, splitRelayedMessage } from "./agent-text";
+import { Composer, type ComposerHandle } from "./composer";
+import type { Chat } from "@whatsapp-shared/chat";
 import {
   IconAlertTriangle,
   IconArrowLeft,
@@ -660,6 +662,9 @@ function AgentTimelineCard({ message }: { message: AgentTimelineMessage }) {
 }
 
 /** Agent conversation view rendered in the same two-pane WhatsApp shell. */
+const noop = () => {};
+const noUpload = () => Promise.reject(new Error("Attachments are not supported in agent chats."));
+const NO_EXTRAS = { media: false, voice: false, poll: false, location: false, contact: false };
 export function AgentChatDetail({ sessionId, now, onBack }: { sessionId: string; now: Date; onBack: () => void }) {
   const { getSession, getProjectName, focusAgent, floqItems, getAgentMessages, replyToAgent, refreshFloq } = useInboxHost();
   const session = getSession(sessionId);
@@ -671,7 +676,8 @@ export function AgentChatDetail({ sessionId, now, onBack }: { sessionId: string;
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const textarea = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<ComposerHandle>(null);
+  const agentChat = useMemo(() => ({ chatId: sessionId }) as unknown as Chat, [sessionId]);
   const log = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const initialScroll = useRef(false);
@@ -707,22 +713,21 @@ export function AgentChatDetail({ sessionId, now, onBack }: { sessionId: string;
     } else if (nearBottom.current) element.scrollTop = element.scrollHeight;
   }, [messages, loading]);
 
-  const send = async () => {
-    const text = draft.trim();
+  const send = async (raw: string) => {
+    const text = raw.trim();
     if (!text || sending) return;
     setSending(true);
     setError("");
     try {
       const delivered = await replyToAgent(sessionId, text);
       if (!delivered) throw new Error("Message was not delivered.");
-      setDraft("");
       await load();
       void refreshFloq();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send your message.");
     } finally {
       setSending(false);
-      textarea.current?.focus();
+      composer.current?.focus();
     }
   };
 
@@ -754,12 +759,8 @@ export function AgentChatDetail({ sessionId, now, onBack }: { sessionId: string;
         {!loading && messages.length === 0 && <div className="wa-center"><strong>No messages yet</strong><p>Send a message to start a conversation with this agent.</p></div>}
         {error && <p role="alert" className="wa-floq-error">{error}</p>}
       </div>
-      <div className="wa-agent-composer">
-        <div className="wa-agent-compose">
-        <textarea ref={textarea} autoFocus aria-label={`Message ${title}`} placeholder="Message agent" value={draft} disabled={sending || !session} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-          <Button type="button" size="icon" aria-label="Send message" disabled={!draft.trim() || sending || !session} onClick={() => void send()}>{sending ? "…" : <IconArrowUp size={18} aria-hidden="true" />}</Button>
-        </div>
-      </div>
+      <Composer ref={composer} chat={agentChat} placeholder="Message agent" focusToken={sessionId} disabled={!session} draft={draft} onChange={setDraft}
+        onCancelReply={noop} sending={sending} onSend={({ text }) => void send(text)} onSendVoice={noop} onUpload={noUpload} onDiscardUpload={noop} features={NO_EXTRAS} />
     </section>
   );
 }
