@@ -9,6 +9,7 @@ import { revealCanvasTarget } from "@/lib/canvas-reveal";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
 import { canvasMemoryMetaLabel } from "@/lib/canvas-note-memory";
@@ -313,9 +314,14 @@ const NoteCard = memo(function NoteCard({ data, selected }: NodeProps<NoteNode>)
         />
         {memoryMeta && <div className="relative flex shrink-0 items-center gap-1 border-t px-1.5 py-1 text-[10px] text-muted-foreground">
           <span className="min-w-0 flex-1 truncate" title={memoryMeta}>{memoryMeta}</span>
-          <select aria-label="Memory type" title="Memory type" value={note.memoryType ?? "fact"} onChange={(event) => ctx.patch(note.id, { type: event.target.value as "fact" | "decision" | "procedure" | "episode" })} className="nodrag nopan max-w-20 rounded border bg-background/70 px-1 py-0.5 text-[10px]">
-            {(["fact", "decision", "procedure", "episode"] as const).map((type) => <option key={type} value={type}>{type}</option>)}
-          </select>
+          <Select value={note.memoryType ?? "fact"} onValueChange={(value) => ctx.patch(note.id, { type: value as "fact" | "decision" | "procedure" | "episode" })}>
+            <SelectTrigger size="sm" aria-label="Memory type" title="Memory type" className="nodrag nopan h-5! min-h-0 gap-0.5 rounded-md border-transparent bg-transparent py-0 pr-1 pl-1.5 text-[10px] capitalize text-muted-foreground shadow-none hover:bg-accent dark:bg-transparent [&_svg]:size-3!">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end" className="min-w-28">
+              {(["fact", "decision", "procedure", "episode"] as const).map((type) => <SelectItem key={type} value={type} className="text-xs capitalize">{type}</SelectItem>)}
+            </SelectContent>
+          </Select>
           <button type="button" aria-label={note.memoryPinned ? "Unpin memory" : "Pin memory"} aria-pressed={note.memoryPinned === true} title={note.memoryPinned ? "Unpin memory" : "Pin memory"} onClick={() => ctx.patch(note.id, { pinned: !note.memoryPinned })} className={cn("nodrag nopan rounded p-0.5 hover:bg-accent", note.memoryPinned && "text-primary")}><IconPin aria-hidden size={12} /></button>
         </div>}
       </div>
