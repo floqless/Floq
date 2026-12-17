@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
 import { canvasMemoryMetaLabel } from "@/lib/canvas-note-memory";
+import { mergeNoteNodes } from "@/lib/canvas-note-merge";
 import { createNoteRequest, deleteNoteRequest, fetchNotes, linkNote, unlinkNote, updateNoteRequest, type CanvasNote, type NoteColor, type NoteKind, type NotePatch } from "./canvas-data";
 import { findFreeSpot, type Rect } from "./note-placement";
 import { pathOf, RESIZER_ABOVE, route, SIDE_STRIP_CLASS, SIDE_STRIP_STYLE, useRect } from "./wire-edge";
@@ -429,19 +430,17 @@ export function useCanvasNotes(client: RuntimeClient | null, projectId: string |
     }
     known.current = new Set([...(known.current ?? []), ...server.map((note) => note.id)]);
     setNodes((current) => {
-      const byId = new Map(current.map((node) => [node.data.note.id, node]));
-      const next: NoteNode[] = server.map((note) => {
-        const existing = byId.get(note.id);
-        if (!existing) return toNode(note);
-        if (isBusy(note.id) || sameNote(existing.data.note, note)) return existing;
-        return { ...existing, position: { x: note.x, y: note.y }, width: note.w, height: note.h, data: { note } };
-      });
+      const merged = mergeNoteNodes(current, server, toNode, (before, after) => isBusy(after.id) || sameNote(before, after));
       const have = new Set(server.map((note) => note.id));
       for (const node of current) {
         const id = node.data.note.id;
-        if (!have.has(id) && Date.now() - (created.current.get(id) ?? 0) < 10_000) next.push(node);
+        if (!have.has(id) && Date.now() - (created.current.get(id) ?? 0) < 10_000) merged.push(node);
       }
-      return next;
+      return merged.map((node) => {
+        const note = node.data.note;
+        if (node.position.x === note.x && node.position.y === note.y && node.width === note.w && node.height === note.h) return node;
+        return { ...node, position: { x: note.x, y: note.y }, width: note.w, height: note.h };
+      });
     });
   }, [client, openCanvas, projectId, setNodes]);
 
@@ -450,10 +449,13 @@ export function useCanvasNotes(client: RuntimeClient | null, projectId: string |
     editing.current.clear();
     known.current = null;
     placing.current.clear();
+  }, [client, projectId, setNodes]);
+
+  useEffect(() => {
     void refresh();
     const timer = setInterval(() => void refresh(), 5000);
     return () => clearInterval(timer);
-  }, [refresh, setNodes]);
+  }, [refresh]);
 
   const apply = useCallback((id: string, patch: Partial<CanvasNote>) => setNodes((current) => current.map((node) => {
     if (node.data.note.id !== id) return node;
