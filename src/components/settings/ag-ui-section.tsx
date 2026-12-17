@@ -31,7 +31,7 @@ import {
     selectableAgUiAgents,
 } from "@/lib/ag-ui";
 import { copyText } from "@/lib/clipboard";
-import { saveBlob } from "@/lib/file-download";
+import { saveFile } from "@/lib/file-download";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { AgUiToken, CreateAgUiTokenResult } from "@/lib/runtime/types";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
@@ -163,8 +163,7 @@ export default function AgUiSection() {
         setDownloadingAcp(true);
         try {
             const blob = await client.agUiAcpScript();
-            saveBlob(blob, "floq-acp.mjs");
-            toast.success("Downloaded floq-acp.mjs");
+            await saveFile(blob, "floq-acp.mjs");
         } catch (error) {
             const message = isAgUiUnavailableError(error)
                 ? "floq-acp.mjs is not available on this runtime yet."

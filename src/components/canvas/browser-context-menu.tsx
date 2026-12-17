@@ -3,6 +3,7 @@
 // Shift+right-click on the page skips this menu and reaches the page itself.
 import { useCallback, useContext, type ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { saveFile } from "@/lib/file-download";
 import {
   IconArrowLeft, IconArrowRight, IconCopy, IconDeviceFloppy, IconExternalLink, IconHandStop, IconLink, IconLinkOff, IconPhoto,
   IconRefresh, IconSquarePlus, IconCopyPlus, IconX, IconZoomIn, IconZoomOut, IconZoomReset, IconPlayerStop,
@@ -51,17 +52,9 @@ export function screenshotName(url: string | undefined, now = new Date()): strin
   return `${host.replace(/[^a-z0-9.-]/gi, "_")} ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}.${pad(now.getMinutes())}.${pad(now.getSeconds())}.png`;
 }
 
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = name; a.rel = "noopener";
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
 const isWebUrl = (url: string | undefined): url is string => !!url && /^https?:\/\//i.test(url);
-/** The desktop webview has no reliable download path for in-memory files: there Save is replaced by Copy image. */
-const canSaveFiles = () => !isTauri();
+/** Saving goes through saveFile (the OS save dialog on desktop), so it works everywhere. */
+const canSaveFiles = () => true;
 
 export interface BrowserMenuProps {
   children: ReactNode;
@@ -91,7 +84,7 @@ export function BrowserContextMenu({ children, nodeId, live, nav, frame, control
     try {
       const png = await framePng(frame);
       if (what === "copy") { await copyImage(png); toast.success("Screenshot copied", { description: "The visible page is on your clipboard." }); }
-      else { saveBlob(png, screenshotName(url)); toast.success("Screenshot saved", { description: "Look in your downloads." }); }
+      else await saveFile(png, screenshotName(url));
     } catch (error) {
       toast.error(what === "copy" ? "Could not copy the screenshot" : "Could not save the screenshot", { description: errorMessage(error) });
     }

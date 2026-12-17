@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { claimPlayback, cn, decodeWaveform, nextPlaybackRate, VoicePlayer, WAVEFORM_BARS } from "@/plugins/kit";
+import { claimPlayback, cn, decodeWaveform, nextPlaybackRate, saveFile, VoicePlayer, WAVEFORM_BARS } from "@/plugins/kit";
 import type { Message } from "@whatsapp-shared/chat";
 import { docKind, fakePeaks, fitBox, Lru } from "@whatsapp-shared/format";
 import { formatBytes, formatDuration } from "./composer-utils";
@@ -104,16 +104,12 @@ export function useInView<T extends Element>(rootMargin = "320px") {
   return [ref, seen] as const;
 }
 
-/** Saves a message's file through a temporary <a download>. */
+/** Saves a message's file: the save dialog on desktop, a toast either way (see saveFile). Throws when the file cannot be fetched. */
 export async function downloadMedia(api: Api, m: Message): Promise<void> {
   const e = m.localUrl && !cache.has(m.id) ? undefined : await fetchMedia(api, m.id);
-  const a = document.createElement("a");
-  a.href = e?.url ?? m.localUrl ?? "";
-  a.download = m.media?.filename || e?.filename || "file";
-  a.rel = "noopener";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  const blob = e?.blob ?? (m.localUrl ? await (await fetch(m.localUrl)).blob() : null);
+  if (!blob) throw Object.assign(new Error("No file"), { status: 404, code: "media_unavailable" });
+  await saveFile(blob, m.media?.filename || e?.filename || "file");
 }
 
 export const GONE_TEXT = "Not available here. Open WhatsApp on your phone to view it.";

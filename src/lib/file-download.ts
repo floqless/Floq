@@ -4,7 +4,30 @@ import type { RuntimeClient, RuntimeDataTarget } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
 import { mountSegments, type MountItem } from "@/lib/mount-path";
 
-/** Saves an in-memory Blob through a temporary `<a download>` element. */
+/**
+ * Saves a file the page already holds, always with visible feedback so nobody clicks Download again thinking nothing happened.
+ * Desktop app: the OS save dialog, then "Saved <name>" (the file is shown in its folder); cancelling says nothing.
+ * Browser: the browser's own download plus a "Download started" toast. Resolves the saved path (desktop), "" (browser) or null (cancelled/failed).
+ */
+export async function saveFile(blob: Blob, filename: string): Promise<string | null> {
+  const name = filename || "file";
+  try {
+    if (isTauri()) {
+      const saved = await invoke<string | null>("save_bytes_with_picker", new Uint8Array(await blob.arrayBuffer()), { headers: { "x-file-name": encodeURIComponent(name) } });
+      if (!saved) return null;
+      toast.success(`Saved ${saved.split(/[\\/]/).pop() ?? name}`, { description: saved });
+      return saved;
+    }
+    saveBlob(blob, name);
+    toast.success(`Download started: ${name}`, { description: "Look in your downloads." });
+    return "";
+  } catch (cause) {
+    toast.error("Download failed", { description: typeof cause === "string" ? cause : errorMessage(cause) });
+    return null;
+  }
+}
+
+/** Saves an in-memory Blob through a temporary `<a download>` element (no feedback: prefer saveFile). */
 export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

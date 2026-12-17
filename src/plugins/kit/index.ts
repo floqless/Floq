@@ -34,6 +34,7 @@ export { PluginBoundary, usePlugins, usePluginEvent, usePluginApi, usePluginSett
 export type { PluginSettingValues } from "@/lib/runtime/types";
 export { resolvePluginIcon } from "@/plugins/icons";
 export { usePluginDownload } from "./plugin-download";
+export { saveFile } from "@/lib/file-download";
 export {
   useInboxHost, AgentAvatar, ProviderIcon, actorLabel, levelMeta, markdownToHtml, RISK_LABEL, riskLevel, validAnswers,
   type AppNotification, type ApprovalItem, type DecisionAnswer, type DecisionView, type SessionSummary,

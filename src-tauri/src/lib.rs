@@ -665,6 +665,54 @@ async fn download_with_picker(window: WebviewWindow, app: tauri::AppHandle, runt
     Ok(Some(target.to_string_lossy().into_owned()))
 }
 
+/// Saves bytes the page already holds (a WhatsApp photo, a generated file) with the OS save dialog, then shows the file in its folder.
+/// The body is the raw file (no JSON array of numbers); the suggested name comes in the `x-file-name` header (URI-encoded).
+/// Ok(None) when the user cancelled the dialog.
+#[tauri::command]
+async fn save_bytes_with_picker(window: WebviewWindow, app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    use tauri_plugin_opener::OpenerExt;
+    require_main(&window)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected the file bytes".to_string());
+    };
+    let bytes = bytes.clone();
+    let raw_name = request.headers().get("x-file-name").and_then(|v| v.to_str().ok()).unwrap_or("file");
+    let decoded = decode_file_name(raw_name);
+    let name: String = decoded.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c }).collect();
+    let name = if name.trim().is_empty() { "file".to_string() } else { name };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app.dialog().file().set_parent(&window).set_title("Save file").set_file_name(&name);
+    if let Ok(dir) = app.path().download_dir() {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.save_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let Some(picked) = rx.await.map_err(|_| "The save dialog closed unexpectedly".to_string())? else {
+        return Ok(None);
+    };
+    let target = picked.into_path().map_err(|_| "That location cannot be saved to".to_string())?;
+    tokio::fs::write(&target, &bytes).await.map_err(|_| "Could not write to that folder".to_string())?;
+    let _ = app.opener().reveal_item_in_dir(&target);
+    Ok(Some(target.to_string_lossy().into_owned()))
+}
+
+/// Minimal %XX decoding for the file-name header (invalid sequences are kept as typed).
+fn decode_file_name(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) { out.push(v); i += 3; continue; }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// `/dav/<32 lowercase hex>/` on the runtime origin: the read-only WebDAV share created by "Open in Explorer".
 fn valid_dav_url(url: &reqwest::Url) -> bool {
     let parts: Vec<&str> = url.path().split('/').collect();
@@ -1170,6 +1218,7 @@ pub fn run() {
             cancel_dropped_upload,
             download_to_downloads,
             download_with_picker,
+            save_bytes_with_picker,
             open_dav_mount,
             eject_dav_mount,
             native_material_support,
