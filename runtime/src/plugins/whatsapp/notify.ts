@@ -10,8 +10,8 @@ import { isGroup } from "./ids.js";
 
 /** How long a "this chat is on screen" report from the UI counts. The UI repeats it every 20 s while the chat is visible. */
 export const FOCUS_TTL_MS = 45_000;
-/** The host takes inline avatars up to 32 KiB of data URL; base64 adds a third. */
-export const AVATAR_MAX_BYTES = 22 * 1024;
+/** The host takes inline avatars up to 192 KiB (a full-size contact photo; the main window shrinks it for the island). base64 adds a third. */
+export const AVATAR_MAX_BYTES = 140 * 1024;
 const ACTION_ROUTE = "/notify/action";
 const AUDIO_ROUTE = "/notify/audio";
 /** Waits before the 2nd, 3rd and 4th try of a voice note WhatsApp could not hand over yet: the first press of Play gets the file. */

@@ -7,6 +7,7 @@ import { useAttentionState } from '@/lib/attention';
 import { useNotifications } from '@/components/notifications/notifications-provider';
 import { useNotificationAction } from '@/components/notifications/use-notification-action';
 import { NotificationAudio } from './notification-audio';
+import { makeThumbnail, needsThumbnail } from '@/lib/avatar-thumb';
 import { dismissAfterMs, MAX_REPLY_CHARS, notificationAttention, capAttention, deferEmptySnapshot, EMPTY_DEFER_AFTER_ANSWER_MS, EMPTY_DEFER_MS, orderAttention, sameSnapshotContent, validAnswers, type AttentionItem, type IslandAudioState, type IslandIntent, type IslandSnapshot } from '@/lib/island-contract';
 
 export function useIslandBridge() {
@@ -50,10 +51,20 @@ export function useIslandBridge() {
   const emptySince = useRef<number | null>(null);
   /** How long an emptied queue is replayed: longer after an in-island answer so the result animation can finish. */
   const emptyHoldMs = useRef(EMPTY_DEFER_MS);
+  /** Full-size contact photos shrunk to a small thumbnail (by notification id): the island only accepts small inline images. */
+  const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
+  useEffect(() => {
+    for (const n of notifications) {
+      const avatar = n.plugin?.avatar;
+      if (!needsThumbnail(avatar) || n.id in thumbs) continue;
+      void makeThumbnail(avatar).then(url => setThumbs(old => (n.id in old ? old : { ...old, [n.id]: url })));
+    }
+  }, [notifications]);
+  const withThumbs = notifications.map(n => (n.plugin && needsThumbnail(n.plugin.avatar) ? { ...n, plugin: { ...n.plugin, avatar: thumbs[n.id] ?? null } } : n));
   const queue: AttentionItem[] = orderAttention([
     ...approvals.filter(a => a.state === 'pending').map(a => ({kind:'approval' as const, id:a.approval.id, createdAt:a.approval.createdAt, approval:a.approval})),
     ...decisions.map(d => ({kind:'decision' as const, id:d.id, createdAt:d.createdAt, decision:d})),
-    ...notificationAttention(notifications.filter(n => liveNotifications.includes(n.id)), dismissedNotifications),
+    ...notificationAttention(withThumbs.filter(n => liveNotifications.includes(n.id)), dismissedNotifications),
   ]);
   const notificationKey = queue.filter(i => i.kind === 'notification').map(i => i.id).join(',');
   useEffect(() => {

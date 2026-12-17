@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { createIslandLayoutController } from '@/lib/island-layout';
+import { ISLAND_COLLAPSE_MS, ISLAND_EXPAND_MS, SINGLE_PILL_WIDTH, motionPhase, shellKeepsHeight, type MotionPhase } from '@/lib/island-motion';
 
 /** Keep content at a stable width and animate explicit shell heights, never height:auto. */
-export function useIslandLayout({ active, expanded, pinned, requestKey, content }: {
-  active: boolean; expanded: boolean; pinned: boolean; requestKey?: string;
+export function useIslandLayout({ active, expanded, pinned, requestKey, content, collapsedWidth = SINGLE_PILL_WIDTH }: {
+  active: boolean; expanded: boolean; pinned: boolean; requestKey?: string; collapsedWidth?: number;
   content: RefObject<HTMLDivElement | null>;
 }) {
   const [height, setHeight] = useState(40);
@@ -53,13 +54,25 @@ export function useIslandLayout({ active, expanded, pinned, requestKey, content 
       setViewportHeight(40);
     }
     if (!expanded) setVisibleExpanded(false);
-    controller.current?.request({ expanded, height: expanded ? height : 40, pinned }, reducedMotion);
+    controller.current?.request({ expanded, height: expanded ? height : 40, pinned, collapsedWidth }, reducedMotion);
     // One state machine: when the OS window is already expanded and tall enough (re-hover during the pending shrink,
     // or growth of an open card) there is no native round trip to wait for, so the capsule opens in this same commit.
     if (expanded && controller.current?.nativeReady(height)) setVisibleExpanded(true);
-  }, [active, expanded, height, pinned, reducedMotion]);
+  }, [active, expanded, height, pinned, reducedMotion, collapsedWidth]);
+  // The phase of the visible morph. It is derived during render when the target flips (no frame with the new clip and the old box),
+  // and settles on a timer: the box keeps its full height while the clip closes, and only then parks at 40px.
+  const [seenExpanded, setSeenExpanded] = useState(visibleExpanded);
+  const [settled, setSettled] = useState(true);
+  if (seenExpanded !== visibleExpanded) { setSeenExpanded(visibleExpanded); setSettled(reducedMotion); }
+  useEffect(() => {
+    if (settled) return;
+    const id = setTimeout(() => setSettled(true), visibleExpanded ? ISLAND_EXPAND_MS : ISLAND_COLLAPSE_MS);
+    return () => clearTimeout(id);
+  }, [settled, visibleExpanded]);
+  const phase: MotionPhase = motionPhase(visibleExpanded, settled ? Infinity : 0, reducedMotion);
   return {
-    height: visibleExpanded ? Math.min(height, viewportHeight) : 40,
+    phase,
+    height: visibleExpanded || shellKeepsHeight(phase) ? Math.min(height, viewportHeight) : 40,
     expanded: visibleExpanded,
     width,
     contentMaxHeight: Math.max(1, Math.min(558, viewportHeight - 2)),

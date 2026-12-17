@@ -41,7 +41,7 @@ test('collapse waits for the CSS morph and a re-expand cancels it', () => {
   assert.equal(applied.length, 1);
   c.request({ expanded: false, height: 40, pinned: false });
   advance(ISLAND_MORPH_MS);
-  assert.deepEqual(applied.at(-1), { expanded: false, height: 40, pinned: false });
+  assert.deepEqual(applied.at(-1), { expanded: false, height: 40, pinned: false, collapsedWidth: 220 });
 });
 
 test('reduced motion applies every change immediately', () => {

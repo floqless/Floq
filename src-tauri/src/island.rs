@@ -277,6 +277,7 @@ struct IslandState {
     expanded: bool,
     pinned: bool,
     height: f64,
+    collapsed_width: f64,
     outside_since: Option<std::time::Instant>,
     last_non_empty_snapshot: Option<Value>,
     /// When the OS window was last shown for this visibility period; `None` while hidden.
@@ -296,6 +297,7 @@ impl Default for IslandState {
             expanded: false,
             pinned: false,
             height: COLLAPSED_HEIGHT,
+            collapsed_width: COLLAPSED_WIDTH,
             outside_since: None,
             last_non_empty_snapshot: None,
             shown_at: None,
@@ -460,6 +462,7 @@ fn update_snapshot_state(state: &mut IslandState, snapshot: Value, island_enable
         state.expanded = false;
         state.pinned = false;
         state.height = COLLAPSED_HEIGHT;
+        state.collapsed_width = COLLAPSED_WIDTH;
     }
     state.active
 }
@@ -471,6 +474,7 @@ fn set_island_enabled(state: &mut IslandState, enabled: bool) -> Option<Value> {
         state.expanded = false;
         state.pinned = false;
         state.height = COLLAPSED_HEIGHT;
+        state.collapsed_width = COLLAPSED_WIDTH;
         state.outside_since = None;
         return None;
     }
@@ -536,14 +540,14 @@ fn contains(rect: (i32, i32, i32, i32), x: f64, y: f64) -> bool {
         && y < (rect.1 + rect.3) as f64
 }
 
-fn bounds(window: &WebviewWindow, expanded: bool, height: f64) -> Option<(i32, i32, u32, u32)> {
+fn bounds(window: &WebviewWindow, expanded: bool, height: f64, collapsed_width: f64) -> Option<(i32, i32, u32, u32)> {
     let monitor = island_monitor(window)?;
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
     let desired_width = (if expanded {
         EXPANDED_WIDTH
     } else {
-        COLLAPSED_WIDTH
+        collapsed_width.clamp(COLLAPSED_WIDTH, EXPANDED_WIDTH)
     } * scale)
         .round()
         .max(1.0) as u32;
@@ -639,9 +643,8 @@ fn apply_frame(
     Ok(())
 }
 
-fn apply_bounds(window: &WebviewWindow, expanded: bool, height: f64) -> Result<(), String> {
-    let frame =
-        bounds(window, expanded, height).ok_or("No display is available for the island window")?;
+fn apply_bounds(window: &WebviewWindow, expanded: bool, height: f64, collapsed_width: f64) -> Result<(), String> {
+    let frame = bounds(window, expanded, height, collapsed_width).ok_or("No display is available for the island window")?;
     let scale = island_monitor(window)
         .map(|m| m.scale_factor())
         .unwrap_or(1.0);
@@ -736,7 +739,7 @@ fn animate_bounds(
     let generation = animation.generation.fetch_add(1, Ordering::SeqCst) + 1;
     animation.running.store(generation, Ordering::SeqCst);
     // Resolve native window information on the main thread before starting the worker.
-    let Some(target) = bounds(&window, expanded, height) else {
+    let Some(target) = bounds(&window, expanded, height, COLLAPSED_WIDTH) else {
         animation.running.store(0, Ordering::SeqCst);
         return;
     };
@@ -824,7 +827,7 @@ pub fn island_publish(
         .lock()
         .map_err(|_| "Preferences unavailable")?
         .island_enabled;
-    let (active, expanded, height, was_active, visibility_generation) = {
+    let (active, expanded, height, collapsed_width, was_active, visibility_generation) = {
         let mut state = runtime.0.lock().map_err(|_| "Island state unavailable")?;
         let was_active = state.active;
         let active = update_snapshot_state(&mut state, snapshot.clone(), enabled);
@@ -832,6 +835,7 @@ pub fn island_publish(
             active,
             state.expanded,
             state.height,
+            state.collapsed_width,
             was_active,
             state.visibility_generation,
         )
@@ -849,7 +853,7 @@ pub fn island_publish(
     if active {
         if !was_active {
             pick_target_monitor(&app, &island);
-            apply_bounds(&island, expanded, height)?;
+            apply_bounds(&island, expanded, height, collapsed_width)?;
         }
         if !was_active || !island.is_visible().unwrap_or(false) {
             set_visible_without_activation(&island, true)?;
@@ -893,10 +897,10 @@ pub fn set_enabled(
     enabled: bool,
 ) -> Result<(), String> {
     diagnostic(app, &format!("enabled={enabled}"));
-    let (snapshot, expanded, height) = {
+    let (snapshot, expanded, height, collapsed_width) = {
         let mut state = runtime.0.lock().map_err(|_| "Island state unavailable")?;
         let snapshot = set_island_enabled(&mut state, enabled);
-        (snapshot, state.expanded, state.height)
+        (snapshot, state.expanded, state.height, state.collapsed_width)
     };
     let Some(window) = app.get_webview_window("island") else {
         return Ok(());
@@ -910,7 +914,7 @@ pub fn set_enabled(
         .emit("island:snapshot", snapshot)
         .map_err(|error| error.to_string())?;
     pick_target_monitor(app, &window);
-    apply_bounds(&window, expanded, height)?;
+    apply_bounds(&window, expanded, height, collapsed_width)?;
     set_visible_without_activation(&window, true)
 }
 
@@ -943,6 +947,7 @@ pub fn island_set_layout(
     expanded: bool,
     height: f64,
     pinned: bool,
+    collapsed_width: f64,
 ) -> Result<Option<IslandViewport>, String> {
     allowed_caller(&window, "island")?;
     let height = clamped_height(height);
@@ -954,6 +959,11 @@ pub fn island_set_layout(
         state.expanded = expanded;
         state.pinned = pinned;
         state.height = height;
+        state.collapsed_width = if collapsed_width.is_finite() {
+            collapsed_width.clamp(COLLAPSED_WIDTH, EXPANDED_WIDTH)
+        } else {
+            COLLAPSED_WIDTH
+        };
         state.outside_since = None;
         state.layout_acked = true;
         state.recoveries = 0;
@@ -965,7 +975,7 @@ pub fn island_set_layout(
     // The frontend owns the capsule morph and delays shrinking until it finishes.
     // A second native resize animation clips/reflows content and fights rapid reopen.
     cancel_animation(&runtime.1);
-    apply_bounds(&window, expanded, height)?;
+    apply_bounds(&window, expanded, height, collapsed_width)?;
     let size = window.inner_size().map_err(|error| error.to_string())?;
     let scale = window.scale_factor().map_err(|error| error.to_string())?;
     Ok(Some(IslandViewport {
@@ -1006,7 +1016,7 @@ pub fn create_window(
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = has_native_material;
     let window = builder.build()?;
-    let _ = apply_bounds(&window, false, COLLAPSED_HEIGHT);
+    let _ = apply_bounds(&window, false, COLLAPSED_HEIGHT, COLLAPSED_WIDTH);
     Ok(window)
 }
 
@@ -1145,7 +1155,7 @@ fn hover_tick(app: &tauri::AppHandle) {
     // Never hold the state mutex across a window call: on Windows those calls
     // marshal to the main thread, which may itself be waiting on this mutex
     // inside a sync command (that deadlock froze the whole app on Send).
-    let (active, pinned, expanded, height, outside_since) = {
+    let (active, pinned, expanded, height, collapsed_width, outside_since) = {
         let runtime = app.state::<IslandRuntime>();
         let Ok(state) = runtime.0.lock() else {
             return;
@@ -1155,6 +1165,7 @@ fn hover_tick(app: &tauri::AppHandle) {
             state.pinned,
             state.expanded,
             state.height,
+            state.collapsed_width,
             state.outside_since,
         )
     };
@@ -1199,7 +1210,7 @@ fn hover_tick(app: &tauri::AppHandle) {
             if let Ok(mut state) = app.state::<IslandRuntime>().0.lock() {
                 state.outside_since = None;
             }
-            let _ = apply_bounds(&window, expanded, height);
+            let _ = apply_bounds(&window, expanded, height, collapsed_width);
             let _ = set_visible_without_activation(&window, true);
         }
         return;
@@ -1212,7 +1223,7 @@ fn hover_tick(app: &tauri::AppHandle) {
         // The native resize animation is no longer started (CSS owns the motion), so a non-zero `running`
         // can only be stale: never let it block re-applying the desired bounds.
         app.state::<IslandRuntime>().1.running.store(0, Ordering::SeqCst);
-        let desired = bounds(&window, expanded, height);
+        let desired = bounds(&window, expanded, height, collapsed_width);
         let cached = app
             .state::<IslandRuntime>()
             .1
@@ -1222,7 +1233,7 @@ fn hover_tick(app: &tauri::AppHandle) {
             .and_then(|rect| *rect);
         if let Some((x, y, width, h)) = desired {
             if cached != Some((x, y, width as i32, h as i32)) {
-                let _ = apply_bounds(&window, expanded, height);
+                let _ = apply_bounds(&window, expanded, height, collapsed_width);
             }
         }
     }

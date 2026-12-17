@@ -4,13 +4,36 @@
 * { box-sizing:border-box; }
 html, body, #root { margin:0; width:100%; height:100%; overflow:hidden; scrollbar-width:none; background:transparent; }
 button, textarea, input { font:inherit; }
-.island { position:relative; width:var(--island-width,440px); margin-left:calc((100% - var(--island-width,440px)) / 2); max-height:560px; overflow:hidden; scrollbar-width:none; border-radius:34px; background:#000; transform-origin:top center; clip-path:inset(0 0 0 round 34px); transition:clip-path 300ms cubic-bezier(.2,.8,.2,1), border-radius 300ms cubic-bezier(.2,.8,.2,1), height 300ms cubic-bezier(.2,.8,.2,1); will-change:height,clip-path; }
-/* Hover is owned by CSS transitions only (no re-triggerable keyframes): every phase retargets from its current value, so it reverses mid-flight. Expanding: shell 300ms, pill out 80ms, content in after 100ms. Collapsing: content out 90ms, pill back after 150ms, shell 260ms after 40ms. */
-.island.collapsed { height:40px; overflow:hidden; border-radius:20px; transition:clip-path 260ms cubic-bezier(.2,.8,.2,1) 40ms, border-radius 260ms cubic-bezier(.2,.8,.2,1) 40ms, height 260ms cubic-bezier(.2,.8,.2,1) 40ms; clip-path:inset(0 max(0px,calc((var(--island-width,440px) - 220px) / 2)) 0 round 20px); }
-.island.expanded { min-height:40px; }
-.island-header { position:absolute; inset:0 0 auto; z-index:1; opacity:1; transition:opacity 140ms ease 150ms; height:40px; display:flex; align-items:center; justify-content:center; gap:9px; padding:0 16px; font-size:12px; white-space:nowrap; }
-.expanded .island-header { opacity:0; pointer-events:none; transition:opacity 80ms ease; }
-.island-header strong { font-weight:600; }
+/* One morph. The shell is a black box at its full (open) size; its clip-path is the capsule. Size and corner radius are two numbers of the SAME
+   inset() animated by ONE transition, so they can never fight: the open card folds back into the pill it grew from (--il / --ir are that pill's insets).
+   Nothing animates height or width, and the OS window only shrinks after the collapse finished (see island-layout.ts). Both directions are transitions that
+   retarget from the live value, so hovering again mid-collapse reverses from wherever it is. */
+.island { --ease:cubic-bezier(.32,.72,0,1); --ease-out:cubic-bezier(.23,1,.32,1); position:relative; width:var(--island-width,440px); margin-left:calc((100% - var(--island-width,440px)) / 2); max-height:560px; transform-origin:top center; }
+.island { pointer-events:none; }
+.island-shell, .island-bubble { pointer-events:auto; }
+.island.expanded .island-bubble { pointer-events:none; }
+.island-shell { position:absolute; inset:0; overflow:hidden; background:#000; scrollbar-width:none; clip-path:inset(0 0 0 0 round 34px); transition:clip-path 340ms var(--ease); }
+.island.collapsed .island-shell { clip-path:inset(0 var(--ir,110px) calc(100% - 40px) var(--il,110px) round 20px); transition-duration:300ms; }
+.island.island-snap .island-shell { transition:none; }
+/* An open card that changes height (the next card) follows with its box; during the morph the box never moves. */
+.island.island-phase-open { transition:height 240ms var(--ease); }
+/* The pills: one capsule per group, centered on the window and slid apart / together with translate+width (the shell collapses to the selected one). */
+.island-pills { position:absolute; inset:0 0 auto; z-index:1; height:40px; font-size:12px; white-space:nowrap; }
+.island-pills button.island-bubble { padding:0; font-weight:inherit; }
+.island-bubble { position:absolute; top:0; left:50%; height:40px; width:var(--w,220px); translate:var(--x,-110px) 0; scale:1; opacity:1; display:flex; align-items:center; justify-content:center; overflow:hidden; border-radius:20px; background:#000; color:#fff; cursor:default;
+  transition:translate 320ms var(--ease), width 320ms var(--ease), scale 320ms var(--ease), opacity 160ms ease, background-color 120ms ease 160ms, box-shadow 160ms ease 160ms; animation:island-bubble-in 320ms var(--ease) backwards; }
+.island-bubble:hover:not(:disabled) { filter:none; }
+.island-message-bubble { box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--island-accent) 42%, transparent); }
+.island-bubble-face { display:flex; align-items:center; justify-content:center; gap:9px; width:100%; padding:0 14px; min-width:0; opacity:1; transition:opacity 150ms ease 150ms; }
+.island-bubble-face strong { font-weight:600; }
+.island-split .island-pill-title { max-width:84px; }
+.island-bubble-gone { opacity:0; scale:.82; pointer-events:none; transition:translate 320ms var(--ease), width 320ms var(--ease), scale 320ms var(--ease), opacity 200ms ease; animation:none; }
+/* Opening: the face leaves first (70ms) and the selected pill hands its black to the growing shell; the other pill steps back. Collapsing: all of it returns at the end. */
+.island.expanded .island-bubble-face { opacity:0; transition:opacity 70ms ease; }
+.island.expanded .island-bubble-selected { background-color:transparent; box-shadow:none; transition:translate 320ms var(--ease), width 320ms var(--ease), background-color 80ms ease, box-shadow 80ms ease; }
+.island.expanded .island-bubble:not(.island-bubble-selected) { opacity:0; scale:.9; transition:opacity 140ms ease, scale 240ms var(--ease), translate 320ms var(--ease), width 320ms var(--ease); }
+@keyframes island-bubble-in { from { opacity:0; scale:.7; } }
+.island-enter .island-bubble { animation:none; }
 .island-dot { width:7px; height:7px; border-radius:50%; background:#34d27b; box-shadow:0 0 8px #34d27b; animation:dot-pulse 1.8s ease-in-out infinite; }
 /* "Waiting for you": three dots like a chat typing indicator, gently pulsing in turn. */
 .island-typing { display:flex; align-items:center; gap:3px; height:16px; margin-left:6px; }
@@ -18,7 +41,8 @@ button, textarea, input { font:inherit; }
 .island-typing i:nth-child(2) { animation-delay:.15s; } .island-typing i:nth-child(3) { animation-delay:.3s; }
 @keyframes island-typing { 0%, 60%, 100% { opacity:.35; transform:translateY(0); } 30% { opacity:1; transform:translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .island-typing i { animation:none; opacity:.8; } }
-.island-content { max-height:var(--island-content-max-height,558px); overflow-x:hidden; overflow-y:auto; scrollbar-width:none; padding:18px; opacity:1; transform:translateY(0); transition:opacity 180ms ease 100ms, transform 240ms cubic-bezier(.2,.8,.2,1) 100ms; }
+.island-content { position:relative; max-height:var(--island-content-max-height,558px); overflow-x:hidden; overflow-y:auto; scrollbar-width:none; padding:18px; opacity:1; transition:opacity 200ms ease-out 110ms; }
+/* The card's content leaves first (90ms, before the capsule has visibly shrunk) and returns after the capsule has opened a little. */
 .collapsed .island-content { opacity:0; transform:translateY(-4px); transition:opacity 90ms ease, transform 160ms ease; }
 /* The next card reveals gently, only when the displayed card changes while open (React adds .island-card-enter). No fill-mode: transitions own the resting opacity. */
 .expanded .island-content.island-card-enter:not(.island-result) { animation:island-request-enter 180ms ease; }
@@ -48,7 +72,14 @@ button.island-circle { display:grid; place-items:center; padding:0; width:36px; 
 .island-cycle { display:flex; justify-content:center; align-items:center; gap:7px; margin:12px 0 -5px; }.island-cycle button { display:flex; padding:3px; background:transparent; color:#8e8e93; }.island-queue { display:flex; gap:5px; }.island-queue span { width:5px; height:5px; border-radius:50%; background:#636366; }.island-queue span.active { background:#fff; }
 .island-error { color:#ff453a; }.island-spinner { animation:spin .7s linear infinite; }
 @keyframes spin { to { transform:rotate(360deg); } } @keyframes dot-pulse { 50% { opacity:.55; transform:scale(.8); } } @keyframes shell-unfurl { 0% { clip-path:inset(0 calc(50% - 100px) calc(100% - 40px) round 20px); } 35% { clip-path:inset(0 0 calc(100% - 40px) round 20px); } 100% { clip-path:inset(0 0 0 round 34px); } }
-@media (prefers-reduced-motion:reduce) { .island.expanded { animation:none; } .island, .island.collapsed, .island-content, .collapsed .island-content { transform:none; filter:none; transition:none; } .island-header, .expanded .island-header { transition:none; } .expanded .island-content.island-card-enter { animation:none; } .island-dot, .island-spinner { animation:none; } }
+/* Reduced motion: no travelling shapes. The capsule changes at once and everything inside cross-fades. */
+@media (prefers-reduced-motion:reduce) {
+  .island-shell, .island.collapsed .island-shell, .island.island-phase-open { transition:none; }
+  .island-content, .collapsed .island-content { transition:opacity 160ms ease; }
+  .island-bubble, .island-bubble-gone, .island.expanded .island-bubble-selected, .island.expanded .island-bubble:not(.island-bubble-selected) { transition:opacity 160ms ease; animation:none; scale:1; }
+  .island-bubble-face, .island.expanded .island-bubble-face { transition:opacity 160ms ease; }
+  .expanded .island-content.island-card-enter { animation:none; } .island-dot, .island-spinner { animation:none; }
+}
 
 /* The window remains transparent; only the capsule itself is painted. */
 .island.island-enter { animation:island-enter 360ms cubic-bezier(.2,.8,.2,1) both; }
@@ -78,9 +109,10 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, .island::-webkit-scrollbar, .i
 /* Result of an answered request: a short colored confirmation instead of falling back to "N waiting". */
 .island-outcome { --outcome:#34d27b; --outcome-bg:#06281a; }
 .island-outcome-refused { --outcome:#ff453a; --outcome-bg:#2c0c0a; }
-.island.island-outcome { background:#000; animation:island-outcome-tint 520ms ease-out forwards; }
-.island.island-outcome-refused { animation:island-outcome-tint 520ms ease-out forwards, island-refuse-shake 420ms cubic-bezier(.36,.07,.19,.97) both; }
-.island-outcome::after { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(circle at 50% 50%, var(--outcome) 0%, transparent 62%); opacity:0; animation:island-outcome-burst 760ms ease-out both; }
+.island-outcome .island-shell { animation:island-outcome-tint 520ms ease-out forwards; }
+.island-outcome .island-bubble { background-color:var(--outcome-bg); }
+.island.island-outcome-refused { animation:island-refuse-shake 420ms cubic-bezier(.36,.07,.19,.97) both; }
+.island-outcome .island-shell::after { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(circle at 50% 50%, var(--outcome) 0%, transparent 62%); opacity:0; animation:island-outcome-burst 760ms ease-out both; }
 .island-pill-accepted, .island-pill-refused, .island-pill-sent { color:var(--outcome); gap:8px; }
 .island-pill .island-result-svg { width:22px; height:22px; flex:none; }
 .island-result { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; padding:16px 18px 18px; text-align:center; }
@@ -90,8 +122,10 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, .island::-webkit-scrollbar, .i
 .island-result-glyph { stroke-dasharray:40; stroke-dashoffset:40; animation:island-result-draw 320ms ease-out 260ms forwards; }
 .island-result-label { font-size:16px; font-weight:650; color:var(--outcome); letter-spacing:.01em; animation:island-result-rise 360ms ease-out 120ms both; }
 .island-result-sub { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#8e8e93; font-size:11px; animation:island-result-rise 360ms ease-out 200ms both; }
-.island.island-outcome.island-leaving { background:var(--outcome-bg); animation:island-result-leave 400ms ease-in both; pointer-events:none; }
-.island-outcome.island-leaving::after { animation:none; opacity:0; }
+.island.island-outcome.island-leaving { animation:island-result-leave 400ms ease-in both; pointer-events:none; }
+.island-outcome.island-leaving .island-shell { background:var(--outcome-bg); animation:none; }
+.island-outcome.island-leaving .island-bubble { background-color:var(--outcome-bg); }
+.island-outcome.island-leaving .island-shell::after { animation:none; opacity:0; }
 @keyframes island-result-leave { from { opacity:1; transform:scale(1); filter:blur(0); } to { opacity:0; transform:scale(.97); filter:blur(3px); } }
 @keyframes island-outcome-tint { from { background:#000; } to { background:var(--outcome-bg); } }
 @keyframes island-outcome-burst { 0% { opacity:0; transform:scale(.4); } 30% { opacity:.5; } 100% { opacity:0; transform:scale(1.5); } }
@@ -100,9 +134,9 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, .island::-webkit-scrollbar, .i
 @keyframes island-result-rise { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
 @keyframes island-refuse-shake { 10%,90% { transform:translateX(-1px); } 20%,80% { transform:translateX(3px); } 30%,50%,70% { transform:translateX(-5px); } 40%,60% { transform:translateX(5px); } }
 @media (prefers-reduced-motion:reduce) {
-  .island.island-outcome, .island.island-outcome-refused { animation:none; background:var(--outcome-bg); }
+  .island.island-outcome-refused { animation:none; } .island-outcome .island-shell { animation:none; background:var(--outcome-bg); }
   .island.island-outcome.island-leaving { animation:island-fade-out 400ms ease both; filter:none; transform:none; }
-  .island-outcome::after, .island-result-mark, .island-result-label, .island-result-sub { animation:none; }
+  .island-outcome .island-shell::after, .island-result-mark, .island-result-label, .island-result-sub { animation:none; }
   .island-result-ring, .island-result-glyph { animation:none; stroke-dashoffset:0; }
 }
 

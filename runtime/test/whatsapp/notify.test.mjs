@@ -104,6 +104,13 @@ test("the avatar rides along only as a small inline image", async () => {
   await small.idle();
   const got = small.notes[0].avatar;
   if (got !== undefined) assert.match(got, /^data:image\/png;base64,/);
+  // A real contact photo (tens of KiB) is not dropped any more; the main window shrinks it for the island.
+  const photo = await start(pic(Buffer.alloc(60 * 1024, 7)));
+  await photo.get("/avatar", { chatId: A }).catch(() => undefined);
+  await incoming(photo, A);
+  await photo.idle();
+  if (got !== undefined) assert.match(photo.notes[0].avatar ?? "", /^data:image\/png;base64,/);
+  else console.log("notify avatar test: harness stored no picture, size check skipped");
   const big = await start(pic(Buffer.alloc(notify.AVATAR_MAX_BYTES + 1, 7)));
   await big.get("/avatar", { chatId: A }).catch(() => undefined);
   await incoming(big, A);

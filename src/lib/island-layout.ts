@@ -1,6 +1,8 @@
-export const ISLAND_MORPH_MS = 320;
-export interface IslandLayout { expanded: boolean; height: number; pinned: boolean }
-const same = (a: IslandLayout, b: IslandLayout) => a.expanded === b.expanded && a.height === b.height && a.pinned === b.pinned;
+import { ISLAND_NATIVE_SHRINK_MS, SINGLE_PILL_WIDTH } from './island-motion.ts';
+/** The OS window shrinks this long after the collapse started: the CSS morph (300ms) has finished by then. */
+export const ISLAND_MORPH_MS = ISLAND_NATIVE_SHRINK_MS;
+export interface IslandLayout { expanded: boolean; height: number; pinned: boolean; collapsedWidth?: number }
+const same = (a: IslandLayout, b: IslandLayout) => a.expanded === b.expanded && a.height === b.height && a.pinned === b.pinned && a.collapsedWidth === b.collapsedWidth;
 interface Clock { set: (job: () => void, delay: number) => ReturnType<typeof setTimeout>; clear: (id: ReturnType<typeof setTimeout>) => void }
 
 /** CSS owns the visible morph. Growth (including expanded content growing) applies immediately; shrinks wait for the morph. */
@@ -11,15 +13,15 @@ export function createIslandLayoutController(
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let last: IslandLayout | undefined, generation = 0, disposed = false;
-  let native: IslandLayout = { expanded: false, height: 40, pinned: false };
+  let native: IslandLayout = { expanded: false, height: 40, pinned: false, collapsedWidth: SINGLE_PILL_WIDTH };
   // The layout the OS window is KNOWN to have (its resize call resolved). `native` is only what was last asked for.
-  let confirmed: IslandLayout = { expanded: false, height: 40, pinned: false };
+  let confirmed: IslandLayout = { expanded: false, height: 40, pinned: false, collapsedWidth: SINGLE_PILL_WIDTH };
   let issued = 0;
   const cancel = () => { if (timer !== undefined) clock.clear(timer); timer = undefined; };
   return {
     request(layout: IslandLayout, reducedMotion = false) {
       if (disposed) return;
-      const next = { ...layout, height: layout.expanded ? Math.max(40, Math.min(560, layout.height)) : 40 };
+      const next = { ...layout, height: layout.expanded ? Math.max(40, Math.min(560, layout.height)) : 40, collapsedWidth: layout.collapsedWidth ?? SINGLE_PILL_WIDTH };
       if (last && same(last, next) && !(reducedMotion && timer !== undefined)) return;
       const hadPending = timer !== undefined;
       last = next; cancel();
@@ -40,7 +42,9 @@ export function createIslandLayoutController(
           if (current === generation && !disposed) { last = undefined; native = previous; }
         }
       };
-      if (!reducedMotion && (next.height < native.height || (!next.expanded && native.expanded))) timer = clock.set(flush, ISLAND_MORPH_MS);
+      // Shrinks wait for the CSS: the window gets smaller only once the capsule has finished morphing (or the pair of pills has closed up).
+      const narrower = !next.expanded && !native.expanded && (next.collapsedWidth ?? 0) < (native.collapsedWidth ?? 0);
+      if (!reducedMotion && (next.height < native.height || (!next.expanded && native.expanded) || narrower)) timer = clock.set(flush, ISLAND_MORPH_MS);
       else flush();
     },
     /**
@@ -50,7 +54,7 @@ export function createIslandLayoutController(
     nativeReady(height: number) {
       return !disposed && issued > 0 ? native.expanded && confirmed.expanded && confirmed.height >= Math.min(560, height) && same(native, confirmed) : false;
     },
-    reset() { cancel(); ++generation; ++issued; last = undefined; native = { expanded: false, height: 40, pinned: false }; confirmed = native; },
+    reset() { cancel(); ++generation; ++issued; last = undefined; native = { expanded: false, height: 40, pinned: false, collapsedWidth: SINGLE_PILL_WIDTH }; confirmed = native; },
     dispose() { disposed = true; cancel(); ++generation; },
   };
 }

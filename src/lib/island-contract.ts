@@ -2,6 +2,14 @@ import type { ApprovalRequest, DecisionView } from './runtime/types';
 import type { AppNotification } from './notifications';
 
 export type AttentionItem = { kind: 'approval'; id: string; createdAt: string; approval: ApprovalRequest } | { kind: 'decision'; id: string; createdAt: string; decision: DecisionView } | { kind: 'notification'; id: string; createdAt: string; notification: AppNotification };
+export type AttentionGroup = 'messages' | 'agent';
+export function groupAttentionItems<T extends AttentionItem>(items: readonly T[]): { messages: T[]; agent: T[] } {
+  return items.reduce<{ messages: T[]; agent: T[] }>((groups, item) => {
+    if (item.kind === 'notification' && item.notification.plugin) groups.messages.push(item);
+    else groups.agent.push(item);
+    return groups;
+  }, { messages: [], agent: [] });
+}
 /**
  * The audio of a notification. It plays in the main window (which holds the runtime session); the island is its remote control and draws the
  * progress itself between snapshots: while "playing", the position now is `position + (Date.now() - at) / 1000 * rate`.

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { acceptSnapshot, validAnswers, initials, safeAvatar, MAX_REPLY_CHARS, type AttentionItem, type DecisionAnswer, type IslandAudioOp, type IslandAudioState, type IslandIntent, type IslandSnapshot } from '@/lib/island-contract';
+import { acceptSnapshot, validAnswers, initials, safeAvatar, MAX_REPLY_CHARS, groupAttentionItems, type AttentionGroup, type AttentionItem, type DecisionAnswer, type IslandAudioOp, type IslandAudioState, type IslandIntent, type IslandSnapshot } from '@/lib/island-contract';
 import { IconShieldQuestion, IconMessageQuestion, IconChevronLeft, IconChevronRight, IconCheck, IconLoader2, IconX, IconSend2 } from '@tabler/icons-react';
 import { riskLevel, RISK_LABEL, actorLabel } from '@/lib/approval-format';
 import type { DecisionView } from '@/lib/runtime/types';
@@ -10,6 +10,7 @@ import type { AppNotification } from '@/lib/notifications';
 import { useIslandLayout } from './use-island-layout';
 import { IslandAudio } from './island-audio';
 import { islandLog } from './island-log';
+import { ISLAND_BUBBLE_MS, ISLAND_LEAVE_GRACE_MS, leavingPillRect, pillGeometry } from '@/lib/island-motion';
 
 const send = (intent: IslandIntent) => invoke('island_intent', { intent });
 /** What the user just answered: shown as a short colored result state instead of falling back to the stale "N waiting" pill. */
@@ -78,6 +79,7 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
   const motionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pulse = useRef(false);
   const [expanded, setExpanded] = useState(initialExpanded);
+  const [selectedGroup, setSelectedGroup] = useState<AttentionGroup>('agent');
   const [pinned, setPinned] = useState(false);
   const pinnedRef = useRef(false);
   pinnedRef.current = pinned;
@@ -156,7 +158,32 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
     })();
     return () => { window.removeEventListener('error', onError); window.removeEventListener('unhandledrejection', onRejection); document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('focus', resync); disposed = true; clearInterval(retry); unlisteners.forEach(fn => fn()); clearTimeout(motionTimer.current); };
   }, []);
-  const items = (displaySnapshot?.items ?? []).filter(i => !answeredIds.current.has(i.id));
+  const allItems = (displaySnapshot?.items ?? []).filter(i => !answeredIds.current.has(i.id));
+  const groups = groupAttentionItems(allItems);
+  const availableGroup: AttentionGroup = groups.agent.length ? 'agent' : 'messages';
+  const activeGroup: AttentionGroup = selectedGroup === 'messages' && groups.messages.length ? 'messages' : selectedGroup === 'agent' && groups.agent.length ? 'agent' : availableGroup;
+  const items = groups[activeGroup];
+  const present = { messages: groups.messages.length > 0, agent: groups.agent.length > 0 };
+  const geo = pillGeometry(present, activeGroup);
+  // A pill that just lost its last item stays on screen while it closes up with the other one (ISLAND_BUBBLE_MS), laid out as a lone pill.
+  const [gone, setGone] = useState({ messages: false, agent: false });
+  const lastGroups = useRef<{ messages: AttentionItem[]; agent: AttentionItem[] }>({ messages: [], agent: [] });
+  if (groups.messages.length) lastGroups.current.messages = groups.messages;
+  if (groups.agent.length) lastGroups.current.agent = groups.agent;
+  const prevPresent = useRef(present);
+  const goneTimers = useRef<Partial<Record<AttentionGroup, ReturnType<typeof setTimeout>>>>({});
+  useLayoutEffect(() => {
+    const before = prevPresent.current; prevPresent.current = present;
+    for (const g of ['messages', 'agent'] as const) {
+      clearTimeout(goneTimers.current[g]);
+      if (present[g]) setGone(old => (old[g] ? { ...old, [g]: false } : old));
+      else if (before[g]) { setGone(old => ({ ...old, [g]: true })); goneTimers.current[g] = setTimeout(() => setGone(old => ({ ...old, [g]: false })), ISLAND_BUBBLE_MS); }
+    }
+  }, [present.messages, present.agent]);
+  useEffect(() => () => { clearTimeout(goneTimers.current.messages); clearTimeout(goneTimers.current.agent); clearTimeout(snapTimer.current); }, []);
+  /** True for one beat while the shell re-aims at the other pill (no slide between pills). */
+  const [snap, setSnap] = useState(false);
+  const snapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastCurrent = useRef<AttentionItem | undefined>(undefined);
   const active = items.find(i => i.id === selected) ?? items[0];
   if (active && !submission) lastCurrent.current = active;
@@ -172,6 +199,7 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
     pinned: pinned || !!submission || (!!current && !!snapshot?.busy.includes(current.id)),
     requestKey: outcome ? `result:${outcome.id}` : current?.id,
     content,
+    collapsedWidth: geo.windowWidth,
   });
   useLayoutEffect(() => {
     const changed = shownCard.current !== undefined && current?.id !== undefined && shownCard.current !== current.id;
@@ -260,11 +288,35 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
   };
   if ((!displaySnapshot || !items.length) && !outcome) { hovered.current = false; return null; }
   // While the result is shown, queue motion (an exit from the emptied queue, or an enter from a new request) must not replay over it.
-  const topNote = items.every(i => i.kind === 'notification') && current?.kind === 'notification' ? current.notification : undefined;
-  const notePill = topNote ? { n: topNote, Icon: levelMeta[topNote.level].Icon } : undefined;
+  const playing = (id: string) => snapshot?.audio?.status === 'playing' && snapshot.audio.id === id;
+  const faceOf = (group: AttentionGroup, groupItems: AttentionItem[]) => {
+    const latest = groupItems[0];
+    if (latest?.kind === 'notification' && (group === 'messages' || groupItems.every(i => i.kind === 'notification'))) {
+      const n = latest.notification; const { Icon } = levelMeta[n.level];
+      return <>{n.plugin ? <Avatar small src={n.plugin.avatar} name={n.title}/> : <Icon className="island-pill-level" data-level={n.level} size={16}/>}<strong className="island-pill-title">{n.title}</strong>{playing(n.id) && <span className="island-pill-playing" role="img" aria-label="Playing"><i/><i/><i/></span>}{groupItems.length > 1 && <span className="island-pill-more">+{groupItems.length - 1}</span>}</>;
+    }
+    return <><i className="island-dot"/><strong><span className="island-count">{groupItems.length}</span> waiting</strong><span className="island-typing" aria-hidden="true"><i/><i/><i/></span></>;
+  };
+  /** Hovering or clicking a pill opens that group; the shell re-aims at the pill first (one beat, no transition) so it grows out of the pill under the pointer. */
+  const choose = (group: AttentionGroup, open: boolean) => {
+    clearTimeout(leaveTimer.current);
+    const idle = !shellLayout.expanded && shellLayout.phase === 'collapsed';
+    if (group !== activeGroup && present[group] && idle) {
+      setSelectedGroup(group); setSnap(true); clearTimeout(snapTimer.current);
+      snapTimer.current = setTimeout(() => { setSnap(false); if (open) setExpanded(true); }, 40);
+    } else if (open) setExpanded(true);
+  };
+  const bubble = (group: AttentionGroup) => {
+    const shown = present[group];
+    if (!shown && !gone[group]) return null;
+    const rect = shown ? geo.pills[group]! : leavingPillRect();
+    const groupItems = shown ? groups[group] : lastGroups.current[group];
+    const label = group === 'messages' ? `${groupItems.length} WhatsApp message${groupItems.length === 1 ? '' : 's'}` : `${groupItems.length} agent item${groupItems.length === 1 ? '' : 's'} waiting`;
+    return <button key={group} type="button" data-group={group} tabIndex={shown ? 0 : -1} aria-label={label} className={'island-bubble island-' + (group === 'messages' ? 'message' : 'agent') + '-bubble' + (shown && group === activeGroup ? ' island-bubble-selected' : '') + (shown ? '' : ' island-bubble-gone')} style={{ '--x': `${rect.x}px`, '--w': `${rect.w}px` } as CSSProperties} onClick={() => choose(group, true)}><span className="island-bubble-face">{faceOf(group, groupItems)}</span></button>;
+  };
   const shownMotion = outcome ? 'idle' : motion;
-  return <div className={'island island-' + shownMotion + ' ' + (shellLayout.expanded ? 'expanded' : 'collapsed') + (outcome ? ' island-outcome island-outcome-' + outcome.kind + (leaving ? ' island-leaving' : '') : '')} ref={body} style={{ height: shellLayout.height, '--island-width': `${shellLayout.width}px`, '--island-content-max-height': `${shellLayout.contentMaxHeight}px` } as CSSProperties} onMouseEnter={() => { islandLog('dom enter'); hovered.current = true; clearTimeout(leaveTimer.current); setExpanded(true); }} onMouseLeave={() => { islandLog('dom leave'); hovered.current = false; clearTimeout(leaveTimer.current); leaveTimer.current = setTimeout(() => { if (!pinnedRef.current && !outcomeRef.current) setExpanded(false); }, 300); }} onKeyDown={e => { if (e.key === 'Escape') { setPinned(false); setExpanded(false); } if (current?.kind === 'decision' && e.key === 'Enter' && e.ctrlKey && !disabled && current.decision.answerMode !== 'terminal' && validAnswers(current.decision.questions, answers)) { e.preventDefault(); act({type:'decision', id:current.id, answers}); } }} onFocusCapture={e => { if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) setPinned(true); }} onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget)) setPinned(false); }}>
-    <div aria-hidden={shellLayout.expanded} className={'island-header island-pill' + (outcome ? ' island-pill-' + outcome.kind : '')}>{outcome ? <><OutcomeMark kind={outcome.kind}/><strong>{outcome.label ?? OUTCOME_LABEL[outcome.kind]}</strong></> : notePill ? <>{notePill.n.plugin ? <Avatar small src={notePill.n.plugin.avatar} name={notePill.n.title}/> : <notePill.Icon className="island-pill-level" data-level={notePill.n.level} size={16}/>}<strong className="island-pill-title">{notePill.n.title}</strong>{snapshot?.audio?.status === 'playing' && snapshot.audio.id === notePill.n.id && <span className="island-pill-playing" role="img" aria-label="Playing"><i/><i/><i/></span>}{items.length > 1 && <span className="island-pill-more">+{items.length - 1}</span>}</> : <><i className="island-dot"/><strong><span className="island-count">{items.length}</span> waiting</strong><span className="island-typing" aria-hidden="true"><i/><i/><i/></span></>}</div>
+  return <div className={'island island-' + shownMotion + ' ' + (shellLayout.expanded ? 'expanded' : 'collapsed') + ' island-phase-' + shellLayout.phase + (snap ? ' island-snap' : '') + (present.messages && present.agent ? ' island-split' : '') + (outcome ? ' island-outcome island-outcome-' + outcome.kind + (leaving ? ' island-leaving' : '') : '')} ref={body} style={{ height: shellLayout.height, '--island-width': `${shellLayout.width}px`, '--il': `${geo.insetLeft}px`, '--ir': `${geo.insetRight}px`, '--island-content-max-height': `${shellLayout.contentMaxHeight}px` } as CSSProperties} onMouseOver={e => { const first = !hovered.current; if (first) islandLog('dom enter'); hovered.current = true; clearTimeout(leaveTimer.current); const group = (e.target as Element).closest?.('[data-group]')?.getAttribute('data-group') as AttentionGroup | null | undefined; if (group && group !== activeGroup && present[group]) choose(group, true); else if (first) setExpanded(true); }} onMouseLeave={() => { islandLog('dom leave'); hovered.current = false; clearTimeout(leaveTimer.current); leaveTimer.current = setTimeout(() => { if (!pinnedRef.current && !outcomeRef.current) setExpanded(false); }, ISLAND_LEAVE_GRACE_MS); }} onKeyDown={e => { if (e.key === 'Escape') { setPinned(false); setExpanded(false); } if (current?.kind === 'decision' && e.key === 'Enter' && e.ctrlKey && !disabled && current.decision.answerMode !== 'terminal' && validAnswers(current.decision.questions, answers)) { e.preventDefault(); act({type:'decision', id:current.id, answers}); } }} onFocusCapture={e => { if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) setPinned(true); }} onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget)) setPinned(false); }}>
+    <div className="island-shell">
     {outcome ? <div className="island-content island-result" ref={content} role="status" aria-live="polite" aria-hidden={!shellLayout.expanded} inert={!shellLayout.expanded}>
       <span className="island-result-mark"><OutcomeMark kind={outcome.kind}/></span>
       <strong className="island-result-label">{outcome.label ?? OUTCOME_LABEL[outcome.kind]}</strong>
@@ -285,6 +337,8 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
       {items.length > 1 && <div className="island-cycle"><button disabled={cycleDisabled} onClick={() => cycle(-1)} aria-label="Previous request"><IconChevronLeft size={15}/></button><div className="island-queue" aria-label={`Request ${items.indexOf(current)+1} of ${items.length}`}>{items.map(item => <span key={item.id} className={item.id === current.id ? 'active' : ''}/>)}</div><button disabled={cycleDisabled} onClick={() => cycle(1)} aria-label="Next request"><IconChevronRight size={15}/></button></div>}
       {!snapshot?.connected && <p role="status">Disconnected. Reconnecting…</p>}{(snapshot?.error || localError) && <p role="alert" className="island-error">{snapshot?.error || localError}</p>}
     </div>)}
+    </div>
+    <div aria-hidden={shellLayout.expanded} inert={shellLayout.expanded} className="island-header island-pills">{outcome ? <div className={'island-bubble island-bubble-selected island-pill island-pill-' + outcome.kind} style={{ '--x': '-110px', '--w': '220px' } as CSSProperties}><span className="island-bubble-face"><OutcomeMark kind={outcome.kind}/><strong>{outcome.label ?? OUTCOME_LABEL[outcome.kind]}</strong></span></div> : <>{bubble('messages')}{bubble('agent')}</>}</div>
   </div>;
 }
 function DecisionCard({decision, answers, answer, disabled, act, submission}: {decision: DecisionView; answers: DecisionAnswer[]; answer:(id:string, options:string[], text:string)=>void; disabled:boolean; act:(intent:IslandIntent)=>void; submission:'busy' | 'success' | null}) {
