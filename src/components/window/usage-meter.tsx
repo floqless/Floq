@@ -6,14 +6,12 @@ import IconBrandAntigravity from "@/components/ui/brand/IconBrandAntigravity";
 import IconBrandClaude from "@/components/ui/brand/IconBrandClaude";
 import IconBrandCodex from "@/components/ui/brand/IconBrandCodex";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverAnchor, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle } from "@/components/ui/popover";
 import { RuntimeError } from "@/lib/runtime/client";
 import { useProvidersUsage } from "@/hooks/use-providers-usage";
 import { useRuntime } from "@/lib/runtime/store";
 import { useCachedResource, usageCacheFor } from "@/lib/usage-cache";
 import {
-    USAGE_ERROR_TEXT,
     USAGE_PROVIDERS,
     clampPercent,
     formatCompactDuration,
@@ -96,8 +94,8 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, c
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [legacyFallback, setLegacyFallback] = useState(false);
-    const triggerRef = useRef<HTMLButtonElement | null>(null);
     const requestRef = useRef(0);
+    const triggerRefs = useRef<Partial<Record<UsageProviderId, HTMLButtonElement | null>>>({});
     const load = async (force = false) => {
         const request = ++requestRef.current;
         setLoading(true);
@@ -124,11 +122,10 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, c
             if (request === requestRef.current) setLoading(false);
         }
     };
-    const openFor = (provider: UsageProviderId, trigger: HTMLButtonElement) => {
-        triggerRef.current = trigger;
+    const openFor = (provider: UsageProviderId) => {
         setFocused(provider);
+        if (accounts === null) void load();
         setOpen(true);
-        void load();
     };
 
     const stamps = USAGE_PROVIDERS
@@ -137,9 +134,10 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, c
         .map((v) => new Date(v).getTime());
     const updated = stamps.length > 0 ? formatDistanceToNowStrict(new Date(Math.max(...stamps)), { addSuffix: true }) : null;
     const grouped = groupUsageAccountsByProvider(accounts ?? []);
-    const orderedProviders = [focused, ...USAGE_PROVIDERS.filter((provider) => provider !== focused)];
+    const providerAccounts = grouped[focused];
 
     return (
+        <Popover open={open} onOpenChange={setOpen}>
         <div className="flex items-center gap-1">
             <Button variant="ghost" size="xs"
                 type="button"
@@ -158,41 +156,36 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, c
                 const percent = top ? clampPercent(top.usedPercent) : null;
                 const { bar, text } = tone(percent ?? 0);
                 const compactReset = top ? formatCompactDuration(top.resetsAt) : null;
-                return <Button key={id} variant="ghost" size="xs" type="button" title={top ? tooltip(id, top) : data.error ? `${NAME[id]} usage unavailable: ${data.error}` : NAME[id] + " usage"} aria-label={`Show ${NAME[id]} usage details`} onClick={(event) => openFor(id, event.currentTarget)} className="gap-1.5 px-2 text-[11px] leading-none text-muted-foreground tabular-nums">
+                const button = <Button ref={(node) => { triggerRefs.current[id] = node; }} variant="ghost" size="xs" type="button" title={top ? tooltip(id, top) : data.error ? `${NAME[id]} usage unavailable: ${data.error}` : NAME[id] + " usage"} aria-label={`Show ${NAME[id]} usage details`} onClick={() => openFor(id)} className="gap-1.5 px-2 text-[11px] leading-none text-muted-foreground tabular-nums">
                     <BrandIcon id={id} />
                     <span className="h-1 w-10 shrink-0 self-center overflow-hidden rounded-full bg-foreground/10"><span className={cn("block h-full rounded-full transition-[width]", bar)} style={{ width: `${percent ?? 0}%` }} /></span>
                     <span className={cn("leading-none", text)}>{percent === null ? "—" : formatUsagePercent(percent)}</span>
                     {!top && data.error && <span className="leading-none text-muted-foreground/80">unavailable</span>}
                     {top && <span className="leading-none text-muted-foreground/80">{windowTag(top)}{compactReset ? " · " + compactReset : ""}</span>}
                 </Button>;
+                return open && focused === id ? <PopoverAnchor key={id} asChild>{button}</PopoverAnchor> : <span key={id} className="contents">{button}</span>;
             })}
-            <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent onCloseAutoFocus={(event) => { event.preventDefault(); triggerRef.current?.focus(); }} className="max-h-[85vh] w-[min(94vw,42rem)] max-w-2xl gap-0 overflow-hidden p-0 sm:max-w-2xl">
-                    <DialogHeader className="border-b px-5 py-4 pr-12">
-                        <DialogTitle>Account usage</DialogTitle>
-                        <DialogDescription>Usage limits across connected accounts.</DialogDescription>
-                    </DialogHeader>
-                    <div className="max-h-[65vh] overflow-y-auto overscroll-contain px-5 py-4">
-                        {loading && accounts === null ? <div role="status" aria-label="Loading account usage" className="space-y-4">{[0, 1].map((i) => <Skeleton key={i} className="h-24 w-full" />)}</div> : loadError && accounts === null ? <div className="flex items-center justify-between gap-3 py-5 text-sm"><span className="text-muted-foreground">{loadError}</span><Button size="sm" variant="outline" onClick={() => void load(true)}>Retry</Button></div> : <div className="space-y-5">
+        </div>
+            <PopoverContent side="top" align="center" aria-label={`${NAME[focused]} usage details`} onCloseAutoFocus={(event) => { event.preventDefault(); triggerRefs.current[focused]?.focus(); }} className="w-[min(30rem,calc(100vw-1rem))] gap-0 p-0">
+                    <PopoverHeader className="border-b px-4 py-3">
+                        <PopoverTitle>{NAME[focused]} usage</PopoverTitle>
+                        <PopoverDescription>Usage limits across {NAME[focused]} accounts.</PopoverDescription>
+                    </PopoverHeader>
+                    <div className="max-h-[min(65vh,34rem)] overflow-y-auto overscroll-contain px-4 py-3">
+                        {loading && accounts === null ? <div role="status" aria-label="Loading account usage" className="py-4 text-xs text-muted-foreground">Loading account usage…</div> : loadError && accounts === null ? <div className="flex items-center justify-between gap-3 py-5 text-sm"><span className="text-muted-foreground">{loadError}</span><Button size="sm" variant="outline" onClick={() => void load(true)}>Retry</Button></div> : <div className="space-y-4">
                             {legacyFallback && <p className="rounded-lg bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground">This runtime only reports usage for active accounts.</p>}
                             {loadError && <p role="alert" className="text-[11px] text-muted-foreground">Refresh failed: {loadError}</p>}
-                            {orderedProviders.map((provider) => {
-                                const providerAccounts = grouped[provider];
-                                if (provider === "antigravity" && providerAccounts.length === 0 && focused !== "antigravity") return null;
-                                return <section key={provider} aria-label={`${NAME[provider]} accounts`} className="space-y-2">
-                                    <h3 className="flex items-center gap-2 text-xs font-semibold text-muted-foreground"><BrandIcon id={provider} size={14} />{NAME[provider]}<span className="font-normal">{providerAccounts.length ? `${providerAccounts.length} ${providerAccounts.length === 1 ? "account" : "accounts"}` : "No accounts"}</span></h3>
-                                    {providerAccounts.map((account) => <AccountUsageCard key={account.id} account={account} />)}
-                                </section>;
-                            })}
+                            <section aria-label={`${NAME[focused]} accounts`} className="space-y-2">
+                                {providerAccounts.length ? providerAccounts.map((account) => <AccountUsageCard key={account.id} account={account} />) : <p className="py-2 text-xs text-muted-foreground">No {NAME[focused]} accounts.</p>}
+                            </section>
                         </div>}
                     </div>
-                    <div className="flex items-center justify-between border-t px-5 py-2.5">
-                        <span className="text-[10px] text-muted-foreground tabular-nums">{accounts?.length ? `${accounts.length} accounts` : ""}</span>
+                    <div className="flex items-center justify-between border-t px-4 py-2.5">
+                        <span className="text-[10px] text-muted-foreground tabular-nums">{providerAccounts.length ? `${providerAccounts.length} ${providerAccounts.length === 1 ? "account" : "accounts"}` : ""}</span>
                         <Button variant="outline" size="sm" disabled={loading} onClick={() => void load(true)}><IconRefresh size={14} aria-hidden="true" className={cn("mr-1.5", loading && "animate-spin motion-reduce:animate-none [.floq-reduced-motion_&]:animate-none")} />Refresh</Button>
                     </div>
-                </DialogContent>
-            </Dialog>
-        </div>
+            </PopoverContent>
+        </Popover>
     );
 }
 
@@ -212,8 +205,8 @@ function AccountUsageCard({ account }: { account: ProviderUsageAccount }) {
             )}
             {account.state === "disconnected" && <span className="text-[11px] font-medium text-destructive">Sign in again</span>}
         </div>
-        {account.state === "disconnected" ? <p className="text-[11px] text-muted-foreground">Account is disconnected.</p> : account.windows.length ? <div className="space-y-3">{account.windows.map((window) => <WindowRow key={window.id} window={window} />)}</div> : <p className="text-[11px] text-muted-foreground">{account.error ? USAGE_ERROR_TEXT : "Usage unavailable"}</p>}
-        {account.error && account.windows.length > 0 && <p className="mt-2 text-[10px] text-muted-foreground">{USAGE_ERROR_TEXT}</p>}
+        {account.state === "disconnected" ? <p className="text-[11px] text-muted-foreground">{account.error || "Account is disconnected."}</p> : account.windows.length ? <div className="space-y-3">{account.windows.map((window) => <WindowRow key={window.id} window={window} />)}</div> : <p className="text-[11px] text-muted-foreground">{account.error || "Usage unavailable"}</p>}
+        {account.error && account.windows.length > 0 && <p className="mt-2 text-[10px] text-muted-foreground">{account.error}</p>}
         <p className="mt-2 text-[10px] text-muted-foreground">{stale ? "Stale · " : ""}{account.fetchedAt ? `Updated ${formatDistanceToNowStrict(new Date(account.fetchedAt), { addSuffix: true })}` : "Not updated yet"}</p>
     </article>;
 }

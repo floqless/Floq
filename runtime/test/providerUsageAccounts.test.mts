@@ -70,3 +70,19 @@ test("Antigravity JSON keeps backend percentages and reset times without inventi
     { id: "antigravity:claude-weekly", label: "claude-weekly", usedPercent: 80, resetsAt: "2026-12-20T00:00:00.000Z" },
   ]);
 });
+
+test("Antigravity CLI JSON envelope maps command.data quota groups", () => {
+  const usage = parseAntigravityUsage(JSON.stringify({
+    conversation_id: "",
+    status: "SUCCESS",
+    response: "Gemini Models\\tWeekly Limit Remaining\\t69%",
+    command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets: [
+      { id: "gemini-weekly", name: "Weekly Limit Remaining", remaining_fraction: 0.69, reset_time: "2026-12-22T00:10:13Z" },
+      { id: "gemini-5h", name: "Five Hour Limit Remaining", remaining_fraction: 1, reset_time: "2026-12-17T18:54:02Z" },
+    ] }] } },
+  }), "2026-12-17T12:00:00.000Z");
+  assert.deepEqual(usage.windows.map(({ id, label, usedPercent }) => ({ id, label, usedPercent })), [
+    { id: "antigravity:gemini-weekly", label: "Gemini Models · gemini-weekly", usedPercent: 31 },
+    { id: "antigravity:gemini-5h", label: "Gemini Models · gemini-5h", usedPercent: 0 },
+  ]);
+});

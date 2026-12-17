@@ -63,8 +63,8 @@ export async function buildProviderUsageAccounts(deps: ProviderUsageAccountDeps)
     try {
       const usage = await deps.antigravity!.getUsage();
       return { provider: "antigravity", id: "default", label: "Antigravity", plan: null, active: true, state: "connected", windows: usage.windows, fetchedAt: usage.fetchedAt, ...(usage.error ? { error: usage.error } : {}) };
-    } catch {
-      return { provider: "antigravity", id: "default", label: "Antigravity", plan: null, active: true, state: "connected", windows: [], fetchedAt: null, error: "Could not load usage" };
+    } catch (error) {
+      return { provider: "antigravity", id: "default", label: "Antigravity", plan: null, active: true, state: "connected", windows: [], fetchedAt: null, error: error instanceof Error ? error.message : "Could not load Antigravity usage" };
     }
   });
 
@@ -84,7 +84,11 @@ export async function buildProviderUsageAccounts(deps: ProviderUsageAccountDeps)
 export function parseAntigravityUsage(raw: string, fetchedAt = new Date().toISOString()): AntigravityQuota {
   const parsed: unknown = JSON.parse(raw);
   if (!parsed || typeof parsed !== "object") throw new Error("Invalid Antigravity usage response");
-  const root = parsed as Record<string, unknown>;
+  const envelope = parsed as Record<string, unknown>;
+  // `agy usage --json` wraps command output; quotas live under command.data.groups.
+  const command = envelope.command && typeof envelope.command === "object" ? envelope.command as Record<string, unknown> : null;
+  const data = command?.data && typeof command.data === "object" ? command.data as Record<string, unknown> : null;
+  const root = data ?? envelope;
   const windows: UsageWindow[] = [];
   const addBucket = (id: string, bucket: unknown, groupName = "") => {
     if (!bucket || typeof bucket !== "object") return;
@@ -99,7 +103,7 @@ export function parseAntigravityUsage(raw: string, fetchedAt = new Date().toISOS
       resetsAt: Number.isFinite(reset) && reset > 0 ? new Date(reset).toISOString() : null,
     });
   };
-  // `agy usage --json` includes quota groups; statusline's documented payload exposes the same bucket map at `quota`.
+  // `agy usage --json` wraps quota groups under command.data; statusline payloads expose a bucket map at `quota`.
   if (Array.isArray(root.groups)) for (const group of root.groups) {
     if (!group || typeof group !== "object") continue;
     const record = group as Record<string, unknown>;

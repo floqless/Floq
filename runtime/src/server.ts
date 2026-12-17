@@ -208,7 +208,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       child.once("error", () => finish(null));
       child.once("close", (code) => finish(code));
     }).catch((error) => {
-      if (cached) return { ...cached.value, error: "Could not refresh usage" };
+      log.warn("antigravity usage fetch failed", { error: error instanceof Error ? error.message : String(error) });
+      if (cached) return { ...cached.value, error: error instanceof Error ? `Could not refresh usage: ${error.message}` : "Could not refresh usage" };
       throw error;
     }).finally(() => antigravityUsageInflight.delete(userId));
     antigravityUsageInflight.set(userId, task);
@@ -1594,10 +1595,12 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       // Antigravity quota for the footer when it is linked (same cached reading as the per-account view).
       let antigravity: Record<string, unknown> | null = null;
       if (await manager.antigravityConnected(userId).catch(() => false)) {
-        const quota = await antigravityUsage(userId).catch(() => null);
-        antigravity = quota
-          ? { connected: true, plan: null, fetchedAt: quota.fetchedAt, windows: quota.windows, ...(quota.error ? { error: quota.error } : {}) }
-          : { connected: true, plan: null, fetchedAt: null, windows: [], error: "Could not load usage" };
+        const quota = await antigravityUsage(userId).catch((error) => ({
+          fetchedAt: null,
+          windows: [],
+          error: error instanceof Error ? error.message : "Could not load Antigravity usage",
+        }));
+        antigravity = { connected: true, plan: null, fetchedAt: quota.fetchedAt, windows: quota.windows, ...(quota.error ? { error: quota.error } : {}) };
       }
       return send(res, 200, { ...all, antigravity });
     }
