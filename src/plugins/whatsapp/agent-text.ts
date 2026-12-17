@@ -11,3 +11,17 @@ export function splitRelayedMessage(body: string): { from: string | null; text: 
   return { from: head[1], text };
 }
 
+
+/** One-line plain preview for list rows: real line breaks, no markdown marks, relayed wrapper replaced by "Sender: text". */
+export function agentPreviewText(body: string, max = 200): string {
+  const { from, text } = splitRelayedMessage(normalizeAgentText(body));
+  const plain = text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s?)/gm, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (from ? from + ": " + plain : plain).slice(0, max);
+}

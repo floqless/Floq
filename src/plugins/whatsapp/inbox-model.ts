@@ -1,6 +1,8 @@
 // Pure merge, sort, filter and unread helpers for the unified Inbox (WhatsApp chats + Floq items).
 // Kept dependency-free so Node unit tests (`node --experimental-strip-types --test e2e/inbox.unit.mts`) can import it directly.
 
+import { agentPreviewText } from "./agent-text.ts";
+
 export type InboxItemKind = "agent-message" | "decision" | "approval" | "notification";
 export type InboxItemLevel = "info" | "success" | "warning" | "error";
 
@@ -68,7 +70,7 @@ export interface AgentInboxChat {
 }
 
 const isAgentAttentionItem = (item: InboxItem) => item.kind === "decision" || item.kind === "approval";
-const agentPreview = (item: InboxItem) => (item.body?.replace(/\s+/g, " ").trim() || item.title).slice(0, 200);
+const agentPreview = (item: InboxItem) => (item.body ? agentPreviewText(item.body) : "") || item.title.slice(0, 200);
 
 /** Groups reports and pending requests into one conversation per session. Closed requests do not create rows. */
 export function groupAgentInboxItems(items: readonly InboxItem[]): AgentInboxChat[] {

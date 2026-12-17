@@ -1,4 +1,5 @@
 import { IconCallMissed, IconPhone, IconVideo } from "./icons-bubbles";
+import { agentPreviewText } from "./agent-text";
 import { ChatListSkeleton } from "./skeletons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { IconBrandWhatsapp, IconGavel, IconInfoCircle, IconRobot, IconShieldLock } from "@tabler/icons-react";
@@ -154,7 +155,7 @@ const FloqRow = memo(function FloqRow({
   const title = item.kind === "agent-message" ? (session?.title || item.sessionTitle || item.title) : item.title;
   const preview =
     item.kind === "agent-message"
-      ? [item.title, item.body?.replace(/\s+/g, " ").trim()].filter(Boolean).join(" · ")
+      ? [item.title, item.body ? agentPreviewText(item.body) : ""].filter(Boolean).join(" · ")
       : item.kind === "decision" || item.kind === "approval"
         ? (item.sessionTitle || session?.title || (item.kind === "decision" ? "Decision requested" : "Approval needed"))
         : (item.body?.replace(/\s+/g, " ").trim() || item.sessionTitle || item.category || "Notification");
