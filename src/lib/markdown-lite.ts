@@ -4,7 +4,7 @@ function inline(raw: string): string {
   let s = esc(raw);
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
   s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[\s(])\*([^*\s](?:[^*]*?[^*\s])?)\*(?=$|[\s).,;:!?])/g, "$1<em>$2</em>");
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" rel="noopener noreferrer" target="_blank">$1</a>');
   return s;
 }
@@ -18,7 +18,8 @@ const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const isTableStart = (lines: string[], i: number) => lines[i].includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]) && lines[i + 1].includes("-");
 
 /** Small markdown subset to HTML. All input is escaped first, and only http(s) links are produced, so the output needs no further sanitizing. */
-export function markdownToHtml(src: string): string {
+/** `breaks`: a single newline inside a paragraph is a line break (chat messages), instead of a space. */
+export function markdownToHtml(src: string, options: { breaks?: boolean } = {}): string {
   const out: string[] = [];
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
@@ -62,7 +63,7 @@ export function markdownToHtml(src: string): string {
     const para: string[] = [];
     for (; i < lines.length && lines[i].trim() && !/^(```|#{1,6}\s|>\s?|\s*[-*+]\s+|\s*\d+\.\s+)/.test(lines[i]) && !isTableStart(lines, i); i++) para.push(lines[i]);
     if (!para.length) { para.push(lines[i]); i++; }
-    out.push(`<p>${inline(para.join(" "))}</p>`);
+    out.push(`<p>${para.map(inline).join(options.breaks ? "<br>" : " ")}</p>`);
   }
   return out.join("\n");
 }

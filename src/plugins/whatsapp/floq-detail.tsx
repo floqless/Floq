@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { normalizeAgentText, splitRelayedMessage } from "./agent-text";
 import {
   IconAlertTriangle,
   IconArrowLeft,
@@ -618,12 +619,14 @@ function dayLabel(value: string, now: Date) {
 }
 
 function AgentMessageBubble({ message }: { message: AgentTimelineMessage }) {
-  const html = useMemo(() => markdownToHtml(message.body || ""), [message.body]);
+  const relayed = useMemo(() => splitRelayedMessage(normalizeAgentText(message.body || "")), [message.body]);
+  const html = useMemo(() => markdownToHtml(relayed.text, { breaks: true }), [relayed.text]);
   const date = new Date(message.createdAt);
   const status = message.kind === "progress" && (message.status === "done" || message.status === "blocked") ? message.status.toUpperCase() : "";
   return (
     <div className="wa-agent-msg" data-direction={message.direction === "user" ? "user" : "agent"}>
       <article className="wa-agent-bubble">
+        {relayed.from && <small className="wa-agent-from">From {relayed.from}</small>}
         <div className="wa-md" dangerouslySetInnerHTML={{ __html: html }} />
         {status && <small className="wa-agent-status">{status}</small>}
         <time className="wa-agent-time" dateTime={message.createdAt}>{Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>

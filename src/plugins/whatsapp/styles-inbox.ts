@@ -30,6 +30,7 @@ export const INBOX_CSS = `
 .wa-agent-bubble{max-width:min(78%,680px);padding:9px 11px;border:1px solid var(--wa-line);border-radius:8px;background:var(--wa-panel);color:var(--wa-text);overflow-wrap:anywhere;box-shadow:0 1px 1px color-mix(in srgb,var(--wa-text) 6%,transparent)}
 .wa-agent-msg[data-direction="user"] .wa-agent-bubble{background:var(--wa-active)}
 .wa-agent-bubble .wa-md{font-size:13px;line-height:1.55}
+.wa-agent-from{display:block;margin-bottom:2px;font-size:11.5px;font-weight:600;color:var(--wa-sub)}
 .wa-agent-time{display:block;margin-top:5px;color:var(--wa-sub);font-size:10px;text-align:right}
 .wa-agent-status{display:block;margin-top:4px;color:var(--wa-sub);font-size:10px;letter-spacing:.02em}
 .wa-agent-composer{flex:none;padding:10px 16px;border-top:1px solid var(--wa-line);background:var(--wa-panel)}
