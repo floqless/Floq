@@ -8,6 +8,7 @@ import { formatBytes, kindOfFile, limitLabel, maxBytesFor } from "./composer-uti
 import type { UploadState } from "./attachments";
 import { IconArrowLeft, IconRefresh, IconX, Spinner, IconAlert } from "./icons";
 import { IconChevronLeft, IconChevronRight, IconImageSmall, IconPlusSmall, IconStatus, IconTextT, IconTrashSmall } from "./icons-more";
+import { loadSeenStatusIds, saveSeenStatusIds } from "./status-seen";
 
 export interface StatusItem { id: string; type: "text" | "image" | "video" | "voice"; body: string; background?: string; media: { mime: string; available: boolean } | null; sentAt: string }
 export interface StatusPoster { chatId: string; name: string; phone: string | null; avatar: number | null; isMe: boolean }
@@ -20,11 +21,6 @@ export const STATUS_COLORS = ["#38b42f", "#0d8b78", "#1f7aec", "#8e24aa", "#d433
 const asText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 const fail = (title: string, e: unknown) => toast.error(title, { description: errorCode(e) === "unsupported" ? "This WAHA engine does not support status updates." : asText(e) });
 const bgOf = (i: StatusItem) => i.background || STATUS_COLORS[[...i.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % STATUS_COLORS.length];
-
-// Which updates were looked at (kept in this browser only).
-const SEEN_KEY = "waha-status-seen";
-const loadSeen = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]") as string[]); } catch { return new Set(); } };
-const saveSeen = (s: Set<string>) => { try { localStorage.setItem(SEEN_KEY, JSON.stringify([...s].slice(-400))); } catch { /* private mode */ } };
 
 /** A status file as an object URL (the runtime serves it as base64). */
 function useStatusFile(item: StatusItem | undefined) {
@@ -244,11 +240,11 @@ function StatusComposer({ open, onOpenChange, onPosted }: { open: boolean; onOpe
 
 // ---- list ----
 /** The Status pane: my status, then every contact who posted in the last 24 hours with a ring around the avatar. Opening one plays it full screen. */
-export function StatusView({ onClose }: { onClose?: () => void }) {
-  const { api, features } = useWa();
+export function StatusView({ onClose, initialSeenIds, onStatusSeen }: { onClose?: () => void; initialSeenIds?: Set<string>; onStatusSeen?: (id: string) => void }) {
+  const { api, features, session = "" } = useWa();
   const [groups, setGroups] = useState<StatusGroup[] | null>(null);
   const [error, setError] = useState("");
-  const [seen, setSeen] = useState<Set<string>>(loadSeen);
+  const [seen, setSeen] = useState<Set<string>>(() => initialSeenIds ? new Set(initialSeenIds) : loadSeenStatusIds(session));
   const [playing, setPlaying] = useState<number | null>(null);
   const [composing, setComposing] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -260,7 +256,10 @@ export function StatusView({ onClose }: { onClose?: () => void }) {
   useEffect(() => { if (features.status) void load(); }, [load, features.status]);
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 60_000); return () => clearInterval(t); }, []);
   useWaEvent("status", () => void load());
-  const markSeen = useCallback((id: string) => setSeen((s) => { if (s.has(id)) return s; const n = new Set(s); n.add(id); saveSeen(n); return n; }), []);
+  const markSeen = useCallback((id: string) => {
+    setSeen((s) => { if (s.has(id)) return s; const n = new Set(s); n.add(id); saveSeenStatusIds(session, n); return n; });
+    onStatusSeen?.(id);
+  }, [session, onStatusSeen]);
   const del = async (id: string) => {
     try { await api("/status/delete", { method: "POST", body: { id } }); await load(); toast.success("Status deleted"); }
     catch (e) { fail("Status not deleted", e); throw e; }

@@ -92,8 +92,10 @@ export const MORE_CSS = `
 .wa-root .wa-fab:hover{background:color-mix(in srgb,var(--wa-accent) 88%,#000)}
 .wa-root .wa-fab:focus-visible{outline:2px solid var(--wa-text);outline-offset:2px}
 .wa-fab svg{width:24px;height:24px}
+.wa-status-trigger{position:relative}
+.wa-status-dot{position:absolute;right:7px;top:7px;width:8px;height:8px;border:2px solid var(--wa-solid);border-radius:50%;background:var(--wa-accent)}
 
-.wa-story{position:fixed;inset:0;z-index:60;display:flex;justify-content:center;background:#0a0a0c;color:#fff;outline:0}
+.wa-story{position:absolute;inset:0;z-index:60;display:flex;justify-content:center;background:#0a0a0c;color:#fff;outline:0}
 .wa-story-col{position:relative;display:flex;flex-direction:column;width:min(100%,460px);height:100%;min-height:0}
 .wa-story-bars{display:flex;gap:4px;padding:10px 12px 0}
 .wa-story-bars span{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.3);overflow:hidden}
@@ -102,9 +104,10 @@ export const MORE_CSS = `
 .wa-story-head .wa-ring{width:40px;height:40px;padding:0}
 .wa-story-head .wa-ring-in{border:0;background:transparent}
 .wa-story-head .wa-ring[data-empty="true"] .wa-avatar{width:40px;height:40px;font-size:14px}
-.wa-story-who{flex:1;min-width:0;display:flex;flex-direction:column}
+.wa-story-who{flex:1;min-width:0;display:flex;flex-direction:row;align-items:center;gap:8px}
 .wa-story-who b{font-size:15px;font-weight:600;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wa-story-who time{font-size:12.5px;line-height:16px;color:rgba(255,255,255,.72)}
+.wa-story-who time{flex:none}
 .wa-story-confirm{display:inline-flex;align-items:center;gap:2px;font-size:13px}
 .wa-story .wa-dbtn{height:32px;padding:0 12px;border-radius:999px;border:0;background:transparent;color:#fff;font-size:13.5px;font-weight:500;cursor:pointer}
 .wa-story .wa-dbtn:hover:not(:disabled){background:rgba(255,255,255,.14);color:#fff}
