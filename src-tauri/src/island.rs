@@ -624,18 +624,33 @@ fn apply_region(_: &WebviewWindow, _: u32, _: u32, _: f64) -> Result<(), String>
     Ok(())
 }
 
+/// Size and position in ONE native call. Two calls (set_size, then set_position) left a frame where the
+/// window had its new width at the old x: the capsule jumped sideways and back, seen as a flicker on collapse.
+#[cfg(windows)]
+fn set_frame_atomic(window: &WebviewWindow, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos};
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    unsafe {
+        SetWindowPos(hwnd, None, x, y, width as i32, height as i32, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn set_frame_atomic(window: &WebviewWindow, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+    window.set_size(PhysicalSize::new(width, height)).map_err(|error| error.to_string())?;
+    window.set_position(PhysicalPosition::new(x, y)).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn apply_frame(
     window: &WebviewWindow,
     frame: (i32, i32, u32, u32),
     radius: f64,
 ) -> Result<(), String> {
     let (x, y, width, height) = frame;
-    window
-        .set_size(PhysicalSize::new(width, height))
-        .map_err(|error| error.to_string())?;
-    window
-        .set_position(PhysicalPosition::new(x, y))
-        .map_err(|error| error.to_string())?;
+    set_frame_atomic(window, x, y, width, height)?;
     apply_region(window, width, height, radius)?;
     if let Ok(mut rect) = window.app_handle().state::<IslandRuntime>().1.rect.lock() {
         *rect = Some((x, y, width as i32, height as i32));
