@@ -15,6 +15,10 @@ button, textarea, input { font:inherit; }
 .island-shell { position:absolute; inset:0; overflow:hidden; background:#000; scrollbar-width:none; clip-path:inset(0 0 0 0 round 34px); transition:clip-path 340ms var(--ease); }
 .island.collapsed .island-shell { clip-path:inset(0 var(--ir,110px) calc(100% - 40px) var(--il,110px) round 20px); transition-duration:300ms; }
 .island.island-snap .island-shell { transition:none; }
+/* Settled pill: the box then drops to 40px and the OS window narrows, which changes the numbers of the clip (its bottom inset and the pill insets).
+   A transition here replayed the clip from the old numbers on the new, smaller box: the pill vanished and grew back, seen as a flicker after every collapse.
+   Expanding switches the phase in the same render, so the expand still gets its transition. */
+.island.island-phase-collapsed .island-shell { transition:none; }
 /* An open card that changes height (the next card) follows with its box; during the morph the box never moves. */
 .island.island-phase-open { transition:height 240ms var(--ease); }
 /* The pills: one capsule per group, centered on the window and slid apart / together with translate+width (the shell collapses to the selected one). */

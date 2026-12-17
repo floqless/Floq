@@ -111,7 +111,8 @@ export function useIslandBridge() {
     ...notificationAttention(withThumbs.filter(n => liveNotifications.includes(n.id)), dismissedNotifications),
   ]);
   // Only the newest cards on the island are fetched (not the whole notification history), and only once per message.
-  const mediaWanted = queue.filter(i => i.kind === 'notification' && i.notification.plugin?.media).slice(0, 2).map(i => i.id).join(',');
+  // Read the media part from the ORIGINAL notification: the queued copy only carries media once its thumbnail is ready, so filtering on it never started a fetch.
+  const mediaWanted = queue.filter(i => i.kind === 'notification' && notifications.find(x => x.id === i.id)?.plugin?.media).slice(0, 2).map(i => i.id).join(',');
   useEffect(() => {
     if (!client || !mediaWanted) return;
     for (const id of mediaWanted.split(',')) {
