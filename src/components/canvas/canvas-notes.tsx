@@ -438,6 +438,7 @@ export function useCanvasNotes(client: RuntimeClient | null, projectId: string |
       }
       return merged.map((node) => {
         const note = node.data.note;
+        if (isBusy(note.id)) return node; // being dragged or resized: keep the live position
         if (node.position.x === note.x && node.position.y === note.y && node.width === note.w && node.height === note.h) return node;
         return { ...node, position: { x: note.x, y: note.y }, width: note.w, height: note.h };
       });
