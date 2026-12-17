@@ -45,6 +45,20 @@ export const dismissAfterMs = (n: Pick<AppNotification, 'level' | 'plugin'>): nu
 const AVATAR_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
 /** Only an inline image ever reaches an <img> of the island: no remote URL, no SVG. */
 export const safeAvatar = (avatar: string | null | undefined): string | null => (typeof avatar === 'string' && avatar.length <= 48_000 && AVATAR_RE.test(avatar) ? avatar : null);
+/** Photo, sticker and video-poster thumbnails (avatar-thumb.ts) are inline too, up to this long. */
+export const MAX_MEDIA_THUMB_CHARS = 120_000;
+const THUMB_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+export const safeThumb = (thumb: string | null | undefined): string | null => (typeof thumb === 'string' && thumb.length <= MAX_MEDIA_THUMB_CHARS && THUMB_RE.test(thumb) ? thumb : null);
+const MEDIA_KINDS = ['image', 'sticker', 'video'] as const;
+const dim = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 400 ? Math.round(v) : null);
+export const MAX_MEDIA_CAPTION_CHARS = 240;
+/** What the island draws of a message's media: kind, a safe inline thumbnail, its size, and the caption. Without a usable thumbnail there is no media (the card shows the text). The media id never leaves the main window. */
+export function safeMedia(media: { kind?: unknown; thumb?: unknown; width?: unknown; height?: unknown; caption?: unknown } | null | undefined): { kind: 'image' | 'sticker' | 'video'; thumb: string; width: number; height: number; caption: string | null } | null {
+  if (!media || typeof media !== 'object') return null;
+  const kind = MEDIA_KINDS.find(k => k === media.kind), thumb = safeThumb(media.thumb as string), width = dim(media.width), height = dim(media.height);
+  if (!kind || !thumb || !width || !height) return null;
+  return { kind, thumb, width, height, caption: typeof media.caption === 'string' && media.caption.trim() ? capText(media.caption, MAX_MEDIA_CAPTION_CHARS) : null };
+}
 /** Up to two initials of a name, for the avatar fallback. */
 /** Up to two initials of a name, for the avatar fallback. A bare phone number gets "#". */
 export const initials = (name: string): string => {
@@ -88,7 +102,7 @@ export function capAttention<T extends { kind: string }>(items: T[]): T[] {
     if (item.kind === 'notification' && notification) {
       const p = notification.plugin;
       const audio = p?.audio ? { audio: { duration: typeof p.audio.duration === 'number' && Number.isFinite(p.audio.duration) && p.audio.duration > 0 ? p.audio.duration : null, waveform: Array.isArray(p.audio.waveform) && p.audio.waveform.length <= 64 && p.audio.waveform.every(v => typeof v === 'number' && Number.isFinite(v)) ? p.audio.waveform.map(v => Math.min(1, Math.max(0, v))) : null } } : {};
-      const plugin = p ? { plugin: { ...p, ...audio, name: capText(p.name, 60), subtitle: p.subtitle && capText(p.subtitle, 80), avatar: safeAvatar(p.avatar), actions: p.actions.slice(0, 4).map(a => ({ ...a, label: capText(a.label, 40), ...(a.input ? { input: { placeholder: capText(a.input.placeholder ?? '', 80) } } : {}) })) } } : {};
+      const plugin = p ? { plugin: { ...p, ...audio, name: capText(p.name, 60), subtitle: p.subtitle && capText(p.subtitle, 80), avatar: safeAvatar(p.avatar), media: safeMedia(p.media), actions: p.actions.slice(0, 4).map(a => ({ ...a, label: capText(a.label, 40), ...(a.input ? { input: { placeholder: capText(a.input.placeholder ?? '', 80) } } : {}) })) } } : {};
       return { ...item, notification: { ...notification, title: capText(notification.title, MAX_NOTIFICATION_TITLE_CHARS), body: notification.body && capText(notification.body, MAX_NOTIFICATION_BODY_CHARS), ...plugin } };
     }
     const approval = (item as unknown as { approval?: ApprovalRequest }).approval;

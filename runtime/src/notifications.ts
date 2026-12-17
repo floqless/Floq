@@ -17,7 +17,10 @@ export type NotificationPlugin = {
   target: { view: string; params: Record<string, string> } | null;
   /** An audio attachment (a voice note): the island card shows a player. The bytes come from GET /v1/notifications/:id/audio. */
   audio?: NotificationAudio;
+  /** A photo, sticker or video the message carries: the plugin's message id (the app fetches the file through the plugin's own media route) and the caption. */
+  media?: NotificationMedia;
 };
+export type NotificationMedia = { kind: 'image' | 'sticker' | 'video'; id: string; width: number | null; height: number | null; caption: string | null };
 /** Seconds, and up to 64 bar heights from 0 to 1; either may be unknown (the player then reads them from the file). */
 export type NotificationAudio = { duration: number | null; waveform: number[] | null };
 export type NotificationPluginPrivate = { route: string | null; data: unknown; audioRoute?: string | null; audioPlayed?: boolean };
@@ -113,8 +116,16 @@ export function cleanPluginNote(input: PluginNotificationInput): { plugin: Notif
       ? (a.waveform as number[]).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 100) / 100) : null;
     audio = { duration, waveform }; audioRoute = a.route; audioPlayed = a.played === true;
   }
+  let media: NotificationMedia | null = null;
+  if (n.media !== undefined && n.media !== null) {
+    const m = n.media as Record<string, unknown>;
+    const size = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 20000 ? Math.round(v) : null);
+    if (typeof m === 'object' && (m.kind === 'image' || m.kind === 'sticker' || m.kind === 'video') && typeof m.id === 'string' && m.id && m.id.length <= 200 && !/[\u0000-\u001f\u007f]/.test(m.id)) {
+      media = { kind: m.kind, id: m.id, width: size(m.width), height: size(m.height), caption: text(m.caption, 240) };
+    } // a media part that is not valid is dropped: the card keeps its text
+  }
   return {
-    plugin: { id: input.plugin.id, name: cleanDecisionText(input.plugin.name, 60), icon: input.plugin.icon ?? null, kind: 'message', subtitle: text(n.subtitle, 120), avatar, tag, actions, target, ...(audio ? { audio } : {}) },
+    plugin: { id: input.plugin.id, name: cleanDecisionText(input.plugin.name, 60), icon: input.plugin.icon ?? null, kind: 'message', subtitle: text(n.subtitle, 120), avatar, tag, actions, target, ...(audio ? { audio } : {}), ...(media ? { media } : {}) },
     priv: { route, data, ...(audio ? { audioRoute, audioPlayed } : {}) },
   };
 }

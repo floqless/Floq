@@ -18,6 +18,15 @@ const AUDIO_ROUTE = "/notify/audio";
 export const AUDIO_RETRY_MS = [350, 900, 2000];
 /** The host serves audio up to 32 MiB; a longer recording opens in the chat instead. */
 const AUDIO_MAX_BYTES = 30 * 1024 * 1024;
+/** A photo, a still sticker or a video can show a thumbnail on the card; the app fetches the file with the message id. An animated Lottie sticker, a GIF and a file WhatsApp lost stay text. */
+const MEDIA_THUMB_MAX_BYTES = 16 * 1024 * 1024;
+export function mediaOf(m: Parsed, caption: string): { kind: "image" | "sticker" | "video"; id: string; width?: number; height?: number; caption: string } | undefined {
+  const x = m.media;
+  if (!x || x.error || !m.msgId || (x.size && x.size > MEDIA_THUMB_MAX_BYTES)) return undefined;
+  const kind = m.type === "image" && /^image\//.test(x.mime || "image/jpeg") ? "image" : m.type === "sticker" && !x.lottie && /^image\//.test(x.mime) ? "sticker" : m.type === "video" && !x.gif ? "video" : null;
+  if (!kind) return undefined;
+  return { kind, id: m.msgId, ...(x.width ? { width: x.width } : {}), ...(x.height ? { height: x.height } : {}), caption };
+}
 const isAudio = (m: Parsed) => (m.type === "ptt" || m.type === "audio") && !!m.media && !m.media.error && !(m.media.size && m.media.size > AUDIO_MAX_BYTES);
 
 interface HostNotify {
@@ -87,6 +96,9 @@ export function notifierOf(core: Core, identity: Identity): Notifier {
       const tag = tagOf(scope, chatId);
       // A voice note or an audio file plays from the island: the card gets a player and the host fetches the file through AUDIO_ROUTE.
       const audio = isAudio(m) && m.msgId ? { route: AUDIO_ROUTE, played: true, ...(m.media!.duration && m.media!.duration > 0 ? { duration: m.media!.duration } : {}) } : undefined;
+      // The caption under a photo: its text, led by the sender in a group (the card shows the sender in the header otherwise).
+      const text = m.body.replace(/\s+/g, " ").trim().slice(0, 300);
+      const media = mediaOf(m, isGroup(chatId) && who ? (text ? `${who}: ${text}` : who) : text);
       try {
         await host.notify!(owner, {
           // A group message reads as the group's: its name is the title (and the collapsed pill), the sender leads the text, "Group" says what it is.
@@ -95,7 +107,7 @@ export function notifierOf(core: Core, identity: Identity): Notifier {
             : { title: who || "New message", body: previewOf(m), subtitle: account || undefined }),
           kind: "message", avatar, tag,
           actions: [{ id: "reply", label: "Reply", input: { placeholder: isGroup(chatId) && group ? `Message ${group}`.slice(0, 80) : "Message" } }, { id: "read", label: "Mark read" }],
-          actionRoute: ACTION_ROUTE, data: { session, chatId, ...(audio ? { msgId: m.msgId } : {}) }, ...(audio ? { audio } : {}), target: { view: "inbox", params: { chat: chatId, session } },
+          actionRoute: ACTION_ROUTE, data: { session, chatId, ...(audio ? { msgId: m.msgId } : {}) }, ...(audio ? { audio } : {}), ...(media ? { media } : {}), target: { view: "inbox", params: { chat: chatId, session } },
         });
         live.add(tag);
         return "sent";

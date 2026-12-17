@@ -9,7 +9,13 @@ export type NotificationPlugin = {
   target: { view: string; params: Record<string, string> } | null;
   /** An audio attachment (a voice note): seconds and bar heights (0 to 1) when the plugin knows them. The bytes come from the runtime. */
   audio?: { duration: number | null; waveform: number[] | null };
+  /**
+   * A photo, sticker or video the message carries. `id` is the plugin's message id (the main window fetches the file with it); the main window adds
+   * `thumb` (a small inline image) before the notification goes to the island, which only ever sees thumb, size and caption.
+   */
+  media?: NotificationMedia | null;
 };
+export type NotificationMedia = { kind: "image" | "sticker" | "video"; id: string; width: number | null; height: number | null; caption?: string | null; thumb?: string | null };
 export type AppNotification = {
   id: string;
   userId: string;

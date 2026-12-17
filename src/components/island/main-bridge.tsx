@@ -6,9 +6,45 @@ import { markApprovalOutcome, removeApproval, useApprovalState } from '@/lib/app
 import { useAttentionState } from '@/lib/attention';
 import { useNotifications } from '@/components/notifications/notifications-provider';
 import { useNotificationAction } from '@/components/notifications/use-notification-action';
+import type { AppNotification } from '@/lib/notifications';
 import { NotificationAudio } from './notification-audio';
-import { makeThumbnail, needsThumbnail } from '@/lib/avatar-thumb';
+import { makeThumbnail, needsThumbnail, thumbFromImage, thumbFromVideo, MEDIA_SOURCE_MAX_BYTES, type MediaThumb } from '@/lib/avatar-thumb';
 import { dismissAfterMs, MAX_REPLY_CHARS, notificationAttention, capAttention, deferEmptySnapshot, EMPTY_DEFER_AFTER_ANSWER_MS, EMPTY_DEFER_MS, orderAttention, sameSnapshotContent, validAnswers, type AttentionItem, type IslandAudioState, type IslandIntent, type IslandSnapshot } from '@/lib/island-contract';
+
+const MEDIA_RETRY_MS = [800, 2000, 5000];
+/** Thumbnails by notification id, kept for the session: a snapshot never refetches a file (null: unavailable, the card keeps its text). */
+const mediaThumbs = new Map<string, Promise<MediaThumb | null>>();
+function b64Blob(data: string, mime: string): Blob {
+  const bin = atob(data), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+/** The island has no session of its own, so this window fetches the file through the plugin's media route (as the inbox does) and shrinks it. */
+function loadMediaThumb(client: NonNullable<ReturnType<typeof useRuntime>['client']>, n: AppNotification): Promise<MediaThumb | null> {
+  const hit = mediaThumbs.get(n.id);
+  if (hit) return hit;
+  const p = n.plugin!, media = p.media!;
+  const session = p.target?.params.session;
+  const path = '/media?id=' + encodeURIComponent(media.id) + (session ? '&session=' + encodeURIComponent(session) : '');
+  const job = (async () => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const r = await client.pluginFetch<{ mime: string; size?: number; data: string }>(p.id, path);
+        if (!r || typeof r.data !== 'string' || (r.size ?? 0) > MEDIA_SOURCE_MAX_BYTES) return null;
+        const blob = b64Blob(r.data, r.mime || 'application/octet-stream');
+        if (media.kind === 'video') return /^video\//.test(blob.type) ? await thumbFromVideo(blob) : null;
+        return /^image\//.test(blob.type) ? await thumbFromImage(blob, media.kind) : null;
+      } catch (e) {
+        const status = (e as { status?: number } | null)?.status;
+        if (status === 404 || attempt >= MEDIA_RETRY_MS.length) return null;
+        await new Promise(r => setTimeout(r, MEDIA_RETRY_MS[attempt]));
+      }
+    }
+  })();
+  if (mediaThumbs.size >= 50) mediaThumbs.delete(mediaThumbs.keys().next().value as string);
+  mediaThumbs.set(n.id, job);
+  return job;
+}
 
 export function useIslandBridge() {
   const { client } = useRuntime();
@@ -60,12 +96,30 @@ export function useIslandBridge() {
       void makeThumbnail(avatar).then(url => setThumbs(old => (n.id in old ? old : { ...old, [n.id]: url })));
     }
   }, [notifications]);
-  const withThumbs = notifications.map(n => (n.plugin && needsThumbnail(n.plugin.avatar) ? { ...n, plugin: { ...n.plugin, avatar: thumbs[n.id] ?? null } } : n));
+  const [mediaReady, setMediaReady] = useState<Record<string, MediaThumb | null>>({});
+  const withThumbs = notifications.map(n => {
+    if (!n.plugin) return n;
+    const avatar = needsThumbnail(n.plugin.avatar) ? (thumbs[n.id] ?? null) : n.plugin.avatar;
+    // The island only gets a media part once its thumbnail is ready; until then (or when the file is unavailable) the card shows the text.
+    const m = n.plugin.media, ready = m && mediaReady[n.id];
+    const media = m && ready ? { ...m, thumb: ready.thumb, width: ready.width, height: ready.height } : null;
+    return avatar === n.plugin.avatar && media === (n.plugin.media ?? null) ? n : { ...n, plugin: { ...n.plugin, avatar, media } };
+  });
   const queue: AttentionItem[] = orderAttention([
     ...approvals.filter(a => a.state === 'pending').map(a => ({kind:'approval' as const, id:a.approval.id, createdAt:a.approval.createdAt, approval:a.approval})),
     ...decisions.map(d => ({kind:'decision' as const, id:d.id, createdAt:d.createdAt, decision:d})),
     ...notificationAttention(withThumbs.filter(n => liveNotifications.includes(n.id)), dismissedNotifications),
   ]);
+  // Only the newest cards on the island are fetched (not the whole notification history), and only once per message.
+  const mediaWanted = queue.filter(i => i.kind === 'notification' && i.notification.plugin?.media).slice(0, 2).map(i => i.id).join(',');
+  useEffect(() => {
+    if (!client || !mediaWanted) return;
+    for (const id of mediaWanted.split(',')) {
+      const n = notifications.find(x => x.id === id);
+      if (!n?.plugin?.media || id in mediaReady) continue;
+      void loadMediaThumb(client, n).then(thumb => setMediaReady(old => (id in old ? old : { ...old, [id]: thumb })));
+    }
+  }, [mediaWanted, client]);
   const notificationKey = queue.filter(i => i.kind === 'notification').map(i => i.id).join(',');
   useEffect(() => {
     if (!notificationsLoaded) return;

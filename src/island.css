@@ -162,6 +162,16 @@ button.island-notification-action { background:var(--level); color:#0b0b0c; }
 .island-avatar-small { width:20px; height:20px; font-size:9px; }
 .island-message .island-card-header { align-items:flex-start; }
 .island-message .island-notification-main:disabled { cursor:default; }
+/* A photo, sticker or video of a message: the thumbnail box is reserved from its width and height (no jump when the image decodes), in line with the text column. */
+.island-media { display:grid; gap:6px; justify-items:start; margin:10px 0 0 48px; }
+.island-media-thumb { all:unset; box-sizing:border-box; position:relative; display:block; max-width:100%; border-radius:14px; overflow:hidden; cursor:pointer; background:#1c1c1e; }
+.island-media-thumb:disabled { cursor:default; }
+.island-media-thumb:focus-visible { outline:2px solid var(--island-accent); outline-offset:2px; }
+.island-media-thumb img { display:block; width:100%; height:100%; object-fit:cover; }
+.island-media-sticker .island-media-thumb { background:none; border-radius:0; overflow:visible; }
+.island-media-sticker .island-media-thumb img { object-fit:contain; }
+.island-media-play { position:absolute; inset:0; margin:auto; width:38px; height:38px; border-radius:50%; display:grid; place-items:center; color:#fff; background:rgba(0,0,0,.55); backdrop-filter:blur(6px); }
+.island-media-caption { max-width:100%; }
 .island-reply { display:flex; align-items:center; gap:8px; margin-top:12px; }
 .island-reply input { flex:1; min-width:0; height:36px; border:1px solid rgba(255,255,255,.1); border-radius:18px; padding:0 14px; color:#fff; background:#1c1c1e; outline:none; }
 .island-reply input::placeholder { color:#8e8e93; }

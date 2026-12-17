@@ -354,3 +354,34 @@ test("the chat list carries what the row preview needs about the last message: a
   assert.equal(row.lastType, "ptt");
   assert.equal(row.lastDetail.duration, 83);
 });
+
+test("a photo, a still sticker and a video carry what the island needs for a thumbnail; GIFs, Lottie stickers and lost files stay text", async () => {
+  const h = await start();
+  const send = (id, type, media, extra = {}) => h.message({ id, from: A, fromMe: false, body: "", notifyName: "Marina Duarte", type, hasMedia: true, media, ...extra });
+  await send("false_" + A + "_PH1", "image", { url: "http://waha/api/files/p.jpg", mimetype: "image/jpeg", filename: "p.jpg" }, { body: "olha isso", _data: { width: 800, height: 600 } });
+  await send("false_" + A + "_ST1", "sticker", { url: "http://waha/api/files/s.webp", mimetype: "image/webp", filename: "s.webp" });
+  await send("false_" + A + "_VD1", "video", { url: "http://waha/api/files/v.mp4", mimetype: "video/mp4", filename: "v.mp4" });
+  await send("false_" + A + "_VD2", "video", { url: "http://waha/api/files/g.mp4", mimetype: "video/mp4", filename: "g.mp4" }, { _data: { isGif: true } });
+  await send("false_" + A + "_PH2", "image", { mimetype: "image/jpeg", filename: "x.jpg", error: "gone" });
+  await h.idle();
+  const by = (k) => h.notes.filter((n) => n.media?.kind === k);
+  assert.equal(by("image").length, 1);
+  const photo = by("image")[0];
+  assert.equal(photo.media.caption, "olha isso");
+  assert.equal(typeof photo.media.id, "string");
+  assert.ok(photo.media.id.length > 0);
+  assert.equal(by("sticker").length, 1);
+  assert.equal(by("video").length, 1, "a GIF is not a video poster");
+  assert.equal(h.notes.filter((n) => !n.media).length, 2, "the GIF and the lost file keep only their text");
+  assert.deepEqual(h.notes.find((n) => n.media?.kind === "sticker").media.caption, "");
+});
+
+test("the host keeps a valid media part and drops a bad one", async () => {
+  const { cleanPluginNote } = await import("../../dist/notifications.js");
+  const input = (media) => ({ plugin: { id: "whatsapp", name: "WhatsApp", views: ["inbox"] }, note: { title: "t", media } });
+  assert.deepEqual(cleanPluginNote(input({ kind: "image", id: "abc", width: 800, height: 600, caption: "oi" })).plugin.media, { kind: "image", id: "abc", width: 800, height: 600, caption: "oi" });
+  assert.equal(cleanPluginNote(input({ kind: "document", id: "abc" })).plugin.media, undefined);
+  assert.equal(cleanPluginNote(input({ kind: "image", id: "" })).plugin.media, undefined);
+  assert.equal(cleanPluginNote(input({ kind: "image", id: "a\nb" })).plugin.media, undefined);
+  assert.equal(cleanPluginNote(input({ kind: "image", id: "abc", width: -3 })).plugin.media.width, null);
+});

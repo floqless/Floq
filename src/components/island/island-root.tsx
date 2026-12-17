@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { acceptSnapshot, validAnswers, initials, safeAvatar, MAX_REPLY_CHARS, groupAttentionItems, type AttentionGroup, type AttentionItem, type DecisionAnswer, type IslandAudioOp, type IslandAudioState, type IslandIntent, type IslandSnapshot } from '@/lib/island-contract';
-import { IconShieldQuestion, IconMessageQuestion, IconChevronLeft, IconChevronRight, IconCheck, IconLoader2, IconX, IconSend2 } from '@tabler/icons-react';
+import { acceptSnapshot, validAnswers, initials, safeAvatar, safeMedia, MAX_REPLY_CHARS, groupAttentionItems, type AttentionGroup, type AttentionItem, type DecisionAnswer, type IslandAudioOp, type IslandAudioState, type IslandIntent, type IslandSnapshot } from '@/lib/island-contract';
+import { IconShieldQuestion, IconMessageQuestion, IconChevronLeft, IconChevronRight, IconCheck, IconLoader2, IconX, IconSend2, IconPlayerPlayFilled } from '@tabler/icons-react';
 import { riskLevel, RISK_LABEL, actorLabel } from '@/lib/approval-format';
 import type { DecisionView } from '@/lib/runtime/types';
 import { levelMeta } from '@/components/notifications/level';
@@ -50,16 +50,25 @@ function MessageCard({ notification, disabled, busy, draft, setDraft, send: disp
   const others = plugin.actions.filter(a => a !== reply);
   const text = draft.trim();
   const submit = () => { if (reply && text && !disabled) act(reply.id, text); };
+  // A photo, sticker or video shows as its thumbnail (the island only gets one when it is ready); the caption goes under it and replaces the "Photo" text.
+  const media = plugin.media?.thumb ? safeMedia(plugin.media) : null;
   return <div className="island-notification island-message" data-kind="message">
     <div className="island-card-header">
       <Avatar src={plugin.avatar} name={notification.title}/>
       <button type="button" className="island-notification-main" disabled={!plugin.target} onClick={() => dispatch('open')} aria-label={`${plugin.name}: message from ${notification.title}${plugin.target ? '. Open chat in Floq' : ''}`}>
         <span className="island-notification-kind">{plugin.name}{plugin.subtitle ? ` · ${plugin.subtitle}` : ''}</span>
         <strong className="island-notification-title">{notification.title}</strong>
-        {notification.body && <span className="island-notification-body">{notification.body}</span>}
+        {notification.body && !media && <span className="island-notification-body">{notification.body}</span>}
       </button>
       <div className="island-header-actions"><button type="button" className="island-circle" aria-label="Dismiss notification" onClick={() => dispatch('dismiss')}><IconX size={18}/></button></div>
     </div>
+    {media && <div className={'island-media island-media-' + media.kind}>
+      <button type="button" className="island-media-thumb" disabled={!plugin.target} onClick={() => dispatch('open')} aria-label={`${media.kind === 'image' ? 'Photo' : media.kind === 'video' ? 'Video' : 'Sticker'} from ${notification.title}${plugin.target ? '. Open chat in Floq' : ''}`} style={{ width: media.width, aspectRatio: `${media.width} / ${media.height}` } as CSSProperties}>
+        <img src={media.thumb} width={media.width} height={media.height} alt="" draggable={false}/>
+        {media.kind === 'video' && <span className="island-media-play" aria-hidden="true"><IconPlayerPlayFilled size={18}/></span>}
+      </button>
+      {media.caption && <span className="island-notification-body island-media-caption">{media.caption}</span>}
+    </div>}
     {plugin.audio && <IslandAudio id={notification.id} label={notification.body && notification.body.length <= 40 ? notification.body : 'Audio'} meta={plugin.audio} state={audio} send={sendAudio}/>}
     {reply && <form className="island-reply" onSubmit={e => { e.preventDefault(); submit(); }}>
       <input type="text" value={draft} maxLength={MAX_REPLY_CHARS} disabled={disabled} placeholder={reply.input?.placeholder || reply.label} aria-label={`${reply.label} to ${notification.title}`} autoComplete="off" spellCheck onFocus={() => dispatch('hold')} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); submit(); } }}/>
