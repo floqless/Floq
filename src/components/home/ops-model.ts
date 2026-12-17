@@ -64,7 +64,7 @@ export function toOpsViewModel(stats: OpsStats, sessions: SessionSummary[], proj
   const toolCalls = stats.tools.reduce((sum, tool) => sum + tool.calls, 0);
   const toolErrors = stats.tools.reduce((sum, tool) => sum + tool.errors, 0);
   const pending = stats.ops.decisions.pending + stats.ops.approvals.pending;
-  const waitParts = [stats.ops.decisions.pending ? `${stats.ops.decisions.pending} decisions` : "", stats.ops.approvals.pending ? `${stats.ops.approvals.pending} approvals` : ""].filter(Boolean);
+  const waitParts = [stats.ops.decisions.pending ? `${stats.ops.decisions.pending} ${stats.ops.decisions.pending === 1 ? "decision" : "decisions"}` : "", stats.ops.approvals.pending ? `${stats.ops.approvals.pending} ${stats.ops.approvals.pending === 1 ? "approval" : "approvals"}` : ""].filter(Boolean);
   const headroom = pickLowestHeadroom(usage);
   const maxModel = Math.max(0, ...stats.byModel.map((m) => m.totalTokens));
   const maxProject = Math.max(0, ...stats.byProject.map((p) => p.totalTokens));
@@ -77,7 +77,7 @@ export function toOpsViewModel(stats: OpsStats, sessions: SessionSummary[], proj
       { label: `${stats.ops.agents.running} running · ${stats.ops.agents.sleeping} sleeping`, value: String(stats.ops.agents.running + stats.ops.agents.sleeping), tone: "" },
       { label: "Failed in range", value: String(stats.ops.failedInRange), tone: stats.ops.failedInRange ? "bad" : "" },
       { label: "Median answer time", value: duration(median(stats.ops.decisions.medianAnswerSeconds, stats.ops.approvals.medianAnswerSeconds)), tone: "" },
-      { label: `${toolCalls.toLocaleString()} tool calls · ${toolCalls ? (toolErrors / toolCalls * 100).toFixed(1) : "0.0"}% errors`, value: toolCalls.toLocaleString(), tone: "" },
+      { label: `Tool calls · ${toolCalls ? (toolErrors / toolCalls * 100).toFixed(1) : "0.0"}% errors`, value: toolCalls.toLocaleString(), tone: "" },
     ],
     events: [
       { kind: "ok", text: `${stats.ops.createdInRange} agents created in range`, at: "" },

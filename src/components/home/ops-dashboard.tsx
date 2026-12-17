@@ -119,14 +119,14 @@ export function OpsDashboard({ data, range = "7d", onRangeChange, projectPicker,
                     </div>
                 </Section>
 
-                <Section title="Usage limits" aside={<span className="text-xs text-muted-foreground">All accounts</span>}>
+                <Section title="Usage limits" aside={<span className="text-xs text-muted-foreground">Active accounts</span>}>
                     <ul className="home-card grid gap-4 rounded-2xl border px-3.5 py-3">
                         {data.windows.map((w) => (
                             <li key={w.provider} className="grid gap-2">
                                 <span className="flex items-center gap-2 text-[13px] font-medium"><ProviderIcon provider={w.provider as ProviderId} className="size-4" />{PROVIDER_LABEL[w.provider as ProviderId]}{w.note && <span className="ml-auto rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">{w.note}</span>}</span>
                                 {w.rows.map((r) => (
                                     <span key={r.label} className="grid grid-cols-[minmax(0,104px)_minmax(0,1fr)_auto] items-center gap-2.5 pl-6 text-xs text-muted-foreground">
-                                        <span className="truncate">{r.label}</span><Meter value={r.used} provider={w.provider} tone={r.used >= 75 ? "warn" : undefined} /><span className="w-14 text-right tabular-nums">{r.used}% {r.window}</span>
+                                        <span className="truncate">{r.label}</span><Meter value={r.used} provider={w.provider} tone={r.used >= 75 ? "warn" : undefined} /><span className="w-10 text-right tabular-nums" title={r.window}>{r.used}%</span>
                                     </span>
                                 ))}
                             </li>
