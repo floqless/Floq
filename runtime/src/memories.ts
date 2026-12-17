@@ -19,7 +19,8 @@ export type MemoryType = (typeof MEMORY_TYPES)[number];
 export type MemoryScope = "project" | "user";
 export type MemoryActor = "agent" | "user" | "system";
 
-export const MEMORY_MAX_TEXT = 4000;
+/** Same cap as a canvas note (its textarea allows 20,000): a card is a memory, so any card text must fit. */
+export const MEMORY_MAX_TEXT = 20_000;
 export const MEMORY_MAX_TITLE = 200;
 export const MEMORY_MAX_PER_PROJECT = 2000;
 export const MERGE_MAX_DISTANCE = 0.08; // cosine similarity >= 0.92

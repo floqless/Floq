@@ -6,7 +6,7 @@ import type { Memory, MemoryType } from "@/lib/runtime/types";
 export { relativeTime };
 
 export const MEMORY_TYPES: MemoryType[] = ["fact", "decision", "procedure", "episode"];
-export const MAX_TEXT = 4000;
+export const MAX_TEXT = 20_000;
 
 /** Fill colour of a memory type: the Floq palette (src/lib/robot-avatar.ts), defined for light and dark in index.css. */
 export const typeColor = (type: MemoryType): string => `var(--mem-${type})`;
