@@ -17,6 +17,12 @@ export function parseClaudeUsage(text: string): UsageTurn[] {
     let row: Record<string, any>;
     try { row = JSON.parse(line); } catch { continue; }
     const message = obj(row.message);
+    if (row.type === "user" && Array.isArray(message.content)) {
+      // Tool results come back in user records; count failed ones as tool errors (no tokens, not an assistant turn).
+      const errors = message.content.filter((x: any) => x?.type === "tool_result" && x?.is_error === true).length;
+      if (errors) result.push({ at: String(row.timestamp ?? new Date(0).toISOString()), model: "unknown", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, toolCalls: 0, toolErrors: errors, assistantTurn: false, deduplicationKey: "err:" + String(row.uuid ?? "") });
+      continue;
+    }
     if (row.type !== "assistant" || !message.usage) continue;
     const identity = `${message.id ?? row.uuid ?? ""}:${row.requestId ?? row.request_id ?? ""}`;
     if (identity !== ":" && seen.has(identity)) continue;
@@ -199,7 +205,7 @@ export async function getOpsStats(input: { userId: string; range: OpsStatsRange;
     const row=d.rows[0]; output.ops.decisions={pending:Number(row.pending),answeredInRange:Number(row.answered),medianAnswerSeconds:row.median==null?null:Number(row.median)};
   } catch { /* installations before decisions migration */ }
   try {
-    const a=await input.pool.query("SELECT count(*) FILTER (WHERE status='pending')::int pending,count(*) FILTER (WHERE status='granted' AND decided_at >= $2 AND decided_at < $3)::int granted,count(*) FILTER (WHERE status='denied' AND decided_at >= $2 AND decided_at < $3)::int denied, percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM (decided_at-created_at))) FILTER (WHERE status IN ('granted','denied') AND decided_at >= $2 AND decided_at < $3) median FROM agent_approvals WHERE user_id=$1", [input.userId,from,to]);
+    const a=await input.pool.query("SELECT count(*) FILTER (WHERE status='pending')::int pending,count(*) FILTER (WHERE status IN ('granted','consumed') AND decided_at >= $2 AND decided_at < $3)::int granted,count(*) FILTER (WHERE status='denied' AND decided_at >= $2 AND decided_at < $3)::int denied, percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM (decided_at-created_at))) FILTER (WHERE status IN ('granted','consumed','denied') AND decided_at >= $2 AND decided_at < $3) median FROM agent_approvals WHERE user_id=$1", [input.userId,from,to]);
     const row=a.rows[0]; output.ops.approvals={pending:Number(row.pending),grantedInRange:Number(row.granted),deniedInRange:Number(row.denied),medianAnswerSeconds:row.median==null?null:Number(row.median)};
   } catch { /* installations before approvals migration */ }
   responseCache.set(cacheKey,{at:Date.now(),value:output});
