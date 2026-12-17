@@ -280,7 +280,7 @@ test("each unavailable step is skipped; the first ready destination gets a fresh
   assert.deepEqual(f.calls.proceeded, [], "the handoff prompt is the next message");
   const none = chainFixture(["claude", "opencode"], {});
   await none.service.inspect(none.started);
-  assert.deepEqual([none.log, none.recorded], [[], []]);
+  assert.deepEqual([none.log, none.recorded], [["parent"], []], "nothing took over: only the parent is told that every login is exhausted");
 });
 
 test("a destination that fails to start is marked ineffective, the agent comes back and the next step is tried", async () => {
@@ -348,4 +348,43 @@ test("model ladder walks past entries that fail with invalid_model until one suc
   assert.deepEqual(f.log, ["try:gpt-6.1-terra", "try:gpt-6-luna", "parent"]);
   assert.deepEqual(f.recorded[0]!.current, { kind: "model", model: "gpt-6-luna" });
   assert.deepEqual(f.calls.proceeded, ["primary"]);
+});
+
+test("a second limit on the account it switched to keeps switching to the next login", async () => {
+  const { service, calls, started, host } = fixture();
+  await service.inspect(started);
+  assert.deepEqual(calls.switches, [second]);
+  // The resumed launch (new process, same agent) hits the limit again a few minutes later.
+  const resumed = { id: started.id, userId: "user", provider: "codex", codexAccountId: second, startedAtMs: now + 1, lastInputAt: now + 2, isAlive: true } as unknown as Session;
+  const turn = (name: string) => JSON.stringify({ timestamp: new Date(now + 180_000).toISOString(), type: "event_msg", payload: { type: "task_complete", turn_id: name, error: { codex_error_info: "usage_limit_exceeded" } } });
+  host.readTranscript = () => ({ stamp: "9", text: turn("turn-2") });
+  host.proceed = async (session) => { calls.proceeded.push(session.codexAccountId!); };
+  await service.inspect(resumed);
+  assert.deepEqual(calls.switches, [second, third]);
+});
+
+test("when every login is exhausted it says so once, keeps checking, and switches when one has room again", async () => {
+  const f = fixture();
+  let clock = now + 500;
+  const messages: string[] = [];
+  let room = false;
+  f.host.hasRoom = async () => room;
+  f.host.resetsAt = async (_user, id) => id === "primary" ? "2026-12-14T15:00:00Z" : null;
+  f.host.exhausted = async (_session, text) => { messages.push(text); };
+  const service = new CodexAccountFallback(f.host, () => clock);
+  await service.inspect(f.started);
+  assert.deepEqual(f.calls.switches, []);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0]!, /primary hit its usage limit \(resets 2026-12-14T15:00:00Z\)/);
+  assert.match(messages[0]!, new RegExp(second));
+  clock += 30_000; // before the retry interval: nothing happens
+  await service.inspect(f.started);
+  assert.deepEqual(f.calls.switches, []);
+  clock += 60_000;
+  await service.inspect(f.started);
+  assert.equal(messages.length, 1, "announced once per failure");
+  room = true;
+  clock += 60_000;
+  await service.inspect(f.started);
+  assert.deepEqual(f.calls.switches, [second]);
 });

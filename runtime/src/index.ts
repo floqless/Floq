@@ -220,6 +220,7 @@ manager.codexAccountFallback = new CodexAccountFallback({
     { codexAccountId: to, fromCodexAccountId: from, fromLaunch: session, expectedLastInputAt },
   ),
   proceed: (session, failure) => manager.proceedAfterCodexFallback(session, failure),
+  exhausted: async (session, text) => { await notifications.create(session.userId, { title: "Codex usage limit: no account left", body: text, level: "warning", category: "system" }); },
 });
 void fallback.start().catch((error) => log.error("fallback.start_failed", { error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
 const agentLinks = new AgentLinks(pool);
