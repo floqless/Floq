@@ -95,7 +95,7 @@ const INBOX_UI_CSS = `
 .wa-dec-opt-on{border-color:var(--wa-accent-text);background:color-mix(in srgb,var(--wa-accent) 8%,transparent)}
 .wa-dec-text{width:100%;min-height:72px;padding:9px;border:1px solid var(--wa-line);border-radius:6px;background:var(--wa-field);color:var(--wa-text);font:inherit}
 .wa-floq-error{color:var(--wa-danger)}.wa-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.wa-search-heading{position:sticky;top:0;z-index:1;padding:8px 16px 5px;border-bottom:1px solid var(--wa-line);background:var(--wa-panel);color:var(--wa-sub);font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.wa-list .wa-search-heading,.wa-search-heading{position:sticky;top:0;z-index:1;padding:8px 16px 5px;border-bottom:1px solid var(--wa-line);background:var(--wa-panel);color:var(--wa-sub);font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
 .wa-search-list .wa-row:focus-visible{outline:2px solid var(--wa-accent);outline-offset:-2px}
 .wa-agent-search-state{flex:none;color:var(--wa-sub);font-size:11px}
 .wa-contact-channel{display:grid;place-items:center;flex:none;color:var(--wa-sub)}
