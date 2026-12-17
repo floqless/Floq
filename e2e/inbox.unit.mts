@@ -8,6 +8,7 @@ import {
   countWhatsAppUnread,
   groupAgentInboxItems,
   filterFloqItems,
+  groupInboxSearchResults,
   isFloqItemId,
   markItemsRead,
   mergeInboxRows,
@@ -147,6 +148,44 @@ test("filterFloqItems matches across title, body, sessionTitle, and category", (
   assert.deepEqual(filterFloqItems(floq, "all", "cost quota").map((x) => x.id), ["n:1"]);
   assert.deepEqual(filterFloqItems(floq, "agents", "auth").map((x) => x.id), ["m:2"]);
   assert.deepEqual(filterFloqItems(floq, "whatsapp", "").map((x) => x.id), []);
+});
+
+test("groupInboxSearchResults keeps existing rows first, sorts agent and contact matches, and excludes duplicate chats", () => {
+  const existing = [
+    { source: "whatsapp", rowId: "chat-1", chat: { chatId: "chat-1" }, label: "existing" },
+    { source: "agent", rowId: "agent:has-inbox", label: "existing agent" },
+  ];
+  const agents = [
+    { id: "z", title: "Deploy José", provider: "codex" as const, projectId: "p2", state: "sleeping" },
+    { id: "has-inbox", title: "Deploy Has Inbox", provider: "claude" as const, projectId: "p1", state: "running" },
+    { id: "a", title: "Deploy Alpha", provider: "opencode" as const, projectId: null, state: "exited" },
+  ];
+  const contacts = [
+    { chatId: "c2", name: "José Silva", phone: "5511990000002" },
+    { chatId: "c3", name: "Josefina Rocha", phone: "5511990000003" },
+    { chatId: "chat-1", name: "José Existing", phone: "5511990000001" },
+    { chatId: "c1", name: "Joana", phone: "5511990000003" },
+  ];
+  const all = groupInboxSearchResults(existing, agents, contacts, "jose", "all");
+  assert.deepEqual(all.chats.map((row) => row.label), ["existing", "existing agent"]);
+  assert.deepEqual(all.agents.map((agent) => agent.id), ["z"]);
+  assert.deepEqual(all.contacts.map((contact) => contact.chatId), ["c2", "c3"]);
+  assert.deepEqual(groupInboxSearchResults(existing, agents, contacts, "deploy", "all").agents.map((agent) => agent.id), ["a", "z"]);
+
+  assert.deepEqual(groupInboxSearchResults(existing, agents, contacts, "jose", "agents").agents.map((agent) => agent.id), ["z"]);
+  assert.deepEqual(groupInboxSearchResults(existing, agents, contacts, "jose", "agents").contacts, []);
+  assert.deepEqual(groupInboxSearchResults(existing, agents, contacts, "jose", "whatsapp").agents, []);
+  assert.deepEqual(groupInboxSearchResults(existing, agents, contacts, "", "all"), { chats: [], agents: [], contacts: [] });
+});
+
+test("groupInboxSearchResults matches contact phone and agent title accent insensitively", () => {
+  const result = groupInboxSearchResults([], [
+    { id: "agent-1", title: "Construção", provider: "claude", projectId: null, state: "closed" },
+  ], [
+    { chatId: "phone", name: null, phone: "+55 (11) 99999-1234" },
+  ], "+55 (11) 99999-1234", "whatsapp");
+  assert.deepEqual(result.contacts.map((contact) => contact.chatId), ["phone"]);
+  assert.equal(groupInboxSearchResults([], [{ id: "agent-1", title: "Construção", provider: "claude", projectId: null, state: "closed" }], [], "construcao", "agents").agents[0]?.id, "agent-1");
 });
 
 test("upsertInboxItem replaces existing item by id and keeps newest-first order", () => {

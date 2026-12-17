@@ -40,6 +40,10 @@ export function useInboxHost() {
   const runtime = useContext(RuntimeContext);
   const client = runtime?.client ?? null;
   const sessions = runtime?.sessions ?? [];
+  const allSessions = [...sessions, ...(runtime?.archivedSessions ?? [])];
+  const searchSessions = allSessions.filter((session) => session.provider !== "shell");
+  const allSessionsRef = useRef(allSessions);
+  allSessionsRef.current = allSessions;
   const projects = runtime?.projects ?? [];
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
@@ -93,8 +97,8 @@ export function useInboxHost() {
 
   const getSession = useCallback((sessionId: string | null): SessionSummary | null => {
     if (!sessionId) return null;
-    return sessions.find((s) => s.id === sessionId) ?? null;
-  }, [sessions]);
+    return allSessions.find((s) => s.id === sessionId) ?? null;
+  }, [allSessions]);
 
   const getProjectName = useCallback((projectId: string | null): string | null => {
     if (!projectId) return null;
@@ -104,7 +108,7 @@ export function useInboxHost() {
 
   const focusAgent = useCallback((sessionId: string | null, projectId: string | null) => {
     if (!runtime) return;
-    const session = sessionId ? sessionsRef.current.find((s) => s.id === sessionId) : undefined;
+    const session = sessionId ? allSessions.find((s) => s.id === sessionId) : undefined;
     if (session) {
       runtime.focusOnCanvas?.(session);
       return;
@@ -126,10 +130,13 @@ export function useInboxHost() {
   const replyToAgent = useCallback(async (sessionId: string, text: string): Promise<boolean> => {
     const trimmed = text.trim();
     if (!client || !trimmed) return false;
-    const target = sessionsRef.current.find((s) => s.id === sessionId);
+    let target = allSessionsRef.current.find((s) => s.id === sessionId);
     if (!target) {
       toast.error("Agent is no longer active");
       return false;
+    }
+    if (target.archived && runtime?.restoreConversation) {
+      target = await runtime.restoreConversation(sessionId);
     }
     const res = await sendToTargets({
       client,
@@ -137,7 +144,7 @@ export function useInboxHost() {
       text: trimmed,
       attachments: [],
       wake: wakeSession,
-      getSession: (id) => sessionsRef.current.find((s) => s.id === id),
+      getSession: (id) => allSessionsRef.current.find((s) => s.id === id),
     });
     const delivered = res.delivered.length > 0;
     if (delivered && typeof client.recordAgentInboxMessage === "function") {
@@ -145,7 +152,7 @@ export function useInboxHost() {
       catch (error) { toast.error("Message sent, but not saved to this conversation", { description: errorMessage(error) }); }
     }
     return delivered;
-  }, [client, wakeSession]);
+  }, [client, wakeSession, runtime]);
 
   const getAgentMessages = useCallback(async (sessionId: string, before?: string) => {
     if (!client || typeof client.agentInboxMessages !== "function") return { provider: null, messages: [] };
@@ -218,6 +225,7 @@ export function useInboxHost() {
     markAllFloqRead,
     reportWhatsAppUnread,
     getSession,
+    searchSessions,
     getProjectName,
     focusAgent,
     replyToAgent,

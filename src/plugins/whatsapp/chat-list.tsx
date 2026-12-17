@@ -11,7 +11,8 @@ import { IconAlert, IconArchive, IconArrowLeft, IconBan, IconCheck, IconChecks, 
 import { IconAudio, IconCamera, IconContact, IconImage, IconMic, IconPin, IconPoll } from "./icons-composer";
 import { IconDots } from "./icons-people";
 import { countRender } from "./render-probe";
-import { INBOX_SOURCES, mergeInboxRows, type AgentInboxChat, type InboxItem, type InboxSourceFilter, type WhatsAppSubFilter } from "./inbox-model";
+import { INBOX_SOURCES, groupInboxSearchResults, mergeInboxRows, type AgentInboxChat, type InboxItem, type InboxSearchAgent, type InboxSourceFilter, type WhatsAppSubFilter } from "./inbox-model";
+import type { PhoneContact } from "./contacts-view";
 
 export interface RowMenuHandlers {
   onInfo?: (chat: Chat) => void;
@@ -31,7 +32,8 @@ interface Props {
   getSession?: (sessionId: string | null) => SessionSummary | null;
   getProjectName?: (projectId: string | null) => string | null;
   /** Buttons for the header (new chat, status, channels, account menu) and extras for the filter row and each row (labels, row menu). */
-  actions?: ReactNode; banner?: ReactNode; overlay?: ReactNode; filterExtra?: ReactNode; rowMenuActions?: RowMenuHandlers; rowExtra?: (chat: Chat) => ReactNode; passes?: (chat: Chat) => boolean;
+  actions?: ReactNode; banner?: ReactNode; overlay?: ReactNode; filterExtra?: ReactNode; rowMenuActions?: RowMenuHandlers; rowExtra?: (chat: Chat) => ReactNode; passes?: (chat: Chat) => boolean; unseenStatusChats?: Set<string>;
+  searchAgents?: InboxSearchAgent[]; searchContacts?: PhoneContact[]; onSelectContact?: (contact: PhoneContact) => void;
 }
 
 type Filter = WhatsAppSubFilter;
@@ -58,9 +60,11 @@ interface RowProps {
   onMenuOpen: (chat: Chat, btn: HTMLButtonElement) => void;
   rowExtra?: (chat: Chat) => ReactNode;
   showSourceTag?: boolean;
+  unseenStatusChats?: Set<string>;
+  searchIndex?: number;
 }
 
-const Row = memo(function Row({ chat, selected, now, onSelect, hasMenu, menuOpen, onMenuOpen, rowExtra, showSourceTag }: RowProps) {
+const Row = memo(function Row({ chat, selected, now, onSelect, hasMenu, menuOpen, onMenuOpen, rowExtra, showSourceTag, unseenStatusChats, searchIndex }: RowProps) {
   countRender("chatRow");
   const p = previewText(chat);
   const unread = chat.unread ?? 0;
@@ -69,14 +73,14 @@ const Row = memo(function Row({ chat, selected, now, onSelect, hasMenu, menuOpen
   const menuLabel = hasMenu ? `Menu of ${displayName(chat)}` : "";
   return (
     <li className="wa-rowwrap" data-chat-id={chat.chatId}>
-      <button type="button" className={cn("wa-row", unread > 0 && "wa-unread")} aria-current={selected ? "true" : undefined} onClick={() => onSelect(chat.chatId)}>
+      <button type="button" data-inbox-search-index={searchIndex} className={cn("wa-row", unread > 0 && "wa-unread")} aria-current={selected ? "true" : undefined} onClick={() => onSelect(chat.chatId)}>
         {showSourceTag ? (
           // Source badge on the photo, like the provider badge on agent avatars.
-          <span className="wa-av-src">
+          <span className={cn("wa-av-src", unseenStatusChats?.has(chat.chatId) && "wa-status-unseen") }>
             <Avatar chat={chat} />
             <span className="wa-av-badge" role="img" aria-label="WhatsApp"><IconBrandWhatsapp /></span>
           </span>
-        ) : <Avatar chat={chat} />}
+        ) : <span className={cn("wa-status-avatar", unseenStatusChats?.has(chat.chatId) && "wa-status-unseen")}><Avatar chat={chat} /></span>}
         <span className="wa-body">
           <span className="wa-line"><span className="wa-name">{chatTitle(chat)}</span><span className="wa-time">{relativeTime(chat.lastAt, now)}</span></span>
           <span className="wa-line">
@@ -140,12 +144,14 @@ const FloqRow = memo(function FloqRow({
   now,
   onSelect,
   session,
+  searchIndex,
 }: {
   item: InboxItem;
   selected: boolean;
   now: Date;
   onSelect: (id: string) => void;
   session: SessionSummary | null;
+  searchIndex?: number;
 }) {
   const unread = !item.read;
   const level = item.level ?? "info";
@@ -186,6 +192,7 @@ const FloqRow = memo(function FloqRow({
     <li className="wa-rowwrap" data-inbox-id={item.id} data-inbox-kind={item.kind}>
       <button
         type="button"
+        data-inbox-search-index={searchIndex}
         className={cn("wa-row", unread && "wa-unread")}
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(item.id)}
@@ -215,13 +222,13 @@ const FloqRow = memo(function FloqRow({
   );
 });
 
-const AgentChatRow = memo(function AgentChatRow({ agent, selected, now, session, projectName, onSelect }: {
-  agent: AgentInboxChat; selected: boolean; now: Date; session: SessionSummary | null; projectName: string | null; onSelect: (id: string) => void;
+const AgentChatRow = memo(function AgentChatRow({ agent, selected, now, session, projectName, onSelect, searchIndex }: {
+  agent: AgentInboxChat; selected: boolean; now: Date; session: SessionSummary | null; projectName: string | null; onSelect: (id: string) => void; searchIndex?: number;
 }) {
   const secondary = projectName || session?.role || "";
   return (
     <li className="wa-rowwrap" data-inbox-id={agent.rowId} data-inbox-kind="agent-chat">
-      <button type="button" className={cn("wa-row", agent.unread > 0 && "wa-unread")} aria-current={selected ? "true" : undefined} onClick={() => onSelect(agent.rowId)}>
+      <button type="button" data-inbox-search-index={searchIndex} className={cn("wa-row", agent.unread > 0 && "wa-unread")} aria-current={selected ? "true" : undefined} onClick={() => onSelect(agent.rowId)}>
         <span className="wa-floq-av wa-floq-av-agent" aria-hidden="true">
           {session ? <AgentAvatar session={session} size={48} /> : <AgentAvatar session={{ id: agent.sessionId, provider: agent.provider ?? "claude" }} size={48} badge={!!agent.provider} />}
         </span>
@@ -236,6 +243,23 @@ const AgentChatRow = memo(function AgentChatRow({ agent, selected, now, session,
     </li>
   );
 });
+
+function SearchAgentRow({ agent, session, projectName, selected, onSelect, searchIndex }: { agent: InboxSearchAgent; session: SessionSummary | null; projectName: string | null; selected: boolean; onSelect: (id: string) => void; searchIndex: number }) {
+  const state = agent.state === "running" ? "Running" : agent.state === "sleeping" ? "Sleeping" : agent.state === "starting" ? "Starting" : agent.state === "failed" ? "Failed" : "Closed";
+  return <li className="wa-rowwrap" data-inbox-kind="agent-search"><button type="button" data-inbox-search-index={searchIndex} className="wa-row" aria-current={selected ? "true" : undefined} onClick={() => onSelect(`agent:${agent.id}`)}>
+    <span className="wa-floq-av wa-floq-av-agent" aria-hidden="true"><AgentAvatar session={session ?? { id: agent.id, provider: agent.provider }} size={48} badge={!!agent.provider} /></span>
+    <span className="wa-body"><span className="wa-line"><span className="wa-name">{agent.title}</span><span className="wa-agent-search-state">{state}</span></span>
+      <span className="wa-line"><span className="wa-preview">{projectName || "Agent"}</span></span></span>
+  </button></li>;
+}
+
+function SearchContactRow({ contact, selected, onSelect, searchIndex }: { contact: PhoneContact; selected: boolean; onSelect: (contact: PhoneContact) => void; searchIndex: number }) {
+  const chat = { chatId: contact.chatId, kind: "user" as const, name: contact.name || contact.pushName || contact.businessName, phone: contact.phone, avatar: contact.avatar };
+  return <li className="wa-rowwrap" data-inbox-kind="contact-search"><button type="button" data-inbox-search-index={searchIndex} className="wa-row" aria-current={selected ? "true" : undefined} onClick={() => onSelect(contact)}>
+    <Avatar chat={chat} /><span className="wa-body"><span className="wa-line"><span className="wa-name">{chatTitle(chat)}</span></span>
+      <span className="wa-line"><span className="wa-preview">{contact.phone || "WhatsApp contact"}</span><span className="wa-contact-channel"><IconBrandWhatsapp aria-hidden="true" /></span></span></span>
+  </button></li>;
+}
 
 /** The refresh button. Its icon turns at a constant speed while a refresh is pending and stops at the end of a turn, never mid-way:
  *  the class is not tied to `pending` (a refresh often takes a few milliseconds, which would start and cut the animation over and over). */
@@ -270,7 +294,7 @@ export function ChatList({
   chats, error, selected, query, now, refreshing, archivedCount, showArchived,
   onQuery, onSelect, onRefresh, onArchived,
   floqItems, floqSupported = false, floqUnreadCount = 0, source: controlledSource, onSource, onMarkAllFloqRead, getSession, getProjectName,
-  actions, banner, overlay, filterExtra, rowMenuActions, rowExtra, passes: extraPass,
+  actions, banner, overlay, filterExtra, rowMenuActions, rowExtra, passes: extraPass, unseenStatusChats, searchAgents = [], searchContacts = [], onSelectContact,
 }: Props) {
   countRender("chatList");
   const [filter, setFilter] = useState<Filter>("all");
@@ -299,6 +323,31 @@ export function ChatList({
       }),
     [chats, floqItems, floqSupported, source, filter, query, showArchived, extraPass],
   );
+
+  const searchRows = useMemo(() => rows.map((row) => ({
+    source: row.source,
+    rowId: row.rowId,
+    chat: row.source === "whatsapp" ? { chatId: row.chat.chatId } : undefined,
+    row,
+  })), [rows]);
+  const searchGroups = useMemo(() => groupInboxSearchResults(searchRows, searchAgents, searchContacts, query, source), [searchRows, searchAgents, searchContacts, query, source]);
+  const searchResultCount = searchGroups.chats.length + searchGroups.agents.length + searchGroups.contacts.length;
+  const searchResultsRef = useRef<HTMLUListElement>(null);
+  const focusSearchResult = (index: number) => searchResultsRef.current?.querySelector<HTMLButtonElement>(`[data-inbox-search-index="${index}"]`)?.focus();
+  const onSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (!query.trim() || !searchResultCount) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); focusSearchResult(0); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); focusSearchResult(searchResultCount - 1); }
+    else if (e.key === "Enter") { e.preventDefault(); searchResultsRef.current?.querySelector<HTMLButtonElement>("[data-inbox-search-index='0']")?.click(); }
+  };
+  const onSearchResultKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const target = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-inbox-search-index]");
+    if (!target) return;
+    const index = Number(target.dataset.inboxSearchIndex);
+    const next = e.key === "ArrowDown" ? (index + 1) % searchResultCount : (index + searchResultCount - 1) % searchResultCount;
+    e.preventDefault(); focusSearchResult(next);
+  };
 
   const shownChatsById = useMemo(
     () => new Map(rows.filter((r) => r.source === "whatsapp").map((r) => [r.rowId, r.chat])),
@@ -370,7 +419,7 @@ export function ChatList({
   const showWhatsAppSubfilters = !floqSupported || source === "whatsapp";
 
   const emptyFilteredMessage = (() => {
-    if (query.trim()) return `No items match “${query.trim()}”.`;
+    if (query.trim()) return "No chats, agents or contacts match";
     if (floqSupported && source === "agents") return "No agent messages.";
     if (floqSupported && source === "decisions") return "No decisions or approvals.";
     if (floqSupported && source === "notifications") return "No notifications.";
@@ -378,6 +427,31 @@ export function ChatList({
     if (filter === "groups") return "No group chats.";
     return floqSupported ? "Nothing here yet." : "No chats here.";
   })();
+
+  const renderInboxRow = (r: (typeof rows)[number], searchIndex?: number) =>
+    r.source === "whatsapp" ? (
+      <Row key={r.rowId} chat={r.chat} selected={selected === r.rowId} now={now} onSelect={onSelect} hasMenu={hasMenu} menuOpen={openMenuChatId === r.rowId} onMenuOpen={openRowMenu} rowExtra={rowExtra} showSourceTag={floqSupported && source === "all"} unseenStatusChats={unseenStatusChats} searchIndex={searchIndex} />
+    ) : r.source === "agent" ? (
+      <AgentChatRow key={r.rowId} agent={r.agent} selected={selected === r.rowId} now={now} session={getSession?.(r.agent.sessionId) ?? null} projectName={getProjectName?.(r.agent.projectId) ?? null} onSelect={onSelect} searchIndex={searchIndex} />
+    ) : (
+      <FloqRow key={r.rowId} item={r.item} selected={selected === r.rowId} now={now} onSelect={onSelect} session={getSession?.(r.item.sessionId) ?? null} searchIndex={searchIndex} />
+    );
+
+  const renderSearchResults = () => {
+    let index = 0;
+    const parts: ReactNode[] = [];
+    if (searchGroups.chats.length) parts.push(<li key="heading-chats" className="wa-search-heading">Chats</li>, ...searchGroups.chats.map(({ row }) => renderInboxRow(row, index++)));
+    if (searchGroups.agents.length) parts.push(<li key="heading-agents" className="wa-search-heading">Agents</li>, ...searchGroups.agents.map((agent) => {
+      const session = getSession?.(agent.id) ?? null;
+      return <SearchAgentRow key={agent.id} agent={agent} session={session} projectName={getProjectName?.(agent.projectId) ?? null} selected={selected === `agent:${agent.id}`} onSelect={onSelect} searchIndex={index++} />;
+    }));
+    if (searchGroups.contacts.length) parts.push(<li key="heading-contacts" className="wa-search-heading">Contacts</li>, ...searchGroups.contacts.map((contact) => {
+      const full = searchContacts.find((entry) => entry.chatId === contact.chatId)!;
+      return <SearchContactRow key={contact.chatId} contact={full} selected={selected === contact.chatId} onSelect={(c) => onSelectContact ? onSelectContact(c) : onSelect(c.chatId)} searchIndex={index++} />;
+    }));
+    if (!searchResultCount) return <p className="wa-quiet">No chats, agents or contacts match</p>;
+    return <div className="wa-scroll"><ul ref={searchResultsRef} className="wa-list wa-search-list" role="list" onKeyDown={onSearchResultKeyDown}>{parts}</ul></div>;
+  };
 
   return (
     <section className="wa-pane wa-list-pane" aria-label={showArchived ? "Archived chats" : "Inbox"}>
@@ -391,7 +465,7 @@ export function ChatList({
       <div className="wa-search">
         <IconSearch />
         <Input type="text" role="searchbox" value={query} placeholder="Search" aria-label="Search inbox" autoComplete="off" spellCheck={false}
-          onChange={(e) => onQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && query) { e.preventDefault(); onQuery(""); } }} />
+          onChange={(e) => onQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && query) { e.preventDefault(); onQuery(""); } else onSearchKeyDown(e); }} />
       </div>
 
       {floqSupported && !showArchived && (
@@ -441,6 +515,8 @@ export function ChatList({
         <div className="wa-center"><IconAlert width={28} height={28} /><strong>Could not load chats</strong><p>{error}</p><Button type="button" variant="outline" size="sm" className="wa-btn" onClick={onRefresh}>Try again</Button></div>
       ) : waiting ? (
         <ChatListSkeleton />
+      ) : query.trim() ? (
+        renderSearchResults()
       ) : !hasAnyBase ? (
         <div className="wa-center"><strong>{showArchived ? "No archived chats" : "No messages yet"}</strong><p>{showArchived ? "Chats you archive are kept here." : floqSupported ? "WhatsApp conversations and Floq updates show up here as they arrive." : "New WhatsApp messages show up here as they arrive."}</p></div>
       ) : rows.length === 0 ? (
@@ -456,33 +532,7 @@ export function ChatList({
             onPointerUp={hasMenu ? cancelTouch : undefined}
             onPointerCancel={hasMenu ? cancelTouch : undefined}
           >
-            {rows.map((r) =>
-              r.source === "whatsapp" ? (
-                <Row
-                  key={r.rowId}
-                  chat={r.chat}
-                  selected={selected === r.rowId}
-                  now={now}
-                  onSelect={onSelect}
-                  hasMenu={hasMenu}
-                  menuOpen={openMenuChatId === r.rowId}
-                  onMenuOpen={openRowMenu}
-                  rowExtra={rowExtra}
-                  showSourceTag={floqSupported && source === "all"}
-                />
-              ) : r.source === "agent" ? (
-                <AgentChatRow key={r.rowId} agent={r.agent} selected={selected === r.rowId} now={now} session={getSession?.(r.agent.sessionId) ?? null} projectName={getProjectName?.(r.agent.projectId) ?? null} onSelect={onSelect} />
-              ) : (
-                <FloqRow
-                  key={r.rowId}
-                  item={r.item}
-                  selected={selected === r.rowId}
-                  now={now}
-                  onSelect={onSelect}
-                  session={getSession?.(r.item.sessionId) ?? null}
-                />
-              ),
-            )}
+            {rows.map((r) => renderInboxRow(r))}
           </ul>
         </div>
       )}

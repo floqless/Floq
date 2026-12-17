@@ -297,10 +297,12 @@ function createOne(opts: Opts, profile: Profile) {
       // ---- contacts and groups ----
       case "/contacts": {
         const q = (query.get("q") ?? "").toLowerCase();
-        const hit = (c: { name: string | null; pushName?: string | null; phone: string | null }) => !q || (c.name ?? "").toLowerCase().includes(q) || (c.pushName ?? "").toLowerCase().includes(q) || (c.phone ?? "").includes(q);
+        const parts = q.split(/\s+/).filter(Boolean);
+        const phoneQuery = /^[+\d\s().-]+$/.test(q) ? q.replace(/\D/g, "") : "";
+        const hit = (c: { name: string | null; pushName?: string | null; businessName?: string | null; phone: string | null }) => parts.every((part) => [c.name ?? "", c.pushName ?? "", c.businessName ?? "", c.phone ?? ""].some((value) => value.toLowerCase().includes(part))) || (!!phoneQuery && (c.phone ?? "").replace(/\D/g, "").includes(phoneQuery));
         const mine = base.filter((c) => c.kind === "user" && c.name && hit(c)).map((c) => ({ chatId: c.chatId, name: c.name, pushName: null, businessName: null, phone: c.phone, isMyContact: true, isBusiness: false, avatar: c.avatar ?? null }));
-        // The contacts screen asks for pages (offset): it gets the synced address book, saved names first. The pickers keep the plain list.
-        const all = query.has("offset") && profile.chats === "full" ? [...mine, ...PHONEBOOK.filter(hit)] : mine;
+        // The contacts screen and query searches see the synced address book; an empty, non-paginated picker request stays limited to chat-backed contacts.
+        const all = (query.has("offset") || q) && profile.chats === "full" ? [...mine, ...PHONEBOOK.filter(hit)] : mine;
         const off = Number(query.get("offset") ?? 0), lim = Number(query.get("limit") ?? 80);
         return { contacts: query.has("offset") ? all.slice(off, off + lim) : all, total: all.length, syncedAt: contactsSyncedAt, syncing: contactsSyncing };
       }

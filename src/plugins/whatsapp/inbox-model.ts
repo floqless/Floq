@@ -69,6 +69,58 @@ export interface AgentInboxChat {
   items: InboxItem[];
 }
 
+export interface InboxSearchAgent {
+  id: string;
+  title: string;
+  provider: NonNullable<InboxItem["provider"]>;
+  projectId: string | null;
+  state: string;
+}
+
+export interface InboxSearchContact {
+  chatId: string;
+  name: string | null;
+  phone: string | null;
+}
+
+export interface InboxSearchGroups<TChat> {
+  chats: TChat[];
+  agents: InboxSearchAgent[];
+  contacts: InboxSearchContact[];
+}
+
+/** Search suggestions are grouped in display order; existing inbox rows retain their established ordering. */
+export function groupInboxSearchResults<TChat extends { source: string; rowId: string; chat?: { chatId: string } }>(
+  chats: readonly TChat[],
+  agents: readonly InboxSearchAgent[],
+  contacts: readonly InboxSearchContact[],
+  query: string,
+  source: InboxSourceFilter,
+): InboxSearchGroups<TChat> {
+  const q = fold(query.trim());
+  if (!q) return { chats: [], agents: [], contacts: [] };
+  const parts = q.split(/\s+/);
+  const matches = (value: string) => {
+    const hay = fold(value);
+    return parts.every((part) => hay.includes(part));
+  };
+  const existingAgentIds = new Set(chats.filter((row) => row.source === "agent").map((row) => row.rowId.slice("agent:".length)));
+  const existingChatIds = new Set(chats.flatMap((row) => row.chat ? [row.chat.chatId] : []));
+  return {
+    chats: [...chats],
+    agents: source === "whatsapp" ? [] : agents
+      .filter((agent) => !existingAgentIds.has(agent.id) && matches(agent.title))
+      .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id)),
+    contacts: source === "agents" ? [] : contacts
+      .filter((contact) => {
+        if (existingChatIds.has(contact.chatId)) return false;
+        const phoneQuery = /^[+\d\s().-]+$/.test(query.trim()) ? query.replace(/\D/g, "") : "";
+        return matches(contact.name ?? "") || matches(contact.phone ?? "") || (!!phoneQuery && (contact.phone ?? "").replace(/\D/g, "").includes(phoneQuery));
+      })
+      .sort((a, b) => (a.name || a.phone || "").localeCompare(b.name || b.phone || "", undefined, { sensitivity: "base" }) || a.chatId.localeCompare(b.chatId)),
+  };
+}
+
 const isAgentAttentionItem = (item: InboxItem) => item.kind === "decision" || item.kind === "approval";
 const agentPreview = (item: InboxItem) => (item.body ? agentPreviewText(item.body) : "") || item.title.slice(0, 200);
 

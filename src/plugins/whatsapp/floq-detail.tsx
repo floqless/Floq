@@ -756,7 +756,7 @@ export function AgentChatDetail({ sessionId, now, onBack }: { sessionId: string;
       </div>
       <div className="wa-agent-composer">
         <div className="wa-agent-compose">
-          <textarea ref={textarea} aria-label={`Message ${title}`} placeholder="Message agent" value={draft} disabled={sending || !session} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+        <textarea ref={textarea} autoFocus aria-label={`Message ${title}`} placeholder="Message agent" value={draft} disabled={sending || !session} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
           <Button type="button" size="icon" aria-label="Send message" disabled={!draft.trim() || sending || !session} onClick={() => void send()}>{sending ? "…" : <IconArrowUp size={18} aria-hidden="true" />}</Button>
         </div>
       </div>

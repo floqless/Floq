@@ -18,9 +18,11 @@ import { ChannelsView } from "./channels-view";
 import { LabelChips, LabelFilter, LabelPicker } from "./labels";
 import { PresenceLine } from "./presence";
 import { StatusView } from "./status-view";
+import { loadSeenStatusIds, saveSeenStatusIds, unseenStatusCount } from "./status-seen";
+import type { StatusGroup } from "./status-view";
 import { AccountMenu, SessionBanner } from "./session-banner";
 import { SessionScreen, useSessionInfo } from "./session-screen";
-import { ContactsView } from "./contacts-view";
+import { ContactsView, type PhoneContact } from "./contacts-view";
 import { HistoryBar } from "./history";
 import { IconArrowLeft } from "./icons";
 import { subtitle } from "@whatsapp-shared/chat";
@@ -93,6 +95,11 @@ const INBOX_UI_CSS = `
 .wa-dec-opt-on{border-color:var(--wa-accent-text);background:color-mix(in srgb,var(--wa-accent) 8%,transparent)}
 .wa-dec-text{width:100%;min-height:72px;padding:9px;border:1px solid var(--wa-line);border-radius:6px;background:var(--wa-field);color:var(--wa-text);font:inherit}
 .wa-floq-error{color:var(--wa-danger)}.wa-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.wa-search-heading{position:sticky;top:0;z-index:1;padding:8px 16px 5px;border-bottom:1px solid var(--wa-line);background:var(--wa-panel);color:var(--wa-sub);font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.wa-search-list .wa-row:focus-visible{outline:2px solid var(--wa-accent);outline-offset:-2px}
+.wa-agent-search-state{flex:none;color:var(--wa-sub);font-size:11px}
+.wa-contact-channel{display:grid;place-items:center;flex:none;color:var(--wa-sub)}
+.wa-contact-channel svg{width:14px;height:14px}
 @container (max-width:720px){.wa-floq-scroll{padding:18px 12px}.wa-floq-card-head{align-items:flex-start}.wa-floq-time{white-space:nowrap}.wa-floq-reply-wrap{padding:10px 12px}}
 `;
 const LOGIN_STATES = ["SCAN_QR_CODE", "MISSING", "STOPPED", "FAILED", "STARTING", "PASSKEY_REQUIRED", "PASSKEY_CONFIRMATION_REQUIRED"];
@@ -221,6 +228,7 @@ function FloqOnlyInbox({
           onMarkAllFloqRead={host.markAllFloqRead}
           getSession={host.getSession}
           getProjectName={host.getProjectName}
+          searchAgents={host.searchSessions.map((session) => ({ id: session.id, title: session.title, provider: session.provider, projectId: session.projectId ?? null, state: session.state }))}
           banner={banner}
           actions={onAddAccount ? (
             <Tooltip>
@@ -320,6 +328,7 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
   const [chatsError, setChatsError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
+  const [searchContacts, setSearchContacts] = useState<PhoneContact[]>([]);
   const [selected, setSelected] = useState("");
   const [source, setSource] = useState<InboxSourceFilter>("all");
   const [hints, setHints] = useState<Record<string, Partial<Chat>>>({});
@@ -340,8 +349,20 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
   const [info, setInfo] = useState(false);
   const [newChat, setNewChat] = useState(false);
   const [side, setSide] = useState<"" | "status" | "channels" | "contacts">("");
+  const [statusGroups, setStatusGroups] = useState<StatusGroup[]>([]);
+  const [seenStatusIds, setSeenStatusIds] = useState<Set<string>>(() => loadSeenStatusIds(session));
   const [connect, setConnect] = useState(false);
   const [label, setLabel] = useState("");
+  useEffect(() => {
+    if (!query.trim() || (source !== "all" && source !== "whatsapp")) { setSearchContacts([]); return; }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void api<{ contacts?: PhoneContact[] }>(`/contacts?q=${encodeURIComponent(query.trim())}&limit=80`)
+        .then((result) => { if (live) setSearchContacts(result.contacts ?? []); })
+        .catch(() => { if (live) setSearchContacts([]); });
+    }, 160);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [api, query, source]);
   const [now, setNow] = useState(() => new Date());
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -361,6 +382,19 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
     try { const status = await api<Status>("/status"); setPhase({ kind: "ready", status }); if (status.me) setMe(status.me); }
     catch (e) { setPhase(errorStatus(e) === 403 ? { kind: "forbidden" } : { kind: "error", message: errorText(e) }); }
   }, [api]);
+
+  useEffect(() => {
+    if (phase.kind !== "ready" || !phase.status.features?.status) { setStatusGroups([]); return; }
+    let active = true;
+    void api<StatusGroup[]>("/status/list").then((groups) => { if (active) setStatusGroups(groups); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [api, session, phase]);
+  const markStatusSeen = useCallback((id: string) => setSeenStatusIds((seen) => {
+    if (seen.has(id)) return seen;
+    const next = new Set(seen); next.add(id); saveSeenStatusIds(session, next); return next;
+  }), [session]);
+  const unseenStatusChats = useMemo(() => new Set(statusGroups.filter((g) => !g.poster.isMe && g.items.some((item) => !seenStatusIds.has(item.id))).map((g) => g.poster.chatId)), [statusGroups, seenStatusIds]);
+  const unseenStatuses = unseenStatusCount(statusGroups, seenStatusIds);
 
   // Silent after the first load: the old list stays on screen, a failed refresh only matters when there is nothing to show.
   const loadChats = useCallback(async () => {
@@ -641,18 +675,20 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
         <style>{CSS + INBOX_UI_CSS}</style>
         <SessionGate hasChats={(chats?.length ?? 0) + archivedCount > 0} open={connect} onClose={() => setConnect(false)} onConnected={() => { setConnect(false); void loadStatus(); }}>
         <div className="wa-panel">
-          <ChatList chats={showArchived ? archived : chats} error={chatsError} selected={selected} query={query} now={now} refreshing={refreshing || host.floqLoading} archivedCount={archivedCount} showArchived={showArchived}
+          <ChatList chats={showArchived ? archived : chats} error={chatsError} selected={selected} query={query} now={now} refreshing={refreshing || host.floqLoading} archivedCount={archivedCount} showArchived={showArchived} unseenStatusChats={unseenStatusChats}
             onArchived={handleArchived} onQuery={setQuery} onSelect={(id) => { if (isFloqItemId(id)) { setSelected(id); setPane("chat"); if (id.startsWith("agent:")) { const sessionId = id.slice("agent:".length); const unreadIds = host.floqItems.filter((x) => x.sessionId === sessionId && !x.read).map((x) => x.id); if (unreadIds.length) host.markFloqRead(unreadIds); } else { const item = host.floqItems.find((x) => x.id === id); if (item && !item.read) host.markFloqRead([id]); } } else openChat(id); }} onRefresh={() => { handleRefreshChats(); void host.refreshFloq(); }}
             floqItems={host.floqItems} floqSupported={host.floqSupported} floqUnreadCount={host.floqUnread} source={source} onSource={setSource}
             onMarkAllFloqRead={host.markAllFloqRead} getSession={host.getSession} getProjectName={host.getProjectName}
+            searchAgents={host.searchSessions.map((agent) => ({ id: agent.id, title: agent.title, provider: agent.provider, projectId: agent.projectId ?? null, state: agent.state }))} searchContacts={searchContacts}
+            onSelectContact={(contact) => openChat(contact.chatId, { kind: "user", name: contact.name || contact.pushName || contact.businessName, phone: contact.phone })}
             rowMenuActions={rowMenuActions}
             rowExtra={renderRowLabels}
             filterExtra={features.labels ? <LabelFilter value={label} onChange={setLabel} /> : null}
             passes={passesLabel}
             banner={<><SessionBanner onOpenConnect={() => setConnect(true)} /><HistoryBar /></>}
-            overlay={side === "status" ? <StatusView onClose={() => setSide("")} /> : side === "channels" ? <ChannelsView onClose={() => setSide("")} /> : side === "contacts" ? <ContactsView onClose={() => setSide("")} onOpen={(c, info) => { setSide(""); openChat(c.chatId, { kind: "user", name: c.name || c.pushName || c.businessName, phone: c.phone }); if (info) setInfo(true); }} /> : null}
+            overlay={side === "status" ? <StatusView onClose={() => setSide("")} initialSeenIds={seenStatusIds} onStatusSeen={markStatusSeen} /> : side === "channels" ? <ChannelsView onClose={() => setSide("")} /> : side === "contacts" ? <ContactsView onClose={() => setSide("")} onOpen={(c, info) => { setSide(""); openChat(c.chatId, { kind: "user", name: c.name || c.pushName || c.businessName, phone: c.phone }); if (info) setInfo(true); }} /> : null}
             actions={(<>
-              {features.status && <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="wa-iconbtn" aria-label="Status" onClick={() => setSide("status")}><IconStatus /></Button></TooltipTrigger><TooltipContent>Status</TooltipContent></Tooltip>}
+              {features.status && <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="wa-iconbtn wa-status-trigger" aria-label={unseenStatuses ? `${unseenStatuses} new status updates` : "Status"} onClick={() => setSide("status")}><IconStatus />{unseenStatuses > 0 && <i className="wa-status-dot" aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{unseenStatuses ? `${unseenStatuses} new status updates` : "Status"}</TooltipContent></Tooltip>}
               {features.channels && <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="wa-iconbtn" aria-label="Channels" onClick={() => setSide("channels")}><IconMegaphone /></Button></TooltipTrigger><TooltipContent>Channels</TooltipContent></Tooltip>}
               <Tooltip>
                 <TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="wa-iconbtn" aria-label="New chat" onClick={() => setNewChat(true)}><IconNewChat /></Button></TooltipTrigger>
