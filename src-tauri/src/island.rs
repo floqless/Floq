@@ -544,11 +544,11 @@ fn bounds(window: &WebviewWindow, expanded: bool, height: f64, collapsed_width: 
     let monitor = island_monitor(window)?;
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
-    let desired_width = (if expanded {
-        EXPANDED_WIDTH
-    } else {
-        collapsed_width.clamp(COLLAPSED_WIDTH, EXPANDED_WIDTH)
-    } * scale)
+    // The window keeps the open width while collapsed: only its height changes, at the top edge, so x never moves.
+    // Narrowing it moved x too, and WebView2 painted one stale frame at the new x (the pill flicked right). The click
+    // area is narrowed to the pills by a window region instead (apply_region) and the hover test (cursor_inside).
+    let _ = (expanded, collapsed_width);
+    let desired_width = (EXPANDED_WIDTH * scale)
         .round()
         .max(1.0) as u32;
     let desired_height = (if expanded {
@@ -594,15 +594,14 @@ fn apply_region(
     window: &WebviewWindow,
     width: u32,
     height: u32,
-    radius: f64,
+    hit_width: Option<u32>,
 ) -> Result<(), String> {
     use windows::Win32::Graphics::Dwm::{
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
     };
-    use windows::Win32::Graphics::Gdi::SetWindowRgn;
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    let diameter = (radius * 2.0).round().max(1.0) as i32;
     unsafe {
         let preference = DWMWCP_DONOTROUND;
         let _ = DwmSetWindowAttribute(
@@ -611,16 +610,24 @@ fn apply_region(
             &preference as *const _ as *const _,
             std::mem::size_of_val(&preference) as u32,
         );
-        // The CSS capsule is anti-aliased over a transparent window; a native region would
-        // clip it with hard edges and leave a visible rectangle, so clear any region.
-        let _ = SetWindowRgn(hwnd, None, true);
-        let _ = (width, height, diameter);
+        match hit_width {
+            // Collapsed: a plain rectangle around the pills (the transparent sides of the full-width window let clicks
+            // through). A rectangle, not a rounded region, so the CSS capsule keeps its anti-aliased edge.
+            Some(hit) if hit < width => {
+                let left = ((width - hit) / 2) as i32;
+                let region = CreateRectRgn(left, 0, left + hit as i32, height as i32);
+                let _ = SetWindowRgn(hwnd, Some(region), false);
+            }
+            _ => {
+                let _ = SetWindowRgn(hwnd, None, false);
+            }
+        }
     }
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn apply_region(_: &WebviewWindow, _: u32, _: u32, _: f64) -> Result<(), String> {
+fn apply_region(_: &WebviewWindow, _: u32, _: u32, _: Option<u32>) -> Result<(), String> {
     Ok(())
 }
 
@@ -648,10 +655,12 @@ fn apply_frame(
     window: &WebviewWindow,
     frame: (i32, i32, u32, u32),
     radius: f64,
+    hit_width: Option<u32>,
 ) -> Result<(), String> {
+    let _ = radius;
     let (x, y, width, height) = frame;
     set_frame_atomic(window, x, y, width, height)?;
-    apply_region(window, width, height, radius)?;
+    apply_region(window, width, height, hit_width)?;
     if let Ok(mut rect) = window.app_handle().state::<IslandRuntime>().1.rect.lock() {
         *rect = Some((x, y, width as i32, height as i32));
     }
@@ -663,7 +672,16 @@ fn apply_bounds(window: &WebviewWindow, expanded: bool, height: f64, collapsed_w
     let scale = island_monitor(window)
         .map(|m| m.scale_factor())
         .unwrap_or(1.0);
-    apply_frame(window, frame, corner_radius(frame.3, scale, expanded))
+    apply_frame(window, frame, corner_radius(frame.3, scale, expanded), hit_width(expanded, collapsed_width, scale))
+}
+
+/// Width of the clickable pills while collapsed (physical px), None while open (the whole window is the card).
+fn hit_width(expanded: bool, collapsed_width: f64, scale: f64) -> Option<u32> {
+    if expanded {
+        None
+    } else {
+        Some((collapsed_width.clamp(COLLAPSED_WIDTH, EXPANDED_WIDTH) * scale).round().max(1.0) as u32)
+    }
 }
 
 /// Show or hide the island window. This is the ONLY way visibility may change.
@@ -796,7 +814,7 @@ fn animate_bounds(
                 if app
                     .run_on_main_thread(move || {
                         if posted_animation.generation.load(Ordering::SeqCst) == generation {
-                            let _ = apply_frame(&posted_window, frame, radius);
+                            let _ = apply_frame(&posted_window, frame, radius, None);
                             if final_frame {
                                 let _ = posted_animation.running.compare_exchange(
                                     generation,
@@ -1160,6 +1178,18 @@ fn cursor_inside(app: &tauri::AppHandle, window: &WebviewWindow) -> Option<bool>
             .ok()
             .and_then(|rect| *rect)
     })?;
+    // Collapsed: only the pills count (the window keeps its open width, see bounds()).
+    let (expanded, collapsed_width) = app
+        .state::<IslandRuntime>()
+        .0
+        .lock()
+        .map(|state| (state.expanded, state.collapsed_width))
+        .unwrap_or((true, COLLAPSED_WIDTH));
+    let scale = island_monitor(window).map(|m| m.scale_factor()).unwrap_or(1.0);
+    let rect = match hit_width(expanded, collapsed_width, scale) {
+        Some(hit) if (hit as i32) < rect.2 => (rect.0 + (rect.2 - hit as i32) / 2, rect.1, hit as i32, rect.3),
+        _ => rect,
+    };
     Some(contains(rect, cursor.x, cursor.y))
 }
 
