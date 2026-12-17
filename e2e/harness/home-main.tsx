@@ -5,6 +5,8 @@ import ReactDOM from "react-dom/client";
 import "@/index.css";
 import "./font-shim";
 import HomeView from "@/components/home/home-view";
+import { OpsDashboard } from "@/components/home/ops-dashboard";
+import { opsFixture } from "@/components/home/ops-fixture";
 import { RuntimeContext } from "@/lib/runtime/store";
 import { RuntimeError } from "@/lib/runtime/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -67,7 +69,7 @@ function App() {
   return (
     <RuntimeContext.Provider value={value}>
       <TooltipProvider>
-        <div style={{ position: "fixed", inset: 0, background: "var(--background)" }}><HomeView /></div>
+        <div style={{ position: "fixed", inset: 0, background: "var(--background)" }}>{q.get("dashboard") ? <HomeView dashboard={<OpsDashboard data={opsFixture} />} /> : <HomeView />}</div>
         <Toaster />
       </TooltipProvider>
     </RuntimeContext.Provider>

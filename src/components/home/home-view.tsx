@@ -82,7 +82,7 @@ const promptStarters = [
 ];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export default function HomeView() {
+export default function HomeView({ dashboard }: { dashboard?: React.ReactNode } = {}) {
     const { client, user, info, upsertSession, focusOnCanvas, openCanvas, sessions, refresh, projects, projectsLoading, activeProjectId, activeWorkspaceId, selectProject, createProject } = useRuntime();
     const [prefs, setPrefs] = useState(loadComposerPrefs);
     const [prompt, setPrompt] = useState("");
@@ -268,9 +268,9 @@ export default function HomeView() {
     return (
         <div className="home-root absolute inset-0 overflow-y-auto">
             <div aria-hidden="true" className="home-backdrop" />
-            <div className="home-page @container relative mx-auto flex min-h-full w-full max-w-[1040px] flex-col px-6 pt-[clamp(40px,11vh,120px)] pb-12 sm:px-10">
+            <div className={`home-page @container relative mx-auto flex min-h-full w-full max-w-[1040px] flex-col px-6 ${dashboard ? "pt-[clamp(28px,6vh,64px)]" : "pt-[clamp(40px,11vh,120px)]"} pb-12 sm:px-10`}>
                 {/* Hero: greeting, composer, starters. */}
-                <div className="mx-auto flex w-full max-w-[720px] flex-col">
+                {!dashboard && <div className="mx-auto flex w-full max-w-[720px] flex-col">
                     <div className="mb-6 space-y-1.5">
                         <h1 className="page-heading font-medium text-foreground">{greeting()}{name ? `, ${name}` : ""}</h1>
                         <p className="text-sm text-muted-foreground">What should your agents work on?</p>
@@ -423,9 +423,10 @@ export default function HomeView() {
                             </Button>
                         ))}
                     </div>
-                </div>
+                </div>}
 
                 {/* Continue where you left off. */}
+                {dashboard ? dashboard : (
                 <div className="mt-[clamp(40px,8vh,72px)] grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-10 @[860px]:grid-cols-[repeat(2,minmax(0,1fr))]">
                     <section aria-labelledby="home-agents-title" className="min-w-0">
                         <div className="mb-3 flex h-7 items-center justify-between">
@@ -509,6 +510,7 @@ export default function HomeView() {
                         )}
                     </section>
                 </div>
+                )}
             </div>
 
             <CloneDialog
