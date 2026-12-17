@@ -163,7 +163,8 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, c
                     {!top && data.error && <span className="leading-none text-muted-foreground/80">unavailable</span>}
                     {top && <span className="leading-none text-muted-foreground/80">{windowTag(top)}{compactReset ? " · " + compactReset : ""}</span>}
                 </Button>;
-                return open && focused === id ? <PopoverAnchor key={id} asChild>{button}</PopoverAnchor> : <span key={id} className="contents">{button}</span>;
+                // The anchor stays on the last opened provider even after closing: unmounting it with the popover still animating out sent the content to the top of the window (flicker).
+                return focused === id ? <PopoverAnchor key={id} asChild>{button}</PopoverAnchor> : <span key={id} className="contents">{button}</span>;
             })}
         </div>
             <PopoverContent side="top" align="center" aria-label={`${NAME[focused]} usage details`} onCloseAutoFocus={(event) => { event.preventDefault(); triggerRefs.current[focused]?.focus(); }} className="w-[min(30rem,calc(100vw-1rem))] gap-0 p-0">
