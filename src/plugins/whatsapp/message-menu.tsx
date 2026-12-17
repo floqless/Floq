@@ -23,7 +23,7 @@ const ITEMS: Record<MenuKey, { label: string; icon: ReactNode }> = {
 /** The chevron on a bubble and the menu it opens (also opened by right-click and a long press). Items come from menuPlan(), already filtered by what the engine can do. */
 export function MessageMenu({ m, plan, open, onOpenChange, onRun, mine }: { m: Message; plan: MenuKey[]; open: boolean; onOpenChange: (v: boolean) => void; onRun: (k: MenuKey) => void; mine: boolean }) {
   return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+    <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
       <DropdownMenuTrigger asChild>
         <button type="button" className="wa-chev" aria-label="Message options" title="Message options" data-mid-menu={m.id} onDoubleClick={(e) => e.stopPropagation()}><IconChevronDown /></button>
       </DropdownMenuTrigger>

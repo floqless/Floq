@@ -270,7 +270,7 @@ function GroupBody({ chat }: { chat: Chat }) {
                   {p.role !== "member" && <span className="wa-role" title={p.role === "superadmin" ? "Group owner" : "Group admin"}><IconShield />Admin</span>}
                 </button>
                 {!p.isMe && (
-                  <DropdownMenu>
+                  <DropdownMenu modal={false}>
                     <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className="wa-iconbtn wa-member-menu" aria-label={`Options for ${label}`}><IconDots /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="wa-menu">
                       <DropdownMenuItem onSelect={() => openChat(p.id, { kind: "user", name: p.name, phone: p.phone })}><IconMessage />Message {label}</DropdownMenuItem>

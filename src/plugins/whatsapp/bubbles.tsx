@@ -353,7 +353,7 @@ function Row({ m, chat, first, last, sender }: RowProps) {
   };
 
   return (
-    <div className={cn("wa-msg", mine ? "wa-mine" : "wa-theirs", first && "wa-first", last && "wa-last", m.pending && "wa-pending", m.localId && "wa-sent-here", m.failed && "wa-failed", "wa-k-" + kind)} data-mid={m.id} data-kind={kind}>
+    <div className={cn("wa-msg", mine ? "wa-mine" : "wa-theirs", first && "wa-first", last && "wa-last", m.pending && "wa-pending", m.localId && "wa-sent-here", m.failed && "wa-failed", "wa-k-" + kind, (menu || quick) && "wa-live")} data-mid={m.id} data-kind={kind}>
       <div className="wa-bw">
       <div className={cn("wa-bubble", noBg && "wa-nobg", mediaOnly && "wa-b-media", (kind === "image" || kind === "video") && "wa-has-media", emoji > 0 && "wa-b-emoji", kind === "deleted" && "wa-b-deleted")}
         onPointerDownCapture={(e) => { dragOrigin.current = { x: e.clientX, y: e.clientY }; dragged.current = false; }}

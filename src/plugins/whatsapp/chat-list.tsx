@@ -5,6 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardE
 import { IconBrandWhatsapp, IconGavel, IconInfoCircle, IconRobot, IconShieldLock } from "@tabler/icons-react";
 import { AgentAvatar, Button, Input, Tooltip, TooltipContent, TooltipTrigger, cn, levelMeta, type SessionSummary } from "@/plugins/kit";
 import { chatTitle, displayName, matchesQuery, previewText, relativeTime, type Chat, type MessageType } from "@whatsapp-shared/chat";
+import { formatPhoneDisplay } from "@whatsapp-shared/phone";
 import { Avatar } from "./avatar";
 import { ChatRowMenu, type RowMenuTarget } from "./chat-menu";
 import { IconAlert, IconArchive, IconArrowLeft, IconBan, IconCheck, IconChecks, IconClock, IconFile, IconMuted, IconPinned, IconRefresh, IconSearch } from "./icons";
@@ -257,7 +258,7 @@ function SearchContactRow({ contact, selected, onSelect, searchIndex }: { contac
   const chat = { chatId: contact.chatId, kind: "user" as const, name: contact.name || contact.pushName || contact.businessName, phone: contact.phone, avatar: contact.avatar };
   return <li className="wa-rowwrap" data-inbox-kind="contact-search"><button type="button" data-inbox-search-index={searchIndex} className="wa-row" aria-current={selected ? "true" : undefined} onClick={() => onSelect(contact)}>
     <Avatar chat={chat} /><span className="wa-body"><span className="wa-line"><span className="wa-name">{chatTitle(chat)}</span></span>
-      <span className="wa-line"><span className="wa-preview">{contact.phone || "WhatsApp contact"}</span><span className="wa-contact-channel"><IconBrandWhatsapp aria-hidden="true" /></span></span></span>
+      <span className="wa-line"><span className="wa-preview">{contact.phone && /^\d{6,15}$/.test(contact.phone) ? formatPhoneDisplay(contact.phone) : contact.phone || "WhatsApp contact"}</span><span className="wa-contact-channel"><IconBrandWhatsapp aria-hidden="true" /></span></span></span>
   </button></li>;
 }
 

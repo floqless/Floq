@@ -69,7 +69,7 @@ export function LabelFilter({ value, onChange }: { value: string; onChange: (id:
   if (!supported || !labels.length) return null;
   const current = labels.find((l) => l.id === value);
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button type="button" className="wa-chip wa-lfilter" aria-pressed={current ? "true" : "false"} aria-label={current ? `Label filter: ${current.name}` : "Filter by label"}>
           {current ? <span className="wa-ldot" style={{ background: current.color }} /> : <IconTag />}

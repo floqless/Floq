@@ -72,7 +72,7 @@ export function AccountMenu({ onContacts }: { onContacts?: () => void } = {}) {
   return (
     <>
       <style>{SESSION_CSS + WEBHOOK_CSS}</style>
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>

@@ -146,7 +146,7 @@ export function ChatRowMenu({
 
   return (
     <>
-      <DropdownMenu open={Boolean(target)} onOpenChange={handleOpenChange}>
+      <DropdownMenu open={Boolean(target)} onOpenChange={handleOpenChange} modal={false}>
         <DropdownMenuTrigger asChild>
           <span aria-hidden="true" tabIndex={-1} style={anchorStyle} />
         </DropdownMenuTrigger>
@@ -214,7 +214,7 @@ export function ChatMenu({ chat, onInfo, onGone }: { chat: Chat; onInfo?: () => 
 
   return (
     <>
-      <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="icon" className="wa-iconbtn" aria-label={`Menu of ${name}`} title="Menu"><IconDots /></Button>
         </DropdownMenuTrigger>

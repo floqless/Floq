@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { toast } from "@/plugins/kit";
 import { quoteAuthor, quoteText, type Chat, type Quote } from "@whatsapp-shared/chat";
+import { formatPhoneDisplay } from "@whatsapp-shared/phone";
 import { AttachmentTray, makeAttachment, revokeAttachment, type Attachment, type UploadState } from "./attachments";
 import { MAX_FILES, applyMention, filterMentions, formatDuration, insertAtCursor, mentionQuery, screenFiles, type MentionCandidate } from "./composer-utils";
 import { EmojiPicker } from "./emoji-picker";
@@ -366,7 +367,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <ul className="wa-popover wa-mentions" data-wa-pop role="listbox" aria-label="Mention someone">
           {mentionList.map((m, i) => (
             <li key={m.id} id={"wa-mention-" + i} role="option" aria-selected={i === mentionIdx} className="wa-mention" onMouseDown={(e) => e.preventDefault()} onClick={() => pickMention(m)} onMouseEnter={() => setMentionIdx(i)}>
-              <b>{m.name || m.phone}</b>{m.phone && m.name && <span>{m.phone}</span>}
+              <b>{m.name || (m.phone ? formatPhoneDisplay(m.phone) : "")}</b>{m.phone && m.name && <span>{formatPhoneDisplay(m.phone)}</span>}
             </li>
           ))}
         </ul>

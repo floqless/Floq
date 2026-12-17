@@ -59,6 +59,9 @@ export const BUBBLES_CSS = `
 @media (hover:none){.wa-acts{display:none}}
 .wa-qbar{position:absolute;bottom:calc(100% + 6px);z-index:7;display:flex;gap:2px;padding:4px 6px;border-radius:26px;background:var(--wa-pop);-webkit-backdrop-filter:var(--wa-pop-blur);backdrop-filter:var(--wa-pop-blur);color:var(--wa-text);box-shadow:0 0 0 1px var(--wa-line),0 6px 22px rgba(0,0,0,.26)}
 .wa-theirs .wa-qbar{left:0}
+/* A long chat keeps thousands of nodes: the browser skips style and layout of rows that are off screen (sizes are remembered once seen). A row with an open menu or quick bar opts out, because their bar sits outside the row's box and content-visibility paints inside it. */
+.wa-msg{content-visibility:auto;contain-intrinsic-size:auto 52px}
+.wa-msg.wa-live{content-visibility:visible}
 .wa-mine .wa-qbar{right:0}
 .wa-qe{width:38px;height:38px;padding:0;border:0;border-radius:50%;background:transparent;font-size:23px;line-height:1;cursor:pointer;color:inherit}
 .wa-qe:hover{background:var(--wa-active)}
@@ -67,6 +70,8 @@ export const BUBBLES_CSS = `
 .wa-qe-more{font-size:22px;color:var(--wa-icon);background:var(--wa-hover)}
 @media (prefers-reduced-motion:no-preference){.wa-qe{transition:transform .1s}.wa-qe:hover{transform:scale(1.18)}}
 .wa-menu{min-width:11rem}
+/* Menus appear at once and unmount at once: no 100 ms fade/zoom to wait for on open or close. */
+.wa-menu[data-state]{animation:none}
 .wa-mi svg{width:16px;height:16px}
 
 /* reactions */
