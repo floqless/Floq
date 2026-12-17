@@ -69,9 +69,8 @@ export function useInboxHost() {
 
   useEffect(() => {
     if (fetchedDecisionsOnce.current || !client || typeof client.decisions !== "function") return;
-    if (decisions.length > 0) return;
-    const hasPendingDecision = store.floqItems.some((x) => x.kind === "decision" && x.pending);
-    if (!hasPendingDecision) return;
+    // Any decision row (answered ones show the chosen option), not only pending ones.
+    if (!store.floqItems.some((x) => x.kind === "decision")) return;
     fetchedDecisionsOnce.current = true;
     void client.decisions().then((list) => setExtraDecisions(list)).catch(() => undefined);
   }, [client, decisions.length, store.floqItems]);

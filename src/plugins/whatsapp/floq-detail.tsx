@@ -34,6 +34,7 @@ import {
 } from "@/plugins/kit";
 import { fullDate, relativeTime } from "@whatsapp-shared/chat";
 import type { InboxItem } from "./inbox-model";
+import { approvalCardState, cardStateLabel, decisionCardState, isGoneError, type CardState } from "./agent-card-state";
 import type { ProviderId } from "@/lib/runtime/types";
 
 interface Props {
@@ -41,6 +42,8 @@ interface Props {
   now: Date;
   onBack: () => void;
 }
+
+const clockTime = (value: string | number | Date) => { const d = new Date(value); return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); };
 
 function AgentIdentity({
   sessionId,
@@ -212,9 +215,13 @@ function AgentMessageDetail({
 function DecisionDetail({
   item,
   inline = false,
+  first = true,
+  recorded = null,
 }: {
   item: InboxItem;
   inline?: boolean;
+  first?: boolean;
+  recorded?: string | null;
 }) {
   const { getDecision, getSession, resolvedDecisionAnswers, answerDecision, openDecisionTerminal, getProjectName } = useInboxHost();
   const decision: DecisionView | null = getDecision(item.refId);
@@ -242,7 +249,8 @@ function DecisionDetail({
     });
   };
 
-  const canSubmit = Boolean(decision && item.pending && decision.status === "pending" && decision.answerMode !== "terminal" && validAnswers(decision.questions, answers));
+  const cardState = decisionCardState({ itemPending: item.pending, status: decision?.status ?? null, recorded });
+  const canSubmit = Boolean(decision && cardState === "pending" && decision.status === "pending" && decision.answerMode !== "terminal" && validAnswers(decision.questions, answers));
 
   async function submit() {
     if (!decision || !canSubmit || busy) return;
@@ -272,7 +280,95 @@ function DecisionDetail({
     }
   }
 
-  const savedAnswers = resolvedDecisionAnswers[item.refId];
+  const savedAnswers = resolvedDecisionAnswers[item.refId] ?? decision?.response?.answers;
+
+  if (inline) {
+    const chosen = (savedAnswers ?? []).flatMap((a) => {
+      const q = decision?.questions.find((x) => x.id === a.questionId);
+      const labels = a.optionIds.map((id) => q?.options.find((o) => o.id === id)?.label ?? id);
+      return [...labels, ...(a.text.trim() ? [`“${a.text.trim()}”`] : [])];
+    });
+    return (
+      <div className="wa-agent-msg" data-direction="agent" data-first={first} data-kind="decision">
+        <article className="wa-agent-bubble wa-agent-card" data-state={cardState} aria-label={`Decision: ${item.title}`}>
+          <small className="wa-agent-from">Decision · {sessionTitle}</small>
+          {cardState !== "pending" ? (
+            <>
+              <p className="wa-agent-card-title">{item.title}</p>
+              <p className="wa-agent-final" data-state={cardState}>
+                {cardState === "answered" ? <IconCheck size={14} aria-hidden="true" /> : <IconInfoCircle size={14} aria-hidden="true" />}
+                <span>{cardStateLabel(cardState)}{chosen.length > 0 ? `: ${chosen.join(", ")}` : ""}</span>
+              </p>
+            </>
+          ) : decision ? (
+            <div className="wa-agent-questions">
+              {decision.questions.map((q) => {
+                const value = answers.find((a) => a.questionId === q.id) ?? { questionId: q.id, optionIds: [], text: "" };
+                return (
+                  <fieldset key={q.id} className="wa-agent-q">
+                    <legend className="wa-agent-card-title">{q.question}</legend>
+                    {decision.answerMode === "terminal" ? (
+                      <p className="wa-agent-card-detail">Answer this prompt directly in the agent&apos;s terminal.</p>
+                    ) : (
+                      <>
+                        {q.options.length > 0 && (
+                          <div className="wa-agent-opts">
+                            {q.options.map((opt) => {
+                              const checked = value.optionIds.includes(opt.id);
+                              return (
+                                <label key={opt.id} className="wa-agent-opt" data-on={checked}>
+                                  <input
+                                    type={q.multiSelect ? "checkbox" : "radio"}
+                                    name={`dec-${decision.id}-${q.id}`}
+                                    disabled={busy}
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      const nextIds = q.multiSelect
+                                        ? e.target.checked ? [...value.optionIds, opt.id] : value.optionIds.filter((x) => x !== opt.id)
+                                        : [opt.id];
+                                      setQuestionAnswer(q.id, nextIds, value.text);
+                                    }}
+                                  />
+                                  <span className="wa-agent-opt-body">
+                                    <strong>{opt.label}</strong>
+                                    {opt.description && <small>{opt.description}</small>}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {q.allowText && (
+                          <div className="wa-agent-dir">
+                            <label htmlFor={`dec-dir-${decision.id}-${q.id}`}>Direction</label>
+                            <textarea id={`dec-dir-${decision.id}-${q.id}`} rows={2} disabled={busy} placeholder="Add direction…" value={value.text}
+                              onChange={(e) => setQuestionAnswer(q.id, value.optionIds, e.target.value)} />
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </fieldset>
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              <p className="wa-agent-card-title">{item.title}</p>
+              <p className="wa-agent-card-detail">Loading decision options…</p>
+            </>
+          )}
+          {error && <p role="alert" className="wa-agent-error">{error}</p>}
+          {cardState === "pending" && decision && (
+            <div className="wa-agent-actions">
+              {decision.answerMode !== "terminal" && <button type="button" className="wa-agent-btn" data-primary disabled={!canSubmit || busy} onClick={() => void submit()}>{busy ? "Sending…" : "Send answer"}</button>}
+              {decision.source === "native" && <button type="button" className="wa-agent-btn" disabled={busy} onClick={() => void toTerminal()}><IconTerminal2 size={14} aria-hidden="true" />Open terminal</button>}
+            </div>
+          )}
+          <time className="wa-agent-time" dateTime={item.createdAt}>{clockTime(item.createdAt)}</time>
+        </article>
+      </div>
+    );
+  }
 
   return (
     <div className={cn("wa-floq-scroll", inline && "wa-agent-inline-event")}>
@@ -403,15 +499,20 @@ function DecisionDetail({
 function ApprovalDetail({
   item,
   inline = false,
+  first = true,
+  recorded = null,
 }: {
   item: InboxItem;
   inline?: boolean;
+  first?: boolean;
+  recorded?: string | null;
 }) {
   const { getApproval, answerApproval, getProjectName } = useInboxHost();
   const approvalItem = getApproval(item.refId);
   const projectName = getProjectName(item.projectId);
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
-  const [outcome, setOutcome] = useState<"allowed" | "denied" | null>(null);
+  const [outcome, setOutcome] = useState<"allowed" | "denied" | "expired" | null>(null);
+  const [outcomeAt, setOutcomeAt] = useState<number | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -424,7 +525,10 @@ function ApprovalDetail({
   const action = approval?.action ?? item.title;
   const detail = approval?.detail ?? item.body ?? "";
   const level = riskLevel(action, detail, approval?.irreversible ?? false);
-  const stillPending = item.pending && (!approvalItem || approvalItem.state === "pending") && !outcome;
+  const deadline = approvalItem?.deadline ?? (approval ? Date.parse(approval.expiresAt) : null);
+  const cardState: CardState = approvalCardState({ itemPending: item.pending, live: approvalItem?.state ?? null, outcome, recorded, deadline: Number.isFinite(deadline) ? deadline : null, now: Date.now() });
+  const stillPending = cardState === "pending";
+  const finalAt = outcomeAt ?? (cardState === "expired" && deadline && Number.isFinite(deadline) ? deadline : item.createdAt);
 
   async function decide(decision: "allow" | "deny") {
     if (!stillPending || busy) return;
@@ -433,12 +537,44 @@ function ApprovalDetail({
     try {
       await answerApproval(item.refId, decision);
       setOutcome(decision === "allow" ? "allowed" : "denied");
+      setOutcomeAt(Date.now());
       toast.success(decision === "allow" ? "Approved" : "Denied");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "This request already expired or was answered.");
+      const text = e instanceof Error ? e.message : "";
+      if (!text || isGoneError(text)) { setOutcome("expired"); setOutcomeAt(Date.now()); } // the runtime no longer has it pending: show the final state, not the buttons
+      else setError(text);
     } finally {
       setBusy(null);
     }
+  }
+
+  if (inline) {
+    return (
+      <div className="wa-agent-msg" data-direction="agent" data-first={first} data-kind="approval">
+        <article className="wa-agent-bubble wa-agent-card" data-state={cardState} data-risk={level} aria-label={`Approval request: ${action}`}>
+          <small className="wa-agent-from">
+            Approval request · {approval ? actorLabel(approval.requester) : item.sessionTitle || "Agent"}
+            {approval && approval.requester.id !== approval.target.id ? ` → ${actorLabel(approval.target)}` : ""}
+          </small>
+          <p className="wa-agent-card-title">{action}</p>
+          {detail && <p className="wa-agent-card-detail">{detail}</p>}
+          {level !== "neutral" && stillPending && <p className="wa-agent-risk"><IconAlertTriangle size={13} aria-hidden="true" />{RISK_LABEL[level]}</p>}
+          {error && <p role="alert" className="wa-agent-error">{error}</p>}
+          {stillPending ? (
+            <div className="wa-agent-actions">
+              <button type="button" className="wa-agent-btn" disabled={busy !== null} onClick={() => void decide("deny")}><IconX size={14} aria-hidden="true" />{busy === "deny" ? "Denying…" : "Deny"}</button>
+              <button type="button" className="wa-agent-btn" data-primary disabled={busy !== null} onClick={() => void decide("allow")}><IconCheck size={14} aria-hidden="true" />{busy === "allow" ? "Allowing…" : "Allow once"}</button>
+            </div>
+          ) : (
+            <p className="wa-agent-final" data-state={cardState}>
+              {cardState === "approved" ? <IconCheck size={14} aria-hidden="true" /> : cardState === "denied" ? <IconX size={14} aria-hidden="true" /> : <IconInfoCircle size={14} aria-hidden="true" />}
+              <span>{cardStateLabel(cardState)} · {clockTime(finalAt)}</span>
+            </p>
+          )}
+          <time className="wa-agent-time" dateTime={item.createdAt}>{clockTime(item.createdAt)}</time>
+        </article>
+      </div>
+    );
   }
 
   return (
@@ -451,7 +587,7 @@ function ApprovalDetail({
                 <span className={inline ? "wa-floq-state" : "wa-floq-needs-you"}>Needs you</span>
               ) : (
                 <span className="wa-floq-state">
-                  {outcome === "allowed" ? "Approved" : outcome === "denied" ? "Denied" : "Closed"}
+                  {cardStateLabel(cardState)}
                 </span>
               )}
               {!inline && level !== "neutral" && (
@@ -620,15 +756,16 @@ function dayLabel(value: string, now: Date) {
   return date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: date.getFullYear() === now.getFullYear() ? undefined : "numeric" });
 }
 
-function AgentMessageBubble({ message }: { message: AgentTimelineMessage }) {
+function AgentMessageBubble({ message, first = true }: { message: AgentTimelineMessage; first?: boolean }) {
   const relayed = useMemo(() => splitRelayedMessage(normalizeAgentText(message.body || "")), [message.body]);
   const html = useMemo(() => markdownToHtml(relayed.text, { breaks: true }), [relayed.text]);
   const date = new Date(message.createdAt);
   const status = message.kind === "progress" && (message.status === "done" || message.status === "blocked") ? message.status.toUpperCase() : "";
   return (
-    <div className="wa-agent-msg" data-direction={message.direction === "user" ? "user" : "agent"}>
+    <div className="wa-agent-msg" data-direction={message.direction === "user" ? "user" : "agent"} data-first={first} data-kind={message.kind}>
       <article className="wa-agent-bubble">
         {relayed.from && <small className="wa-agent-from">From {relayed.from}</small>}
+        {!relayed.from && message.eventKind === "notification" && <small className="wa-agent-from">Notification</small>}
         <div className="wa-md" dangerouslySetInnerHTML={{ __html: html }} />
         {status && <small className="wa-agent-status">{status}</small>}
         <time className="wa-agent-time" dateTime={message.createdAt}>{Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
@@ -637,7 +774,7 @@ function AgentMessageBubble({ message }: { message: AgentTimelineMessage }) {
   );
 }
 
-function AgentTimelineCard({ message }: { message: AgentTimelineMessage }) {
+function AgentTimelineCard({ message, first = true }: { message: AgentTimelineMessage; first?: boolean }) {
   const { floqItems } = useInboxHost();
   const [kind, ...idParts] = message.id.split(":");
   const refId = idParts.join(":");
@@ -658,7 +795,7 @@ function AgentTimelineCard({ message }: { message: AgentTimelineMessage }) {
     level: null,
     category: null,
   } satisfies InboxItem;
-  return inboxKind === "decision" ? <DecisionDetail item={item} inline /> : <ApprovalDetail item={item} inline />;
+  return inboxKind === "decision" ? <DecisionDetail item={item} inline first={first} recorded={message.status} /> : <ApprovalDetail item={item} inline first={first} recorded={message.status} />;
 }
 
 /** Agent conversation view rendered in the same two-pane WhatsApp shell. */
@@ -732,6 +869,8 @@ export function AgentChatDetail({ sessionId, now, onBack }: { sessionId: string;
   };
 
   let prevDay = "";
+  let prevSide = "";
+  const sideOf = (message: AgentTimelineMessage) => (message.kind === "decision" || message.kind === "approval" ? "agent" : message.direction === "user" ? "user" : "agent");
   const title = session?.title || agentItem?.sessionTitle || "Agent";
   const projectId = session?.projectId ?? agentItem?.projectId ?? null;
   return (
@@ -753,8 +892,11 @@ export function AgentChatDetail({ sessionId, now, onBack }: { sessionId: string;
         {loading ? <div className="wa-center">Loading conversation…</div> : messages.map((message) => {
           const day = dayKey(message.createdAt);
           const separator = day !== prevDay;
+          const side = sideOf(message);
+          const first = separator || side !== prevSide;
           prevDay = day;
-          return <div key={message.id}>{separator && <div className="wa-agent-day"><span>{dayLabel(message.createdAt, now)}</span></div>}{message.kind === "decision" || message.kind === "approval" ? <AgentTimelineCard message={message} /> : <AgentMessageBubble message={message} />}</div>;
+          prevSide = side;
+          return <div key={message.id}>{separator && <div className="wa-agent-day"><span>{dayLabel(message.createdAt, now)}</span></div>}{message.kind === "decision" || message.kind === "approval" ? <AgentTimelineCard message={message} first={first} /> : <AgentMessageBubble message={message} first={first} />}</div>;
         })}
         {!loading && messages.length === 0 && <div className="wa-center"><strong>No messages yet</strong><p>Send a message to start a conversation with this agent.</p></div>}
         {error && <p role="alert" className="wa-floq-error">{error}</p>}
