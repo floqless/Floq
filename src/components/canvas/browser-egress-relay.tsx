@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { IconWorld } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { useClient } from "@/lib/runtime/store";
-import { EGRESS_SETTINGS_EVENT, egressSupported, refreshEgressStatus, relayWanted, setEgressHere, setEgressStatus, startEgress, stopEgress, stopUsingMyConnection, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
+import { blockedNetworksToAsk, EGRESS_SETTINGS_EVENT, egressSupported, getEgressPolicy, refreshEgressStatus, setEgressPolicy, relayWanted, setEgressHere, setEgressStatus, startEgress, stopEgress, stopUsingMyConnection, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
 
 const MODE_POLL_MS = 20_000;
@@ -34,7 +34,7 @@ export function BrowserEgressRelay() {
   }, [supported, client]);
 
   const wanted = supported && relayWanted(here, mode);
-  const policyKey = `${policy.allowOtherPorts}:${policy.dailyCapBytes}`;
+  const policyKey = `${policy.allowOtherPorts}:${policy.dailyCapBytes}:${policy.allowedNetworks.join(",")}`;
   useEffect(() => {
     if (!supported) return;
     if (!wanted || !client.token) { void stopEgress(); return; }
@@ -75,5 +75,33 @@ export function BrowserEgressRelay() {
     });
   }, [active, upSince]);
 
+  // A refused private address (a VPN or intranet the user may want the agent to open): ask once per network while the relay runs.
+  const recent = status?.recent;
+  const asked = useRef(new Set<string>());
+  const running = supported && wanted && status?.state === "up";
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => { if (document.visibilityState !== "hidden") void refreshEgressStatus(); }, BLOCK_POLL_MS);
+    return () => clearInterval(t);
+  }, [running]);
+  useEffect(() => {
+    if (!running) return;
+    for (const { network, host } of blockedNetworksToAsk(recent, policy.allowedNetworks, asked.current)) {
+      asked.current.add(network);
+      toast.warning(`Agent browser was blocked from ${host}`, {
+        id: `egress-ask-${network}`, duration: Infinity,
+        description: `It is a private address (your VPN or intranet?). Allow the agent browser to reach ${network} through this computer, on any port?`,
+        action: { label: "Allow", onClick: () => {
+          const current = getEgressPolicy();
+          if (!current.allowedNetworks.includes(network)) setEgressPolicy({ ...current, allowedNetworks: [...current.allowedNetworks, network] });
+          toast.success(`Allowed ${network}`, { description: "Reload the page in the agent browser. Remove it any time in Settings > Browser." });
+        } },
+        cancel: { label: "Keep blocked", onClick: () => undefined },
+      });
+    }
+  }, [running, recent, policy.allowedNetworks]);
+
   return null;
 }
+
+const BLOCK_POLL_MS = 4_000;

@@ -26,10 +26,53 @@ export interface EgressStatus {
   machine: string | null;
   recent?: EgressRecent[];
 }
-export interface EgressPolicy { allowOtherPorts: boolean; dailyCapBytes: number }
+/** allowedNetworks: private networks (a company VPN, an intranet) the agent browser may reach through this computer, any port: "10.1.32.0/24" or "10.1.32.254". */
+export interface EgressPolicy { allowOtherPorts: boolean; dailyCapBytes: number; allowedNetworks: string[] }
 
 export const GIB = 1024 ** 3;
-export const DEFAULT_POLICY: EgressPolicy = { allowOtherPorts: false, dailyCapBytes: 10 * GIB };
+export const DEFAULT_POLICY: EgressPolicy = { allowOtherPorts: false, dailyCapBytes: 10 * GIB, allowedNetworks: [] };
+
+/** "10.1.32.0/24" or a bare address; v4 prefixes /8../32, v6 /32../128. Same rule as the desktop guard (egress.rs parse_net). */
+export function parseNetwork(entry: string): string | null {
+  const t = entry.trim();
+  const [addr, p, extra] = t.split("/");
+  if (extra !== undefined || !addr) return null;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(addr);
+  const v6 = !v4 && /^[0-9a-f:]+$/i.test(addr) && addr.includes(":");
+  if (!v4 && !v6) return null;
+  if (v4 && v4.slice(1).some((n) => Number(n) > 255)) return null;
+  const max = v4 ? 32 : 128, min = v4 ? 8 : 32;
+  const prefix = p === undefined ? max : /^\d{1,3}$/.test(p) ? Number(p) : NaN;
+  if (!(prefix >= min && prefix <= max)) return null;
+  if (v4 && (Number(v4[1]) === 127 || Number(v4[1]) === 0 || (Number(v4[1]) === 169 && Number(v4[2]) === 254))) return null;
+  return p === undefined ? addr : `${addr}/${prefix}`;
+}
+
+/** Private IPv4 space a VPN or intranet uses (RFC1918 and CGNAT): the only blocked destinations worth asking about. */
+export function isPrivateV4(host: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}(?::\d+)?$/.exec(host);
+  if (!m) return false;
+  const a = Number(m[1]), b = Number(m[2]);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
+/** Networks the agent browser was just refused that the user could allow: private IPv4 literals, not allowed yet, not asked yet. */
+export function blockedNetworksToAsk(recent: EgressRecent[] | undefined, allowed: string[], asked: ReadonlySet<string>): Array<{ network: string; host: string }> {
+  const out = new Map<string, { network: string; host: string }>();
+  for (const r of recent ?? []) {
+    if (!/^denied/.test(r.result) || !isPrivateV4(r.host)) continue;
+    const network = networkOf(r.host);
+    if (!network || allowed.includes(network) || allowed.includes(r.host) || asked.has(network) || out.has(network)) continue;
+    out.set(network, { network, host: r.port === 443 || r.port === 80 ? r.host : `${r.host}:${r.port}` });
+  }
+  return [...out.values()];
+}
+
+/** The /24 around a blocked private IPv4 destination ("10.1.32.254:44300" -> "10.1.32.0/24"), for the one-click allow. */
+export function networkOf(host: string): string | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}(?::\d+)?$/.exec(host);
+  return m ? parseNetwork(`${m[1]}.${m[2]}.${m[3]}.0/24`) : null;
+}
 const HERE_KEY = "floq.browserEgress.here";
 const POLICY_KEY = "floq.browserEgress.policy";
 
@@ -52,6 +95,7 @@ function readLocal(): State {
       policy = {
         allowOtherPorts: parsed.allowOtherPorts === true,
         dailyCapBytes: typeof parsed.dailyCapBytes === "number" && parsed.dailyCapBytes > 0 ? parsed.dailyCapBytes : DEFAULT_POLICY.dailyCapBytes,
+        allowedNetworks: Array.isArray(parsed.allowedNetworks) ? parsed.allowedNetworks.map((n) => (typeof n === "string" ? parseNetwork(n) : null)).filter((n): n is string => !!n).slice(0, 32) : [],
       };
     }
   } catch { /* storage unavailable: defaults (off) */ }
@@ -71,13 +115,17 @@ export function setEgressHere(here: boolean) {
   try { localStorage.setItem(HERE_KEY, here ? "1" : "0"); } catch { /* ignore */ }
   set({ ...state, here });
 }
+/** The current policy outside React (toast actions run after the render that created them). */
+export const getEgressPolicy = (): EgressPolicy => state.policy;
 export function setEgressPolicy(policy: EgressPolicy) {
   try { localStorage.setItem(POLICY_KEY, JSON.stringify(policy)); } catch { /* ignore */ }
   set({ ...state, policy });
 }
 export function setEgressStatus(status: EgressStatus | null) {
   const up = status?.state === "up";
-  set({ ...state, status, upSince: up ? state.upSince ?? Date.now() : null });
+  // egress://status events carry no recent list; keep the last one instead of dropping it (the popover list blinked off and on every event).
+  const merged = status && status.recent === undefined && state.status?.recent ? { ...status, recent: state.status.recent } : status;
+  set({ ...state, status: merged, upSince: up ? state.upSince ?? Date.now() : null });
 }
 
 const message = (error: unknown) => (typeof error === "string" ? error : error instanceof Error ? error.message : "Could not start the connection relay");

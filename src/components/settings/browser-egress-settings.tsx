@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { describeEgress, egressSupported, formatBytes, GIB, refreshEgressStatus, setEgressHere, setEgressPolicy, stopEgress, useBrowserEgress } from "@/lib/browser-egress";
+import { Input } from "@/components/ui/input";
+import { describeEgress, egressSupported, formatBytes, GIB, parseNetwork, refreshEgressStatus, setEgressHere, setEgressPolicy, stopEgress, useBrowserEgress } from "@/lib/browser-egress";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
 import { SettingRow } from "./ui";
 
@@ -90,9 +91,10 @@ export function BrowserEgressSettings({ mode, onMode }: { mode: BrowserEgressMod
                                 </Select>
                             </label>
                             <label className="flex items-start justify-between gap-4">
-                                <span>Allow other ports <span className="block max-w-prose text-xs text-muted-foreground">Only web ports (80, 443, 8080, 8443) are allowed by default. Other ports can reach mail, SSH and database servers from your IP. Your local network stays blocked either way.</span></span>
+                                <span>Allow other ports <span className="block max-w-prose text-xs text-muted-foreground">Only web ports (80, 443, 8080, 8443) are allowed by default. Other ports can reach mail, SSH and database servers from your IP. Your local network stays blocked either way, except the private networks you add below.</span></span>
                                 <Switch aria-label="Allow other ports" data-testid="egress-ports" checked={policy.allowOtherPorts} onCheckedChange={(v) => setEgressPolicy({ ...policy, allowOtherPorts: v })} />
                             </label>
+                            <AllowedNetworks networks={policy.allowedNetworks} onChange={(allowedNetworks) => setEgressPolicy({ ...policy, allowedNetworks })} />
                             <div>
                                 <button type="button" className="text-sm font-medium underline-offset-2 hover:underline" data-testid="egress-recent-toggle" aria-expanded={recentOpen} onClick={() => setRecentOpen((v) => !v)}>Recent connections</button>
                                 <p className="text-xs text-muted-foreground">What your connection was used for. Stays on this computer and is never sent anywhere.</p>
@@ -130,6 +132,33 @@ function EgressHelp() {
             <p><span className="font-medium text-foreground">What it does.</span> Sites see your IP, your internet provider and your approximate location. Blocks aimed at server IP ranges, &quot;unusual traffic&quot; warnings, region-locked content and &quot;new location&quot; login checks caused by Floq&apos;s server should go away or calm down.</p>
             <p><span className="font-medium text-foreground">What it does not do.</span> It does not make the browser look human. Bot checks such as Cloudflare or DataDome also look at the browser itself, so challenges may still appear; you can solve them in the Browser node. Floq changes nothing about the browser&apos;s identity. Time zone and language stay the server&apos;s, so a site may notice they differ from your location.</p>
             <p><span className="font-medium text-foreground">Cost and limits.</span> Every request makes an extra trip through your computer, so pages load slower, more so on a weak connection. It only works while your computer is on, online and running Floq. Browser traffic comes from your IP, so you are responsible for what agents do with it. Only websites (web ports) are reachable, never your local network.</p>
+        </div>
+    );
+}
+
+/** Private networks the agent browser may reach through this computer (a company VPN such as Check Point, an intranet). */
+function AllowedNetworks({ networks, onChange }: { networks: string[]; onChange: (next: string[]) => void }) {
+    const [draft, setDraft] = useState("");
+    const parsed = draft.trim() ? parseNetwork(draft) : null;
+    const add = () => { if (parsed && !networks.includes(parsed)) onChange([...networks, parsed]); setDraft(""); };
+    return (
+        <div className="flex flex-col gap-2" data-testid="egress-networks">
+            <span>Private networks (VPN) <span className="block max-w-prose text-xs text-muted-foreground">Your local network is blocked by default. Add the network of a VPN or intranet the agent should open (for example your company systems on Check Point VPN): an address like 10.1.32.254 or a range like 10.1.32.0/24. Any port is allowed there. Loopback and link-local addresses are never allowed.</span></span>
+            {networks.length > 0 && (
+                <ul className="flex flex-wrap gap-1.5">
+                    {networks.map((n) => (
+                        <li key={n} className="flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs">
+                            {n}
+                            <button type="button" aria-label={`Remove ${n}`} className="text-muted-foreground hover:text-foreground" onClick={() => onChange(networks.filter((x) => x !== n))}>×</button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}>
+                <Input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="10.1.32.0/24" aria-label="Private network to allow" aria-invalid={!!draft.trim() && !parsed} className="h-8 max-w-56 font-mono text-xs" />
+                <Button type="submit" size="sm" variant="outline" disabled={!parsed}>Add</Button>
+            </form>
+            {draft.trim() && !parsed && <p className="text-xs text-destructive">Use an address (10.1.32.254) or a range from /8 to /32 (10.1.32.0/24).</p>}
         </div>
     );
 }

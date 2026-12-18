@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { errorMessage } from "@/lib/runtime/store";
 import type { RuntimeClient } from "@/lib/runtime/client";
-import { describeEgress, egressSupported, formatBytes, refreshEgressStatus, startUsingMyConnection, stopUsingMyConnection, topDestinations, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
+import { describeEgress, egressSupported, formatBytes, networkOf, refreshEgressStatus, setEgressPolicy, startUsingMyConnection, stopUsingMyConnection, topDestinations, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
 
 const POLL_MS = 3_000;
 
@@ -45,6 +45,12 @@ function Details({ status, upSince }: { status: EgressStatus; upSince: number | 
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, []);
     const hosts = topDestinations(status.recent);
+    const { policy } = useBrowserEgress();
+    const allow = (net: string) => {
+        if (policy.allowedNetworks.includes(net)) return;
+        setEgressPolicy({ ...policy, allowedNetworks: [...policy.allowedNetworks, net] });
+        toast.success(`Allowed ${net}`, { description: "The agent browser can now reach this private network through your connection (any port). Remove it in Settings > Browser." });
+    };
     return (
         <>
             <dl className="flex flex-col gap-1" data-testid="network-egress-details">
@@ -70,6 +76,9 @@ function Details({ status, upSince }: { status: EgressStatus; upSince: number | 
                             <li key={h.host} className="flex items-center gap-2 rounded-md px-1.5 py-0.5 text-xs hover:bg-muted/50">
                                 <span className="min-w-0 flex-1 truncate" title={h.host}>{h.host}</span>
                                 {h.denied > 0 && <span className="text-[10px] text-amber-700 dark:text-amber-300">{h.denied} blocked</span>}
+                                {h.denied > 0 && networkOf(h.host) && !policy.allowedNetworks.includes(networkOf(h.host)!) && (
+                                    <Button type="button" size="xs" variant="outline" className="h-5 px-1.5 text-[10px]" title={`Let the agent browser reach ${networkOf(h.host)} (your VPN or intranet) through this computer`} onClick={() => allow(networkOf(h.host)!)}>Allow network</Button>
+                                )}
                                 <span className="text-muted-foreground tabular-nums">{h.count}×</span>
                                 <span className="w-14 text-right text-muted-foreground tabular-nums">{formatBytes(h.bytes)}</span>
                             </li>

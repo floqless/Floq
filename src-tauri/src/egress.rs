@@ -102,6 +102,10 @@ pub struct Policy {
     pub allow_other_ports: bool,
     /// Daily data cap in bytes; 0 means the default (10 GiB).
     pub daily_cap_bytes: u64,
+    /// Explicit opt-in: private networks the agent browser may reach through this computer, e.g. a company VPN
+    /// ("10.1.32.0/24", "10.1.32.254"). Any port is allowed there. Loopback, link-local (cloud metadata) and
+    /// "this network" can never be opened this way.
+    pub allowed_networks: Vec<String>,
     /// This machine's own networks, gateway and public address (see `LocalGuard`). Filled in by the session, never by the UI.
     #[serde(skip)]
     pub local: LocalGuard,
@@ -367,11 +371,46 @@ pub fn guard_target(host: &str, port: u16, policy: &Policy) -> Result<(), Deny> 
         }
         return Err(Deny::Host);
     }
-    port_ok(port, policy)?;
     if let Ok(literal) = name.parse::<IpAddr>() {
+        if port != 0 && in_allowed_network(literal, policy) { return Ok(()); }
+        port_ok(port, policy)?;
         return check_addresses(&[literal], policy);
     }
+    // A name may resolve into an allowed network (any port there): the port is then decided after DNS, in `guard`.
+    if policy.allowed_networks.is_empty() || port == 0 { port_ok(port, policy)?; }
     Ok(())
+}
+
+/// One "a.b.c.d/nn" or bare address entry of `allowed_networks`; None when malformed.
+fn parse_net(entry: &str) -> Option<(IpAddr, u8)> {
+    let entry = entry.trim();
+    let (addr, prefix) = match entry.split_once('/') {
+        Some((a, p)) => (a.trim(), p.trim().parse::<u8>().ok()?),
+        None => (entry, if entry.contains(':') { 128 } else { 32 }),
+    };
+    let ip: IpAddr = addr.parse().ok()?;
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    if prefix > max { return None; }
+    // A whole address family is never a "network the user opted into".
+    let min = if ip.is_ipv4() { 8 } else { 32 };
+    if prefix < min { return None; }
+    Some((ip, prefix))
+}
+
+/// Addresses no opt-in can open: loopback, "this network", link-local (cloud metadata) and multicast.
+fn never_allowed(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified() || v4.is_link_local() || v4.is_multicast() || v4.is_broadcast() || v4.octets()[0] == 0,
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || (v6.segments()[0] & 0xffc0) == 0xfe80
+            || carried_v4(v6).map(|v4| never_allowed(IpAddr::V4(v4))).unwrap_or(false),
+    }
+}
+
+/// True when the user explicitly allowed this (private) address in `allowed_networks`.
+pub fn in_allowed_network(ip: IpAddr, policy: &Policy) -> bool {
+    if never_allowed(ip) { return false; }
+    let ip = match ip { IpAddr::V6(v6) => carried_v4(v6).map(IpAddr::V4).unwrap_or(ip), v4 => v4 };
+    policy.allowed_networks.iter().filter_map(|n| parse_net(n)).any(|(net, prefix)| prefix_match(net, prefix, ip))
 }
 
 fn port_ok(port: u16, policy: &Policy) -> Result<(), Deny> {
@@ -393,6 +432,9 @@ fn check_addresses(resolved: &[IpAddr], policy: &Policy) -> Result<(), Deny> {
 /// addresses, never re-resolve, so a rebinding answer cannot slip in between check and connect.
 pub fn guard(host: &str, port: u16, resolved: &[IpAddr], policy: &Policy) -> Result<(), Deny> {
     guard_target(host, port, policy)?;
+    // Every answer inside a network the user allowed (their VPN or intranet): any port, no private-range refusal.
+    if !resolved.is_empty() && resolved.iter().all(|ip| in_allowed_network(*ip, policy)) { return Ok(()); }
+    port_ok(port, policy)?;
     check_addresses(resolved, policy)
 }
 
@@ -1568,6 +1610,29 @@ mod tests {
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn allowed_networks_open_only_what_the_user_listed() {
+        let mut p = Policy::default();
+        let vpn: IpAddr = "10.1.32.254".parse().unwrap();
+        assert_eq!(guard("10.1.32.254", 44300, &[vpn], &p), Err(Deny::Port));
+        p.allowed_networks = vec!["10.1.32.0/24".into()];
+        assert_eq!(guard("10.1.32.254", 44300, &[vpn], &p), Ok(()));
+        assert_eq!(guard("sap.intra", 44300, &[vpn], &p), Ok(()));
+        // Outside the listed network: still refused.
+        assert_eq!(guard("10.1.33.1", 443, &["10.1.33.1".parse().unwrap()], &p), Err(Deny::Address));
+        // A name with one answer outside the network falls back to the normal rules (rebinding).
+        assert_eq!(guard("mixed.intra", 443, &[vpn, "10.9.9.9".parse().unwrap()], &p), Err(Deny::Address));
+        // Loopback, metadata and too-wide entries can never be opened.
+        p.allowed_networks = vec!["127.0.0.0/8".into(), "169.254.0.0/16".into(), "0.0.0.0/0".into(), "10.0.0.0/4".into()];
+        assert!(guard("127.0.0.1", 443, &["127.0.0.1".parse().unwrap()], &p).is_err());
+        assert!(guard("169.254.169.254", 80, &["169.254.169.254".parse().unwrap()], &p).is_err());
+        assert!(guard("10.2.3.4", 443, &["10.2.3.4".parse().unwrap()], &p).is_err());
+        // A bare address is a /32.
+        p.allowed_networks = vec!["10.1.32.254".into()];
+        assert_eq!(guard("10.1.32.254", 44300, &[vpn], &p), Ok(()));
+        assert!(guard("10.1.32.1", 443, &["10.1.32.1".parse().unwrap()], &p).is_err());
     }
 
     #[test]
