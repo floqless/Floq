@@ -13,6 +13,7 @@ import {
   markAllInboxItemsRead,
   markInboxItemsRead,
   patchInboxItemState,
+  removeInboxItems,
   refreshFloqInbox,
   reportWhatsAppUnreadState,
   useInboxStore,
@@ -205,6 +206,12 @@ export function useInboxHost() {
     void markInboxItemsRead(client, [`n:${n.id}`]);
   }, [runNotifyAction, notifications, client]);
 
+  /** Dismisses notices (inbox ids n:...): removed from the inbox and cleared on the runtime. */
+  const dismissNotices = useCallback((itemIds: string[]) => {
+    notifications?.clear(itemIds.map((id) => id.replace(/^n:/, "")));
+    removeInboxItems(itemIds);
+  }, [notifications]);
+
   const runPluginNotificationAction = useCallback(async (notificationId: string, actionId: string, input?: string) => {
     if (!client) throw new Error("Not signed in");
     await client.notificationAction(notificationId, actionId, input);
@@ -237,6 +244,7 @@ export function useInboxHost() {
     answerApproval,
     getNotification,
     runNotificationAction,
+    dismissNotices,
     runPluginNotificationAction,
   };
 }

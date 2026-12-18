@@ -127,6 +127,12 @@ export function injectInboxFrame(frame: InboxFrame): void {
   for (const fn of [...injectedListeners]) fn(frame);
 }
 
+/** Drops items the user dismissed (notices cleared from the thread). */
+export function removeInboxItems(ids: string[]): void {
+  const gone = new Set(ids);
+  if (state.floqItems.some((x) => gone.has(x.id))) set({ floqItems: state.floqItems.filter((x) => !gone.has(x.id)) });
+}
+
 export function patchInboxItemState(id: string, patch: Partial<InboxItem>): void {
   if (!state.floqItems.some((x) => x.id === id)) return;
   set({ floqItems: state.floqItems.map((x) => (x.id === id ? { ...x, ...patch } : x)) });

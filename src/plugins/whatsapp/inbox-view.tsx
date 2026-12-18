@@ -9,6 +9,8 @@ import { ChatList } from "./chat-list";
 import { ChatMenu } from "./chat-menu";
 import { AgentChatDetail, FloqItemDetail } from "./floq-detail";
 import { countWhatsAppUnread, isFloqItemId, type InboxSourceFilter } from "./inbox-model";
+import { findNoticeThread, isNoticeRow } from "./notice-groups";
+import { NoticeThreadDetail } from "./notice-ui";
 import { InfoPanel } from "./info-panel";
 import { NewChatDialog } from "./new-chat";
 import { IconNewChat } from "./icons-people";
@@ -185,6 +187,11 @@ function FloqOnlyInbox({
       if (ids.length) host.markFloqRead(ids);
       return;
     }
+    if (isNoticeRow(host.floqItems, id)) {
+      const ids = findNoticeThread(host.floqItems, id)?.items.filter((x) => !x.read).map((x) => x.id) ?? [];
+      if (ids.length) host.markFloqRead(ids);
+      return;
+    }
     const hit = host.floqItems.find((x) => x.id === id);
     if (hit && !hit.read) host.markFloqRead([id]);
   }, [host]);
@@ -243,6 +250,8 @@ function FloqOnlyInbox({
         />
         {selectedAgent ? (
           <AgentChatDetail key={selectedAgent} sessionId={selectedAgent} now={now} onBack={() => setPane("list")} />
+        ) : isNoticeRow(host.floqItems, selected) ? (
+          <NoticeThreadDetail key={selected} rowId={selected} now={now} onBack={() => setPane("list")} />
         ) : selectedFloq ? (
           <FloqItemDetail item={selectedFloq} now={now} onBack={() => setPane("list")} />
         ) : (
@@ -664,7 +673,8 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
     return <PluginPage title="Inbox"><PluginState state="not-configured" title="Connect WAHA" description="Add your WAHA address and API key, then point a WAHA webhook at Floq." missingSecrets={phase.status.missingSecrets} missingSettings={phase.status.missingSettings} /></PluginPage>;
   }
 
-  const floqItem = isFloqItemId(selected) ? host.floqItems.find((x) => x.id === selected) ?? null : null;
+  const noticeRowId = isNoticeRow(host.floqItems, selected) ? selected : "";
+  const floqItem = isFloqItemId(selected) && !noticeRowId ? host.floqItems.find((x) => x.id === selected) ?? null : null;
   const agentSessionId = selected.startsWith("agent:") ? selected.slice("agent:".length) : "";
   const chat: Chat | null = selected && !isFloqItemId(selected) ? everyChat.find((c) => c.chatId === selected) ?? { chatId: selected, lastBody: "", lastAt: "", total: 0, ...hints[selected] } : null;
   const shown = shownMemo;
@@ -676,7 +686,7 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
         <SessionGate hasChats={(chats?.length ?? 0) + archivedCount > 0} open={connect} onClose={() => setConnect(false)} onConnected={() => { setConnect(false); void loadStatus(); }}>
         <div className="wa-panel">
           <ChatList chats={showArchived ? archived : chats} error={chatsError} selected={selected} query={query} now={now} refreshing={refreshing || host.floqLoading} archivedCount={archivedCount} showArchived={showArchived} unseenStatusChats={unseenStatusChats}
-            onArchived={handleArchived} onQuery={setQuery} onSelect={(id) => { if (isFloqItemId(id)) { setSelected(id); setPane("chat"); if (id.startsWith("agent:")) { const sessionId = id.slice("agent:".length); const unreadIds = host.floqItems.filter((x) => x.sessionId === sessionId && !x.read).map((x) => x.id); if (unreadIds.length) host.markFloqRead(unreadIds); } else { const item = host.floqItems.find((x) => x.id === id); if (item && !item.read) host.markFloqRead([id]); } } else openChat(id); }} onRefresh={() => { handleRefreshChats(); void host.refreshFloq(); }}
+            onArchived={handleArchived} onQuery={setQuery} onSelect={(id) => { if (isFloqItemId(id)) { setSelected(id); setPane("chat"); if (isNoticeRow(host.floqItems, id)) { const unread = findNoticeThread(host.floqItems, id)?.items.filter((x) => !x.read).map((x) => x.id) ?? []; if (unread.length) host.markFloqRead(unread); } else if (id.startsWith("agent:")) { const sessionId = id.slice("agent:".length); const unreadIds = host.floqItems.filter((x) => x.sessionId === sessionId && !x.read).map((x) => x.id); if (unreadIds.length) host.markFloqRead(unreadIds); } else { const item = host.floqItems.find((x) => x.id === id); if (item && !item.read) host.markFloqRead([id]); } } else openChat(id); }} onRefresh={() => { handleRefreshChats(); void host.refreshFloq(); }}
             floqItems={host.floqItems} floqSupported={host.floqSupported} floqUnreadCount={host.floqUnread} source={source} onSource={setSource}
             onMarkAllFloqRead={host.markAllFloqRead} getSession={host.getSession} getProjectName={host.getProjectName}
             searchAgents={host.searchSessions.map((agent) => ({ id: agent.id, title: agent.title, provider: agent.provider, projectId: agent.projectId ?? null, state: agent.state }))} searchContacts={searchContacts}
@@ -696,7 +706,7 @@ function AccountInbox({ plugin, api, session, status: first, account, many, want
               </Tooltip>
               <AccountMenu onContacts={() => setSide("contacts")} />
             </>)} />
-          {agentSessionId ? <AgentChatDetail key={agentSessionId} sessionId={agentSessionId} now={now} onBack={() => { setSelected(""); setPane("list"); }} /> : floqItem ? <FloqItemDetail item={floqItem} now={now} onBack={() => { setSelected(""); setPane("list"); }} /> : chat ? (
+          {noticeRowId ? <NoticeThreadDetail key={noticeRowId} rowId={noticeRowId} now={now} onBack={() => { setSelected(""); setPane("list"); }} /> : agentSessionId ? <AgentChatDetail key={agentSessionId} sessionId={agentSessionId} now={now} onBack={() => { setSelected(""); setPane("list"); }} /> : floqItem ? <FloqItemDetail item={floqItem} now={now} onBack={() => { setSelected(""); setPane("list"); }} /> : chat ? (
             <Conversation chat={chat} messages={shown} hasMore={hasMore} error={messagesError} now={now} draft={drafts.current[selected] ?? ""} sending={sendingId === selected} focusToken={selected}
               reply={replies[selected] ?? null} editing={editing} handlers={handlers} receiptPending={receiptPending} onMarkRead={sendReceipt}
               onInfo={() => setInfo((v) => !v)} menu={<>{many && account && <span className="wa-chip-acct" title={`This chat belongs to ${accountName(account)}. Replies go out from that account.`} aria-label={`Account: ${accountName(account)}`}><i style={{ "--wa-h": accountHue(account) } as CSSProperties} aria-hidden="true" /><span>{accountName(account)}</span></span>}{features.labels && chat.kind !== "group" && <LabelPicker chat={chat} />}<ChatMenu chat={chat} onInfo={() => setInfo(true)} onGone={closeChat} /></>}

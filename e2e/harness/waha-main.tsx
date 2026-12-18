@@ -9,11 +9,13 @@
 //   ?import=running|done|failed   history import state at the start (running waits at 34 of 120 chats until __fake.of(session).importTick(n));  ?willImport=0;  ?historyError=text
 //   ?shell=1               the real host shell: the app's sidebar (ui/sidebar) beside the .workspace-frame, as App.tsx lays them out (implies frame=1)
 //   ?uploadBase=URL        send the pending uploads (POST /v1/plugins/<id>/upload) to a real server (e2e/harness/waha-upload-server.ts) instead of keeping them in memory
+//   ?notices=1             the Inbox holds system notices only (repeated "Disk filling up" warnings, "Disk almost full", a lone build error) with a Storage Sense action
 //   ?bare=1                do not load the app stylesheet at all: proves the plugin's own stylesheet carries its layout
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "./font-shim";
 import { RuntimeContext } from "@/lib/runtime/store";
+import { NotificationsProvider } from "@/components/notifications/notifications-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar, SidebarContent, SidebarProvider } from "@/components/ui/sidebar";
@@ -47,9 +49,21 @@ const inboxItems = [
   { id: "a:inbox-3", kind: "approval", title: "Deploy commit 8f4a9c2 to production", body: "Deploy to the production workspace after approval.", createdAt: "2026-12-16T11:48:00.000Z", read: true, pending: true, sessionId: "session-build", sessionTitle: "Release agent", provider: "codex", projectId: "project-floq", level: "warning", category: null, refId: "inbox-3" },
   { id: "n:inbox-4", kind: "notification", title: "Agent session completed", body: "The accessibility review finished with no blocking issues.", createdAt: "2026-12-16T10:58:00.000Z", read: false, pending: false, sessionId: null, sessionTitle: null, projectId: "project-floq", level: "info", category: "agent", refId: "inbox-4" },
 ];
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const noticeData = [
+  { id: "ds-1", level: "warning", category: "system", title: "Disk filling up", body: "The disk holding your workspace is 89.7% full (41 GB free of 400 GB). Clear caches or old worktrees to free space.", min: 60 * 26 + 5, read: true },
+  { id: "ds-2", level: "warning", category: "system", title: "Disk filling up", body: "The disk is 89.9% full (40 GB free). Agent worktrees take 62 GB.", min: 60 * 2 + 20, read: false },
+  { id: "ds-3", level: "error", category: "system", title: "Disk almost full", body: "The disk is **90.2%** full and builds may start failing. Open Storage Sense to see what can be removed.", min: 7, read: false },
+  { id: "bd-1", level: "error", category: "build", title: "Build failed", body: "api: 3 tests failed in 38s.", min: 55, read: false },
+  { id: "ok-1", level: "success", category: "release", title: "Release v1.0.86 is ready", body: "The installer finished and is signed.", min: 190, read: true },
+];
+const notices = params.get("notices") === "1";
+const noticeItems = noticeData.map((n) => ({ id: "n:" + n.id, kind: "notification", title: n.title, body: n.body, createdAt: ago(n.min), read: n.read, pending: false, sessionId: null, sessionTitle: null, projectId: null, level: n.level, category: n.category, refId: n.id }));
+const appNotifications = noticeData.map((n) => ({ id: n.id, userId: "u1", projectId: null, sessionId: null, sessionName: null, level: n.level, category: n.category, title: n.title, body: n.body, action: n.id === "ds-3" ? { kind: "settings", target: "storage", label: "Open Storage Sense" } : null, createdAt: ago(n.min), readAt: n.read ? ago(n.min) : null }));
 const client = {
+  notifications: async () => (notices ? appNotifications : []), eventsUrl: () => "ws://127.0.0.1:1/none", markNotificationsRead: async () => undefined, clearNotifications: async () => undefined,
   pluginFetch: (_id: string, path: string, init?: { method?: string; body?: unknown }) => uploads.pluginFetch(path, init), pluginUpload: uploads.pluginUpload, pluginUploadDelete: uploads.pluginUploadDelete,
-  inbox: async () => inboxItems, inboxRead: async () => undefined, inboxReadAll: async () => undefined,
+  inbox: async () => (notices ? noticeItems : inboxItems), inboxRead: async () => undefined, inboxReadAll: async () => undefined,
   agentInboxMessages: async () => ({ provider: "codex", messages: [
     { id: "progress:1", kind: "progress", eventKind: "progress", body: "I finished the migration and checked the main request path.", status: null, direction: "agent", createdAt: "2026-12-16T11:40:00.000Z", data: null },
     { id: "progress:2", kind: "progress", eventKind: "progress", body: "Build and runtime checks are passing.", status: "done", direction: "agent", createdAt: "2026-12-16T11:42:00.000Z", data: null },
@@ -89,6 +103,7 @@ const main = (
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <RuntimeContext.Provider value={runtime}>
+      <NotificationsProvider>
       {shell ? (
         <SidebarProvider>
           <Sidebar aria-label="Workspace navigation" collapsible="offcanvas" className="border-r-0">
@@ -97,6 +112,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           {main}
         </SidebarProvider>
       ) : main}
+      </NotificationsProvider>
       <Toaster />
     </RuntimeContext.Provider>
   </TooltipProvider>,

@@ -2,6 +2,7 @@
 // Kept dependency-free so Node unit tests (`node --experimental-strip-types --test e2e/inbox.unit.mts`) can import it directly.
 
 import { agentPreviewText } from "./agent-text.ts";
+import { groupNotices, isNoticeRowId, type NoticeThread } from "./notice-groups.ts";
 
 export type InboxItemKind = "agent-message" | "decision" | "approval" | "notification";
 export type InboxItemLevel = "info" | "success" | "warning" | "error";
@@ -22,6 +23,8 @@ export interface InboxItem {
   level: InboxItemLevel | null;
   category: string | null;
   refId: string;
+  /** An explicit grouping key for repeated notices (plugin tag), when the runtime provides one. */
+  tag?: string | null;
 }
 
 export type InboxSourceFilter = "all" | "whatsapp" | "agents" | "decisions" | "notifications";
@@ -54,7 +57,8 @@ export interface ChatRowLike {
 export type UnifiedInboxRow<T extends ChatRowLike = ChatRowLike> =
   | { source: "whatsapp"; rowId: string; sortAt: string; unread: number; chat: T }
   | { source: "agent"; rowId: string; sortAt: string; unread: number; agent: AgentInboxChat }
-  | { source: "floq"; rowId: string; sortAt: string; unread: number; item: InboxItem };
+  | { source: "floq"; rowId: string; sortAt: string; unread: number; item: InboxItem }
+  | { source: "notice"; rowId: string; sortAt: string; unread: number; thread: NoticeThread<InboxItem> };
 
 export interface AgentInboxChat {
   rowId: string;
@@ -153,7 +157,7 @@ export function groupAgentInboxItems(items: readonly InboxItem[]): AgentInboxCha
 }
 
 const FLOQ_PREFIX = /^(?:n|d|a|m):/;
-export const isFloqItemId = (id: string): boolean => FLOQ_PREFIX.test(id) || id.startsWith("agent:");
+export const isFloqItemId = (id: string): boolean => FLOQ_PREFIX.test(id) || id.startsWith("agent:") || isNoticeRowId(id);
 
 export function sourceOfKind(kind: InboxItemKind): Exclude<InboxSourceFilter, "all" | "whatsapp"> {
   switch (kind) {
@@ -269,15 +273,15 @@ export function mergeInboxRows<T extends ChatRowLike>(
       }).map((agent) => ({ source: "agent", rowId: agent.rowId, sortAt: agent.lastAt, unread: agent.unread, agent }))
     : [];
 
-  const floqRows: UnifiedInboxRow<T>[] = includeFloq
-    ? filterFloqItems(floqItems.filter((item) => !item.sessionId || (item.kind !== "agent-message" && !isAgentAttentionItem(item))), options.source, query).map((item) => ({
-        source: "floq",
-        rowId: item.id,
-        sortAt: item.createdAt,
-        unread: item.read ? 0 : 1,
-        item,
-      }))
+  const standalone = includeFloq
+    ? filterFloqItems(floqItems.filter((item) => !item.sessionId || (item.kind !== "agent-message" && !isAgentAttentionItem(item))), options.source, query)
     : [];
+  // Repeated system notices collapse into one thread row.
+  const { threads, rest } = groupNotices(standalone);
+  const floqRows: UnifiedInboxRow<T>[] = [
+    ...threads.map((thread): UnifiedInboxRow<T> => ({ source: "notice", rowId: thread.rowId, sortAt: thread.lastAt, unread: thread.unread, thread })),
+    ...rest.map((item): UnifiedInboxRow<T> => ({ source: "floq", rowId: item.id, sortAt: item.createdAt, unread: item.read ? 0 : 1, item })),
+  ];
 
   if (options.source === "whatsapp" || (options.source === "all" && floqItems.length === 0)) {
     return waRows.sort((a, b) => {

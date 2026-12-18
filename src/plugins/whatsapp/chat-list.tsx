@@ -7,6 +7,7 @@ import { AgentAvatar, Button, Input, Tooltip, TooltipContent, TooltipTrigger, cn
 import { chatTitle, displayName, matchesQuery, previewText, relativeTime, type Chat, type MessageType } from "@whatsapp-shared/chat";
 import { formatPhoneDisplay } from "@whatsapp-shared/phone";
 import { Avatar } from "./avatar";
+import { NoticeRow } from "./notice-ui";
 import { ChatRowMenu, type RowMenuTarget } from "./chat-menu";
 import { IconAlert, IconArchive, IconArrowLeft, IconBan, IconCheck, IconChecks, IconClock, IconFile, IconMuted, IconPinned, IconRefresh, IconSearch } from "./icons";
 import { IconAudio, IconCamera, IconContact, IconImage, IconMic, IconPin, IconPoll } from "./icons-composer";
@@ -434,6 +435,8 @@ export function ChatList({
       <Row key={r.rowId} chat={r.chat} selected={selected === r.rowId} now={now} onSelect={onSelect} hasMenu={hasMenu} menuOpen={openMenuChatId === r.rowId} onMenuOpen={openRowMenu} rowExtra={rowExtra} showSourceTag={floqSupported && source === "all"} unseenStatusChats={unseenStatusChats} searchIndex={searchIndex} />
     ) : r.source === "agent" ? (
       <AgentChatRow key={r.rowId} agent={r.agent} selected={selected === r.rowId} now={now} session={getSession?.(r.agent.sessionId) ?? null} projectName={getProjectName?.(r.agent.projectId) ?? null} onSelect={onSelect} searchIndex={searchIndex} />
+    ) : r.source === "notice" ? (
+      <NoticeRow key={r.rowId} thread={r.thread} selected={selected === r.rowId} now={now} onSelect={onSelect} session={getSession?.(r.thread.latest.sessionId) ?? null} searchIndex={searchIndex} />
     ) : (
       <FloqRow key={r.rowId} item={r.item} selected={selected === r.rowId} now={now} onSelect={onSelect} session={getSession?.(r.item.sessionId) ?? null} searchIndex={searchIndex} />
     );
