@@ -477,10 +477,11 @@ export class MemoryService {
 
   /** The session's project and name; throws 404 for a session that is not the user's. */
   async ctxForSession(userId: string, sessionId: string): Promise<MemoryCtx> {
-    const r = await this.pool.query("SELECT project_id, title FROM agent_sessions WHERE id = $1 AND user_id = $2", [sessionId, userId]);
-    const row = r.rows[0] as { project_id: string | null; title: string } | undefined;
+    const r = await this.pool.query("SELECT project_id, title, role FROM agent_sessions WHERE id = $1 AND user_id = $2", [sessionId, userId]);
+    const row = r.rows[0] as { project_id: string | null; title: string; role?: string | null } | undefined;
     if (!row) throw notFound("Unknown session");
-    return { userId, projectId: row.project_id ?? null, sessionId, actor: "agent", author: row.title?.trim() || "agent" };
+    // The General agent (role "general", project-less) is the user's cross-project assistant: it reads every project's memory.
+    return { userId, projectId: row.project_id ?? null, sessionId, actor: "agent", author: row.title?.trim() || "agent", ...(row.role === "general" && !row.project_id ? { anyProject: true } : {}) };
   }
 
   // ----- reads -----

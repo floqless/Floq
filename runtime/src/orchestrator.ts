@@ -6,7 +6,7 @@ import type { SessionManager } from "./manager.js";
 import type { Session } from "./session.js";
 import { agentStatus, DEFAULT_REPLY_CHARS, truncateReply, type AgentStatus, type TranscriptTurn } from "./turn.js";
 import type { SettingsStore } from "./settings.js";
-import { getAgentRole, GENERALIST_ID, ORCHESTRATOR_ROLE_ID } from "./roles.js";
+import { GENERAL_AGENT_ROLE_ID, getAgentRole, GENERALIST_ID, ORCHESTRATOR_ROLE_ID } from "./roles.js";
 import type { AgentLinks } from "./links.js";
 import { CrossProjectGuard, CROSS_DEDUPE_MS, CROSS_MAX_PER_MINUTE, buildProvenance, buildReplyHint } from "./crossProject.js";
 import { log } from "./logger.js";
@@ -168,6 +168,12 @@ export function buildSpawnedOrchestratorBrief(
 }
 
 /** Rate-limit and duplicate/loop guard for `floq orchestrator spawn`. */
+export interface ProjectOverview {
+  id: string; name: string; gitUrl: string | null; cwd: string; organizationId: string; workspaces: number; self: boolean;
+  agents: Array<{ id: string; name: string; role: string | null; state: string; lead: boolean }>;
+  approvals: number; decisions: number;
+}
+
 export class OrchestratorSpawnGuard {
   private readonly spawns = new Map<string, number[]>();
   private readonly recent = new Map<string, number>();
@@ -335,7 +341,9 @@ export class Orchestrator {
     return { ...m, body: await this.scrub(userId, [sessionId, m.from], m.body) };
   }
 
-  private async crossAllowed(userId: string): Promise<boolean> {
+  /** The General agent (role "general") is the user's cross-project assistant: reaching every project is its purpose, so the setting does not limit it. */
+  private async crossAllowed(userId: string, me?: { role?: string | null }): Promise<boolean> {
+    if (me?.role === GENERAL_AGENT_ROLE_ID) return true;
     try { return (await this.settings.get(userId)).allowCrossProjectAgents !== false; } catch { return true; }
   }
 
@@ -464,7 +472,7 @@ export class Orchestrator {
     if (targetRef === undefined || targetRef === null || targetRef === "" || (typeof targetRef === "string" && targetRef.trim().toLowerCase() === "self")) return { requester: view(me), target: view(me) };
     const other = await this.resolve(userId, targetRef, me);
     this.assertSameOrg(me, other);
-    if (other.id !== me.id && !this.sameProject(me, other) && !(await this.crossAllowed(userId))) {
+    if (other.id !== me.id && !this.sameProject(me, other) && !(await this.crossAllowed(userId, me))) {
       throw new HttpError(403, "cross_project_disabled", '"' + other.title + '" is in a different project and the user turned off "Allow agents to talk across projects" in Settings > Agents');
     }
     return { requester: view(me), target: view(other) };
@@ -476,10 +484,31 @@ export class Orchestrator {
     if (other.id === me.id) throw badRequest("An agent cannot target itself");
     this.assertSameOrg(me, other);
     const cross = !this.sameProject(me, other);
-    if (cross && !(await this.crossAllowed(userId))) {
+    if (cross && !(await this.crossAllowed(userId, me))) {
       throw new HttpError(403, "cross_project_disabled", '"' + other.title + '" is in a different project and the user turned off "Allow agents to talk across projects" in Settings > Agents');
     }
     return { me, other, cross };
+  }
+
+  /**
+   * `floq projects`: every project the caller may reach (all of them for the General agent, or when "Allow agents to talk
+   * across projects" is on; otherwise only its own), with its agents and what waits on the user there.
+   */
+  async projectsOverview(userId: string, sessionId: string, projects: Array<{ id: string; name: string; displayName: string | null; gitUrl: string | null; cwd: string; organizationId: string; workspaces: unknown[] }>, pending: PendingCounts): Promise<ProjectOverview[]> {
+    const rows = await this.rows(userId);
+    const me = rows.find((r) => r.id === sessionId);
+    if (!me) throw notFound("Calling session not found");
+    const all = await this.crossAllowed(userId, me);
+    const visible = projects.filter((p) => all || p.id === me.project_id);
+    return visible.map((p) => {
+      const agents = rows.filter((r) => r.project_id === p.id);
+      const waiting = agents.reduce((n, r) => { const c = pending.get(r.id); return { approvals: n.approvals + (c?.approvals ?? 0), decisions: n.decisions + (c?.decisions ?? 0) }; }, { approvals: 0, decisions: 0 });
+      return {
+        id: p.id, name: p.displayName || p.name, gitUrl: p.gitUrl, cwd: p.cwd, organizationId: p.organizationId, workspaces: p.workspaces.length, self: p.id === me.project_id,
+        agents: agents.map((r) => ({ id: r.id, name: r.title, role: r.role, state: r.state, lead: r.lead })),
+        ...waiting,
+      };
+    });
   }
 
   /**
@@ -490,7 +519,7 @@ export class Orchestrator {
     const rows = await this.rows(userId);
     const me = rows.find((r) => r.id === sessionId);
     if (!me) throw notFound("Calling session not found");
-    const crossOk = await this.crossAllowed(userId);
+    const crossOk = await this.crossAllowed(userId, me);
     const wanted = typeof options.project === "string" && options.project.trim() ? options.project.trim().toLowerCase() : null;
     const visible = rows
       .filter((r) => this.sameOrg(me, r))
@@ -888,7 +917,7 @@ export class Orchestrator {
 
   private async resolveSpawnProject(
     userId: string,
-    me: { project_id: string | null; project_name: string | null; org_id?: string | null },
+    me: { project_id: string | null; project_name: string | null; org_id?: string | null; role?: string | null },
     selector: string | undefined,
   ): Promise<{ projectId: string | null; projectName: string | null; cross: boolean }> {
     if (!selector) {
@@ -923,7 +952,7 @@ export class Orchestrator {
       throw new HttpError(403, "cross_org_disabled", '"' + (matched.display_name || matched.name) + '" is in a different organization');
     }
     const cross = matched.id !== me.project_id;
-    if (cross && !(await this.crossAllowed(userId))) {
+    if (cross && !(await this.crossAllowed(userId, me))) {
       throw new HttpError(403, "cross_project_disabled", 'Cannot spawn an orchestrator in project "' + (matched.display_name || matched.name) + '" because the user turned off "Allow agents to talk across projects" in Settings > Agents');
     }
     return { projectId: matched.id, projectName: matched.display_name || matched.name, cross };

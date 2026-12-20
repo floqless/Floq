@@ -201,3 +201,32 @@ button.island-notification-action { background:var(--level); color:#0b0b0c; }
 @keyframes island-eq { 0%, 100% { transform:scaleY(.35); } 50% { transform:scaleY(1); } }
 @media (prefers-reduced-motion:reduce) { .island-pill-playing i { animation:none; transform:scaleY(.7); } }
 @media (forced-colors:active) { .island-audio { border:1px solid CanvasText; } }
+/* Voice ("olá floq"): the request in progress. Green like the "waiting" dot; the card reuses the header, badge, reply field and circle buttons above. */
+.island-voice { --voice:#34d27b; }
+.island-voice-badge { color:var(--voice); background:color-mix(in srgb, var(--voice) 16%, #1c1c1e); }
+.island-voice-live { animation:island-voice-glow 1.6s ease-in-out infinite; }
+.island-voice-error, .island-voice-warn { color:#ff453a; } .island-voice-error { background:color-mix(in srgb, #ff453a 16%, #1c1c1e); }
+.island-voice-mic { color:var(--voice); flex:none; }
+@keyframes island-voice-glow { 0%, 100% { box-shadow:0 0 0 0 color-mix(in srgb, var(--voice) 45%, transparent); } 50% { box-shadow:0 0 0 6px transparent; } }
+/* Microphone level: five bars scaled by --l (0..1), sampled ~10/s, so a short transition smooths the steps. */
+.island-voice-bars { display:inline-flex; align-items:center; gap:3px; height:26px; flex:none; }
+.island-voice-bars i { width:3px; height:100%; border-radius:2px; background:var(--voice, #34d27b); transform:scaleY(var(--l,.12)); transition:transform 110ms ease-out; }
+.island-voice-bars-small { height:14px; gap:2px; } .island-voice-bars-small i { width:2px; }
+.island-pill-voice strong { font-weight:600; }
+.island-pill-voice .island-pill-playing i { background:#34d27b; }
+.island-voice-ring { flex:none; width:28px; height:28px; transform:rotate(-90deg); }
+.island-voice-ring circle { fill:none; stroke-width:2.5; }
+.island-voice-ring-track { stroke:rgba(255,255,255,.14); }
+.island-voice-ring-arc { stroke:#34d27b; stroke-linecap:round; stroke-dasharray:69.12; stroke-dashoffset:0; animation:island-voice-countdown linear forwards; }
+@keyframes island-voice-countdown { to { stroke-dashoffset:69.12; } }
+.island-voice-edit { margin-top:12px; }
+.island-voice-edit .island-voice-send { display:inline-flex; align-items:center; gap:5px; height:36px; padding:0 14px; border-radius:18px; background:var(--voice); color:#06210f; }
+.island-voice-edit .island-voice-send:disabled { opacity:.5; }
+.island-voice-edit input:focus-visible { border-color:var(--voice); box-shadow:0 0 0 1px var(--voice); }
+.island-voice-body { display:flex; align-items:center; gap:8px; margin:10px 0 0 44px; }
+.island-voice-text { margin:0; color:#c7c7cc; font-size:12px; line-height:1.4; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.island-voice-reply { margin:10px 0 0 44px; color:#e5e5ea; font-size:13px; -webkit-line-clamp:5; }
+.island-voice-hint { margin:8px 0 0 44px; color:#8e8e93; font-size:11px; }
+.island-voice button.island-circle:focus-visible { outline:2px solid var(--voice); outline-offset:2px; }
+@media (prefers-reduced-motion:reduce) { .island-voice-live { animation:none; } .island-voice-bars i { transition:none; } .island-voice-ring-arc { animation:none; } }
+@media (forced-colors:active) { .island-voice-edit input { border:1px solid CanvasText; } }

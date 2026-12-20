@@ -10,6 +10,7 @@ import type { AppNotification } from '@/lib/notifications';
 import { NotificationAudio } from './notification-audio';
 import { makeThumbnail, needsThumbnail, thumbFromImage, thumbFromVideo, MEDIA_SOURCE_MAX_BYTES, type MediaThumb } from '@/lib/avatar-thumb';
 import { dismissAfterMs, MAX_REPLY_CHARS, notificationAttention, capAttention, deferEmptySnapshot, EMPTY_DEFER_AFTER_ANSWER_MS, EMPTY_DEFER_MS, orderAttention, sameSnapshotContent, validAnswers, type AttentionItem, type IslandAudioState, type IslandIntent, type IslandSnapshot } from '@/lib/island-contract';
+import { useVoiceHost } from '@/lib/voice/use-voice';
 
 const MEDIA_RETRY_MS = [800, 2000, 5000];
 /** Thumbnails by notification id, kept for the session: a snapshot never refetches a file (null: unavailable, the card keeps its text). */
@@ -47,6 +48,7 @@ function loadMediaThumb(client: NonNullable<ReturnType<typeof useRuntime>['clien
 }
 
 export function useIslandBridge() {
+  const voice = useVoiceHost();
   const { client } = useRuntime();
   const { items: approvals } = useApprovalState();
   const { decisions, connected } = useAttentionState();
@@ -143,13 +145,14 @@ export function useIslandBridge() {
   useEffect(() => () => dismissTimers.current.forEach(clearTimeout), []);
   // A notification that left the island (dismissed, read, answered, replaced) stops playing.
   useEffect(() => { audioEngine.current?.retain(new Set(notificationKey ? notificationKey.split(',') : [])); }, [notificationKey]);
-  const candidate: IslandSnapshot = { epoch: epoch.current, revision: revision.current, connected: !!client && connected, items: capAttention(queue), busy, error, ...(audio && queue.some(i => i.id === audio.id) ? { audio } : {}) };
+  const candidate: IslandSnapshot = { epoch: epoch.current, revision: revision.current, connected: !!client && connected, items: capAttention(queue), busy, error, ...(audio && queue.some(i => i.id === audio.id) ? { audio } : {}), ...(voice.state.phase !== 'off' ? { voice: voice.state } : {}) };
   const contentKey = JSON.stringify(candidate, (key, value) => key === 'revision' ? undefined : value);
   const publish = () => invoke('island_publish', { snapshot: latest.current });
   const publishRef = useRef(publish); publishRef.current = publish;
   const intentRef = useRef<(intent: IslandIntent) => void>(() => {});
   intentRef.current = intent => {
     if (intent.type === 'ready') { setReady(true); void publishRef.current().catch(() => setReady(false)); return; }
+    if (intent.type === 'voice') { voice.intent(intent.op, intent.text); return; }
     if (intent.type === 'notification') {
       const item = latest.current.items.find(i => i.id === intent.id);
       if (!item || item.kind !== 'notification') return;

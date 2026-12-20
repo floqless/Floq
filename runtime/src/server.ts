@@ -653,6 +653,13 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           }
           return send(res, 200, { agents: await orchestrator.list(userId, sessionId, { project: body.project, here: body.here === true, detail, pending }) });
         }
+        case "projects/list": {
+          const pending: PendingCounts = new Map();
+          const bump = (id: string, key: "approvals" | "decisions") => pending.set(id, { approvals: 0, decisions: 0, ...pending.get(id), [key]: (pending.get(id)?.[key] ?? 0) + 1 });
+          for (const a of approvals.list(userId)) bump(a.requester.id, "approvals");
+          for (const d of decisions.list(userId)) bump(d.sessionId, "decisions");
+          return send(res, 200, { projects: await orchestrator.projectsOverview(userId, sessionId, await manager.listProjects(userId), pending) });
+        }
         case "projects/create": {
           if (method !== "POST") return send(res, 405, { error: { code: "method_not_allowed", message: "Use POST" } });
           const me = await orchestrator.toolkitCaller(userId, sessionId, true);

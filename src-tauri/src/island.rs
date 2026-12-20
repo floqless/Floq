@@ -437,6 +437,15 @@ fn clamped_height(height: f64) -> f64 {
 }
 
 fn active_snapshot(snapshot: &Value) -> bool {
+    // A spoken request in progress ("olá floq") shows the island even with nothing else queued.
+    if snapshot
+        .get("voice")
+        .and_then(|voice| voice.get("phase"))
+        .and_then(Value::as_str)
+        .is_some_and(|phase| !matches!(phase, "off" | "idle" | "loading"))
+    {
+        return true;
+    }
     if let Some(count) = snapshot.get("pendingCount").and_then(Value::as_u64) {
         return count > 0;
     }
@@ -1553,6 +1562,14 @@ mod tests {
         assert!(!state.active);
         assert!(state.last_non_empty_snapshot.is_some());
     }
+    #[test]
+    fn voice_request_keeps_island_active() {
+        assert!(active_snapshot(&json!({"items": [], "voice": {"phase": "listening"}})));
+        assert!(!active_snapshot(&json!({"items": [], "voice": {"phase": "idle"}})));
+        assert!(!active_snapshot(&json!({"items": [], "voice": {"phase": "off"}})));
+        assert!(!active_snapshot(&json!({"items": [], "voice": {"phase": "loading"}})));
+    }
+
     #[test]
     fn hover_decision_expands_on_enter() {
         assert_eq!(hover_decision(true, false, false, None, None), Some(true));

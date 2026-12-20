@@ -5,6 +5,7 @@
 //   floq top [--project NAME] [--here] [--interval SECONDS] [--once]   live agent monitor (state, pending approvals, subagent tree)
 //   floq link <UUID|Name>                   wire yourself to an agent of any project (shown on the canvas)
 //   floq project create --name NAME [--git-url URL]   create a named project, optionally cloning a repository
+//   floq projects [--json]                  every project you can reach: path, git, agents and their state, approvals/decisions waiting
 //   floq setup [--dry-run] [--agents]                  write Floq's workflow into this project's CLAUDE.md (skips files that already have it)
 //   floq session restart                    restart this agent after replying to reload its configuration
 //   floq ask <UUID|Name> "prompt" [--timeout S] [--no-wait] [--chars N|--full]   message another agent, wait until it finishes, print its full reply
@@ -48,6 +49,7 @@ Commands:
   floq top [--project NAME] [--here] [--interval SECONDS] [--once]   live monitor of agents (waiting-for-user first, subagents indented under their recruiter, pending approvals/decisions); redraws every 2s, q or Ctrl-C quits; prints once when not a TTY or with --once; NO_COLOR respected
   floq link <UUID|Name>                  wire yourself to an agent of any project of this user (appears on the canvas; listed in both agents' wired context)
   floq project create --name NAME [--git-url URL]   create an empty named project or import a Git repository
+  floq projects [--json]                 every project you can reach (all of them for the General agent): path, git URL, its agents with role and state, approvals/decisions waiting on the user
   floq setup [--dry-run] [--agents]                              add Floq's workflow to this project's CLAUDE.md (no-op when already present)
   floq session restart                   restart this agent to reload its current configuration
   floq models [--provider claude|codex|opencode|antigravity] [--explain TASK [--role ID]]   (--explain: what an "auto" recruit of this task would pick; with Jev routing on, only the role and the scrubbed task are sent)
@@ -304,7 +306,7 @@ const allowedOptions: Record<string, string[]> = {
   session: [], browser: [], port: ["protocol", "reason"], plugin: ["json"], display: [], approval: ["action", "detail", "target", "wait", "timeout", "consume"],
   recruit: ["provider", "model", "cwd", "role", "isolated", "skill", "fallback"], orchestrator: ["task", "task-file", "project", "provider", "model", "no-wire"], subagent: ["task", "task-file", "file", "role", "provider", "model", "skill", "fallback", "no-wire", "no-wait", "timeout", "chars", "full"], connect: [], dismiss: [], note: [],
   skills: ["provider", "project", "global", "description", "from", "instructions", "dry-run"],
-  project: ["name", "git-url"], setup: ["dry-run", "agents"],
+  project: ["name", "git-url"], projects: ["json"], setup: ["dry-run", "agents"],
   mcp: ["provider", "project", "global", "json", "name", "dry-run", "url", "allow-plaintext"],
   wired: [], sticky: ["color", "kind", "x", "y"], help: [],
   secrets: ["description", "generate"],
@@ -960,6 +962,22 @@ switch (command) {
     }
     const r = await call<{ project: { id: string; name: string; cwd: string } }>("projects/create", { name, gitUrl });
     console.log("created project " + JSON.stringify(r.project.name) + " (" + r.project.id + ")\nworkspace: " + r.project.cwd);
+    break;
+  }
+  case "projects": {
+    if (positional.length) usage();
+    type Overview = { id: string; name: string; gitUrl: string | null; cwd: string; workspaces: number; self: boolean; agents: { id: string; name: string; role: string | null; state: string; lead: boolean }[]; approvals: number; decisions: number };
+    const { projects } = await call<{ projects: Overview[] }>("projects/list");
+    if (named.json === true) { console.log(JSON.stringify(projects, null, 2)); break; }
+    if (!projects.length) { console.log("no projects"); break; }
+    for (const p of projects) {
+      const running = p.agents.filter((a) => a.state === "running").length;
+      const waiting = [p.approvals ? p.approvals + " approval(s)" : "", p.decisions ? p.decisions + " decision(s)" : ""].filter(Boolean).join(", ");
+      console.log(p.name + (p.self ? "  (this project)" : "") + "  " + p.id);
+      console.log("  path: " + p.cwd + (p.gitUrl ? "   git: " + p.gitUrl : "") + (p.workspaces > 1 ? "   workspaces: " + p.workspaces : ""));
+      console.log("  agents: " + p.agents.length + " (" + running + " running)" + (waiting ? "   waiting on the user: " + waiting : ""));
+      for (const a of p.agents) console.log("    " + a.id + "  " + a.state.padEnd(8) + "  " + (a.role ?? "agent").padEnd(12) + "  " + a.name + (a.lead ? "  [lead]" : ""));
+    }
     break;
   }
   case "skills": {

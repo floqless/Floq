@@ -1,5 +1,6 @@
 import type { ApprovalRequest, DecisionView } from './runtime/types';
 import type { AppNotification } from './notifications';
+import type { IslandVoiceOp, IslandVoiceState } from './voice/contract';
 
 export type AttentionItem = { kind: 'approval'; id: string; createdAt: string; approval: ApprovalRequest } | { kind: 'decision'; id: string; createdAt: string; decision: DecisionView } | { kind: 'notification'; id: string; createdAt: string; notification: AppNotification };
 export type AttentionGroup = 'messages' | 'agent';
@@ -20,8 +21,9 @@ export const audioPositionAt = (a: Pick<IslandAudioState, 'status' | 'position' 
   const t = a.status === 'playing' ? a.position + Math.max(0, now - a.at) / 1000 * a.rate : a.position;
   return Math.max(0, a.duration ? Math.min(a.duration, t) : t);
 };
-export interface IslandSnapshot { epoch: string; revision: number; connected: boolean; items: AttentionItem[]; busy: string[]; error?: string; audio?: IslandAudioState }
-export type IslandIntent = { type: 'ready' } | { type: 'approval'; id: string; decision: 'allow' | 'deny' } | { type: 'decision'; id: string; answers: DecisionAnswer[] } | { type: 'terminal'; id: string} | { type: 'notification'; id: string; action: 'dismiss' | 'open' | 'hold' } | { type: 'notification-action'; id: string; actionId: string; input?: string } | { type: 'notification-audio'; id: string; op: IslandAudioOp; value?: number };
+/** voice: the "olá floq" request in progress (src/lib/voice/contract.ts); a phase other than 'off' | 'idle' keeps the island shown and expanded. */
+export interface IslandSnapshot { epoch: string; revision: number; connected: boolean; items: AttentionItem[]; busy: string[]; error?: string; audio?: IslandAudioState; voice?: IslandVoiceState }
+export type IslandIntent = { type: 'ready' } | { type: 'approval'; id: string; decision: 'allow' | 'deny' } | { type: 'decision'; id: string; answers: DecisionAnswer[] } | { type: 'terminal'; id: string} | { type: 'notification'; id: string; action: 'dismiss' | 'open' | 'hold' } | { type: 'notification-action'; id: string; actionId: string; input?: string } | { type: 'notification-audio'; id: string; op: IslandAudioOp; value?: number } | { type: 'voice'; op: IslandVoiceOp; text?: string };
 export interface DecisionAnswer { questionId: string; optionIds: string[]; text: string }
 const RANK: Record<string, number> = { approval: 0, notification: 2 };
 /** Approvals first, then decisions (oldest first), then notifications (newest first): a notification never outranks a request waiting on the user. */

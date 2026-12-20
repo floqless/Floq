@@ -15,6 +15,7 @@ import {
     IconServer,
     IconUser,
     IconUsers,
+    IconMicrophone,
 } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -40,6 +41,7 @@ import PluginsSection from "./plugins-section";
 import IntegrationsSection from "./integrations-section";
 import AgUiSection from "./ag-ui-section";
 import DesktopSection from "./desktop-section";
+import VoiceSection from "./voice-section";
 import { isTauri } from "@tauri-apps/api/core";
 import { useIsAdmin } from "./use-admin";
 import { SETTING_FOCUS_EVENT, peekSettingFocus, takeSettingFocus } from "@/lib/settings-index";
@@ -72,6 +74,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
         title: "App",
         items: [
             ...(isTauri() && /Windows/i.test(navigator.userAgent) ? [{ id: "desktop", label: "Desktop", icon: IconServer }] : []),
+            { id: "voice", label: "Voice", icon: IconMicrophone },
             { id: "runtime", label: "Runtime", icon: IconServer },
             { id: "advanced", label: "Advanced", icon: IconAdjustmentsAlt },
             { id: "about", label: "About", icon: IconInfoCircle },
@@ -162,6 +165,7 @@ export default function SettingsDialog() {
     else if (section === "accounts" && settings) content = <AccountsSection settings={settings} onChange={setSettings} />;
     else if (section === "git" && settings) content = <GitSection settings={settings} onChange={setSettings} reload={reload} />;
     else if (section === "desktop") content = <DesktopSection />;
+    else if (section === "voice") content = <VoiceSection />;
     else if (section === "runtime") content = <RuntimeSection />;
     else if (section === "users") content = <UsersSection />;
     else if (section === "plugins") content = <PluginsSection />;

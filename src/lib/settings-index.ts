@@ -32,6 +32,7 @@ const SECTIONS: { section: string; label: string; keywords: string; admin?: bool
     { section: "integrations", label: "Integrations", keywords: "whatsapp waha messages chat phone server connect built-in" },
     { section: "agui", label: "AG-UI access", keywords: "ag-ui agui openbot copilotkit bot token bearer endpoint api access" },
     { section: "desktop", label: "Desktop", keywords: "windows tray startup", windowsDesktop: true },
+    { section: "voice", label: "Voice", keywords: "microphone wake phrase hey olá floq speech whisper push-to-talk shortcut speak tts" },
     { section: "runtime", label: "Runtime", keywords: "server status version sessions providers" },
     { section: "advanced", label: "Advanced", keywords: "resume coauthor commits update version upgrade" },
     { section: "about", label: "About", keywords: "version updates website release" },

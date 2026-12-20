@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { acceptSnapshot, validAnswers, initials, safeAvatar, safeMedia, MAX_REPLY_CHARS, groupAttentionItems, type AttentionGroup, type AttentionItem, type DecisionAnswer, type IslandAudioOp, type IslandAudioState, type IslandIntent, type IslandSnapshot } from '@/lib/island-contract';
-import { IconShieldQuestion, IconMessageQuestion, IconChevronLeft, IconChevronRight, IconCheck, IconLoader2, IconX, IconSend2, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { IconShieldQuestion, IconMessageQuestion, IconChevronLeft, IconChevronRight, IconCheck, IconLoader2, IconX, IconSend2, IconPlayerPlayFilled, IconMicrophone, IconPlayerStopFilled, IconAlertTriangle } from '@tabler/icons-react';
+import type { IslandVoiceState, IslandVoiceOp } from '@/lib/voice/contract';
 import { riskLevel, RISK_LABEL, actorLabel } from '@/lib/approval-format';
 import type { DecisionView } from '@/lib/runtime/types';
 import { levelMeta } from '@/components/notifications/level';
@@ -38,6 +39,70 @@ function NotificationCard({ notification, send: dispatch }: { notification: AppN
       </div>
     </div>
   </div>;
+}
+/** Voice ("olá floq"): everything runs in the main window; the island shows the request in progress and sends the user's edits back as intents. */
+const VOICE_HIDDEN: ReadonlySet<string> = new Set(['off', 'idle', 'loading']);
+const isVoiceShown = (voice: IslandVoiceState | undefined): voice is IslandVoiceState => !!voice && !VOICE_HIDDEN.has(voice.phase);
+const VOICE_PILL_LABEL: Partial<Record<IslandVoiceState['phase'], string>> = { listening: 'Listening', transcribing: 'Transcribing', confirm: 'Confirm', sending: 'Sending', waiting: 'Sent', speaking: 'Speaking', error: 'Voice error' };
+const VOICE_BARS = [0.55, 0.85, 1, 0.75, 0.5];
+function VoiceBars({ level, small }: { level: number; small?: boolean }) {
+  return <span className={'island-voice-bars' + (small ? ' island-voice-bars-small' : '')} aria-hidden="true">{VOICE_BARS.map((w, i) => <i key={i} style={{ '--l': Math.max(0.12, Math.min(1, level * w * 1.4 + 0.1)) } as CSSProperties}/>)}</span>;
+}
+function VoicePill({ voice }: { voice: IslandVoiceState }) {
+  const label = voice.phase === 'waiting' && voice.target ? 'Sent' : VOICE_PILL_LABEL[voice.phase] ?? '';
+  return <div className={'island-bubble island-bubble-selected island-pill island-pill-voice'} data-phase={voice.phase} style={{ '--x': '-110px', '--w': '220px' } as CSSProperties}><span className="island-bubble-face">
+    {voice.phase === 'error' ? <IconAlertTriangle size={16} className="island-voice-warn"/> : voice.phase === 'transcribing' || voice.phase === 'sending' ? <IconLoader2 className="island-spinner" size={16}/> : <IconMicrophone size={16} className="island-voice-mic"/>}
+    <strong>{label}</strong>
+    {voice.phase === 'listening' && <VoiceBars level={voice.level} small/>}
+    {(voice.phase === 'waiting') && <span className="island-typing" aria-hidden="true"><i/><i/><i/></span>}
+    {voice.phase === 'speaking' && <span className="island-pill-playing" aria-hidden="true"><i/><i/><i/></span>}
+  </span></div>;
+}
+function VoiceCard({ voice, dispatch }: { voice: IslandVoiceState; dispatch: (op: IslandVoiceOp, text?: string) => void }) {
+  const [text, setText] = useState(voice.transcript);
+  const [now, setNow] = useState(() => Date.now());
+  const confirming = voice.phase === 'confirm';
+  useEffect(() => { if (confirming) setText(voice.transcript); }, [confirming]);
+  const until = confirming ? voice.confirmUntil : null;
+  useEffect(() => {
+    if (!until) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [until]);
+  const remainingMs = until ? Math.max(0, until - now) : 0;
+  const totalRef = useRef({ until: 0, ms: 1 });
+  if (until && totalRef.current.until !== until) totalRef.current = { until, ms: Math.max(1, until - Date.now()) };
+  const submit = () => { if (text.trim()) dispatch('send', text.trim()); };
+  const target = voice.target?.title;
+  const heading: [string, string] = voice.phase === 'listening' ? ['Listening…', voice.wakePhrase ? 'Say your request' : 'Say your request']
+    : voice.phase === 'transcribing' ? ['Transcribing', 'One moment…']
+    : voice.phase === 'confirm' ? [until ? `Sending in ${Math.ceil(remainingMs / 1000)}s` : 'Edit, then send', 'Is this right?']
+    : voice.phase === 'sending' || voice.phase === 'waiting' ? [target ? `Sent to ${target}` : 'Sent', voice.phase === 'waiting' ? 'Waiting for the reply' : 'Sending…']
+    : voice.phase === 'speaking' ? [target ?? 'Reply', 'Speaking']
+    : ['Voice error', voice.error ?? 'Something went wrong'];
+  const closeLabel = voice.phase === 'error' ? 'Dismiss error' : voice.phase === 'confirm' ? 'Cancel request' : 'Cancel';
+  return <>
+    <div className="island-card-header">
+      <span className={'island-badge island-voice-badge' + (voice.phase === 'listening' ? ' island-voice-live' : '') + (voice.phase === 'error' ? ' island-voice-error' : '')}>
+        {voice.phase === 'error' ? <IconAlertTriangle size={20}/> : voice.phase === 'transcribing' || voice.phase === 'sending' ? <IconLoader2 className="island-spinner" size={20}/> : <IconMicrophone size={20}/>}
+      </span>
+      <div className="island-heading"><span>{heading[1]}</span><strong>{heading[0]}</strong></div>
+      {voice.phase === 'listening' && <VoiceBars level={voice.level}/>}
+      {confirming && until && <svg className="island-voice-ring" viewBox="0 0 28 28" aria-hidden="true"><circle className="island-voice-ring-track" cx="14" cy="14" r="11"/><circle key={until} className="island-voice-ring-arc" cx="14" cy="14" r="11" style={{ animationDuration: `${totalRef.current.ms}ms` }}/></svg>}
+      <div className="island-header-actions">
+        {voice.phase === 'speaking' && <button type="button" className="island-circle" aria-label="Stop speaking" onClick={() => dispatch('stop-speaking')}><IconPlayerStopFilled size={16}/></button>}
+        {voice.phase !== 'speaking' && <button type="button" className="island-circle" aria-label={closeLabel} onClick={() => dispatch('cancel')}><IconX size={18}/></button>}
+      </div>
+    </div>
+    {confirming && <form className="island-reply island-voice-edit" onSubmit={e => { e.preventDefault(); submit(); }}>
+      <input type="text" value={text} aria-label="Your request" placeholder="Your request" autoComplete="off" spellCheck onChange={e => { setText(e.target.value); dispatch('edit', e.target.value); }} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); submit(); } }}/>
+      <button type="submit" className="primary island-voice-send" disabled={!text.trim()}><IconSend2 size={15}/> Send</button>
+    </form>}
+    {(voice.phase === 'sending' || voice.phase === 'waiting') && <div className="island-voice-body"><p className="island-voice-text">{voice.transcript}</p>{voice.phase === 'waiting' && <span className="island-typing" aria-hidden="true"><i/><i/><i/></span>}</div>}
+    {voice.phase === 'speaking' && voice.reply && <p className="island-voice-text island-voice-reply">{voice.reply}</p>}
+    {voice.phase === 'listening' && <p className="island-voice-hint">{voice.wakePhrase ? `Heard “${voice.wakePhrase}”. ` : ''}Stop talking to finish.</p>}
+  </>;
 }
 function Avatar({ src, name, small }: { src: string | null; name: string; small?: boolean }) {
   const safe = safeAvatar(src);
@@ -202,11 +267,13 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
   // The "next card" reveal plays only when the displayed card changes while the island is open, never on every expand.
   const [cardEnter, setCardEnter] = useState(false);
   const shownCard = useRef<string | undefined>(undefined);
+  // Voice takes the card while it is active: the island opens expanded and stays pinned (no hover collapse) until the phase returns to off/idle.
+  const voice = isVoiceShown(snapshot?.voice) ? snapshot!.voice! : null;
   const shellLayout = useIslandLayout({
-    active: !!snapshot?.items.length && (!!displaySnapshot || !!outcome),
-    expanded,
-    pinned: pinned || !!submission || (!!current && !!snapshot?.busy.includes(current.id)),
-    requestKey: outcome ? `result:${outcome.id}` : current?.id,
+    active: (!!snapshot?.items.length && (!!displaySnapshot || !!outcome)) || !!voice,
+    expanded: expanded || !!voice,
+    pinned: pinned || !!voice || !!submission || (!!current && !!snapshot?.busy.includes(current.id)),
+    requestKey: voice ? 'voice' : outcome ? `result:${outcome.id}` : current?.id,
     content,
     collapsedWidth: geo.windowWidth,
   });
@@ -272,7 +339,7 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
   const disabled = !snapshot?.connected || !!submission || (!!current && snapshot.busy.includes(current.id));
   const cycleDisabled = !!submission || (!!current && !!snapshot?.busy.includes(current.id));
   const act = (intent: IslandIntent) => {
-    if (intent.type === 'ready' || submitting.current || disabled) return;
+    if (intent.type === 'ready' || intent.type === 'voice' || submitting.current || disabled) return;
     setLocalError(undefined); submitting.current = intent.id; sawBusy.current = false; setSubmission('busy');
     const item = items.find(i => i.id === intent.id);
     pendingOutcome.current = intent.type === 'approval'
@@ -295,7 +362,7 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
     const id = current.id;
     setDrafts(old => ({ ...old, [id]: [...(old[id] ?? []).filter(a => a.questionId !== questionId), { questionId, optionIds, text }] }));
   };
-  if ((!displaySnapshot || !items.length) && !outcome) { hovered.current = false; return null; }
+  if ((!displaySnapshot || !items.length) && !outcome && !voice) { hovered.current = false; return null; }
   // While the result is shown, queue motion (an exit from the emptied queue, or an enter from a new request) must not replay over it.
   const playing = (id: string) => snapshot?.audio?.status === 'playing' && snapshot.audio.id === id;
   const faceOf = (group: AttentionGroup, groupItems: AttentionItem[]) => {
@@ -323,10 +390,13 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
     const label = group === 'messages' ? `${groupItems.length} WhatsApp message${groupItems.length === 1 ? '' : 's'}` : `${groupItems.length} agent item${groupItems.length === 1 ? '' : 's'} waiting`;
     return <button key={group} type="button" data-group={group} tabIndex={shown ? 0 : -1} aria-label={label} className={'island-bubble island-' + (group === 'messages' ? 'message' : 'agent') + '-bubble' + (shown && group === activeGroup ? ' island-bubble-selected' : '') + (shown ? '' : ' island-bubble-gone')} style={{ '--x': `${rect.x}px`, '--w': `${rect.w}px` } as CSSProperties} onClick={() => choose(group, true)}><span className="island-bubble-face">{faceOf(group, groupItems)}</span></button>;
   };
-  const shownMotion = outcome ? 'idle' : motion;
+  const shownMotion = outcome || voice ? 'idle' : motion;
   return <div className={'island island-' + shownMotion + ' ' + (shellLayout.expanded ? 'expanded' : 'collapsed') + ' island-phase-' + shellLayout.phase + (snap ? ' island-snap' : '') + (present.messages && present.agent ? ' island-split' : '') + (outcome ? ' island-outcome island-outcome-' + outcome.kind + (leaving ? ' island-leaving' : '') : '')} ref={body} style={{ height: shellLayout.height, '--island-width': `${shellLayout.width}px`, '--il': `${geo.insetLeft}px`, '--ir': `${geo.insetRight}px`, '--island-content-max-height': `${shellLayout.contentMaxHeight}px` } as CSSProperties} onMouseOver={e => { const first = !hovered.current; if (first) islandLog('dom enter'); hovered.current = true; clearTimeout(leaveTimer.current); const group = (e.target as Element).closest?.('[data-group]')?.getAttribute('data-group') as AttentionGroup | null | undefined; if (group && group !== activeGroup && present[group]) choose(group, true); else if (first) setExpanded(true); }} onMouseLeave={() => { islandLog('dom leave'); hovered.current = false; clearTimeout(leaveTimer.current); leaveTimer.current = setTimeout(() => { if (!pinnedRef.current && !outcomeRef.current) setExpanded(false); }, ISLAND_LEAVE_GRACE_MS); }} onKeyDown={e => { if (e.key === 'Escape') { setPinned(false); setExpanded(false); } if (current?.kind === 'decision' && e.key === 'Enter' && e.ctrlKey && !disabled && current.decision.answerMode !== 'terminal' && validAnswers(current.decision.questions, answers)) { e.preventDefault(); act({type:'decision', id:current.id, answers}); } }} onFocusCapture={e => { if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) setPinned(true); }} onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget)) setPinned(false); }}>
     <div className="island-shell">
-    {outcome ? <div className="island-content island-result" ref={content} role="status" aria-live="polite" aria-hidden={!shellLayout.expanded} inert={!shellLayout.expanded}>
+    {voice ? <div className="island-content island-voice" data-phase={voice.phase} ref={content} role="status" aria-live="polite" aria-hidden={!shellLayout.expanded} inert={!shellLayout.expanded}>
+      <VoiceCard voice={voice} dispatch={(op, text) => { void send({ type: 'voice', op, ...(text !== undefined ? { text } : {}) }).catch(e => setLocalError(String(e))); }}/>
+      {localError && <p role="alert" className="island-error">{localError}</p>}
+    </div> : outcome ? <div className="island-content island-result" ref={content} role="status" aria-live="polite" aria-hidden={!shellLayout.expanded} inert={!shellLayout.expanded}>
       <span className="island-result-mark"><OutcomeMark kind={outcome.kind}/></span>
       <strong className="island-result-label">{outcome.label ?? OUTCOME_LABEL[outcome.kind]}</strong>
       {outcome.title && <span className="island-result-sub">{outcome.title}</span>}
@@ -347,7 +417,7 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
       {!snapshot?.connected && <p role="status">Disconnected. Reconnecting…</p>}{(snapshot?.error || localError) && <p role="alert" className="island-error">{snapshot?.error || localError}</p>}
     </div>)}
     </div>
-    <div aria-hidden={shellLayout.expanded} inert={shellLayout.expanded} className="island-header island-pills">{outcome ? <div className={'island-bubble island-bubble-selected island-pill island-pill-' + outcome.kind} style={{ '--x': '-110px', '--w': '220px' } as CSSProperties}><span className="island-bubble-face"><OutcomeMark kind={outcome.kind}/><strong>{outcome.label ?? OUTCOME_LABEL[outcome.kind]}</strong></span></div> : <>{bubble('messages')}{bubble('agent')}</>}</div>
+    <div aria-hidden={shellLayout.expanded} inert={shellLayout.expanded} className="island-header island-pills">{voice ? <VoicePill voice={voice}/> : outcome ? <div className={'island-bubble island-bubble-selected island-pill island-pill-' + outcome.kind} style={{ '--x': '-110px', '--w': '220px' } as CSSProperties}><span className="island-bubble-face"><OutcomeMark kind={outcome.kind}/><strong>{outcome.label ?? OUTCOME_LABEL[outcome.kind]}</strong></span></div> : <>{bubble('messages')}{bubble('agent')}</>}</div>
   </div>;
 }
 function DecisionCard({decision, answers, answer, disabled, act, submission}: {decision: DecisionView; answers: DecisionAnswer[]; answer:(id:string, options:string[], text:string)=>void; disabled:boolean; act:(intent:IslandIntent)=>void; submission:'busy' | 'success' | null}) {
