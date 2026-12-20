@@ -155,6 +155,20 @@ export class VoiceEngine {
     this.models = this.models.map(m => (m.id === id ? { ...m, ...patch } : m));
     this.emit();
   }
+  private progressAt = new Map<VoiceModelStatus['id'], number>();
+  /** Download progress: never goes backwards (files of one model start one after another, so their summed total grows),
+   *  against the real size when known (the expected size otherwise), and emitted only when the shown percent changes, at most ~8 times a second: a per-chunk emit re-rendered the app hundreds of times a second. */
+  private setProgress(id: VoiceModelStatus['id'], loaded: number, total: number | null) {
+    const m = this.models.find(x => x.id === id);
+    if (!m) return;
+    const value = Math.min(1, loaded / Math.max(total ?? SIZES[id], 1));
+    const shown = Math.floor(value * 100) / 100;
+    if (m.state === 'downloading' && shown <= (m.progress ?? 0)) return;
+    const now = performance.now();
+    if (shown < 1 && now - (this.progressAt.get(id) ?? 0) < 120) return;
+    this.progressAt.set(id, now);
+    this.setModel(id, { state: 'downloading', progress: shown });
+  }
   private async refreshModelStates() {
     try {
       const cache = await caches.open(CACHE);
@@ -175,7 +189,7 @@ export class VoiceEngine {
       const current = this.models.find(m => m.id === id);
       if (current?.state === 'ready') continue;
       this.setModel(id, { state: 'downloading', progress: 0, error: undefined });
-      const progress = (loaded: number, total: number | null) => this.setModel(id, { progress: Math.min(1, loaded / (total ?? SIZES[id])) });
+      const progress = (loaded: number, total: number | null) => this.setProgress(id, loaded, total);
       try {
         if (id === 'vad') await cachedBytes(VAD_ORT_WASM(), progress);
         else if (id === 'wake-pt' || id === 'wake-en') await cachedBytes(WAKE_URLS[id === 'wake-pt' ? 'pt' : 'en'], progress);
@@ -335,7 +349,7 @@ export class VoiceEngine {
     const w = new Worker(new URL('./whisper-worker.ts', import.meta.url), { type: 'module' });
     w.onmessage = (e: MessageEvent<{ type: string; id?: number; model?: SttModelId; text?: string; error?: string; loaded?: number; total?: number; file?: string }>) => {
       const m = e.data;
-      if (m.type === 'progress' && m.model && m.file?.endsWith('.onnx') && m.total) this.setModel(m.model, { state: 'downloading', progress: Math.min(1, (m.loaded ?? 0) / m.total) });
+      if (m.type === 'progress' && m.model && m.total) this.setProgress(m.model, m.loaded ?? 0, m.total);
       else if (m.type === 'ready' && m.model) { this.workerReady.get(m.model)?.forEach(p => p.resolve()); this.workerReady.delete(m.model); }
       else if (m.type === 'result' && m.id !== undefined) { this.workerJobs.get(m.id)?.resolve(m.text ?? ''); this.workerJobs.delete(m.id); }
       else if (m.type === 'error') {

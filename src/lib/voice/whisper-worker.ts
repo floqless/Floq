@@ -24,8 +24,20 @@ function load(model: SttModelId): Promise<Transcriber> {
   if (loaded?.model === model) return Promise.resolve(loaded.run);
   if (loading && loadingModel === model) return loading;
   loadingModel = model;
+  // transformers.js reports every network chunk of every file (hundreds a second). Sum all files of the model and post
+  // at most ~8 times a second, so the main window re-renders a handful of times instead of on every chunk.
+  const files = new Map<string, { loaded: number; total: number }>();
+  let lastPost = 0;
   const progress_callback = (p: { status?: string; file?: string; loaded?: number; total?: number }) => {
-    if (p.status === 'progress' && p.file && p.total) self.postMessage({ type: 'progress', model, file: p.file, loaded: p.loaded ?? 0, total: p.total });
+    if (p.status !== 'progress' || !p.file || !p.total) return;
+    files.set(p.file, { loaded: p.loaded ?? 0, total: p.total });
+    const now = performance.now();
+    const done = (p.loaded ?? 0) >= p.total;
+    if (!done && now - lastPost < 120) return;
+    lastPost = now;
+    let loaded = 0, total = 0;
+    for (const f of files.values()) { loaded += f.loaded; total += f.total; }
+    self.postMessage({ type: 'progress', model, file: 'all', loaded, total });
   };
   loading = (async () => {
     const gpu = await hasWebGpu();

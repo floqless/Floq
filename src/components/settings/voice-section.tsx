@@ -4,7 +4,10 @@ import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useVoice } from "@/lib/voice/use-voice";
 import { wakePhrases, type SttModelId, type VoiceLang, type VoiceModelStatus, type VoiceSettings } from "@/lib/voice/contract";
 import { SettingRow, SettingsGroup } from "./ui";
@@ -15,6 +18,8 @@ const STT_MODELS: { id: SttModelId; label: string }[] = [
     { id: "whisper-base", label: "Whisper base (~150 MB, faster)" },
     { id: "whisper-small", label: "Whisper small (~480 MB, more accurate)" },
 ];
+/** Radix Select items cannot have an empty value: this stands for "no voice chosen" (ttsVoice null). */
+const AUTO_VOICE = "__auto__";
 const formatBytes = (bytes: number | null) => (bytes === null ? "" : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 
 /** Tauri accelerator string from a key event ("CommandOrControl+Shift+Space"); null while only modifiers are down. */
@@ -32,11 +37,12 @@ function ShortcutRecorder({ value, onChange }: { value: string | null; onChange:
     const [recording, setRecording] = useState(false);
     return (
         <div className="flex items-center gap-2">
-            <button
+            <Button
                 type="button"
+                variant="outline"
                 id="voice-ptt"
                 aria-label="Push-to-talk shortcut"
-                className="h-8 min-w-44 rounded-lg border border-input bg-background/45 px-2.5 text-left text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/70"
+                className="min-w-44 justify-start"
                 onClick={() => setRecording(true)}
                 onBlur={() => setRecording(false)}
                 onKeyDown={(e) => {
@@ -47,8 +53,8 @@ function ShortcutRecorder({ value, onChange }: { value: string | null; onChange:
                     if (accelerator) { onChange(accelerator); setRecording(false); }
                 }}
             >
-                {recording ? <span className="text-muted-foreground">Press a shortcut…</span> : value ? <span className="font-mono text-xs">{value.replace("CommandOrControl", "Ctrl")}</span> : <span className="text-muted-foreground">None</span>}
-            </button>
+                {recording ? <span className="text-muted-foreground">Press a shortcut…</span> : value ? <KbdGroup>{value.replace("CommandOrControl", "Ctrl").split("+").map((k) => <Kbd key={k}>{k}</Kbd>)}</KbdGroup> : <span className="text-muted-foreground">None</span>}
+            </Button>
             {value && <Button type="button" variant="ghost" size="icon-sm" aria-label="Clear shortcut" onClick={() => onChange(null)}><IconX /></Button>}
         </div>
     );
@@ -65,10 +71,10 @@ function PrefixChips({ prefixes, onChange }: { prefixes: string[]; onChange: (ne
         <div className="flex w-full flex-col gap-2">
             <div className="flex flex-wrap gap-1.5">
                 {prefixes.map((prefix) => (
-                    <span key={prefix || "(none)"} className="inline-flex h-7 items-center gap-1 rounded-full bg-muted pl-2.5 pr-1 text-sm">
-                        {prefix || <em className="text-muted-foreground">(none: name alone)</em>}
-                        <button type="button" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground" aria-label={`Remove prefix ${prefix || "(none)"}`} onClick={() => onChange(prefixes.filter((p) => p !== prefix))}><IconX className="size-3" /></button>
-                    </span>
+                    <Badge key={prefix || "(none)"} variant="secondary" className="h-7 gap-1 pr-0.5 pl-2.5 text-sm">
+                        {prefix || <span className="text-muted-foreground italic">(none: name alone)</span>}
+                        <Button type="button" variant="ghost" size="icon-xs" className="rounded-full" aria-label={`Remove prefix ${prefix || "(none)"}`} onClick={() => onChange(prefixes.filter((p) => p !== prefix))}><IconX /></Button>
+                    </Badge>
                 ))}
                 {prefixes.length === 0 && <span className="text-xs text-muted-foreground">No prefixes: only the name wakes it.</span>}
             </div>
@@ -86,11 +92,11 @@ function ModelRow({ model }: { model: VoiceModelStatus }) {
         <div className="flex flex-col gap-1.5 px-4 py-3">
             <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="min-w-0 truncate">{model.label}{model.bytes !== null && <span className="ml-2 text-xs text-muted-foreground">{formatBytes(model.bytes)}</span>}</span>
-                <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" role="status">
-                    {model.state === "ready" && <><IconCheck className="size-3.5 text-primary-text" aria-hidden="true" />Ready</>}
-                    {model.state === "missing" && "Not downloaded"}
-                    {model.state === "downloading" && `${Math.round((model.progress ?? 0) * 100)}%`}
-                    {model.state === "error" && <span className="text-destructive">Failed</span>}
+                <span role="status" className="shrink-0">
+                    {model.state === "ready" && <Badge variant="secondary"><IconCheck data-icon="inline-start" aria-hidden="true" />Ready</Badge>}
+                    {model.state === "missing" && <Badge variant="outline">Not downloaded</Badge>}
+                    {model.state === "downloading" && <Badge variant="outline" className="tabular-nums">{Math.round((model.progress ?? 0) * 100)}%</Badge>}
+                    {model.state === "error" && <Badge variant="destructive">Failed</Badge>}
                 </span>
             </div>
             {model.state === "downloading" && <Progress value={Math.round((model.progress ?? 0) * 100)} aria-label={`Downloading ${model.label}`} />}
@@ -121,9 +127,9 @@ export default function VoiceSection() {
                 </SettingRow>
             </SettingsGroup>
             {voice.warnings.length > 0 && (
-                <ul className="flex flex-col gap-1.5 rounded-2xl border border-border bg-muted/40 p-3 text-sm" role="alert">
-                    {voice.warnings.map((w) => <li key={w} className="flex items-start gap-2"><IconAlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden="true" />{w}</li>)}
-                </ul>
+                <div className="flex flex-col gap-2">
+                    {voice.warnings.map((w) => <Alert key={w}><IconAlertTriangle aria-hidden="true" className="text-amber-500" /><AlertDescription>{w}</AlertDescription></Alert>)}
+                </div>
             )}
             {settings.enabled && (
                 <>
@@ -140,22 +146,28 @@ export default function VoiceSection() {
                                     <PrefixChips prefixes={settings.prefixes} onChange={(prefixes) => patch({ prefixes })} />
                                 </SettingRow>
                                 <SettingRow stack label="You can say" description={phrases.length ? undefined : "Enter a name to get a wake phrase."}>
-                                    {phrases.length > 0 && <div className="flex flex-wrap gap-1.5" aria-label="Wake phrases">{phrases.map((p) => <span key={p} className="inline-flex h-7 items-center rounded-full border border-border px-2.5 text-sm">“{p}”</span>)}</div>}
+                                    {phrases.length > 0 && <div className="flex flex-wrap gap-1.5" aria-label="Wake phrases">{phrases.map((p) => <Badge key={p} variant="outline" className="h-7 px-2.5 text-sm">“{p}”</Badge>)}</div>}
                                 </SettingRow>
                             </>
                         )}
                     </SettingsGroup>
                     <SettingsGroup title="Recognition">
                         <SettingRow label="Language" htmlFor="voice-lang">
-                            <NativeSelect id="voice-lang" value={settings.lang} onChange={(e) => patch({ lang: e.target.value as VoiceLang })}>
-                                <NativeSelectOption value="pt">Português</NativeSelectOption>
-                                <NativeSelectOption value="en">English</NativeSelectOption>
-                            </NativeSelect>
+                            <Select value={settings.lang} onValueChange={(lang) => patch({ lang: lang as VoiceLang })}>
+                                <SelectTrigger id="voice-lang" className="w-44"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="pt">Português</SelectItem>
+                                    <SelectItem value="en">English</SelectItem>
+                                </SelectContent>
+                            </Select>
                         </SettingRow>
                         <SettingRow label="Speech model" htmlFor="voice-stt" description="Whisper turns your request into text. The larger model is slower on computers without a GPU.">
-                            <NativeSelect id="voice-stt" value={settings.sttModel} onChange={(e) => patch({ sttModel: e.target.value as SttModelId })}>
-                                {STT_MODELS.map((m) => <NativeSelectOption key={m.id} value={m.id}>{m.label}</NativeSelectOption>)}
-                            </NativeSelect>
+                            <Select value={settings.sttModel} onValueChange={(sttModel) => patch({ sttModel: sttModel as SttModelId })}>
+                                <SelectTrigger id="voice-stt" className="w-72"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    {STT_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
                         </SettingRow>
                         <div role="group" aria-label="Voice models" className="divide-y divide-border">
                             {voice.models.length === 0 && <p className="px-4 py-3 text-xs text-muted-foreground">Models are not downloaded yet.</p>}
@@ -172,10 +184,13 @@ export default function VoiceSection() {
                         </SettingRow>
                         {settings.speakReplies && (
                             <SettingRow label="Voice" htmlFor="voice-tts">
-                                <NativeSelect id="voice-tts" value={settings.ttsVoice ?? ""} onChange={(e) => patch({ ttsVoice: e.target.value || null })}>
-                                    <NativeSelectOption value="">Automatic</NativeSelectOption>
-                                    {voice.voices.map((v) => <NativeSelectOption key={v.uri} value={v.uri}>{v.name}{v.local ? "" : " (online)"}</NativeSelectOption>)}
-                                </NativeSelect>
+                                <Select value={settings.ttsVoice ?? AUTO_VOICE} onValueChange={(uri) => patch({ ttsVoice: uri === AUTO_VOICE ? null : uri })}>
+                                    <SelectTrigger id="voice-tts" className="w-60"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value={AUTO_VOICE}>Automatic</SelectItem>
+                                        {voice.voices.map((v) => <SelectItem key={v.uri} value={v.uri}>{v.name}{v.local ? "" : " (online)"}</SelectItem>)}
+                                    </SelectContent>
+                                </Select>
                                 <Button type="button" variant="outline" size="sm" disabled={testing} onClick={() => { setTesting(true); voice.testVoice(); }}><IconPlayerPlay data-icon="inline-start" />Test</Button>
                             </SettingRow>
                         )}
@@ -185,11 +200,14 @@ export default function VoiceSection() {
                             <ShortcutRecorder value={settings.pushToTalk} onChange={(pushToTalk) => patch({ pushToTalk })} />
                         </SettingRow>
                         <SettingRow label="Send requests to" htmlFor="voice-target" description={target === "general" ? `Your General agent "${settings.name.trim() || "Floq"}" knows every project and hands work to the right one. It starts the first time you call it.` : undefined}>
-                            <NativeSelect id="voice-target" value={target === "session" ? "orchestrator" : target} onChange={(e) => patch({ target: { kind: e.target.value as "general" | "orchestrator" | "last" } })}>
-                                <NativeSelectOption value="general">General agent (all projects)</NativeSelectOption>
-                                <NativeSelectOption value="orchestrator">Orchestrator of the project</NativeSelectOption>
-                                <NativeSelectOption value="last">Last used agent</NativeSelectOption>
-                            </NativeSelect>
+                            <Select value={target === "session" ? "orchestrator" : target} onValueChange={(kind) => patch({ target: { kind: kind as "general" | "orchestrator" | "last" } })}>
+                                <SelectTrigger id="voice-target" className="w-60"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="general">General agent (all projects)</SelectItem>
+                                    <SelectItem value="orchestrator">Orchestrator of the project</SelectItem>
+                                    <SelectItem value="last">Last used agent</SelectItem>
+                                </SelectContent>
+                            </Select>
                         </SettingRow>
                         <SettingRow label="Confirm delay" htmlFor="voice-confirm" description="Seconds the text waits on the island, editable, before it is sent. 0 sends at once.">
                             <Input id="voice-confirm" type="number" min={0} max={10} step={1} value={settings.confirmSeconds} className="w-20" onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) patch({ confirmSeconds: Math.min(10, Math.max(0, Math.round(n))) }); }} />
