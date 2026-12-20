@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useVoice } from "@/lib/voice/use-voice";
-import { wakePhrases, type SttModelId, type VoiceLang, type VoiceModelStatus, type VoiceSettings } from "@/lib/voice/contract";
+import { wakePhrases, type SttModelId, type TtsEngineId, type VoiceLang, type VoiceModelStatus, type VoiceSettings } from "@/lib/voice/contract";
 import { SettingRow, SettingsGroup } from "./ui";
 
 /** Words so common that a wake phrase made of them alone fires on ordinary speech. */
@@ -20,6 +20,10 @@ const STT_MODELS: { id: SttModelId; label: string }[] = [
 ];
 /** Radix Select items cannot have an empty value: this stands for "no voice chosen" (ttsVoice null). */
 const AUTO_VOICE = "__auto__";
+const SUPERTONIC_VOICES = [
+    ...["F1", "F2", "F3", "F4", "F5"].map((id, i) => ({ id, label: `Female ${i + 1}` })),
+    ...["M1", "M2", "M3", "M4", "M5"].map((id, i) => ({ id, label: `Male ${i + 1}` })),
+];
 const formatBytes = (bytes: number | null) => (bytes === null ? "" : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 
 /** Tauri accelerator string from a key event ("CommandOrControl+Shift+Space"); null while only modifiers are down. */
@@ -183,6 +187,28 @@ export default function VoiceSection() {
                             <Switch id="voice-speak" checked={settings.speakReplies} onCheckedChange={(speakReplies) => patch({ speakReplies })} />
                         </SettingRow>
                         {settings.speakReplies && (
+                            <SettingRow label="Voice engine" htmlFor="voice-tts-engine" description={settings.ttsEngine === "supertonic" ? "Supertonic: a natural on-device voice (about 400 MB, downloaded once). Replies use the Windows voice until the download finishes." : "The voices installed in Windows."}>
+                                <Select value={settings.ttsEngine} onValueChange={(ttsEngine) => patch({ ttsEngine: ttsEngine as TtsEngineId })}>
+                                    <SelectTrigger id="voice-tts-engine" className="w-60"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="supertonic">Supertonic (natural, on-device)</SelectItem>
+                                        <SelectItem value="system">Windows voices</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </SettingRow>
+                        )}
+                        {settings.speakReplies && settings.ttsEngine === "supertonic" && (
+                            <SettingRow label="Voice" htmlFor="voice-tts-style">
+                                <Select value={settings.ttsStyle} onValueChange={(ttsStyle) => patch({ ttsStyle })}>
+                                    <SelectTrigger id="voice-tts-style" className="w-60"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        {SUPERTONIC_VOICES.map((v) => <SelectItem key={v.id} value={v.id}>{v.label}</SelectItem>)}
+                                    </SelectContent>
+                                </Select>
+                                <Button type="button" variant="outline" size="sm" disabled={testing} onClick={() => { setTesting(true); voice.testVoice(); }}><IconPlayerPlay data-icon="inline-start" />Test</Button>
+                            </SettingRow>
+                        )}
+                        {settings.speakReplies && settings.ttsEngine === "system" && (
                             <SettingRow label="Voice" htmlFor="voice-tts">
                                 <Select value={settings.ttsVoice ?? AUTO_VOICE} onValueChange={(uri) => patch({ ttsVoice: uri === AUTO_VOICE ? null : uri })}>
                                     <SelectTrigger id="voice-tts" className="w-60"><SelectValue /></SelectTrigger>

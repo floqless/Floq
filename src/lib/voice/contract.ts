@@ -8,6 +8,7 @@
  */
 export type VoiceLang = 'pt' | 'en';
 export type SttModelId = 'whisper-base' | 'whisper-small';
+export type TtsEngineId = 'system' | 'supertonic';
 /**
  * Where a spoken request goes. 'general' (default): the user's General agent, a project-less lead session with the
  * "general" role that knows every project (created on first use, named after VoiceSettings.name). Or the active project's
@@ -33,6 +34,10 @@ export interface VoiceSettings {
   speakReplies: boolean;
   /** speechSynthesis voiceURI; null picks the best voice for `lang`. */
   ttsVoice: string | null;
+  /** Which voice reads replies: Supertonic (on-device neural voice, downloaded on demand; falls back to the system voice until it is) or the Windows voices. */
+  ttsEngine: TtsEngineId;
+  /** Supertonic voice: F1..F5 (female), M1..M5 (male). */
+  ttsStyle: string;
   /** Global push-to-talk accelerator in Tauri format ("CommandOrControl+Shift+Space"); null: none. */
   pushToTalk: string | null;
   target: VoiceTarget;
@@ -49,6 +54,8 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   sttModel: 'whisper-base',
   speakReplies: true,
   ttsVoice: null,
+  ttsEngine: 'supertonic',
+  ttsStyle: 'F1',
   pushToTalk: 'CommandOrControl+Shift+Space',
   target: { kind: 'general' },
   confirmSeconds: 3,
@@ -67,7 +74,7 @@ export type VoicePhase =
   | 'error';
 
 export interface VoiceModelStatus {
-  id: 'vad' | 'wake-pt' | 'wake-en' | SttModelId;
+  id: 'vad' | 'wake-pt' | 'wake-en' | 'tts-supertonic' | SttModelId;
   label: string;
   /** Approximate download size in bytes, null when unknown. */
   bytes: number | null;

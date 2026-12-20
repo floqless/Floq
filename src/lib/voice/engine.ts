@@ -5,6 +5,7 @@
  * Nothing here talks to a server except to download models; no audio leaves the computer.
  */
 import { DEFAULT_VOICE_SETTINGS, wakePhrases, type IslandVoiceState, type SttModelId, type VoiceController, type VoiceModelStatus, type VoicePhase, type VoiceSettings, type VoiceTarget } from './contract';
+import { SUPERTONIC_BASE, SUPERTONIC_BYTES, SUPERTONIC_CACHE, SUPERTONIC_FILES } from './supertonic-config';
 import { mergeVoiceSettings, stripWakePhrase, summaryForSpeech, voiceRequestText, wakeGrammar, wakeHit } from './engine-utils';
 
 declare const __VAD_ORT_VERSION__: string;
@@ -17,8 +18,8 @@ const WAKE_URLS = {
   en: 'https://huggingface.co/Andesprit/vosk-small/resolve/main/vosk-model-small-en-us-0.15.tar.gz',
 } as const;
 const VAD_ORT_WASM = () => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${typeof __VAD_ORT_VERSION__ === 'string' ? __VAD_ORT_VERSION__ : '1.31.1'}/dist/ort-wasm-simd-threaded.wasm`;
-const SIZES: Record<VoiceModelStatus['id'], number> = { vad: 15_000_000, 'wake-pt': 32_000_000, 'wake-en': 40_000_000, 'whisper-base': 150_000_000, 'whisper-small': 500_000_000 };
-const LABELS: Record<VoiceModelStatus['id'], string> = { vad: 'Speech detection (Silero VAD)', 'wake-pt': 'Wake phrase, Portuguese (Vosk)', 'wake-en': 'Wake phrase, English (Vosk)', 'whisper-base': 'Speech to text (Whisper base)', 'whisper-small': 'Speech to text (Whisper small)' };
+const SIZES: Record<VoiceModelStatus['id'], number> = { vad: 15_000_000, 'wake-pt': 32_000_000, 'wake-en': 40_000_000, 'whisper-base': 150_000_000, 'whisper-small': 500_000_000, 'tts-supertonic': SUPERTONIC_BYTES };
+const LABELS: Record<VoiceModelStatus['id'], string> = { vad: 'Speech detection (Silero VAD)', 'wake-pt': 'Wake phrase, Portuguese (Vosk)', 'wake-en': 'Wake phrase, English (Vosk)', 'whisper-base': 'Speech to text (Whisper base)', 'whisper-small': 'Speech to text (Whisper small)', 'tts-supertonic': 'Voice (Supertonic)' };
 /** After the wake phrase alone, how long to wait for the request to start. */
 const FOLLOW_UP_MS = 8000;
 /** Push-to-talk / "Try it" recording cap. */
@@ -124,7 +125,7 @@ export class VoiceEngine {
     const before = this.settings;
     this.settings = mergeVoiceSettings({ ...this.settings, ...patch });
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings)); } catch { /* storage unavailable */ }
-    if (before.lang !== this.settings.lang || before.sttModel !== this.settings.sttModel || before.wakeEnabled !== this.settings.wakeEnabled) {
+    if (before.lang !== this.settings.lang || before.sttModel !== this.settings.sttModel || before.wakeEnabled !== this.settings.wakeEnabled || before.ttsEngine !== this.settings.ttsEngine || before.speakReplies !== this.settings.speakReplies) {
       this.models = this.requiredModels().map(id => this.models.find(m => m.id === id) ?? { id, label: LABELS[id], bytes: SIZES[id], state: 'missing' });
       void this.refreshModelStates();
     }
@@ -138,10 +139,12 @@ export class VoiceEngine {
     if (!this.settings.wakeEnabled) { await this.closeMic(); if (this.state.phase === 'idle' || this.state.phase === 'loading') this.setPhase('off'); return; }
     try {
       this.setPhase('loading');
-      await this.downloadModels();
+      // The 400 MB voice must not hold up listening: it downloads in the background (replies use the Windows voice until it is ready).
+      await this.downloadModels(['tts-supertonic']);
       await this.ensureVosk();
       await this.openMic();
       this.setPhase('idle');
+      if (this.models.some(m => m.id === 'tts-supertonic' && m.state !== 'ready' && m.state !== 'downloading')) void this.downloadModels().catch(() => undefined);
     } catch (error) {
       this.setPhase('error', { error: `Voice could not start: ${error instanceof Error ? error.message : String(error)}` });
     }
@@ -149,7 +152,7 @@ export class VoiceEngine {
 
   // ---- models ----
   private requiredModels(): VoiceModelStatus['id'][] {
-    return ['vad', ...(this.settings.wakeEnabled ? [this.settings.lang === 'pt' ? 'wake-pt' as const : 'wake-en' as const] : []), this.settings.sttModel];
+    return ['vad', ...(this.settings.wakeEnabled ? [this.settings.lang === 'pt' ? 'wake-pt' as const : 'wake-en' as const] : []), this.settings.sttModel, ...(this.settings.speakReplies && this.settings.ttsEngine === 'supertonic' ? ['tts-supertonic' as const] : [])];
   }
   private setModel(id: VoiceModelStatus['id'], patch: Partial<VoiceModelStatus>) {
     this.models = this.models.map(m => (m.id === id ? { ...m, ...patch } : m));
@@ -178,14 +181,16 @@ export class VoiceEngine {
         let ready = false;
         if (m.id === 'vad') ready = !!(await cache.match(VAD_ORT_WASM()));
         else if (m.id === 'wake-pt' || m.id === 'wake-en') ready = !!(await cache.match(WAKE_URLS[m.id === 'wake-pt' ? 'pt' : 'en']));
+        else if (m.id === 'tts-supertonic') ready = !!(await (await caches.open(SUPERTONIC_CACHE)).match(SUPERTONIC_BASE + SUPERTONIC_FILES[SUPERTONIC_FILES.length - 1]));
         else ready = (await tf.keys()).some(r => r.url.includes(m.id === 'whisper-small' ? 'whisper-small' : 'whisper-base') && r.url.endsWith('.onnx'));
         this.setModel(m.id, { state: ready ? 'ready' : m.state === 'error' ? 'error' : 'missing' });
       }
     } catch { /* Cache API unavailable: states stay as they are */ }
   }
-  async downloadModels(): Promise<void> {
+  async downloadModels(skip: VoiceModelStatus['id'][] = []): Promise<void> {
     const failures: string[] = [];
     for (const id of this.requiredModels()) {
+      if (skip.includes(id)) continue;
       const current = this.models.find(m => m.id === id);
       if (current?.state === 'ready') continue;
       this.setModel(id, { state: 'downloading', progress: 0, error: undefined });
@@ -193,6 +198,7 @@ export class VoiceEngine {
       try {
         if (id === 'vad') await cachedBytes(VAD_ORT_WASM(), progress);
         else if (id === 'wake-pt' || id === 'wake-en') await cachedBytes(WAKE_URLS[id === 'wake-pt' ? 'pt' : 'en'], progress);
+        else if (id === 'tts-supertonic') await this.downloadTts();
         else await this.loadWhisper(id);
         this.setModel(id, { state: 'ready', progress: 1 });
       } catch (error) {
@@ -208,7 +214,8 @@ export class VoiceEngine {
     await this.closeMic();
     this.vosk?.recognizer?.remove(); this.vosk?.model.terminate(); this.vosk = null;
     this.worker?.terminate(); this.worker = null;
-    await Promise.all([caches.delete(CACHE), caches.delete('transformers-cache')]).catch(() => undefined);
+    this.stopTts(); this.ttsWorker?.terminate(); this.ttsWorker = null;
+    await Promise.all([caches.delete(CACHE), caches.delete('transformers-cache'), caches.delete(SUPERTONIC_CACHE)]).catch(() => undefined);
     this.models = this.requiredModels().map(id => ({ id, label: LABELS[id], bytes: SIZES[id], state: 'missing' }));
     this.setPhase('off');
   }
@@ -411,14 +418,82 @@ export class VoiceEngine {
     }
   }
   private speak(text: string, target: { id: string; title: string } | null) {
-    const synth = window.speechSynthesis;
     this.setPhase('speaking', { reply: text, target, transcript: '' });
+    const finish = () => { if (this.state.phase === 'speaking' && this.state.reply === text) this.setPhase(this.restPhase()); };
+    const ready = this.models.find(m => m.id === 'tts-supertonic')?.state === 'ready';
+    if (this.settings.speakReplies && this.settings.ttsEngine === 'supertonic' && ready) {
+      // The on-device neural voice; if it fails (out of memory, runtime blocked) the Windows voice reads it instead.
+      this.playTts(text, finish, () => this.speakSystem(text, finish));
+      return;
+    }
+    this.speakSystem(text, finish);
+  }
+  private speakSystem(text: string, finish: () => void) {
+    const synth = window.speechSynthesis;
     if (!this.settings.speakReplies || !synth) { setTimeout(() => { if (this.state.phase === 'speaking' && this.state.reply === text) this.setPhase(this.restPhase()); }, 6000); return; }
     const u = new SpeechSynthesisUtterance(text);
     u.voice = this.pickVoice(); u.lang = this.settings.lang === 'pt' ? 'pt-BR' : 'en-US';
-    const finish = () => { if (this.state.phase === 'speaking' && this.state.reply === text) this.setPhase(this.restPhase()); };
     u.onend = finish; u.onerror = finish;
     synth.cancel(); synth.speak(u);
+  }
+  // ---- Supertonic (on-device neural voice) ----
+  private ttsWorker: Worker | null = null;
+  private ttsSeq = 0;
+  private ttsCtx: AudioContext | null = null;
+  private ttsSources = new Set<AudioBufferSourceNode>();
+  private ttsEndsAt = 0;
+  private ttsDownload: { resolve: () => void; reject: (e: Error) => void } | null = null;
+  private ttsJob: { id: number; done: () => void; fail: () => void } | null = null;
+  private ensureTtsWorker(): Worker {
+    if (this.ttsWorker) return this.ttsWorker;
+    const w = new Worker(new URL('./supertonic-worker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<{ type: string; id?: number; loaded?: number; total?: number; samples?: Float32Array; sampleRate?: number; last?: boolean; error?: string }>) => {
+      const m = e.data;
+      if (m.type === 'progress') this.setProgress('tts-supertonic', m.loaded ?? 0, m.total ?? null);
+      else if (m.type === 'downloaded') { this.ttsDownload?.resolve(); this.ttsDownload = null; }
+      else if (m.type === 'chunk' && m.samples && m.id === this.ttsJob?.id) this.queueTts(m.samples, m.sampleRate ?? 44100, !!m.last);
+      else if (m.type === 'error') {
+        const error = new Error(m.error ?? 'Voice model failed');
+        if (m.id === undefined && this.ttsDownload) { this.ttsDownload.reject(error); this.ttsDownload = null; }
+        else if (m.id !== undefined && m.id === this.ttsJob?.id) { const job = this.ttsJob; this.ttsJob = null; this.stopTts(); job.fail(); }
+      }
+    };
+    w.onerror = e => {
+      const error = new Error(e.message || 'Voice worker crashed');
+      this.ttsDownload?.reject(error); this.ttsDownload = null;
+      const job = this.ttsJob; this.ttsJob = null; this.ttsWorker = null; job?.fail();
+    };
+    return this.ttsWorker = w;
+  }
+  private downloadTts(): Promise<void> {
+    const w = this.ensureTtsWorker();
+    return new Promise<void>((resolve, reject) => { this.ttsDownload = { resolve, reject }; w.postMessage({ type: 'download' }); });
+  }
+  private playTts(text: string, done: () => void, fail: () => void) {
+    const id = ++this.ttsSeq;
+    this.ttsJob = { id, done, fail };
+    this.ttsEndsAt = 0;
+    this.ensureTtsWorker().postMessage({ type: 'say', id, text, lang: this.settings.lang, style: this.settings.ttsStyle, speed: 1.05, steps: 6 });
+  }
+  /** Buffers play back to back as the worker produces them, so a long reply starts after its first sentence. */
+  private queueTts(samples: Float32Array, sampleRate: number, last: boolean) {
+    const ctx = this.ttsCtx ??= new AudioContext();
+    void ctx.resume();
+    const buffer = ctx.createBuffer(1, samples.length, sampleRate);
+    buffer.copyToChannel(new Float32Array(samples), 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer; source.connect(ctx.destination);
+    const startAt = Math.max(ctx.currentTime + 0.02, this.ttsEndsAt);
+    source.start(startAt); this.ttsEndsAt = startAt + buffer.duration;
+    this.ttsSources.add(source);
+    const job = this.ttsJob;
+    source.onended = () => { this.ttsSources.delete(source); if (last && job && this.ttsJob === job) { this.ttsJob = null; job.done(); } };
+  }
+  private stopTts() {
+    if (this.ttsJob || this.ttsSources.size) this.ttsWorker?.postMessage({ type: 'cancel', id: this.ttsSeq });
+    this.ttsJob = null;
+    for (const source of this.ttsSources) { source.onended = null; try { source.stop(); } catch { /* already stopped */ } }
+    this.ttsSources.clear(); this.ttsEndsAt = 0;
   }
   private pickVoice(): SpeechSynthesisVoice | null {
     const all = window.speechSynthesis?.getVoices() ?? [];
@@ -466,13 +541,13 @@ export class VoiceEngine {
     for (const t of [this.confirmTimer, this.followUpTimer, this.recordTimer]) if (t) clearTimeout(t);
     this.confirmTimer = this.followUpTimer = this.recordTimer = null;
     this.recording = null;
-    window.speechSynthesis?.cancel();
+    window.speechSynthesis?.cancel(); this.stopTts();
     if (this.state.phase !== 'off' && this.state.phase !== 'idle') this.setPhase(this.restPhase(), { transcript: '', confirmUntil: null, reply: null, level: 0 });
     if (!this.settings.wakeEnabled && this.micOpen) void this.closeMic();
   }
   intent(op: string, text?: string) {
     if (op === 'cancel') this.cancel();
-    else if (op === 'stop-speaking') { window.speechSynthesis?.cancel(); this.setPhase(this.restPhase(), { reply: null }); }
+    else if (op === 'stop-speaking') { window.speechSynthesis?.cancel(); this.stopTts(); this.setPhase(this.restPhase(), { reply: null }); }
     else if (op === 'edit') { if (this.confirmTimer) { clearTimeout(this.confirmTimer); this.confirmTimer = null; } if (this.state.phase === 'confirm') this.setPhase('confirm', { transcript: (text ?? this.state.transcript).slice(0, 4000), confirmUntil: null }); }
     else if (op === 'send') { if (this.state.phase === 'confirm') void this.send((text ?? this.state.transcript).trim(), this.seq); }
     else if (op === 'push-start') void this.startManual(true);

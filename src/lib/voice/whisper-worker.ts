@@ -16,6 +16,25 @@ let loaded: { model: SttModelId; run: Transcriber } | null = null;
 let loading: Promise<Transcriber> | null = null;
 let loadingModel: SttModelId | null = null;
 
+/** transformers.js imports onnxruntime's wasm loader (.mjs) straight from jsDelivr when it thinks it runs in Chrome, which our CSP
+ *  (script-src 'self' blob:) blocks: "no available backend found ... [wasm] TypeError: Failed to fetch dynamically imported module".
+ *  Fetch it ourselves (cached in the Cache API, so the second start is offline) and hand the runtime a blob: URL, which the CSP allows. */
+async function prepareWasmFactory(): Promise<void> {
+  const wasm = (env.backends.onnx as unknown as { wasm?: { wasmPaths?: string | { mjs?: string; wasm?: string } } } | undefined)?.wasm;
+  const paths = wasm?.wasmPaths;
+  if (!wasm || !paths || typeof paths !== 'object' || !paths.mjs || paths.mjs.startsWith('blob:')) return;
+  const url = paths.mjs;
+  const cache = await caches.open('transformers-cache');
+  let response = await cache.match(url);
+  if (!response) {
+    response = await fetch(url);
+    if (!response.ok) throw new Error(`Could not download the speech runtime (${response.status})`);
+    await cache.put(url, response.clone());
+  }
+  const code = (await response.text()).split('globalThis.process?.versions?.node').join('false');
+  wasm.wasmPaths = { ...paths, mjs: URL.createObjectURL(new Blob([code], { type: 'text/javascript' })) };
+}
+
 async function hasWebGpu(): Promise<boolean> {
   try { const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu; return !!gpu && !!(await gpu.requestAdapter()); } catch { return false; }
 }
@@ -40,6 +59,7 @@ function load(model: SttModelId): Promise<Transcriber> {
     self.postMessage({ type: 'progress', model, file: 'all', loaded, total });
   };
   loading = (async () => {
+    await prepareWasmFactory();
     const gpu = await hasWebGpu();
     let run: Transcriber;
     try {

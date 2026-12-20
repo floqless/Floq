@@ -27,6 +27,14 @@ test('voice settings merge defaults and sanitize nested target', () => {
   assert.equal(voice.mergeVoiceSettings({ pushToTalk: null }).pushToTalk, null);
 });
 
+test('voice engine settings are sanitised and Supertonic is the default voice', () => {
+  const defaults = voice.mergeVoiceSettings({});
+  assert.equal(defaults.ttsEngine, 'supertonic');
+  assert.equal(defaults.ttsStyle, 'F1');
+  assert.equal(voice.mergeVoiceSettings({ ttsEngine: 'system', ttsStyle: 'M3' }).ttsEngine, 'system');
+  assert.equal(voice.mergeVoiceSettings({ ttsEngine: 'x', ttsStyle: '../etc' }).ttsStyle, 'F1');
+});
+
 test('phase machine follows request flow and cancellation returns to idle', () => {
   assert.equal(voice.nextVoicePhase('idle', 'wake'), 'listening');
   assert.equal(voice.nextVoicePhase('listening', 'silence'), 'transcribing');

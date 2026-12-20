@@ -106,6 +106,8 @@ export function mergeVoiceSettings(value: unknown): VoiceSettings {
     lang: input.lang === 'en' ? 'en' : 'pt',
     sttModel: input.sttModel === 'whisper-small' ? 'whisper-small' : 'whisper-base',
     ttsVoice: typeof input.ttsVoice === 'string' ? input.ttsVoice : null,
+    ttsEngine: input.ttsEngine === 'system' ? 'system' : 'supertonic',
+    ttsStyle: typeof input.ttsStyle === 'string' && /^[FM][1-5]$/.test(input.ttsStyle) ? input.ttsStyle : DEFAULT_VOICE_SETTINGS.ttsStyle,
     // Absent: the default shortcut; null: the user cleared it.
     pushToTalk: typeof input.pushToTalk === 'string' ? input.pushToTalk : input.pushToTalk === null ? null : DEFAULT_VOICE_SETTINGS.pushToTalk,
     target: target.kind === 'session' && typeof target.id === 'string' ? { kind: 'session', id: target.id } : target.kind === 'last' ? { kind: 'last' } : target.kind === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'general' },
