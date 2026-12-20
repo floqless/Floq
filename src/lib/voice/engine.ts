@@ -17,6 +17,7 @@ const WAKE_URLS = {
   pt: 'https://huggingface.co/Andesprit/vosk-small/resolve/main/vosk-model-small-pt-0.3.tar.gz',
   en: 'https://huggingface.co/Andesprit/vosk-small/resolve/main/vosk-model-small-en-us-0.15.tar.gz',
 } as const;
+const VAD_ORT_MJS = () => VAD_ORT_WASM().replace(/\.wasm$/, '.mjs');
 const VAD_ORT_WASM = () => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${typeof __VAD_ORT_VERSION__ === 'string' ? __VAD_ORT_VERSION__ : '1.31.1'}/dist/ort-wasm-simd-threaded.wasm`;
 const SIZES: Record<VoiceModelStatus['id'], number> = { vad: 15_000_000, 'wake-pt': 32_000_000, 'wake-en': 40_000_000, 'whisper-base': 150_000_000, 'whisper-small': 500_000_000, 'tts-supertonic': SUPERTONIC_BYTES };
 const LABELS: Record<VoiceModelStatus['id'], string> = { vad: 'Speech detection (Silero VAD)', 'wake-pt': 'Wake phrase, Portuguese (Vosk)', 'wake-en': 'Wake phrase, English (Vosk)', 'whisper-base': 'Speech to text (Whisper base)', 'whisper-small': 'Speech to text (Whisper small)', 'tts-supertonic': 'Voice (Supertonic)' };
@@ -179,7 +180,7 @@ export class VoiceEngine {
       for (const m of this.models) {
         if (m.state === 'downloading') continue;
         let ready = false;
-        if (m.id === 'vad') ready = !!(await cache.match(VAD_ORT_WASM()));
+        if (m.id === 'vad') ready = !!(await cache.match(VAD_ORT_WASM())) && !!(await cache.match(VAD_ORT_MJS()));
         else if (m.id === 'wake-pt' || m.id === 'wake-en') ready = !!(await cache.match(WAKE_URLS[m.id === 'wake-pt' ? 'pt' : 'en']));
         else if (m.id === 'tts-supertonic') ready = !!(await (await caches.open(SUPERTONIC_CACHE)).match(SUPERTONIC_BASE + SUPERTONIC_FILES[SUPERTONIC_FILES.length - 1]));
         else ready = (await tf.keys()).some(r => r.url.includes(m.id === 'whisper-small' ? 'whisper-small' : 'whisper-base') && r.url.endsWith('.onnx'));
@@ -196,7 +197,7 @@ export class VoiceEngine {
       this.setModel(id, { state: 'downloading', progress: 0, error: undefined });
       const progress = (loaded: number, total: number | null) => this.setProgress(id, loaded, total);
       try {
-        if (id === 'vad') await cachedBytes(VAD_ORT_WASM(), progress);
+        if (id === 'vad') { await cachedBytes(VAD_ORT_WASM(), progress); await cachedBytes(VAD_ORT_MJS()); }
         else if (id === 'wake-pt' || id === 'wake-en') await cachedBytes(WAKE_URLS[id === 'wake-pt' ? 'pt' : 'en'], progress);
         else if (id === 'tts-supertonic') await this.downloadTts();
         else await this.loadWhisper(id);
@@ -225,13 +226,17 @@ export class VoiceEngine {
     if (this.vad) { if (!this.micOpen) { await this.vad.start(); this.micOpen = true; } return this.vad; }
     if (this.vadStarting) return this.vadStarting;
     this.vadStarting = (async () => {
-      const wasm = await (await cachedBytes(VAD_ORT_WASM())).arrayBuffer();
+      // onnxruntime needs two files: the wasm (handed over as bytes) and its loader script. The loader is imported from a blob: URL,
+      // because the default (/voice/ort-wasm-simd-threaded.mjs) is not shipped and a CDN script is blocked by the CSP
+      // ("no available backend found ... [wasm] TypeError: Failed to fetch dynamically imported module").
+      const [wasm, loader] = await Promise.all([cachedBytes(VAD_ORT_WASM()).then(b => b.arrayBuffer()), cachedBytes(VAD_ORT_MJS()).then(b => b.text())]);
+      const loaderUrl = URL.createObjectURL(new Blob([loader], { type: 'text/javascript' }));
       const { MicVAD } = await import('@ricky0123/vad-web');
       const vad = await MicVAD.new({
         model: 'v5',
         baseAssetPath: '/voice/',
         onnxWASMBasePath: '/voice/',
-        ortConfig: (ort: { env: { wasm: { wasmBinary?: ArrayBuffer; numThreads?: number } } }) => { ort.env.wasm.wasmBinary = wasm; ort.env.wasm.numThreads = 1; },
+        ortConfig: (ort: { env: { wasm: { wasmBinary?: ArrayBuffer; numThreads?: number; wasmPaths?: unknown } } }) => { ort.env.wasm.wasmBinary = wasm; ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = { mjs: loaderUrl }; },
         startOnLoad: false,
         positiveSpeechThreshold: 0.5,
         negativeSpeechThreshold: 0.35,
@@ -449,7 +454,7 @@ export class VoiceEngine {
     const w = new Worker(new URL('./supertonic-worker.ts', import.meta.url), { type: 'module' });
     w.onmessage = (e: MessageEvent<{ type: string; id?: number; loaded?: number; total?: number; samples?: Float32Array; sampleRate?: number; last?: boolean; error?: string }>) => {
       const m = e.data;
-      if (m.type === 'progress') this.setProgress('tts-supertonic', m.loaded ?? 0, m.total ?? null);
+      if (m.type === 'progress') this.setProgress('tts-supertonic', Math.min(m.loaded ?? 0, (m.total ?? SUPERTONIC_BYTES) * 0.99), m.total ?? null);
       else if (m.type === 'downloaded') { this.ttsDownload?.resolve(); this.ttsDownload = null; }
       else if (m.type === 'chunk' && m.samples && m.id === this.ttsJob?.id) this.queueTts(m.samples, m.sampleRate ?? 44100, !!m.last);
       else if (m.type === 'error') {

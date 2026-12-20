@@ -2,7 +2,9 @@ import type {
   ClaudeAccount,
   CodexAccount,
   ProviderLoginStatus,
+  ProviderUsage,
   ProviderUsageAccount,
+  ProvidersUsage,
   UsageProviderId,
   UsageWindow,
 } from "./runtime/types.ts";
@@ -121,6 +123,18 @@ export function isUsageStale(fetchedAt: string | null, nowMs = Date.now()): bool
   const ts = new Date(fetchedAt).getTime();
   if (!Number.isFinite(ts)) return false;
   return nowMs - ts > 5 * 60_000;
+}
+
+/**
+ * The footer's Codex reading for the login an agent really uses. /v1/providers/usage only reports the primary login, so when the
+ * selected agent runs on another Codex account (switched per agent in Agents > provider switch) its own row replaces it.
+ */
+export function codexUsageForAccount(usage: ProvidersUsage, rows: readonly ProviderUsageAccount[] | null | undefined, accountId: string | null | undefined): ProviderUsage | null {
+  const primary = usage.codex ?? null;
+  if (!accountId || accountId === "primary" || !rows) return primary;
+  const row = rows.find((r) => r.provider === "codex" && r.id === accountId);
+  if (!row) return primary;
+  return { connected: row.state === "connected", plan: row.plan, windows: row.windows, fetchedAt: row.fetchedAt, error: row.error ?? null, accountLabel: row.label };
 }
 
 export function groupUsageAccountsByProvider(

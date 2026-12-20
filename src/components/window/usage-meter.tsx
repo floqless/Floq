@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { IconRefresh } from "@tabler/icons-react";
 import { formatDistanceToNowStrict } from "date-fns";
 import { cn } from "cn";
@@ -10,7 +10,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverDescription, PopoverHead
 import { RuntimeError } from "@/lib/runtime/client";
 import { useProvidersUsage } from "@/hooks/use-providers-usage";
 import { useRuntime } from "@/lib/runtime/store";
-import { useCachedResource, usageCacheFor } from "@/lib/usage-cache";
+import { USAGE_TTL_MS, useCachedResource, usageCacheFor } from "@/lib/usage-cache";
 import {
     USAGE_PROVIDERS,
     clampPercent,
@@ -18,6 +18,7 @@ import {
     formatRemainingDuration,
     formatResetTime,
     formatUsagePercent,
+    codexUsageForAccount,
     groupUsageAccountsByProvider,
     isUsageStale,
     mostConstrainingWindow,
@@ -38,9 +39,9 @@ function tone(percent: number) {
 
 export const mostConstraining = mostConstrainingWindow;
 
-function tooltip(id: UsageProviderId, window: UsageWindow): string {
+function tooltip(id: UsageProviderId, window: UsageWindow, account?: string): string {
     const left = formatRemainingDuration(window.resetsAt);
-    return `${NAME[id]} · ${window.label} ${formatUsagePercent(window.usedPercent)}${left ? ` · resets in ${left}` : ""}`;
+    return `${NAME[id]}${account ? ` (${account})` : ""} · ${window.label} ${formatUsagePercent(window.usedPercent)}${left ? ` · resets in ${left}` : ""}`;
 }
 
 function BrandIcon({ id, size = 12 }: { id: UsageProviderId; size?: number }) {
@@ -77,12 +78,25 @@ function WindowRow({ window }: { window: UsageWindow }) {
 
 /** Footer items: one per connected provider. Hidden when signed out or the runtime has no usage endpoint. */
 export function UsageMeters() {
-    const { client } = useRuntime();
+    const { client, sessions, selectedId } = useRuntime();
     const { usage, unsupported, isRefreshing, refresh } = useProvidersUsage();
     const accountsResource = client ? usageCacheFor(client).accounts : null;
     const cachedAccounts = useCachedResource(accountsResource).data?.accounts ?? null;
-    if (!client || !accountsResource || unsupported || !usage) return null;
-    return <UsageMetersView usage={usage} isRefreshing={isRefreshing} refresh={refresh} cachedAccounts={cachedAccounts} fetchAccounts={(force) => accountsResource.load(force)} />;
+    // The Codex meter follows the login the selected agent really runs on (it can differ from the primary one).
+    const selected = sessions.find((s) => s.id === selectedId);
+    const codexAccountId = selected?.provider === "codex" ? (selected.codexAccountId ?? "primary") : null;
+    const switched = !!codexAccountId && codexAccountId !== "primary";
+    useEffect(() => {
+        if (!accountsResource || !switched) return;
+        const tick = () => { if (document.visibilityState === "visible") void accountsResource.load().catch(() => {}); };
+        tick();
+        const timer = setInterval(tick, USAGE_TTL_MS);
+        document.addEventListener("visibilitychange", tick);
+        return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+    }, [accountsResource, switched, codexAccountId]);
+    const shown = useMemo(() => (usage ? { ...usage, codex: codexUsageForAccount(usage, cachedAccounts, codexAccountId) } : usage), [usage, cachedAccounts, codexAccountId]);
+    if (!client || !accountsResource || unsupported || !shown) return null;
+    return <UsageMetersView usage={shown} isRefreshing={isRefreshing} refresh={refresh} cachedAccounts={cachedAccounts} fetchAccounts={(force) => accountsResource.load(force)} />;
 }
 
 export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, cachedAccounts = null }: { usage: ProvidersUsage; isRefreshing: boolean; refresh: () => Promise<void>; fetchAccounts: (force?: boolean) => Promise<{ accounts: ProviderUsageAccount[] }>; cachedAccounts?: ProviderUsageAccount[] | null }) {
@@ -156,7 +170,7 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, c
                 const percent = top ? clampPercent(top.usedPercent) : null;
                 const { bar, text } = tone(percent ?? 0);
                 const compactReset = top ? formatCompactDuration(top.resetsAt) : null;
-                const button = <Button ref={(node) => { triggerRefs.current[id] = node; }} variant="ghost" size="xs" type="button" title={top ? tooltip(id, top) : data.error ? `${NAME[id]} usage unavailable: ${data.error}` : NAME[id] + " usage"} aria-label={`Show ${NAME[id]} usage details`} onClick={() => openFor(id)} className="gap-1.5 px-2 text-[11px] leading-none text-muted-foreground tabular-nums">
+                const button = <Button ref={(node) => { triggerRefs.current[id] = node; }} variant="ghost" size="xs" type="button" title={top ? tooltip(id, top, data.accountLabel) : data.error ? `${NAME[id]} usage unavailable: ${data.error}` : NAME[id] + " usage"} aria-label={`Show ${NAME[id]} usage details`} onClick={() => openFor(id)} className="gap-1.5 px-2 text-[11px] leading-none text-muted-foreground tabular-nums">
                     <BrandIcon id={id} />
                     <span className="h-1 w-10 shrink-0 self-center overflow-hidden rounded-full bg-foreground/10"><span className={cn("block h-full rounded-full transition-[width]", bar)} style={{ width: `${percent ?? 0}%` }} /></span>
                     <span className={cn("leading-none", text)}>{percent === null ? "—" : formatUsagePercent(percent)}</span>

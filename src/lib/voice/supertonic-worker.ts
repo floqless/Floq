@@ -52,7 +52,6 @@ async function download() {
       if (now - lastPost > 120) { lastPost = now; post({ type: 'progress', loaded: loadedBytes, total: TOTAL }); }
     });
   }
-  post({ type: 'progress', loaded: TOTAL, total: TOTAL });
 }
 
 /** onnxruntime's wasm loader (.mjs) is imported from a blob: URL (our CSP forbids a CDN script) and its binary handed over as bytes. */
