@@ -10,6 +10,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverDescription, PopoverHead
 import { RuntimeError } from "@/lib/runtime/client";
 import { useProvidersUsage } from "@/hooks/use-providers-usage";
 import { useRuntime } from "@/lib/runtime/store";
+import { useRightSidebar } from "@/lib/right-sidebar";
 import { USAGE_TTL_MS, useCachedResource, usageCacheFor } from "@/lib/usage-cache";
 import {
     USAGE_PROVIDERS,
@@ -18,6 +19,7 @@ import {
     formatRemainingDuration,
     formatResetTime,
     formatUsagePercent,
+    codexAccountInUse,
     codexUsageForAccount,
     groupUsageAccountsByProvider,
     isUsageStale,
@@ -78,13 +80,15 @@ function WindowRow({ window }: { window: UsageWindow }) {
 
 /** Footer items: one per connected provider. Hidden when signed out or the runtime has no usage endpoint. */
 export function UsageMeters() {
-    const { client, sessions, selectedId } = useRuntime();
+    const { client, sessions, selectedId, view, activeProjectId } = useRuntime();
+    const { canvasSessionId } = useRightSidebar();
     const { usage, unsupported, isRefreshing, refresh } = useProvidersUsage();
     const accountsResource = client ? usageCacheFor(client).accounts : null;
     const cachedAccounts = useCachedResource(accountsResource).data?.accounts ?? null;
-    // The Codex meter follows the login the selected agent really runs on (it can differ from the primary one).
-    const selected = sessions.find((s) => s.id === selectedId);
-    const codexAccountId = selected?.provider === "codex" ? (selected.codexAccountId ?? "primary") : null;
+    // The Codex meter follows the login the focused agent really runs on (the session tab, or the agent selected on the canvas);
+    // with none focused, the login most running Codex agents use. Either can differ from the primary login.
+    const focusedId = view === "session" ? selectedId : view === "canvas" ? canvasSessionId : null;
+    const codexAccountId = codexAccountInUse(sessions, focusedId, activeProjectId);
     const switched = !!codexAccountId && codexAccountId !== "primary";
     useEffect(() => {
         if (!accountsResource || !switched) return;

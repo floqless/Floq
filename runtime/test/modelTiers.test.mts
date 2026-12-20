@@ -32,7 +32,7 @@ test("codex: unknown future versions rank numerically", () => {
 });
 
 test("opencode: never a non-chat model, paid upstream before free", () => {
-  assert.deepEqual(resolveAll("opencode", FREE + " " + GOOGLE), ["google/gemini-4-hydrogen", "google/gemini-4-carbon", "google/gemini-4-neon", "google/gemini-3.8-flash"]);
+  assert.deepEqual(resolveAll("opencode", FREE + " " + GOOGLE), ["google/gemini-4-hydrogen", "google/gemini-4-carbon", "google/gemini-3.8-flash", "google/gemini-3.8-flash"]);
   assert.deepEqual(resolveAll("opencode", "google/gemini-3-pro-image google/gemini-embedding-2 google/lyria-3-pro-preview"), [null, null, null, null]);
   // A paid upstream without a suitable model keeps the CLI default rather than dropping to a free one.
   assert.equal(resolveTierModel("opencode", "top", entries(FREE + " google/gemini-3.8-flash")), null);
@@ -42,16 +42,26 @@ test("opencode: free-only catalogs, other upstreams and newer releases", () => {
   assert.deepEqual(resolveAll("opencode", FREE), [null, null, "opencode/deepseek-v4.1-flash-free", "opencode/deepseek-v4.1-flash-free"]);
   assert.deepEqual(resolveAll("opencode", FREE + " anthropic/claude-opus-5-5 anthropic/claude-sonnet-5-5 openai/gpt-6.1-sol"), ["anthropic/claude-opus-5-5", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", null]);
   assert.equal(resolveTierModel("opencode", "top", entries(GOOGLE + " google/gemini-5-pro")), "google/gemini-5-pro");
-  assert.deepEqual(resolveAll("opencode", GOOGLE + " google/gemini-5-neon google/gemini-5-hydrogen"), ["google/gemini-5-hydrogen", "google/gemini-4-carbon", "google/gemini-5-neon", "google/gemini-3.8-flash"]);
+  assert.deepEqual(resolveAll("opencode", GOOGLE + " google/gemini-5-neon google/gemini-5-hydrogen"), ["google/gemini-5-hydrogen", "google/gemini-4-carbon", "google/gemini-3.8-flash", "google/gemini-3.8-flash"]);
+  // Neon is a heavy model: execution never gets it, even when it is the only Gemini 4 left.
+  assert.equal(resolveTierModel("opencode", "standard", entries("google/gemini-4-neon google/gemini-3.5-flash-lite")), "google/gemini-3.5-flash-lite");
+  assert.equal(resolveTierModel("opencode", "standard", entries("google/gemini-4-neon")), null);
+  // Helium (the new light Gemini family) goes first for execution, versioned or not; never for heavy work.
+  assert.deepEqual(resolveAll("opencode", GOOGLE + " google/gemini-helium"), ["google/gemini-4-hydrogen", "google/gemini-4-carbon", "google/gemini-helium", "google/gemini-helium"]);
+  assert.equal(resolveTierModel("opencode", "standard", entries(GOOGLE + " google/gemini-4.1-helium google/gemini-4-helium")), "google/gemini-4.1-helium");
+  assert.equal(resolveTierModel("opencode", "top", entries("google/gemini-helium")), null);
   // Without a gemini-4 generation, 3.x pro / flash / flash-lite are used.
   const older = GOOGLE.split(" ").filter((id) => !id.includes("gemini-4-")).join(" ");
   assert.deepEqual(resolveAll("opencode", older), ["google/gemini-3.1-pro-preview", "google/gemini-3.1-pro-preview", "google/gemini-3.8-flash", "google/gemini-3.8-flash"]);
   assert.equal(resolveTierModel("opencode", "fast", entries("google/gemini-3.5-flash-lite google/gemini-4-neon")), "google/gemini-3.5-flash-lite");
 });
 
-test("antigravity: hydrogen, carbon, neon; only ids of the catalog", () => {
-  assert.deepEqual(resolveAll("antigravity", AGY), ["gemini-4-hydrogen-xhigh", "gemini-4-carbon-high", "gemini-4-neon-high", "gemini-4-neon-high"]);
-  assert.deepEqual(resolveAll("antigravity", "gemini-4-neon-medium gemini-4-neon-high gemini-5-neon-low"), [null, null, "gemini-5-neon-low", "gemini-5-neon-low"]);
+test("antigravity: hydrogen and carbon for heavy work, a flash (lower effort first) or the CLI default for execution, never neon", () => {
+  assert.deepEqual(resolveAll("antigravity", AGY), ["gemini-4-hydrogen-xhigh", "gemini-4-carbon-high", null, null]);
+  assert.deepEqual(resolveAll("antigravity", "gemini-4-neon-medium gemini-4-neon-high gemini-5-neon-low"), [null, null, null, null]);
+  assert.deepEqual(resolveAll("antigravity", AGY + " gemini-3-flash-high gemini-3-flash-medium gemini-3-flash-low"), ["gemini-4-hydrogen-xhigh", "gemini-4-carbon-high", "gemini-3-flash-medium", "gemini-3-flash-low"]);
+  assert.deepEqual(resolveAll("antigravity", AGY + " gemini-3-flash-medium gemini-helium-high gemini-helium-medium"), ["gemini-4-hydrogen-xhigh", "gemini-4-carbon-high", "gemini-helium-medium", "gemini-helium-medium"]);
+  assert.deepEqual(resolveAll("antigravity", "gemini-4-helium-low gemini-4-helium-medium"), [null, null, "gemini-4-helium-medium", "gemini-4-helium-low"]);
 });
 
 test("role tiers and maxTier", () => {
@@ -67,7 +77,7 @@ test("unknown providers resolve to nothing", () => {
 test("a role without a model gets the tier pick on every provider; an explicit choice wins", async () => {
   const implementer = getAgentRole("implementer")!;
   const catalogs = { claude: CLAUDE, codex: CODEX, opencode: GOOGLE, antigravity: AGY };
-  const picked = { claude: "sonnet", codex: "gpt-6-luna", opencode: "google/gemini-4-neon", antigravity: "gemini-4-neon-high" };
+  const picked = { claude: "sonnet", codex: "gpt-6-luna", opencode: "google/gemini-3.8-flash", antigravity: null };
   for (const [provider, ids] of Object.entries(catalogs)) {
     for (const unset of [undefined, null, "", "auto"]) {
       assert.equal(await requestedModelFor(unset, implementer, provider, async () => entries(ids)), picked[provider as keyof typeof picked], provider + " " + unset);

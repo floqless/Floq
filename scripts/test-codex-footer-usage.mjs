@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { codexUsageForAccount } = await import('../src/lib/provider-usage.ts');
+const { codexUsageForAccount, codexAccountInUse } = await import('../src/lib/provider-usage.ts');
 const primary = { connected: true, plan: 'Plus', windows: [{ id: 'w', label: '5h', usedPercent: 10, resetsAt: null }], fetchedAt: 'a' };
 const usage = { claude: null, codex: primary };
 const rows = [
@@ -22,4 +22,19 @@ test('an agent on another Codex login shows that login usage and label', () => {
   assert.equal(shown.accountLabel, 'Work');
   assert.equal(shown.plan, 'Pro');
   assert.equal(shown.connected, true);
+});
+
+test('the meter follows the focused Codex agent, else the login most running Codex agents use', () => {
+  const sessions = [
+    { id: 'a', provider: 'codex', state: 'running', projectId: 'p', codexAccountId: 'acc2' },
+    { id: 'b', provider: 'codex', state: 'running', projectId: 'p', codexAccountId: 'acc2' },
+    { id: 'c', provider: 'codex', state: 'running', projectId: 'p', codexAccountId: null },
+    { id: 'd', provider: 'codex', state: 'running', projectId: 'q', codexAccountId: 'acc3' },
+    { id: 'e', provider: 'claude', state: 'running', projectId: 'p' },
+  ];
+  assert.equal(codexAccountInUse(sessions, 'c', 'p'), 'primary');
+  assert.equal(codexAccountInUse(sessions, 'd', 'p'), 'acc3');
+  assert.equal(codexAccountInUse(sessions, null, 'p'), 'acc2', 'nothing focused (canvas): most agents of the project');
+  assert.equal(codexAccountInUse(sessions, 'e', 'q'), 'acc3', 'a focused non-Codex agent does not pin the meter');
+  assert.equal(codexAccountInUse([], null, 'p'), null);
 });

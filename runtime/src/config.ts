@@ -83,15 +83,18 @@ const OPENCODE_MODELS: ModelEntry[] = [
   { id: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
   { id: "google/gemini-4-carbon", label: "Gemini 4 Carbon" },
   { id: "google/gemini-4-neon", label: "Gemini 4 Neon" },
+  { id: "google/gemini-helium", label: "Gemini Helium" },
   { id: "openrouter/anthropic/claude-sonnet-5.5", label: "Claude Sonnet 5.5 (OpenRouter)" },
   { id: "opencode/big-pickle", label: "Big Pickle (free)" },
 ];
 // Antigravity --model takes an id printed by `agy models` (gemini API-key auth); labels equal the CLI's, they are matched against its log.
 // This is only the fallback when `agy models` cannot be run: the runtime lists the real catalog and rejects unknown ids.
 const ANTIGRAVITY_MODELS: ModelEntry[] = [
-  { id: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)" },
-  { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
-  { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+  { id: "gemini-4-hydrogen-xhigh", label: "Gemini Hydrogen (XHigh)" },
+  { id: "gemini-4-carbon-high", label: "Gemini Carbon (High)" },
+  { id: "gemini-4-neon-high", label: "Gemini Neon (High)" },
+  { id: "gemini-helium-medium", label: "Gemini Helium (Medium)" },
+  { id: "gemini-helium-low", label: "Gemini Helium (Low)" },
 ];
 
 export interface ProviderBinConfig {

@@ -392,6 +392,53 @@ export interface CreateSessionOptions {
   skills?: string[];
 }
 
+/** Usage room and fallback-chain answers for the new-session Codex account pick (set at startup by index.ts). */
+export interface CodexAccountRoomHost {
+  /** Whether one Codex login can still take work (false when limited or its usage cannot be read). */
+  hasRoom(userId: string, accountId: string): Promise<boolean>;
+  /** Connected logins in the user's usage-fallback chain order (account step slots first, excluded logins left out). */
+  chain(userId: string): Promise<string[]>;
+}
+
+/**
+ * The Codex account a new session starts on when the request does not name one: the recruiting session's current
+ * account when that parent is a Codex session, else the default. When the chosen account has no room, the first
+ * login with room on the user's usage-fallback chain takes over; with none, or when a usage read fails, the choice
+ * is kept and never blocks creation (the account fallback moves the session after it hits the limit).
+ * Exported for unit tests; `create` wires it to the manager pool and the `codexAccountRoom` host.
+ */
+export async function pickCodexAccountIdForNewSession(
+  userId: string,
+  provider: string,
+  options: { parentSessionId?: string | null; invokedBySessionId?: string | null },
+  deps: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>; room?: CodexAccountRoomHost },
+): Promise<string | null> {
+  if (provider !== "codex") return null;
+  let chosen: string | null = null;
+  const parentId = options.parentSessionId ?? options.invokedBySessionId ?? null;
+  if (parentId) {
+    try {
+      const parent = (await deps.query("SELECT provider, codex_account_id FROM agent_sessions WHERE id = $1 AND user_id = $2", [parentId, userId])).rows[0];
+      if (parent?.provider === "codex") chosen = typeof parent.codex_account_id === "string" && parent.codex_account_id ? parent.codex_account_id : null;
+    } catch { /* a missing parent row must not block the recruit */ }
+  }
+  const room = deps.room;
+  if (!room) return chosen;
+  const start = chosen ?? PRIMARY_CODEX_ACCOUNT;
+  let hasRoom: boolean;
+  try { hasRoom = await room.hasRoom(userId, start); } catch { return chosen; }
+  if (hasRoom) return chosen;
+  let chain: string[] = [];
+  try { chain = await room.chain(userId); } catch { return chosen; }
+  for (const candidate of chain) {
+    if (!candidate || candidate === start) continue;
+    try {
+      if (await room.hasRoom(userId, candidate)) return candidate === PRIMARY_CODEX_ACCOUNT ? null : candidate;
+    } catch { /* one unreadable usage answer only skips this login */ }
+  }
+  return chosen;
+}
+
 /** The TUI counts as ready once it was quiet this long after its first output, or after READY_TIMEOUT_MS regardless. */
 const READY_QUIET_MS = 1_500;
 const READY_TIMEOUT_MS = 30_000;
@@ -474,6 +521,8 @@ export class SessionManager {
   /** Usage-limit fallback (set by index.ts); fed every Claude PTY output frame. */
   fallback?: { waitingSince?(id: string): number | null; onOutput(id: string, userId: string, data?: string): void; sweep?(live: Array<{ id: string; userId: string }>): void; beforeLaunch?(row: { id: string; user_id: string; provider: string; model: string | null }): Promise<{ model: string | null; notice?: string } | null> };
   codexAccountFallback?: CodexAccountFallback;
+  /** Usage room + fallback chain for the new-session Codex account pick (set at startup); absent = the default account. */
+  codexAccountRoom?: CodexAccountRoomHost;
   private readonly codexFallbackContinued = new WeakSet<Session>();
   /** Extra Claude logins (set by index.ts): attributes CLI-refreshed credentials to the right account and forgets extras on disconnect. */
   accounts?: { adoptAttributed(userId: string, data: CredentialData): Promise<"single" | "active" | "reserve" | "unmatched" | "retry">; reset(userId: string): Promise<void>; activeSlot?(userId: string): Promise<string> };
@@ -605,9 +654,11 @@ export class SessionManager {
         let out = "";
         const timer = setTimeout(() => child.kill(), 30_000);
         const onData = child.onData((data) => { if (out.length < 4 * 1024 * 1024) out += data; });
-        child.onExit(() => { clearTimeout(timer); onData.dispose(); resolveRun(stripAnsi(out).replace(/\r/g, "")); });
+        child.onExit(() => { clearTimeout(timer); onData.dispose(); resolveRun(stripAnsi(out).replace(/\r\n/g, "\n")); }); // a lone \r (spinner frames) is left for the parser
       });
       const models = provider === "opencode" ? parseOpencodeModels(text) : parseAgyModels(text);
+      // A silent fallback hid a broken parser for weeks (only 3 built-in Antigravity models, no Claude): say so.
+      if (!models.length) log.warn("models.discovery_fallback", { userId, provider, outputChars: text.length, sample: text.trim().slice(-160) });
       return models.length ? models : this.config.models[provider];
     } finally {
       if (!this.hasActiveProcess(userId)) this.scheduleLock(userId);
@@ -2656,7 +2707,9 @@ export class SessionManager {
       throw badRequest("prompt and specKit are not supported for shell sessions");
     }
     if (input.codexAccountId !== undefined && input.provider !== "codex") throw badRequest("codexAccountId requires Codex.", "invalid_provider");
-    const codexAccountId = input.codexAccountId === undefined ? null : await this.requireCodexAccount(userId, input.codexAccountId);
+    const codexAccountId = input.codexAccountId === undefined
+      ? await pickCodexAccountIdForNewSession(userId, input.provider, options, { query: (sql, params) => this.pool.query(sql, params), room: this.codexAccountRoom })
+      : await this.requireCodexAccount(userId, input.codexAccountId);
     await this.assertProviderConnected(userId, input.provider, codexAccountId);
     let homeShell = false;
     try { homeShell = wantsHomeShell(input); } catch (error) { throw badRequest(error instanceof Error ? error.message : "invalid home", "invalid_home"); }
@@ -2954,9 +3007,9 @@ export class SessionManager {
     return this.runProviderSwitch(userId, id, () => this.manualSwitchProviderOnce(userId, profile, id, to, { workspaceChanges }));
   }
 
-  async switchCodexAccountForFallback(userId: string, profile: RuntimeProfile, id: string, fallback: CodexFallbackSwitch): Promise<Session> {
+  async switchCodexAccountForFallback(userId: string, profile: RuntimeProfile, id: string, fallback: CodexFallbackSwitch): Promise<Session | null> {
     await this.runProviderSwitch(userId, id, () => this.manualSwitchProviderOnce(userId, profile, id, { provider: "codex", codexAccountId: fallback.codexAccountId, ...(fallback.model ? { model: fallback.model } : {}) }, { fallback }));
-    return this.getLive(id, userId);
+    return this.findLive(id, userId) ?? null;
   }
 
   private async runProviderSwitch(userId: string, id: string, operation: () => Promise<SessionSummary>): Promise<SessionSummary> {
@@ -3046,7 +3099,12 @@ export class SessionManager {
           throw unavailable("The new provider exited during startup. Resume this agent to continue its previous conversation.", "provider_switch_failed");
         }
         if (fresh) this.actualModels.delete(id);
-        log.info("session.provider_switched", { sessionId: id, from: previous.provider, to: provider });
+        log.info("session.provider_switched", {
+          sessionId: id, from: previous.provider, to: provider,
+          ...(previous.provider === "codex" ? { fromCodexAccountId: previous.codex_account_id ?? PRIMARY_CODEX_ACCOUNT } : {}),
+          ...(provider === "codex" ? { toCodexAccountId: account ?? PRIMARY_CODEX_ACCOUNT } : {}),
+          reason: fallback ? "fallback" : "manual",
+        });
         return replacement?.toSummary() ?? summary;
       } catch (error) {
         // The launch may have spawned a PTY before setup failed. Stop that generation before restoring the old pointer.

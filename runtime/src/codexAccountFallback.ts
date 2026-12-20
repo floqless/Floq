@@ -76,16 +76,16 @@ interface FallbackHost {
   settings(session: Session): Promise<UsageFallback | null>;
   listAccounts(userId: string): Promise<Array<{ id: string; state: string; label?: string }>>;
   hasRoom(userId: string, accountId: string): Promise<boolean>;
-  switchAccount(session: Session, from: string, to: string, expectedLastInputAt: number): Promise<Session>;
+  switchAccount(session: Session, from: string, to: string, expectedLastInputAt: number): Promise<Session | null>;
   proceed(session: Session, failure: CodexQuotaFailure): Promise<void>;
   // The rest of the chain. Without them only the account step runs.
   context?(session: Session): Promise<CodexAgentContext | null>;
   /** Persist the badge state and arm the swap-back. */
-  record?(session: Session, state: FallbackState | null): Promise<void>;
+  record?(session: { id: string; userId: string }, state: FallbackState | null): Promise<void>;
   /** When the limit of this login resets, or null when unknown. */
   resetsAt?(userId: string, accountId: string): Promise<string | null>;
   /** Relaunch on the same login and conversation with another model. */
-  switchModel?(session: Session, model: string, expectedLastInputAt: number): Promise<Session>;
+  switchModel?(session: Session, model: string, expectedLastInputAt: number): Promise<Session | null>;
   destination?(userId: string, kind: Destination, model: string): Promise<{ model: string | null } | null>;
   handoff?(session: Session, to: Destination, n: number, previous: string | null): Promise<string>;
   switchProvider?(session: Session, to: ProviderSwitch, expectedLastInputAt: number): Promise<void>;
@@ -225,7 +225,7 @@ export class CodexAccountFallback {
           if (!(await this.host.hasRoom(userId, candidate).catch(() => false))) { skipped.push({ id: candidate, label: labelOf(candidate), why: "has no usage left (or its usage could not be read)" }); continue; }
           if (!(await unchanged())) return "done";
           if ((this.limitedUntil.get(key(candidate)) ?? 0) > this.now()) continue;
-          let resumed: Session;
+          let resumed: Session | null;
           try {
             resumed = await this.host.switchAccount(current, from, candidate, input);
           } catch (error) {
@@ -237,8 +237,12 @@ export class CodexAccountFallback {
           // Rotating back onto the origin login and model is no fallback at all.
           const home = !claudeOrigin && candidate === base.origin.codexAccountId && base.current.kind !== "model";
           const label = accounts.find((entry) => entry.id === candidate)?.label;
-          await this.host.record?.(resumed, home ? null : { ...base, ...(claudeOrigin ? {} : { current: { kind: "account", slot: candidate, ...(label ? { label } : {}) } }), swaps: swapped() });
+          await this.host.record?.(resumed ?? { id, userId }, home ? null : { ...base, ...(claudeOrigin ? {} : { current: { kind: "account", slot: candidate, ...(label ? { label } : {}) } }), swaps: swapped() });
           this.tellParent(ctx, userId, id, "continuing on another Codex account");
+          if (!resumed) {
+            log.warn("fallback.codex_switched_not_live", { sessionId: id });
+            return "done";
+          }
           await this.host.proceed(resumed, failure);
           return "done";
         }
@@ -247,7 +251,7 @@ export class CodexAccountFallback {
         let candidate = nextCodexModel(step.ladder, model);
         while (candidate) {
           if (!(await unchanged())) return "done";
-          let resumed: Session;
+          let resumed: Session | null;
           try {
             resumed = await this.host.switchModel(current, candidate, input);
           } catch (error) {
@@ -258,8 +262,12 @@ export class CodexAccountFallback {
             throw error;
           }
           log.info("fallback.codex_model", { sessionId: id, to: candidate });
-          await this.host.record?.(resumed, { ...base, current: { kind: "model", model: candidate }, swaps: swapped() });
+          await this.host.record?.(resumed ?? { id, userId }, { ...base, current: { kind: "model", model: candidate }, swaps: swapped() });
           this.tellParent(ctx, userId, id, `now on ${candidate}`);
+          if (!resumed) {
+            log.warn("fallback.codex_switched_not_live", { sessionId: id });
+            return "done";
+          }
           await this.host.proceed(resumed, failure);
           return "done";
         }

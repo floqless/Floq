@@ -86,10 +86,13 @@ const NON_CHAT = /(^|[-/.:_])(image|embedding|embed|live|translate|lyria|deep-re
 const VISION_ONLY = /(^|[-/.:_])vl($|[-/.:_])/i;
 const DIRECT_UPSTREAMS = ["google", "anthropic", "openai"];
 
-// From Gemini 4 on the tiers are hydrogen / carbon / neon; pro and flash-lite cover the earlier generations.
-const GEMINI_FAMILIES: Record<ModelTier, string[]> = { top: ["hydrogen", "pro"], strong: ["carbon", "pro"], standard: ["neon", "flash"], fast: ["flash", "flash-lite", "neon"] };
-const GEMINI_ID = /^gemini-(\d+(?:\.\d+)*)-(pro|flash-lite|flash|hydrogen|carbon|neon)(?:-preview(?:-[\d-]+)?)?$/i;
+// Gemini 4 hydrogen / carbon / neon are all heavy models (orchestration, review, other heavy work): execution and fast work
+// get a flash, never a neon. pro and flash-lite cover the earlier generations.
+const GEMINI_FAMILIES: Record<ModelTier, string[]> = { top: ["hydrogen", "pro"], strong: ["carbon", "pro"], standard: ["helium", "flash", "flash-lite"], fast: ["helium", "flash", "flash-lite"] };
+const GEMINI_ID = /^gemini-(\d+(?:\.\d+)*)-(pro|flash-lite|flash|hydrogen|carbon|neon|helium)(?:-preview(?:-[\d-]+)?)?$/i;
 const GEMINI_LATEST = /^gemini-(pro|flash-lite|flash)-latest$/i;
+/** Gemini Helium: the new light family, also published without a version ("gemini-helium"); it is the current generation. */
+const GEMINI_HELIUM = /^gemini-helium(?:-preview(?:-[\d-]+)?)?$/i;
 
 function opencodeCandidate(id: string, tier: ModelTier): Ranked | null {
   const parts = id.split("/");
@@ -103,6 +106,11 @@ function opencodeCandidate(id: string, tier: ModelTier): Ranked | null {
     const version = toVersion(gemini[1]);
     // Fast work prefers a flash of any generation, so only the other tiers rank the generation first.
     return family >= 0 ? { id, family, rank, version, generation: tier === "fast" ? 0 : version[0] } : null;
+  }
+  if (GEMINI_HELIUM.test(name)) {
+    const family = GEMINI_FAMILIES[tier].indexOf("helium");
+    // Unversioned but current: it must not lose to an older versioned flash on the generation.
+    return family >= 0 ? { id, family, rank, version: [], generation: Number.MAX_SAFE_INTEGER } : null;
   }
   const latest = GEMINI_LATEST.exec(name);
   if (latest) {
@@ -130,15 +138,17 @@ function resolveOpencode(tier: ModelTier, ids: string[]): string | null {
   return best(chat.flatMap((id) => (/(^|[-/])flash($|[-:])/i.test(id) ? [{ id, family: 0, rank: 0, version: [] }] : [])));
 }
 
-const AGY_FAMILIES: Record<ModelTier, string[]> = { top: ["hydrogen", "pro"], strong: ["carbon", "pro"], standard: ["neon", "flash"], fast: ["neon", "flash"] };
-const AGY_EFFORTS: Record<ModelTier, string[]> = { top: ["xhigh", "high", "medium", "low"], strong: ["high", "xhigh", "medium", "low"], standard: ["high", "medium", "xhigh", "low"], fast: ["high", "medium", "low", "xhigh"] };
+// Same rule as above: no neon for execution. A catalog without a flash leaves execution on the CLI default (null) instead of a heavy model.
+const AGY_FAMILIES: Record<ModelTier, string[]> = { top: ["hydrogen", "pro"], strong: ["carbon", "pro"], standard: ["helium", "flash"], fast: ["helium", "flash"] };
+const AGY_EFFORTS: Record<ModelTier, string[]> = { top: ["xhigh", "high", "medium", "low"], strong: ["high", "xhigh", "medium", "low"], standard: ["medium", "low", "high", "xhigh"], fast: ["low", "medium", "high", "xhigh"] };
 
 function resolveAntigravity(tier: ModelTier, ids: string[]): string | null {
   return best(ids.flatMap((id) => {
-    const m = /^gemini-(\d+(?:\.\d+)*)-(hydrogen|carbon|neon|pro|flash)(?:-preview)?(?:-(xhigh|high|medium|low))?$/i.exec(id);
+    const m = /^gemini-(?:(\d+(?:\.\d+)*)-)?(hydrogen|carbon|neon|pro|flash|helium)(?:-preview)?(?:-(xhigh|high|medium|low))?$/i.exec(id);
     const family = m ? AGY_FAMILIES[tier].indexOf(m[2].toLowerCase()) : -1;
-    if (!m || family < 0) return [];
-    const version = toVersion(m[1]);
+    // Only Helium may come without a version (the current generation).
+    if (!m || family < 0 || (!m[1] && m[2].toLowerCase() !== "helium")) return [];
+    const version = m[1] ? toVersion(m[1]) : [Number.MAX_SAFE_INTEGER];
     const effort = m[3] ? AGY_EFFORTS[tier].indexOf(m[3].toLowerCase()) : AGY_EFFORTS[tier].length;
     // The version is padded to a fixed width so the trailing effort only breaks ties (negated: preferred effort first).
     return [{ id, family, rank: 0, generation: version[0], version: [version[0], version[1] ?? 0, version[2] ?? 0, -effort] }];

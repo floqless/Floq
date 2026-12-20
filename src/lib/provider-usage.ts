@@ -129,6 +129,27 @@ export function isUsageStale(fetchedAt: string | null, nowMs = Date.now()): bool
  * The footer's Codex reading for the login an agent really uses. /v1/providers/usage only reports the primary login, so when the
  * selected agent runs on another Codex account (switched per agent in Agents > provider switch) its own row replaces it.
  */
+/**
+ * The Codex login the footer meter should follow: the focused agent's when it runs on Codex; otherwise the login most of the
+ * running Codex agents (of the open project, when there is one) use, so an unfocused canvas does not fall back to the primary
+ * login after the agents moved off it. Null = the primary login.
+ */
+export function codexAccountInUse(
+  sessions: readonly { id: string; provider: string; state?: string; projectId?: string | null; codexAccountId?: string | null }[],
+  focusedId: string | null | undefined,
+  projectId: string | null | undefined,
+): string | null {
+  const focused = focusedId ? sessions.find((s) => s.id === focusedId) : undefined;
+  if (focused?.provider === "codex") return focused.codexAccountId ?? "primary";
+  const running = sessions.filter((s) => s.provider === "codex" && s.state === "running");
+  const scoped = projectId && running.some((s) => s.projectId === projectId) ? running.filter((s) => s.projectId === projectId) : running;
+  const counts = new Map<string, number>();
+  for (const s of scoped) counts.set(s.codexAccountId ?? "primary", (counts.get(s.codexAccountId ?? "primary") ?? 0) + 1);
+  let best: string | null = null;
+  for (const [id, n] of counts) if (best === null || n > counts.get(best)!) best = id;
+  return best;
+}
+
 export function codexUsageForAccount(usage: ProvidersUsage, rows: readonly ProviderUsageAccount[] | null | undefined, accountId: string | null | undefined): ProviderUsage | null {
   const primary = usage.codex ?? null;
   if (!accountId || accountId === "primary" || !rows) return primary;

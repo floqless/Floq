@@ -12,14 +12,19 @@ export function parseOpencodeModels(text: string): ModelEntry[] {
   return [...seen.values()];
 }
 
-/** `agy models` prints "id<TAB>label" lines after a "Fetching available models..." notice. */
+/**
+ * `agy models` prints "id<TAB>label" lines after a "Fetching available models..." spinner. Run in a terminal (the runtime runs it
+ * in a PTY) it aligns the columns with spaces instead, and the spinner frames end with a carriage return on the same line as the
+ * first model: both layouts are read, and each line counts from its last carriage return.
+ */
 export function parseAgyModels(text: string): ModelEntry[] {
   const seen = new Map<string, ModelEntry>();
   for (const raw of text.split(/\r?\n/)) {
-    const [id, ...rest] = raw.split("\t");
-    const label = rest.join(" ").trim();
-    if (!id || !label || !/^[\w.-]{1,96}$/.test(id.trim())) continue;
-    if (!seen.has(id.trim())) seen.set(id.trim(), { id: id.trim(), label: label.slice(0, 128) });
+    const line = raw.slice(raw.lastIndexOf("\r") + 1);
+    const m = /^\s*([\w.-]{1,96})(?:\t+|\s{2,})(\S.*?)\s*$/.exec(line);
+    if (!m) continue;
+    const [, id, label] = m;
+    if (!seen.has(id!)) seen.set(id!, { id: id!, label: label!.slice(0, 128) });
   }
   return [...seen.values()];
 }
@@ -137,7 +142,18 @@ export function resolveCatalogId(value: string, catalog: ModelEntry[]): string |
   const v = value.trim().toLowerCase();
   if (!v) return null;
   const hit = catalog.find((m) => m.id.toLowerCase() === v) ?? catalog.find((m) => m.label.trim().toLowerCase() === v);
-  return hit ? hit.id.toLowerCase() : null;
+  if (hit) return hit.id.toLowerCase();
+  // Antigravity logs labels without the generation ("Gemini Neon (High)" for "Gemini 4 Neon (High)"): match on the label
+  // minus version numbers, only when exactly one catalog entry has that shape (never guess between generations).
+  const loose = looseLabel(v);
+  if (!loose || !/\s/.test(v)) return null;
+  const hits = catalog.filter((m) => looseLabel(m.label) === loose);
+  return hits.length === 1 ? hits[0]!.id.toLowerCase() : null;
+}
+
+/** Lowercase label without standalone version numbers ("Gemini 4.1 Neon (High)" -> "gemini neon (high)"). */
+function looseLabel(label: string): string {
+  return label.trim().toLowerCase().replace(/(^|\s)\d+(?:\.\d+)*(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
 }
 
 /** Canonical id: the catalog id for a known id or label; otherwise the value itself when it looks like an id (no spaces); null when it is an unknown label. */
@@ -175,7 +191,11 @@ export function judgeModel(provider: "opencode" | "antigravity", requested: stri
   }
   const log = actual as AgyLogModel;
   const wantId = canonicalId(want, catalog);
-  if (log.rejected) return { actual: log.label ?? "another model", actualId: log.label ? (canonicalId(log.label, catalog) ?? log.label.toLowerCase()) : "rejected", mismatch: true };
+  if (log.rejected) {
+    // The CLI refused the id but may still run that same model under its own label: only a different model is a mismatch.
+    const ranId = log.label ? canonicalId(log.label, catalog) : null;
+    return { actual: log.label ?? "another model", actualId: ranId ?? log.label?.toLowerCase() ?? "rejected", mismatch: !(ranId && wantId && ranId === wantId) };
+  }
   if (!log.label) return null;
   const actualId = canonicalId(log.label, catalog);
   if (!actualId || !wantId) return null; // a label the catalog does not know: cannot tell, do not warn

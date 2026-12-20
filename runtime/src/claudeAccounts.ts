@@ -206,7 +206,7 @@ export class ClaudeAccounts {
     const top = rows.find((r) => r.slot === first);
     // A first account that needs a new sign-in cannot be used: the order is kept, the current login stays in use.
     if (!top || top.status !== "connected") return { switched: false };
-    return { switched: (await this.switchTo(userId, first)).changed };
+    return { switched: (await this.switchTo(userId, first, "order")).changed };
   }
 
   async list(userId: string): Promise<AccountInfo[]> {
@@ -309,7 +309,7 @@ export class ClaudeAccounts {
    * Make `slot` the active login: its credential becomes provider_credentials(claude) and the previous active credential
    * moves to its own slot row, in one transaction (nothing is lost on a crash). Idempotent when it is already active.
    */
-  async switchTo(userId: string, slot: string): Promise<{ from: string; to: string; changed: boolean }> {
+  async switchTo(userId: string, slot: string, reason: "manual" | "fallback" | "swap_back" | "order" | "remove" = "manual"): Promise<{ from: string; to: string; changed: boolean }> {
     // A credential the CLI rotated in the sandbox file is adopted first (outside the chain: adopting may need it).
     if (SLOT.test(slot) && this.beforeSwitch) await this.beforeSwitch(userId).catch((error) => log.warn("claude_accounts.pre_switch_sync_failed", { userId, reason: error instanceof Error ? error.message.slice(0, 80) : "unknown" }));
     return this.serial(userId, async () => {
@@ -357,7 +357,7 @@ export class ClaudeAccounts {
       });
       this.usageCache.delete(userId + ":" + from);
       this.usageCache.delete(userId + ":" + slot);
-      log.info("claude_accounts.switched", { userId, from, to: slot });
+      log.info("claude_accounts.switched", { userId, from, to: slot, fromAccountId: from, toAccountId: slot, reason });
       this.onActiveChanged(userId, activated, slot);
       return { from, to: slot, changed: true };
     });
@@ -376,7 +376,7 @@ export class ClaudeAccounts {
     if ((await this.activeSlot(userId)) === slot) {
       const next = rows.find((r) => r.slot !== slot && r.status === "connected" && r.data_enc);
       if (!next) throw conflict("No other connected account can take over. Sign in to another account first, or sign Claude out.", "no_other_account");
-      await this.switchTo(userId, next.slot);
+      await this.switchTo(userId, next.slot, "remove");
     }
     await this.serial(userId, async () => {
       const done = await this.pool.query("DELETE FROM claude_accounts WHERE user_id = $1 AND slot = $2", [userId, slot]);

@@ -5,7 +5,7 @@ import { warmProviderVersions } from "./providers.js";
 import { ClaudeOAuth } from "./claudeOauth.js";
 import { UsageService } from "./usage.js";
 import { ClaudeConnectors, apiKeyReachesSessions } from "./claudeConnectors.js";
-import { accountUsable, FallbackService, type FallbackHost, type FallbackOverride, type FallbackState } from "./fallback.js";
+import { accountUsable, codexChainOf, FallbackService, type FallbackHost, type FallbackOverride, type FallbackState } from "./fallback.js";
 import { CodexAccountFallback } from "./codexAccountFallback.js";
 import { NEAR_FULL_PERCENT } from "./limitText.js";
 import { buildHandoff, parseClaudeContext } from "./handoff.js";
@@ -222,6 +222,17 @@ manager.codexAccountFallback = new CodexAccountFallback({
   proceed: (session, failure) => manager.proceedAfterCodexFallback(session, failure),
   exhausted: async (session, text) => { await notifications.create(session.userId, { title: "Codex usage limit: no account left", body: text, level: "warning", category: "system" }); },
 });
+/** New Codex sessions without an explicit account start on a login with room: the recruiter's account, else the chain's first. */
+manager.codexAccountRoom = {
+  hasRoom: (userId, accountId) => usage.codexAccountHasRoom(userId, accountId),
+  chain: async (userId) => {
+    const step = codexChainOf(await settings.usageFallback(userId)).find((entry) => entry.kind === "account");
+    if (!step?.enabled) return [];
+    const accounts = await credentials.listCodexAccounts(userId).catch(() => []);
+    const connected = accounts.filter((entry) => entry.state === "connected").map((entry) => entry.id);
+    return [...step.slots, ...connected.filter((id) => !step.slots.includes(id) && !step.excluded?.includes(id))];
+  },
+};
 void fallback.start().catch((error) => log.error("fallback.start_failed", { error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
 const agentLinks = new AgentLinks(pool);
 const browserLinks = new BrowserLinks(pool);

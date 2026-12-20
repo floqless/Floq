@@ -153,3 +153,29 @@ test("repeated polls of the same swap yield one notification (modelAction stays 
   assert.equal(notifications, 1);
   assert.equal(modelAction(judgeModel("antigravity", "gemini-4-hydrogen-xhigh", agyLog("Gemini 4 Hydrogen (XHigh)"), AGY), "pause"), "ok");
 });
+
+test("antigravity: a label logged without the generation is the same model, even after the CLI refused the id", () => {
+  assert.equal(judgeModel("antigravity", "gemini-4-neon-high", agyLog("Gemini Neon (High)"), AGY)?.mismatch, false);
+  assert.equal(judgeModel("antigravity", "gemini-4-neon-high", agyLog("Gemini Neon (High)", true), AGY)?.mismatch, false);
+  assert.equal(judgeModel("antigravity", "gemini-4-hydrogen-xhigh", agyLog("Gemini Neon (High)", true), AGY)?.mismatch, true);
+  // Two generations of the same family: no guess.
+  const two = [...AGY, { id: "gemini-5-neon-high", label: "Gemini 5 Neon (High)" }];
+  assert.equal(judgeModel("antigravity", "gemini-4-neon-high", agyLog("Gemini Neon (High)"), two), null);
+});
+
+test("agy models run in a PTY: space-aligned columns and spinner frames on the first line (Claude and Helium included)", () => {
+  const pty = "\u280b Fetching available models...\r\u2819 Fetching available models...\rgemini-4-neon-high            Gemini Neon (High)\n" +
+    "gemini-helium-medium          Gemini Helium (Medium)\n" +
+    "gemini-pro-orchestrator       Orchestrator (Carbon)\n" +
+    "claude-sonnet-5-5-medium      Claude Sonnet 5.5 (Medium)\n" +
+    "claude-opus-5-5-high          Claude Opus 5.5 (High)\n";
+  assert.deepEqual(parseAgyModels(pty), [
+    { id: "gemini-4-neon-high", label: "Gemini Neon (High)" },
+    { id: "gemini-helium-medium", label: "Gemini Helium (Medium)" },
+    { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" },
+    { id: "claude-sonnet-5-5-medium", label: "Claude Sonnet 5.5 (Medium)" },
+    { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
+  ]);
+  // The notice alone is no model.
+  assert.deepEqual(parseAgyModels("Fetching available models...\n"), []);
+});

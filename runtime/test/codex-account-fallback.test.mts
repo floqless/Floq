@@ -232,7 +232,7 @@ function chainFixture(kinds: Array<CodexStep["kind"]>, options: { ready?: string
   Object.assign(f.host, {
     hasRoom: async () => options.room ?? true,
     context: async () => ({ state: options.state ?? null, model: options.model === undefined ? "gpt-6.2-sol" : options.model, override: options.override ?? "default", conversationId: "conv-1", title: "t", parentId: "parent" }),
-    record: async (_s: Session, state: FallbackState | null) => { recorded.push(state); },
+    record: async (_s: { id: string; userId: string }, state: FallbackState | null) => { recorded.push(state); },
     resetsAt: async () => new Date(now + 3600_000).toISOString(),
     switchModel: async (session: Session, model: string) => { log.push("model:" + model); return session; },
     destination: async (_u: string, kind: string) => ((options.ready ?? []).includes(kind) ? { model: null } : null),
@@ -268,6 +268,31 @@ test("an account rotation records the origin login so it can swap back", async (
   assert.deepEqual(f.calls.switches, [second]);
   assert.deepEqual(f.recorded[0]!.current, { kind: "account", slot: second });
   assert.equal(f.recorded[0]!.origin.codexAccountId, "primary");
+});
+
+test("a switch whose replacement is not live still logs, records, tells the parent and skips proceed", async () => {
+  const f = chainFixture(["account", "model"]);
+  f.host.switchAccount = async (_session, _from, id) => { f.calls.switches.push(id); return null; };
+  const { log } = await import("../dist/logger.js");
+  const infos: unknown[] = [];
+  const warnings: unknown[] = [];
+  const originalInfo = log.info;
+  const originalWarn = log.warn;
+  log.info = ((event: string, fields?: unknown) => { infos.push([event, fields]); }) as typeof log.info;
+  log.warn = ((event: string, fields?: unknown) => { warnings.push([event, fields]); }) as typeof log.warn;
+  try {
+    await f.service.inspect(f.started);
+  } finally {
+    log.info = originalInfo;
+    log.warn = originalWarn;
+  }
+  assert.deepEqual(f.calls.switches, [second]);
+  assert.deepEqual(f.calls.proceeded, [], "proceed is skipped when the replacement is not live");
+  assert.ok(infos.some(([event, fields]) => event === "fallback.codex_account_switched" && JSON.stringify(fields) === JSON.stringify({ sessionId: "same-agent", fromAccountId: "primary", accountId: second })));
+  assert.ok(warnings.some(([event, fields]) => event === "fallback.codex_switched_not_live" && JSON.stringify(fields) === JSON.stringify({ sessionId: "same-agent" })));
+  assert.equal(f.recorded.length, 1, "fallback state is still recorded");
+  assert.deepEqual(f.recorded[0]!.current, { kind: "account", slot: second });
+  assert.deepEqual(f.log, ["parent"]);
 });
 
 test("each unavailable step is skipped; the first ready destination gets a fresh conversation with a handoff", async () => {

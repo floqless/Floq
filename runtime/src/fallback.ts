@@ -396,7 +396,7 @@ export interface FallbackAccounts {
   usageOf(userId: string, slot: string): Promise<UsageWindow[] | null>;
   /** Usage fetched at or after `since` (ms epoch), asking the API now when the cache is older; null when it cannot answer (rate limited, error, backoff). Never a stale value. */
   freshUsageOf?(userId: string, slot: string, since: number): Promise<UsageWindow[] | null>;
-  switchTo(userId: string, slot: string): Promise<{ from: string; to: string; changed: boolean }>;
+  switchTo(userId: string, slot: string, reason?: "manual" | "fallback" | "swap_back"): Promise<{ from: string; to: string; changed: boolean }>;
 }
 
 /**
@@ -840,9 +840,9 @@ export class FallbackService {
    */
   private async applyAccount(row: AgentRow, userId: string, event: ClaudeLimitEvent, base: FallbackState, slot: string | null, alreadySwitched: boolean): Promise<void> {
     const accounts = this.accounts!;
-    const { active, labelOf, blockedSlot, didSwitch } = await this.withAccountLock(userId, async () => {
+    const { active, labelOf, blockedSlot, didSwitch, from } = await this.withAccountLock(userId, async () => {
       const now = this.now();
-      const switched = slot && !alreadySwitched ? await accounts.switchTo(userId, slot) : null;
+      const switched = slot && !alreadySwitched ? await accounts.switchTo(userId, slot, "fallback") : null;
       const didSwitch = !alreadySwitched && Boolean(switched?.changed);
       const from = switched ? switched.from : await accounts.activeSlot(userId);
       const active = switched ? switched.to : slot ?? from;
@@ -865,10 +865,11 @@ export class FallbackService {
       else await this.pool.query("UPDATE agent_sessions SET fallback_last_event = $3 WHERE id = $1 AND user_id = $2", [row.id, userId, event.uuid]);
       if (didSwitch && originSlot) await this.recordAccountSwitch(userId, active, { slot: originSlot, window: event.rateLimitType, resetsAt: event.resetsAt });
       const blockedSlot = base.scope.slot && base.scope.slot !== active ? base.scope.slot : originSlot ?? from;
-      return { active, labelOf, blockedSlot, didSwitch };
+      return { active, labelOf, blockedSlot, didSwitch, from };
     });
     this.host.queueNotice(row.id, `[Floq] The Claude usage limit on ${labelOf(blockedSlot)} was reached${resetNote(event.resetsAt)}. You are now on ${labelOf(active)}. Continue the task you were working on.`);
-    log.info("fallback.account", { sessionId: row.id, window: event.rateLimitType, to: active, switched: didSwitch });
+    log.info("fallback.account", { sessionId: row.id, window: event.rateLimitType, to: active, switched: didSwitch, fromAccountId: from, accountId: active });
+    if (didSwitch) log.info("fallback.claude_account_switched", { sessionId: row.id, fromAccountId: from, accountId: active, window: event.rateLimitType });
     if (didSwitch) this.tellParent(row, userId, event, `now on your ${labelOf(active)} Claude account`);
     try {
       await this.host.restart(userId, row.id);
@@ -1034,7 +1035,7 @@ export class FallbackService {
             return false;
           }
         }
-        await this.accounts.switchTo(userId, record.slot);
+        await this.accounts.switchTo(userId, record.slot, "swap_back");
         await this.pool.query("UPDATE user_settings SET claude_account_return = NULL WHERE user_id = $1", [userId]);
       }
       await this.pool.query("UPDATE agent_sessions SET fallback_state = NULL WHERE user_id = $1 AND fallback_state->'current'->>'kind' = 'account' AND COALESCE(fallback_state->'origin'->>'provider', 'claude') = 'claude'", [userId]);
@@ -1418,7 +1419,7 @@ export class FallbackService {
     }
     if (plan.action === "account" && this.accounts) {
       return this.withAccountLock(userId, async () => {
-        const switched = await this.accounts!.switchTo(userId, plan.slot);
+        const switched = await this.accounts!.switchTo(userId, plan.slot, "fallback");
         const from = switched.from;
         const active = switched.to;
         const labels = await this.accounts!.list(userId);
@@ -1432,7 +1433,8 @@ export class FallbackService {
         if (switched.changed && originSlot) {
           await this.recordAccountSwitch(userId, active, { slot: originSlot, window: blocked.window, resetsAt: blocked.resetsAt });
         }
-        log.info("fallback.launch_account", { sessionId: row.id, window: blocked.window, to: active, switched: switched.changed });
+        log.info("fallback.launch_account", { sessionId: row.id, window: blocked.window, to: active, switched: switched.changed, fromAccountId: from, accountId: active });
+        if (switched.changed) log.info("fallback.claude_account_switched", { sessionId: row.id, fromAccountId: from, accountId: active, window: blocked.window });
         if (switched.changed) void this.moveWaitingToActive(userId, "account_switched").catch(() => undefined);
         return { model: stored.model, notice: `[Floq] The Claude usage limit${resetNote(blocked.resetsAt)} was reached on your other account. You are on ${label}.` };
       });
