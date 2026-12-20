@@ -3,6 +3,8 @@
 :root { font-family:'SF Pro Text','SF Pro Display',-apple-system,BlinkMacSystemFont,'Geist Variable',sans-serif; font-size:13px; font-variant-numeric:tabular-nums; color-scheme:dark; color:#fff; background:transparent; }
 * { box-sizing:border-box; }
 html, body, #root { margin:0; width:100%; height:100%; overflow:hidden; scrollbar-width:none; background:transparent; }
+/* No native scrollbar anywhere on the island (WebView2 drew a legacy Windows one on scrollable cards and fields); wheel and touch still scroll. */
+* { scrollbar-width:none; } *::-webkit-scrollbar { display:none; width:0; height:0; }
 button, textarea, input { font:inherit; }
 /* One morph. The shell is a black box at its full (open) size; its clip-path is the capsule. Size and corner radius are two numbers of the SAME
    inset() animated by ONE transition, so they can never fight: the open card folds back into the pill it grew from (--il / --ir are that pill's insets).

@@ -546,7 +546,7 @@ fn bounds(window: &WebviewWindow, expanded: bool, height: f64, collapsed_width: 
     let area = monitor.work_area();
     // The window keeps the open width while collapsed: only its height changes, at the top edge, so x never moves.
     // Narrowing it moved x too, and WebView2 painted one stale frame at the new x (the pill flicked right). The click
-    // area is narrowed to the pills by a window region instead (apply_region) and the hover test (cursor_inside).
+    // area is narrowed to the pills by click-through outside them (set_click_through) and the hover test (cursor_inside).
     let _ = (expanded, collapsed_width);
     let desired_width = (EXPANDED_WIDTH * scale)
         .round()
@@ -599,7 +599,7 @@ fn apply_region(
     use windows::Win32::Graphics::Dwm::{
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
     };
-    use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+    use windows::Win32::Graphics::Gdi::SetWindowRgn;
 
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     unsafe {
@@ -610,21 +610,37 @@ fn apply_region(
             &preference as *const _ as *const _,
             std::mem::size_of_val(&preference) as u32,
         );
-        match hit_width {
-            // Collapsed: a plain rectangle around the pills (the transparent sides of the full-width window let clicks
-            // through). A rectangle, not a rounded region, so the CSS capsule keeps its anti-aliased edge.
-            Some(hit) if hit < width => {
-                let left = ((width - hit) / 2) as i32;
-                let region = CreateRectRgn(left, 0, left + hit as i32, height as i32);
-                let _ = SetWindowRgn(hwnd, Some(region), false);
-            }
-            _ => {
-                let _ = SetWindowRgn(hwnd, None, false);
-            }
-        }
+        // Never a window region. A region on this transparent WebView2 window makes DWM drop per-pixel alpha
+        // inside it: the transparent corners around the CSS capsule turned into a black, square-cornered box.
+        // Clicks beside the pills pass through via set_click_through (driven by hover_tick) instead.
+        let _ = (width, height, hit_width);
+        let _ = SetWindowRgn(hwnd, None, false);
     }
     Ok(())
 }
+
+/// Collapsed island: the full-width window lets clicks through everywhere except the pills. Same bits as tao's
+/// set_ignore_cursor_events, but set raw: a tao setter on the island would hide it (see set_visible_without_activation).
+#[cfg(windows)]
+fn set_click_through(window: &WebviewWindow, through: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let bits = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+        let next = if through { style | bits } else { style & !bits };
+        if next != style {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn set_click_through(_: &WebviewWindow, _: bool) {}
 
 #[cfg(not(windows))]
 fn apply_region(_: &WebviewWindow, _: u32, _: u32, _: Option<u32>) -> Result<(), String> {
@@ -1218,6 +1234,7 @@ fn hover_tick(app: &tauri::AppHandle) {
         return;
     }
     let inside = cursor_inside(app, &window);
+    set_click_through(&window, !expanded && !pinned && inside != Some(true));
     let visible = window.is_visible().unwrap_or(false);
     if fullscreen_suppressed() {
         // A game or full-screen video is in front: step aside (the request keeps waiting) and never touch
