@@ -19,8 +19,8 @@ test('Antigravity Google sign-in: URL, paste code, connected, disconnect', async
   await dialog.getByLabel('Authorization code').fill('4/0AbCdEf');
   await dialog.getByRole('button', { name: 'Submit code' }).click();
   await expect.poll(async () => (await calls(page)).find((c) => c.name === 'input')?.args).toEqual(['login-1', '4/0AbCdEf\r']);
-  await expect(dialog.getByText('Antigravity is connected.')).toBeVisible({ timeout: 10_000 });
-  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await expect(dialog).toBeHidden({ timeout: 10_000 });
+  await expect(page.getByTestId('usable')).toHaveText('antigravity');
   await page.getByRole('button', { name: 'Disconnect' }).click();
   await expect.poll(async () => (await calls(page)).some((c) => c.name === 'logout' && c.args === 'antigravity')).toBe(true);
   await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
