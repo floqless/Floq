@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { RuntimeClient } from "@/lib/runtime/client";
+import { readStartup, writeStartup } from "@/lib/runtime/startup-cache";
 import { errorMessage } from "@/lib/runtime/store";
 import { canvasMemoryMetaLabel } from "@/lib/canvas-note-memory";
 import { mergeNoteNodes } from "@/lib/canvas-note-merge";
@@ -414,10 +415,14 @@ export function useCanvasNotes(client: RuntimeClient | null, projectId: string |
   };
 
   const revealRef = useRef<(id: string) => void>(() => {});
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (cached?: CanvasNote[]) => {
     if (!client || !projectId) return;
     let server: CanvasNote[];
-    try { server = await fetchNotes(client, projectId); } catch { return; }
+    if (cached) server = cached; // last known notes, drawn at once while the first fetch is on its way
+    else {
+      try { server = await fetchNotes(client, projectId); } catch { return; }
+      writeStartup(client.startupScope, `notes:${client.currentOrganizationId ?? ""}:${projectId}`, server);
+    }
     server = server.filter((note) => !deleted.current.has(note.id));
     // Notes agents created since the last poll: tell the user where they are. The first load only records what exists.
     if (known.current) {
@@ -450,6 +455,9 @@ export function useCanvasNotes(client: RuntimeClient | null, projectId: string |
     editing.current.clear();
     known.current = null;
     placing.current.clear();
+    const cached = client && projectId ? readStartup<CanvasNote[]>(client.startupScope, `notes:${client.currentOrganizationId ?? ""}:${projectId}`) : null;
+    if (cached) void refresh(cached);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, projectId, setNodes]);
 
   useEffect(() => {

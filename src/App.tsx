@@ -1,4 +1,5 @@
 import { Toaster } from "@/components/ui/sonner";
+import { ConnectionToast } from "@/components/connection-toast";
 import {
   TooltipProvider,
 } from "@/components/ui/tooltip";
@@ -105,6 +106,7 @@ function App() {
       {user && ready && <NotificationToaster suppressed={islandReady} />}
       {user && ready && <BrowserEgressRelay />}
       {user && ready && <CrossProjectToaster />}
+      {user && <ConnectionToast />}
       {user && ready && <AskDialogHost />}
       {user && ready && <AutoApproveConfirmHost />}
       {user && ready && <AutoApproveNotice />}

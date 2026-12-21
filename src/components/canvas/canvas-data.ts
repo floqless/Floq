@@ -2,6 +2,7 @@
 // Contract-facing calls live here so a runtime-side rename is a one-line fix.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RuntimeClient } from "@/lib/runtime/client";
+import { readStartup, writeStartup } from "@/lib/runtime/startup-cache";
 import type { AgentLink, AgentMessageEvent, CanvasNote, CanvasNoteInput, NoteColor, NoteKind } from "@/lib/runtime/types";
 
 export type { AgentMessageEvent };
@@ -22,13 +23,17 @@ export function useProjectLinks(client: RuntimeClient | null, projectId: string 
   const refresh = useCallback(async () => {
     if (!client || !projectId) return;
     try {
-      setLinks(await fetchLinks(client, projectId));
+      const fresh = await fetchLinks(client, projectId);
+      setLinks(fresh);
       setLoaded(true);
+      writeStartup(client.startupScope, `links:${client.currentOrganizationId ?? ""}:${projectId}`, fresh);
     } catch { /* keep the last good list; the next poll retries */ }
   }, [client, projectId]);
   useEffect(() => {
-    setLinks([]);
-    setLoaded(false);
+    // The canvas opens with the wires it had last time; the poll replaces them.
+    const cached = client && projectId ? readStartup<CanvasLink[]>(client.startupScope, `links:${client.currentOrganizationId ?? ""}:${projectId}`) : null;
+    setLinks(cached ?? []);
+    setLoaded(cached !== null);
     void refresh();
     const timer = setInterval(() => void refresh(), 5000);
     return () => clearInterval(timer);

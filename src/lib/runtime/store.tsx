@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
+import { clearStartup, readStartup, writeStartup, type CacheScope } from "./startup-cache";
 import { RuntimeClient, RuntimeError, normalizeBaseUrl } from "./client";
 import { ProjectRefreshCoordinator } from "./project-refresh";
 import { loadAutoResumeOnClick, runtimePollInterval, usePerformancePrefs } from "@/lib/prefs";
@@ -39,6 +40,27 @@ function loadConnection(): Connection | null {
   }
   return null;
 }
+
+const scopeOf = (connection: Connection | null): CacheScope | null => (connection ? { baseUrl: connection.baseUrl, userId: connection.user.id } : null);
+
+/**
+ * What the last run knew, so the app opens on its organizations, projects (workspaces included) and agents instead of a blank wait for the
+ * runtime. Needs all of it for the organization the user had open; anything missing means a normal (cold) start.
+ */
+function hydrateStartup(connection: Connection | null) {
+  const scope = scopeOf(connection);
+  if (!connection || !scope) return null;
+  const organizations = readStartup<Organization[]>(scope, "orgs");
+  if (!organizations?.length) return null;
+  const saved = loadUserPreferences(connection.baseUrl, connection.user.id).activeOrganizationId;
+  const active = organizations.find((o) => o.id === saved) ?? organizations.find((o) => o.personal) ?? organizations[0];
+  const projects = readStartup<RuntimeProject[]>(scope, `projects:${active.id}`);
+  const sessions = readStartup<SessionSummary[]>(scope, `sessions:${active.id}`);
+  return projects && sessions ? { organizations, activeOrganizationId: active.id, projects, sessions } : null;
+}
+
+/** What the connection toast shows: connecting for the first time, reconnecting after a drop, failed after repeated misses, or fine. */
+export type ConnectionState = "idle" | "connecting" | "online" | "reconnecting" | "failed";
 
 function saveConnection(connection: Connection | null) {
   try {
@@ -163,6 +185,10 @@ interface RuntimeContextValue {
   setSearchOpen: (open: boolean) => void;
   /** True while the last poll of the runtime succeeded. */
   online: boolean;
+  /** For the connection toast: connecting (first contact), reconnecting (after a drop), failed (repeated misses) or online. */
+  connectionState: ConnectionState;
+  /** Asks the runtime again right now (the toast's Retry). */
+  retryConnection: () => Promise<void>;
   view: View;
   /** Project whose Agent Canvas is showing, or null when another view is. */
   canvasProjectId: string | null;
@@ -213,13 +239,19 @@ export function errorMessage(error: unknown): string {
 export function RuntimeProvider({ children }: { children: ReactNode }) {
   const [performancePrefs] = usePerformancePrefs();
   const [connection, setConnection] = useState<Connection | null>(loadConnection);
-  const [ready, setReady] = useState(() => connection === null);
+  const connectionRef = useRef(connection);
+  connectionRef.current = connection;
+  const [hydrated] = useState(() => hydrateStartup(connection));
+  // With a stored session and cached data the app shows at once; the token is still validated in the background.
+  const [ready, setReady] = useState(() => connection === null || hydrated !== null);
+  const [synced, setSynced] = useState(false);
+  const [missedPolls, setMissedPolls] = useState(0);
   const [info, setInfo] = useState<RuntimeInfo | null>(null);
-  const [allSessions, setSessions] = useState<SessionSummary[]>([]);
-  const [projects, setProjects] = useState<RuntimeProject[]>([]);
+  const [allSessions, setSessions] = useState<SessionSummary[]>(() => hydrated?.sessions ?? []);
+  const [projects, setProjects] = useState<RuntimeProject[]>(() => hydrated?.projects ?? []);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [projectsError, setProjectsError] = useState<string | null>(null);
-  const projectsLoaded = useRef(false);
+  const projectsLoaded = useRef(hydrated !== null);
   const projectsRefresh = useRef(new ProjectRefreshCoordinator<RuntimeClient>());
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
@@ -227,7 +259,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   activeProjectIdRef.current = activeProjectId;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [shellId, setShellId] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(hydrated !== null);
   const [openedIds, setOpenedIds] = useState<string[]>([]);
   const [agentTabIds, setAgentTabIds] = useState<string[]>([]);
   const [terminalTabIds, setTerminalTabIds] = useState<string[]>([]);
@@ -237,8 +269,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [online, setOnline] = useState(true);
-  const [organizations, setOrganizations] = useState<Organization[]>([]);
-  const [organizationsLoading, setOrganizationsLoading] = useState(() => connection !== null);
+  const [organizations, setOrganizations] = useState<Organization[]>(() => hydrated?.organizations ?? []);
+  const [organizationsLoading, setOrganizationsLoading] = useState(() => connection !== null && hydrated === null);
   const [organizationsError, setOrganizationsError] = useState<string | null>(null);
   const organizationsRequest = useRef(0);
   const selectOrganizationRef = useRef<(organizationId: string) => void>(() => {});
@@ -246,7 +278,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const refreshRef = useRef<() => Promise<boolean>>(async () => true);
   const canvasRestored = useRef(false);
   const refreshOrganizationsRef = useRef<(preferredOrganizationId?: string) => Promise<void>>(async () => {});
-  const [activeOrganizationId, setActiveOrganizationId] = useState<string | null>(null);
+  const [activeOrganizationId, setActiveOrganizationId] = useState<string | null>(() => hydrated?.activeOrganizationId ?? null);
   const activeOrganizationIdRef = useRef(activeOrganizationId);
   activeOrganizationIdRef.current = activeOrganizationId;
   const [preferencesState, setPreferencesState] = useState<{ scope: string | null; value: UserPreferences }>({ scope: null, value: USER_PREFERENCE_DEFAULTS });
@@ -311,7 +343,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const mutation = useRef(0);
 
   const signOutLocal = useCallback(() => {
+    clearStartup(scopeOf(connectionRef.current));
     saveConnection(null);
+    setSynced(false);
+    setMissedPolls(0);
     mutation.current++;
     setConnection(null);
     setInfo(null);
@@ -346,7 +381,13 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const client = useMemo(
     () =>
       connection
-        ? new RuntimeClient(connection.baseUrl, connection.token, () => signOutLocalRef.current())
+        ? (() => {
+            const created = new RuntimeClient(connection.baseUrl, connection.token, () => signOutLocalRef.current());
+            created.startupUserId = connection.user.id;
+            // The organization shown from the cache is the one the first requests must ask for.
+            if (activeOrganizationIdRef.current) created.setOrganization(activeOrganizationIdRef.current);
+            return created;
+          })()
         : null,
     [connection?.baseUrl, connection?.token], // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -366,9 +407,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     setPreferencesState({ scope: preferenceScope, value: next });
   }, [preferenceBaseUrl, preferenceUserId, preferenceScope]);
 
-  // Validate the stored token once at startup.
+  // Validate the stored token once at startup (in the background when the app already opened from the cache).
+  const validatedClient = useRef<RuntimeClient | null>(null);
   useEffect(() => {
-    if (!client || ready) return;
+    if (!client || validatedClient.current === client) return;
+    validatedClient.current = client;
     let cancelled = false;
     client
       .currentUser()
@@ -418,6 +461,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         projectsLoaded.current = true;
         setProjectsError(null);
         setProjects(list);
+        writeStartup(scopeOf(connectionRef.current), `projects:${organizationId}`, list);
         const selectedProject = list.find((project) => project.id === activeProjectIdRef.current) ?? null;
         setActiveProjectId(selectedProject?.id ?? null);
         setActiveWorkspaceId((workspaceId) => selectedProject && selectedProject.workspaces.some((workspace) => workspace.id === workspaceId)
@@ -587,10 +631,17 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       const list = await client.sessions();
       failures.current = 0;
       setOnline(true);
-      if (stamp === mutation.current) applySessions(list);
+      setSynced(true);
+      setMissedPolls((n) => (n === 0 ? n : 0));
+      if (stamp === mutation.current) {
+        applySessions(list);
+        const organizationId = activeOrganizationIdRef.current;
+        if (organizationId) writeStartup(scopeOf(connectionRef.current), `sessions:${organizationId}`, list);
+      }
       return true;
     } catch {
       failures.current++;
+      setMissedPolls((n) => n + 1);
       setOnline(false); // transient; 401 is handled by the client callback
       return false;
     }
@@ -598,6 +649,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
 
   refreshRef.current = refresh;
   const signedIn = client !== null && ready;
+  // Two missed polls (about 15 s with the poll back-off) is no longer a blip.
+  const connectionState: ConnectionState = !connection ? "idle" : missedPolls >= 2 ? "failed" : missedPolls > 0 ? (synced ? "reconnecting" : "connecting") : synced ? "online" : "connecting";
+  const retryConnection = useCallback(async () => {
+    await Promise.allSettled([refreshRef.current(), refreshProjectsRef.current(true)]);
+  }, []);
 
   /**
    * The one place the active organization changes (switcher, account menu, Tasks, invitation accept, fallback after a
@@ -634,6 +690,17 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     setSessions([]);
     setLoaded(false);
     setHistory((h) => ({ ...h, stack: h.stack.map((entry) => entry.view === "canvas" || entry.view === "session" ? { view: "home" as const, arg: null } : entry) }));
+    // The organization the user switches back to opens from what was last known about it, then refreshes.
+    const scope = scopeOf(connectionRef.current);
+    const cachedProjects = readStartup<RuntimeProject[]>(scope, `projects:${nextId}`);
+    const cachedSessions = readStartup<SessionSummary[]>(scope, `sessions:${nextId}`);
+    if (cachedProjects && cachedSessions) {
+      setProjects(cachedProjects);
+      setSessions(cachedSessions);
+      setLoaded(true);
+      projectsLoaded.current = true;
+      setProjectsLoading(false);
+    }
     void refreshProjectsRef.current(true).catch(() => {});
     void refreshRef.current();
   }, [updateUserPreferences]);
@@ -654,6 +721,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       const loaded = await requestedClient.organizations();
       if (organizationsRequest.current !== requestId || clientRef.current !== requestedClient) return;
       setOrganizations(loaded);
+      writeStartup(scopeOf(connectionRef.current), "orgs", loaded);
       const savedOrganizationId = loadUserPreferences(requestedBaseUrl, requestedUserId).activeOrganizationId;
       const currentOrganizationId = activeOrganizationIdRef.current;
       const nextOrganizationId = preferredOrganizationId && loaded.some((organization) => organization.id === preferredOrganizationId)
@@ -1077,6 +1145,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       searchOpen,
       setSearchOpen,
       online,
+      connectionState,
+      retryConnection,
       view,
       canvasProjectId,
       pluginViewId,
@@ -1155,6 +1225,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       setNewAgentDialog,
       searchOpen,
       online,
+      connectionState,
+      retryConnection,
       history,
       canvasProjectId,
       pluginViewId,

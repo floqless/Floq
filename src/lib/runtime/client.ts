@@ -195,6 +195,11 @@ export class RuntimeClient {
   /** Active organization: sent as X-Floq-Organization on every request so project-scoped lists follow the switcher. */
   private organizationId: string | null = null;
   setOrganization(id: string | null): void { this.organizationId = id; }
+  /** The organization requests are scoped to (for keying the on-device startup cache). */
+  get currentOrganizationId(): string | null { return this.organizationId; }
+  /** Set by the runtime store: who this client acts for, so cached canvas data is kept per user. */
+  startupUserId: string | null = null;
+  get startupScope(): { baseUrl: string; userId: string } | null { return this.startupUserId ? { baseUrl: this.baseUrl, userId: this.startupUserId } : null; }
 
   private async request<T>(
     method: string,
