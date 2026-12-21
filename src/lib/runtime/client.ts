@@ -33,6 +33,9 @@ import type {
   DevicePoll,
   PortRequest,
   ApprovalRequest,
+  StandingApprovalView,
+  CreateStandingApprovalInput,
+  StandingApprovalUse,
   DecisionView,
   DecisionAnswer,
   GithubRepoPage,
@@ -1264,6 +1267,19 @@ export class RuntimeClient {
   /** The user's decision on an approval. Only the signed-in user can do this; rejects once it expired. */
   resolveApproval = (id: string, decision: "allow" | "deny") =>
     this.call<{ status: string }>("POST", `/v1/approvals/${encodeURIComponent(id)}/resolve`, { decision });
+
+  /** Durable, time-limited standing approvals owned by the signed-in user (active first, then recent ended). */
+  standingApprovals = async (): Promise<StandingApprovalView[]> =>
+    (await this.call<{ standingApprovals: StandingApprovalView[] }>("GET", "/v1/standing-approvals")).standingApprovals;
+
+  createStandingApproval = async (input: CreateStandingApprovalInput): Promise<StandingApprovalView> =>
+    (await this.call<{ standingApproval: StandingApprovalView }>("POST", "/v1/standing-approvals", input)).standingApproval;
+
+  revokeStandingApproval = async (id: string): Promise<StandingApprovalView> =>
+    (await this.call<{ standingApproval: StandingApprovalView }>("POST", `/v1/standing-approvals/${encodeURIComponent(id)}/revoke`, {})).standingApproval;
+
+  standingApprovalUses = async (id: string): Promise<StandingApprovalUse[]> =>
+    (await this.call<{ uses: StandingApprovalUse[] }>("GET", `/v1/standing-approvals/${encodeURIComponent(id)}/uses`)).uses;
 
   decisions = async () => (await this.call<{ decisions: DecisionView[] }>("GET", "/v1/decisions")).decisions;
   inbox = async (query: { limit?: number; before?: string } = {}) => {

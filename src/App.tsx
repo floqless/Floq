@@ -12,6 +12,7 @@ import RightSidebar from "./components/agents/right-sidebar/right-sidebar";
 import { ActivePortWatcher } from "./components/window/port-watcher";
 import { PortRequestHost } from "./components/window/port-requests";
 import { ApprovalHost } from "./components/window/approval-requests";
+import { StandingApprovalHost } from "./components/window/standing-approvals";
 import { usePendingApprovals } from "./lib/approvals";
 import { titleWithPending } from "./lib/approval-format";
 import { isTauri } from "@tauri-apps/api/core";
@@ -117,6 +118,7 @@ function App() {
           <SettingsDialog />
         </>
       )}
+      {user && ready && <StandingApprovalHost />}
       <Toaster />
     </TooltipProvider>
   );

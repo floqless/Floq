@@ -61,6 +61,7 @@ import { WEBHOOK_MAX_BYTES, type PluginHost } from "./plugins/host.js";
 import { getRole, listUsers, requireAdmin, requireRoleValue, setUserRole } from "./admin.js";
 import { PortRequests } from "./portRequests.js";
 import { Approvals } from "./approvals.js";
+import { StandingApprovals } from "./standingApprovals.js";
 import { Decisions } from "./decisions.js";
 import { Notifications, pluginAudioBytes } from "./notifications.js";
 import { listAgentChat, listInbox, markInboxRead, storeInboxComposerMessage } from "./inbox.js";
@@ -224,8 +225,10 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     isAlive: (userId, sessionId) => { try { manager.getLive(sessionId, userId); return true; } catch { return false; } },
   });
   // User approvals for irreversible actions. Agents can request/verify; ONLY the user's app session (GET/POST /v1/approvals) can grant.
+  const standingApprovals = new StandingApprovals(pool);
   const approvals = new Approvals({
     pool,
+    standingGrant: (userId, requesterId, targetId, action, approvalId) => standingApprovals.grant(userId, requesterId, targetId, action, approvalId),
     isAlive: (userId, sessionId) => { try { manager.getLive(sessionId, userId); return true; } catch { return false; } },
     // The runtime itself types the user's decision into the agent's terminal (trusted marker; agent text can never carry it).
     // Persisted first (agent_outbox): a target that is asleep or restarting gets the decision on its next ready.
@@ -770,8 +773,14 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         case "decisions/cancel": return send(res, 200, await decisions.cancel(userId, sessionId, body.id));
         case "approvals/request": {
           const parties = await orchestrator.approvalParties(userId, sessionId, body.target);
-          return send(res, 200, await approvals.request(userId, { requester: parties.requester, target: parties.target, action: body.action, detail: body.detail, ttlSec: body.timeoutSec, waiting: body.wait === true }));
+          const result = await approvals.request(userId, { requester: parties.requester, target: parties.target, action: body.action, detail: body.detail, ttlSec: body.timeoutSec, waiting: body.wait === true });
+          if (result.status === "granted" && result.standing) {
+            await notifications.create(userId, { title: "Standing approval used", body: `${parties.requester.name}: ${result.approval.action} (uses ${result.standing.uses}/${result.standing.maxUses ?? "∞"})`, level: "warning", category: "security", projectId: parties.requester.projectId, sessionId: parties.requester.id, sessionName: parties.requester.name });
+          }
+          return send(res, 200, result);
         }
+        case "approvals/standing":
+          return send(res, 200, await standingApprovals.forAgent(userId, sessionId));
         case "approvals/native-request": {
           // Claude Code's own permission prompt (safety checks that bypass mode does not skip), routed to the island by the PermissionRequest hook.
           const parties = await orchestrator.approvalParties(userId, sessionId, undefined);
@@ -2138,6 +2147,16 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       return send(res, 200, { ok: true });
     }
     if (url.pathname === "/v1/approvals" && method === "GET") return send(res, 200, { approvals: approvals.list(userId) });
+    if (url.pathname === "/v1/standing-approvals" && method === "GET") return send(res, 200, await standingApprovals.list(userId));
+    if (url.pathname === "/v1/standing-approvals" && method === "POST") {
+      const body = await readJson<any>(req);
+      const result = await standingApprovals.create(userId, body);
+      return send(res, 201, result);
+    }
+    const standingUseMatch = /^\/v1\/standing-approvals\/([\w-]+)\/uses$/.exec(url.pathname);
+    if (standingUseMatch && method === "GET") return send(res, 200, await standingApprovals.uses(userId, standingUseMatch[1]));
+    const standingRevokeMatch = /^\/v1\/standing-approvals\/([\w-]+)\/revoke$/.exec(url.pathname);
+    if (standingRevokeMatch && method === "POST") return send(res, 200, await standingApprovals.revoke(userId, standingRevokeMatch[1]));
     const approvalAnswer = /^\/v1\/approvals\/([A-Z2-7]{26})\/resolve$/.exec(url.pathname);
     if (approvalAnswer && method === "POST") {
       const body = await readJson<{ decision?: unknown }>(req);
@@ -2475,6 +2494,7 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
             try { const item = (await listInbox(pool, userId, 200)).find((x) => x.id === `${prefix}:${refId}`); if (item && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'inbox', item })); } catch { /* best effort live refresh */ }
           };
           const offApprovals = approvals.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); if (frame.type === 'approval-request') void emitInboxRef('a', frame.approval.id); else if (frame.type === 'approval-resolved') void emitInboxRef('a', frame.id); });
+          const offStanding = standingApprovals.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
           const offDecisions = decisions.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); if (frame.type === 'decision-request' || frame.type === 'decision-updated') void emitInboxRef('d', frame.decision.id); else if (frame.type === 'decision-resolved') void emitInboxRef('d', frame.id); });
           const offNotifications = notifications.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); if (frame.type === 'notification') void emitInboxRef('n', frame.notification.id); });
           const offTasks = projectTasks.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
@@ -2482,7 +2502,7 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
           const offVirtual = manager.agyMirror?.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); }) ?? (() => undefined);
           for (const frame of manager.agyMirror?.frames(userId) ?? []) ws.send(JSON.stringify(frame));
           const offPlugins = plugins ? plugins.events.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); }) : () => undefined;
-          const offAll = () => { off(); offPorts(); offApprovals(); offDecisions(); offNotifications(); offTasks(); offDisplays(); offPlugins(); offVirtual(); };
+          const offAll = () => { off(); offPorts(); offApprovals(); offStanding(); offDecisions(); offNotifications(); offTasks(); offDisplays(); offPlugins(); offVirtual(); };
           ws.on("close", offAll);
           ws.on("error", offAll);
         });

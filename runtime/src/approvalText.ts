@@ -82,6 +82,24 @@ export function actionHash(action: string): string {
   return createHash("sha256").update(action.replace(/\s+/g, " ").trim().toLowerCase()).digest("hex").slice(0, 32);
 }
 
+/** Tokens which require literal coverage in a standing approval pattern. */
+export const STANDING_DANGER = ["main", "master", "--force", "--force-with-lease", "-f", "+", "--delete", "-d", "-D", ":", "delete", "drop", "truncate", "reset", "rm", "destroy", "wipe", "release", "publish", "production", "prod", "tag"] as const;
+
+export function normalizedAction(action: string): string { return action.replace(/\s+/g, " ").trim().toLowerCase(); }
+
+/** Danger tokens are found as arguments/words; refspec +/- and ':' receive explicit handling. */
+export function dangerTokens(action: string): string[] {
+  const s = normalizedAction(action); const found = new Set<string>();
+  for (const token of STANDING_DANGER) {
+    if (token === "+" && /(?:^|\s)\+[^\s]+/.test(s)) found.add(token);
+    else if (token === ":" && /(?:^|\s):[^\s]*/.test(s)) found.add(token);
+    else if (token === "-f" && /\bgit\s+push\b[^\n]*(?:^|\s)-f(?:\s|$)/.test(s)) found.add(token);
+    else if ((token === "-d" || token === "-D") && /\bgit\s+push\b/.test(s) && new RegExp(`(?:^|\\s)${token}(?:\\s|$)`).test(s)) found.add(token);
+    else if (token !== "+" && token !== ":" && token !== "-f" && token !== "-d" && token !== "-D" && new RegExp(`(?:^|[^a-z0-9_-])${token.replace(/[.*+?^${}()|[\\]\\]/g, "\\\\$&")}(?=$|[^a-z0-9_-])`, "i").test(s)) found.add(token);
+  }
+  return [...found];
+}
+
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 /** 128 random bits, base32 (26 characters, no padding). Unguessable; never derived from anything an agent can see. */
 export function newApprovalId(): string {

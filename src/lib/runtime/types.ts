@@ -798,6 +798,52 @@ export type ApprovalFrame =
   | { type: "approval-request"; approval: ApprovalRequest }
   | { type: "approval-resolved"; id: string; status: "granted" | "denied" | "expired" | "cancelled" | "consumed"; requesterSessionId: string; targetSessionId: string };
 
+export type StandingApprovalStatus = "active" | "expired" | "revoked" | "used_up";
+
+/** Durable, time-limited pre-approval for specific action patterns on an agent (and optionally its subagents). */
+export interface StandingApprovalView {
+  id: string;
+  session: {
+    id: string;
+    name: string;
+    projectId: string | null;
+    projectName: string | null;
+  };
+  includeSubagents: boolean;
+  patterns: string[];
+  dangerousPatterns: string[];
+  note: string;
+  maxUses: number | null;
+  uses: number;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  status: StandingApprovalStatus;
+  lastUsedAt: string | null;
+}
+
+export interface CreateStandingApprovalInput {
+  sessionId: string;
+  includeSubagents?: boolean;
+  patterns: string[];
+  expiresAt: string;
+  maxUses?: number | null;
+  note?: string;
+}
+
+export interface StandingApprovalUse {
+  approvalId: string;
+  sessionId: string;
+  sessionName: string;
+  action: string;
+  pattern: string;
+  at: string;
+}
+
+export type StandingApprovalFrame =
+  | { type: "standing-approval-changed"; standingApproval: StandingApprovalView }
+  | { type: "standing-approval-used"; standingId: string; approvalId: string; sessionId: string; sessionName: string; action: string };
+
 /** GET /v1/sessions/:id/display: the session's Xpra display (runtime display.ts). token only while running. */
 export interface SessionDisplay {
   running: boolean;

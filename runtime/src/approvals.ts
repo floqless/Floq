@@ -93,7 +93,8 @@ export interface ApprovalView {
 
 export type ApprovalFrame =
   | { type: "approval-request"; approval: ApprovalView }
-  | { type: "approval-resolved"; id: string; status: ApprovalStatus; requesterSessionId: string; targetSessionId: string; via?: string };
+  | { type: "approval-resolved"; id: string; status: ApprovalStatus; requesterSessionId: string; targetSessionId: string; via?: string }
+  | { type: "standing-approval-used"; standingId: string; approvalId: string; sessionId: string; sessionName: string; action: string };
 
 export type VerifyStatus = "GRANTED" | "DENIED" | "EXPIRED" | "CONSUMED" | "PENDING" | "CANCELLED" | "UNKNOWN" | "ACTION_MISMATCH";
 export interface VerifyResult {
@@ -119,6 +120,7 @@ export interface ApprovalsOptions {
   /** Types text into a session's terminal as the runtime (trusted). Called after the user decided. Errors are logged, never thrown. */
   deliver?: (userId: string, sessionId: string, text: string) => Promise<boolean>;
   livenessMs?: number;
+  standingGrant?: (userId: string, requesterId: string, targetId: string, action: string, approvalId: string) => Promise<{ id: string; expiresAt: string; uses: number; maxUses: number | null } | null>;
 }
 
 export interface RequestInput {
@@ -253,7 +255,7 @@ export class Approvals {
   }
 
   /** Agent side: validate and open a request. An identical pending request from the same requester is returned, not duplicated. */
-  async request(userId: string, input: RequestInput): Promise<{ approval: ApprovalView; id: string; deduped: boolean }> {
+  async request(userId: string, input: RequestInput): Promise<{ approval: ApprovalView; id: string; deduped: boolean; status?: "granted"; standing?: { id: string; expiresAt: string; uses: number; maxUses: number | null } }> {
     if (typeof input.action !== "string" || !input.action.trim()) throw badRequest("action required: say exactly what you want to do, e.g. --action \"git push origin main\"", "invalid_action");
     if (input.detail !== undefined && typeof input.detail !== "string") throw badRequest("detail must be text", "invalid_detail");
     const ids = [input.requester.id, input.target.id];
@@ -263,6 +265,20 @@ export class Approvals {
     if (!action) throw badRequest("action is empty after cleaning", "invalid_action");
     const hash = actionHash(action);
     const t = this.now();
+
+    // Standing grants are checked before pending-request limits and rate limits. The callback atomically consumes one use.
+    if (this.options.standingGrant) {
+      const id = newApprovalId();
+      const standing = await this.options.standingGrant(userId, input.requester.id, input.target.id, action, id);
+      if (standing) {
+        const a: ApprovalRecord = { id, userId, requester: input.requester, target: input.target, action, actionHash: hash, detail, irreversible: isIrreversibleAction(action + " " + detail), status: "granted", createdAt: t, expiresAt: t + NEVER_MS, validUntil: t + APPROVAL_DEFAULT_TTL_MS, decidedAt: t, ttlMs: APPROVAL_DEFAULT_TTL_MS, resolvedVia: "standing:" + standing.id };
+        this.records.set(id, a); this.persist(a);
+        log.info("agent.approval_standing_used", { approvalId: id, standingId: standing.id, userId, requesterSessionId: input.requester.id, targetSessionId: input.target.id });
+        this.emit(userId, { type: "standing-approval-used", standingId: standing.id, approvalId: id, sessionId: input.target.id, sessionName: input.target.name, action });
+        if (input.target.id !== input.requester.id && this.options.deliver) void this.options.deliver(userId, input.target.id, formatApprovalLine({ id, action, decision: "granted", validUntil: t + APPROVAL_DEFAULT_TTL_MS })).catch(() => undefined);
+        return { id, approval: this.view(a, t), deduped: false, status: "granted", standing };
+      }
+    }
 
     // The user decides when to answer: nothing expires while pending. ttlMs is only how long a GRANT stays usable.
     const ttlMs = APPROVAL_DEFAULT_TTL_MS;

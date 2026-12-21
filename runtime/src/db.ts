@@ -333,6 +333,19 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
       decided_at TIMESTAMPTZ
     );
     CREATE INDEX IF NOT EXISTS agent_approvals_user_idx ON agent_approvals (user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS agent_standing_approvals (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      session_id UUID NOT NULL, include_subagents BOOLEAN NOT NULL DEFAULT FALSE, patterns JSONB NOT NULL,
+      note TEXT NOT NULL DEFAULT '', max_uses INTEGER, uses INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ NOT NULL, revoked_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS agent_standing_approvals_user_idx ON agent_standing_approvals(user_id,created_at DESC);
+    CREATE TABLE IF NOT EXISTS agent_standing_approval_uses (
+      id BIGSERIAL PRIMARY KEY, standing_id TEXT NOT NULL REFERENCES agent_standing_approvals(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL, approval_id TEXT NOT NULL, session_id UUID NOT NULL, action TEXT NOT NULL, pattern TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS agent_standing_approval_uses_standing_idx ON agent_standing_approval_uses(standing_id,created_at DESC);
     CREATE TABLE IF NOT EXISTS setup_token (
       id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
       token_hash TEXT NOT NULL,

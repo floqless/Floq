@@ -1,7 +1,7 @@
 import {
   IconArrowsExchange, IconArrowsMaximize, IconCopy, IconLayoutDistributeHorizontal, IconLink, IconLinkOff,
   IconMessages, IconPencil, IconPlayerPlay, IconPlus, IconSelectAll, IconSquareArrowUp, IconRefresh, IconWindowMaximize, IconTextResize,
-  IconTrash, IconZoomReset, IconChevronsDown, IconChevronsUp, IconActivity, IconRulerMeasure, IconNote, IconCrown, IconCrownOff, IconWorld, IconSend,
+  IconTrash, IconZoomReset, IconChevronsDown, IconChevronsUp, IconActivity, IconRulerMeasure, IconNote, IconCrown, IconCrownOff, IconWorld, IconSend, IconShieldCheck,
 } from "@tabler/icons-react";
 import {
   ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuSub,
@@ -56,6 +56,7 @@ export interface MenuApi {
   resetZoom: () => void;
   focus: (session: SessionSummary) => void;
   sendConversation: (session: SessionSummary) => void;
+  grantStandingApproval: (session: SessionSummary) => void;
   startLink: (id: string) => void;
   rename: (session: SessionSummary) => void;
   resume: (session: SessionSummary) => void;
@@ -119,6 +120,7 @@ function NodeMenu({ session, api }: { session: SessionSummary; api: MenuApi }) {
       {!live && <ContextMenuItem onSelect={() => api.resume(session)}>{session.state === "sleeping" ? <IconPlayerPlay /> : <IconRefresh />}{session.state === "sleeping" ? "Wake agent" : "Restart agent"}</ContextMenuItem>}
       <ContextMenuItem onSelect={() => api.focus(session)}><IconWindowMaximize />Open terminal<Keys keys="Dbl-click" /></ContextMenuItem>
       {session.provider !== "shell" && <ContextMenuItem onSelect={() => api.sendConversation(session)}><IconSend />Send current conversation to agent…</ContextMenuItem>}
+      {session.provider !== "shell" && <ContextMenuItem onSelect={() => api.grantStandingApproval(session)}><IconShieldCheck />Grant standing approval…</ContextMenuItem>}
       <ContextMenuItem onSelect={() => api.startLink(session.id)}><IconLink />Link to…</ContextMenuItem>
       {api.browsers.length > 0 && <ContextMenuSub>
         <ContextMenuSubTrigger><IconWorld />Link to browser</ContextMenuSubTrigger>

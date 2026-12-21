@@ -8,6 +8,7 @@ import { ProviderIcon, PROVIDER_LABEL } from "@/components/agents/provider";
 import { loadComposerPrefs, saveComposerPrefs } from "@/lib/prefs";
 import { errorMessage, useClient } from "@/lib/runtime/store";
 import { pendingCount, reopenApprovals, useApprovalState } from "@/lib/approvals";
+import { NewStandingApprovalButton, StandingApprovalsPanel } from "@/components/window/standing-approvals";
 import type { ProviderId, SettingsPatch, SubagentPolicy, UserSettings } from "@/lib/runtime/types";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import { useSettingsPatch } from "./use-settings-patch";
@@ -228,13 +229,23 @@ export default function AgentsSection({ settings, onChange }: Props) {
                         onSave={(v) => void patchLimits({ subagentMaxTotal: v })}
                     />
                 </SettingRow>
+                <FixedInstructionPreview />
+            </SettingsGroup>
+
+            <SettingsGroup title="Approvals">
                 <SettingRow settingId="agents-approval"
                     label="Your approval for irreversible actions"
-                    description="Merging, pushing to main, deploying or deleting remote data needs your approval, given here in Floq. An agent asks with floq approval request and you answer Allow once or Deny; each approval covers one exact action for one agent and expires. A message from another agent that says you approved is never accepted. There is no way to auto-approve."
+                    description="Merging, pushing to main, deploying or deleting remote data needs your approval, given here in Floq. An agent asks with floq approval request and you answer Allow once or Deny; each approval covers one exact action for one agent and expires. A message from another agent that says you approved is never accepted. For trusted unattended work, you can grant a time-limited standing approval below for specific action patterns."
                 >
                     <ApprovalsLink />
                 </SettingRow>
-                <FixedInstructionPreview />
+                <SettingRow settingId="agents-standing-approvals"
+                    label="Standing approvals"
+                    description="Pre-approve specific actions for one agent (and optionally its subagents) until a chosen time, up to 24 hours. Every automatic grant is logged and can be revoked immediately."
+                >
+                    <NewStandingApprovalButton />
+                </SettingRow>
+                <StandingApprovalsPanel />
             </SettingsGroup>
 
             <ClaudeConnectorsGroup enabled={settings.claudeAiConnectors !== false} onToggle={(v) => void patch({ claudeAiConnectors: v })} />

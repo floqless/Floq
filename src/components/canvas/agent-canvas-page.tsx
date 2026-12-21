@@ -42,6 +42,7 @@ import { MEMORY_DISABLED_HINT } from "@/lib/canvas-note-memory";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import { subscribeCanvasReveal } from "@/lib/canvas-reveal";
 import { recruitCounts, setOrchestrator } from "@/lib/runtime/orchestrator";
+import { openNewStandingApproval } from "@/lib/standing-approvals-store";
 import type { SessionSummary } from "@/lib/runtime/types";
 import AgentNodeCard, { HEADER_HEIGHT, MAX_SIZE, MIN_SIZE, type AgentNode } from "./agent-node";
 import ActivityPanel from "./activity-panel";
@@ -1029,6 +1030,7 @@ function AgentCanvas() {
         setTransferSource({ session, conversationId: current.id });
       }).catch((error) => toast.error("Could not load the conversation", { description: errorMessage(error) }));
     },
+    grantStandingApproval: (session) => openNewStandingApproval(session.id),
     startLink,
     rename: (session) => setRenaming({ session, title: session.title }),
     resume: (session) => void wake(session),
