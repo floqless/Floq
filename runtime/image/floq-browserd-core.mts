@@ -55,7 +55,8 @@ export type Control =
   /** One page per Browser node: idempotent open (adopts an unclaimed user tab first), close, and agent scoping by link. */
   | { type: "page.open"; nodeId: string; url?: string; project?: string }
   | { type: "page.close"; nodeId: string }
-  | { type: "agent.scope"; agent: string; nodeId: string | null }
+  /** The full set of nodes an agent is linked to (empty = unlinked). Legacy `nodeId` (one node or null) is still accepted. */
+  | { type: "agent.scope"; agent: string; nodeIds: string[] }
   /** The project an agent session belongs to: an unlinked agent sees only that project's pages (pages are per project, the profile is shared). */
   | { type: "agent.project"; agent: string; project: string | null }
   | { type: "shutdown" };
@@ -114,8 +115,14 @@ export function validateControl(input: unknown, viewport: { w: number; h: number
     case "page.close": return typeof m.nodeId === "string" && NODE_ID.test(m.nodeId) ? { ok: true, msg: { type: "page.close", nodeId: m.nodeId } } : bad();
     case "agent.scope": {
       if (typeof m.agent !== "string" || !AGENT_ID.test(m.agent)) return bad();
-      if (m.nodeId !== null && (typeof m.nodeId !== "string" || !NODE_ID.test(m.nodeId))) return bad();
-      return { ok: true, msg: { type: "agent.scope", agent: m.agent, nodeId: m.nodeId as string | null } };
+      let nodeIds: string[];
+      if (m.nodeIds !== undefined) {
+        if (!Array.isArray(m.nodeIds) || m.nodeIds.length > 64 || !m.nodeIds.every((n) => typeof n === "string" && NODE_ID.test(n))) return bad();
+        nodeIds = [...new Set(m.nodeIds as string[])];
+      } else if (m.nodeId === null) nodeIds = [];
+      else if (typeof m.nodeId === "string" && NODE_ID.test(m.nodeId)) nodeIds = [m.nodeId];
+      else return bad();
+      return { ok: true, msg: { type: "agent.scope", agent: m.agent, nodeIds } };
     }
     case "agent.project": {
       if (typeof m.agent !== "string" || !AGENT_ID.test(m.agent)) return bad();
@@ -445,7 +452,7 @@ export class CdpMux {
   /** Page targets created through an agent client. */
   readonly agentOpened = new Set<string>();
   private daemonSessionByTarget = new Map<string, string>();
-  /** Pages owned by a Browser node (the user's live view). Unscoped agents never see them: a linked agent sees exactly its node's page. */
+  /** Pages owned by a Browser node (the user's live view). Unscoped agents never see them: a linked agent sees exactly its nodes' pages. */
   readonly claimed = new Set<string>();
   /** While true, the next page Chromium announces is the daemon's own node page: claimed at once. */
   reserve = false;
@@ -457,26 +464,27 @@ export class CdpMux {
   /** Client id -> the project of the agent behind it. A client without one lives in a private bucket: it sees only pages it created itself. */
   private clientProject = new Map<number, string>();
   projectOf(clientId: number): string { return this.clientProject.get(clientId) ?? "client:" + clientId; }
-  /** client id -> the one targetId it is linked to (null = linked but the page is not up yet). Absent = unscoped. */
-  private scopes = new Map<number, string | null>();
+  /** client id -> the targetIds of the node pages it is linked to (empty = linked but no page is up yet). Absent = unscoped. */
+  private scopes = new Map<number, Set<string>>();
 
   /** True while the user controls that page: the agent path refuses everything but read-only methods. Set by the daemon. */
   userHeld: (targetId: string) => boolean = () => false;
 
-  /** Whether `targetId` is part of this client's world: a scoped client sees only its page, an unscoped one sees every unclaimed page. */
+  /** Whether `targetId` is part of this client's world: a scoped client sees only its nodes' pages, an unscoped one sees every unclaimed page. */
   visible(clientId: number, targetId: string): boolean {
     const t = this.targets.get(targetId);
     if (t && t.type !== "page") return true; // non-page targets (workers etc.) follow their page through sessions
-    if (this.scopes.has(clientId)) return this.scopes.get(clientId) === targetId;
+    const scope = this.scopes.get(clientId);
+    if (scope) return scope.has(targetId);
     return !this.claimed.has(targetId) && this.pageProject.get(targetId) === this.projectOf(clientId);
   }
   isScoped(clientId: number): boolean { return this.scopes.has(clientId); }
 
   /** Re-scopes a connected client and tells it what appeared and disappeared (so Playwright adopts or drops pages live). */
-  setScope(clientId: number, targetId: string | null | undefined): void {
+  setScope(clientId: number, targetIds: Iterable<string> | undefined): void {
     const client = this.clients.get(clientId);
     const before = client ? this.visiblePages(clientId) : new Set<string>();
-    if (targetId === undefined) this.scopes.delete(clientId); else this.scopes.set(clientId, targetId);
+    if (targetIds === undefined) this.scopes.delete(clientId); else this.scopes.set(clientId, new Set(targetIds));
     if (!client) return;
     const after = this.visiblePages(clientId);
     for (const id of before) if (!after.has(id)) this.hideFrom(client, id);
@@ -623,8 +631,8 @@ export class CdpMux {
       case "Target.getTargets":
         return client.send({ id, result: { targetInfos: [...this.targets.values()].filter((t) => this.visible(client.id, t.targetId)).map((t) => this.infoFor(t)) } });
       case "Target.createTarget":
-        // A linked agent works in its node's page: it may not open more (the user watches exactly one page).
-        if (this.isScoped(client.id)) return fail("This agent is linked to one browser page; navigate that page instead of opening a new one");
+        // A linked agent works in its nodes' pages: it may not open more (the user watches exactly those pages).
+        if (this.isScoped(client.id)) return fail("This agent is linked to browser pages on the canvas; navigate one of those instead of opening a new one (the user can link another Browser node)");
         // Always a window of its own: headful Chromium paints only the active tab of a window, so a tab opened next to a node's
         // page would hide it and freeze that node's screencast (and a hidden agent tab runs no requestAnimationFrame).
         return this.forward(client, id, method, { ...params, newWindow: true }, undefined);
@@ -816,4 +824,24 @@ export class CdpMux {
   closeAll(): void {
     for (const c of [...this.clients.values()]) c.close();
   }
+}
+
+/** Home-relative Artifacts folder for a Browser project key ("none" or anything odd: the default folder); mirrors artifactsRel in runtime/src/artifacts.ts. */
+export function artifactsFolderFor(project: string | undefined | null): string {
+  return "Artifacts/" + (typeof project === "string" && project !== "none" && /^[\w-]{1,80}$/.test(project) ? project : "default");
+}
+
+/** A file name from the page, safe to create in a folder: no path, no control characters, no leading dots, never empty. */
+export function safeDownloadName(name: unknown): string {
+  const base = String(name ?? "").replace(/[\u0000-\u001f\u007f]/g, "").split(/[\\/]/).pop()!.trim().replace(/^\.+/, "");
+  return (base || "download").slice(0, 200);
+}
+
+/** "report.pdf" -> "report (1).pdf" -> "report (2).pdf" until `taken` says the name is free. */
+export function freeFileName(name: string, taken: (candidate: string) => boolean): string {
+  if (!taken(name)) return name;
+  const dot = name.lastIndexOf(".");
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  for (let i = 1; i < 1000; i++) { const candidate = `${stem} (${i})${ext}`; if (!taken(candidate)) return candidate; }
+  return `${stem} (${Date.now()})${ext}`;
 }

@@ -599,23 +599,28 @@ export class BrowserService {
   private async restoreScopes(entry: Entry): Promise<void> {
     if (!this.links) return;
     try {
-      for (const l of await this.links.forUser(entry.userId)) if (entry.state === "running") {
-        if (l.projectId !== undefined) this.write(entry, { type: "agent.project", agent: l.sessionId, project: projectKey(l.projectId) });
-        this.write(entry, { type: "agent.scope", agent: l.sessionId, nodeId: l.nodeId });
+      const bySession = new Map<string, { projectId?: string | null; nodeIds: string[] }>();
+      for (const l of await this.links.forUser(entry.userId)) {
+        const s = bySession.get(l.sessionId) ?? { projectId: l.projectId, nodeIds: [] };
+        s.nodeIds.push(l.nodeId); bySession.set(l.sessionId, s);
+      }
+      for (const [sessionId, s] of bySession) if (entry.state === "running") {
+        if (s.projectId !== undefined) this.write(entry, { type: "agent.project", agent: sessionId, project: projectKey(s.projectId) });
+        this.write(entry, { type: "agent.scope", agent: sessionId, nodeIds: s.nodeIds });
       }
     } catch (error) { log.warn("browser.scope_restore_failed", { userId: entry.userId, error: error instanceof Error ? error.message.slice(0, 120) : "unknown" }); }
   }
 
   /**
-   * Links (nodeId set) or unlinks (null) an agent session to a Browser node's page. The agent's MCP keeps its CDP connection: the daemon
-   * changes which targets that connection can see, so a linked agent drives exactly that page and an unlinked one gets its own again.
+   * Sets the Browser nodes an agent session is linked to (the full set; empty = unlinked). The agent's MCP keeps its CDP connection: the daemon
+   * changes which targets that connection can see, so a linked agent drives exactly its nodes' pages and an unlinked one gets its own again.
    * Several agents may share a node; commands interleave on the one page (last action wins). No-op while the daemon is stopped:
    * the stored links are re-applied when it starts.
    */
-  setAgentScope(userId: string, sessionId: string, nodeId: string | null): void {
+  setAgentScope(userId: string, sessionId: string, nodeIds: string[]): void {
     const entry = this.entries.get(userId);
     if (!entry || entry.state !== "running") return;
-    this.write(entry, { type: "agent.scope", agent: sessionId, nodeId });
+    this.write(entry, { type: "agent.scope", agent: sessionId, nodeIds });
   }
 
   /**

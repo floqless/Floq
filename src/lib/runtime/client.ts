@@ -1221,7 +1221,7 @@ export class RuntimeClient {
   async browserLinks(projectId: string): Promise<BrowserLink[]> {
     return (await this.call<{ links: BrowserLink[] }>("GET", `/v1/browser/links?project=${encodeURIComponent(projectId)}`)).links;
   }
-  /** Idempotent. An agent drives one node at a time: `replacedNode` is the node it was moved away from. */
+  /** Idempotent. An agent may be linked to several nodes; `replacedNode` is always null (older runtimes moved the agent). */
   async linkBrowser(nodeId: string, sessionId: string): Promise<{ link: BrowserLink; replacedNode: string | null }> {
     return this.call("POST", "/v1/browser/links", { nodeId, sessionId });
   }

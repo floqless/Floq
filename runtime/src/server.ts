@@ -572,13 +572,13 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
             const nodeId = body.nodeId === undefined && nodes.length === 1 ? nodes[0] : body.nodeId;
             if (typeof nodeId !== "string" || !nodes.includes(nodeId)) throw badRequest(nodes.length ? "nodeId must be one of this project's Browser nodes (floq browser list)" : "This project has no Browser node on its canvas; ask the user to add one", "invalid_link");
             const { link, replacedNode } = await browserLinks.link(userId, nodeId, target); // refuses a session of another project
-            browser?.setAgentScope(userId, link.sessionId, link.nodeId);
+            browser?.setAgentScope(userId, link.sessionId, await browserLinks.nodesOf(userId, link.sessionId));
             await touchSessions([link.sessionId]);
             return send(res, 200, { link, replacedNode });
           }
           const linked = links.filter((l) => l.sessionId === target && (body.nodeId === undefined || l.nodeId === body.nodeId));
           for (const l of linked) await browserLinks.unlink(userId, l.nodeId, l.sessionId);
-          if (linked.length) { browser?.setAgentScope(userId, target, null); await touchSessions([target]); }
+          if (linked.length) { browser?.setAgentScope(userId, target, await browserLinks.nodesOf(userId, target)); await touchSessions([target]); }
           return send(res, 200, { removed: linked.length });
         }
         case "vault/secrets":
@@ -1835,19 +1835,19 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       if (method === "POST" && !bLink[1]) {
         const body = await readJson<{ nodeId?: unknown; sessionId?: unknown }>(req);
         const { link, replacedNode } = await browserLinks.link(userId, body.nodeId, body.sessionId);
-        browser?.setAgentScope(userId, link.sessionId, link.nodeId);
+        browser?.setAgentScope(userId, link.sessionId, await browserLinks.nodesOf(userId, link.sessionId));
         await touch([link.sessionId]);
         return send(res, 200, { link, replacedNode });
       }
       if (method === "DELETE" && bLink[1] && bLink[2]) {
         await browserLinks.unlink(userId, bLink[1], bLink[2]);
-        browser?.setAgentScope(userId, bLink[2], null);
+        browser?.setAgentScope(userId, bLink[2], await browserLinks.nodesOf(userId, bLink[2]));
         await touch([bLink[2]]);
         return send(res, 200, { ok: true });
       }
       if (method === "DELETE" && bLink[1]) {
         const ids = await browserLinks.removeNode(userId, bLink[1]);
-        for (const id of ids) browser?.setAgentScope(userId, id, null);
+        for (const id of ids) browser?.setAgentScope(userId, id, await browserLinks.nodesOf(userId, id));
         await touch(ids);
         return send(res, 200, { ok: true });
       }

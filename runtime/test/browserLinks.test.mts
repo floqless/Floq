@@ -29,7 +29,7 @@ async function setup() {
   return { db, pool };
 }
 
-test("link/unlink, shared nodes, one node per agent, ownership and validation", async (t) => {
+test("link/unlink, shared nodes, several nodes per agent, ownership and validation", async (t) => {
   const { db, pool } = await setup();
   t.after(() => db.close());
   const links = new BrowserLinks(pool as never);
@@ -38,16 +38,18 @@ test("link/unlink, shared nodes, one node per agent, ownership and validation", 
   await links.link(U, "br-1", S2); // two agents may share a node
   assert.deepEqual((await links.list(U, P1)).map((l) => [l.nodeId, l.sessionId]), [["br-1", S1], ["br-1", S2]]);
   assert.deepEqual(await links.link(U, "br-1", S1), { link: a.link, replacedNode: null }, "idempotent");
-  const moved = await links.link(U, "br-2", S1);
-  assert.equal(moved.replacedNode, "br-1", "an agent drives one node: linking it elsewhere replaces the earlier wire");
-  assert.equal(await links.nodeOf(U, S1), "br-2");
-  assert.deepEqual((await links.forUser(U)).map((l) => l.nodeId).sort(), ["br-1", "br-2"]);
+  const second = await links.link(U, "br-2", S1);
+  assert.equal(second.replacedNode, null, "an agent may drive several nodes: linking another keeps the earlier wire");
+  assert.deepEqual(await links.nodesOf(U, S1), ["br-1", "br-2"]);
+  assert.deepEqual((await links.forUser(U)).map((l) => l.nodeId).sort(), ["br-1", "br-1", "br-2"]);
   await assert.rejects(() => links.link(U, "br-1", S3), (e: { status?: number }) => e.status === 404, "another user's agent cannot be wired");
   await assert.rejects(() => links.link(OTHER, "br-1", S1), (e: { status?: number }) => e.status === 404);
   await assert.rejects(() => links.link(U, "../x", S1), (e: { status?: number }) => e.status === 400);
   await assert.rejects(() => links.link(U, "br-1", "nope"), (e: { status?: number }) => e.status === 400);
   await links.unlink(U, "br-2", S1);
-  assert.equal(await links.nodeOf(U, S1), null);
+  assert.deepEqual(await links.nodesOf(U, S1), ["br-1"]);
+  await links.unlink(U, "br-1", S1);
+  assert.deepEqual(await links.nodesOf(U, S1), []);
   assert.deepEqual(await links.removeNode(U, "br-1"), [S2], "closing a node drops its wires and reports who was wired");
   assert.deepEqual(await links.list(U), []);
   await links.link(U, "br-3", S2);

@@ -48,6 +48,7 @@ test("validateControl accepts the documented messages", () => {
   for (const t of ["nav.back", "nav.forward", "nav.reload", "nav.stop"]) ok({ type: t });
   ok({ type: "page.open", nodeId: "main" }); ok({ type: "page.open", nodeId: "br-ab12_CD", url: "http://localhost:3000" }); ok({ type: "page.close", nodeId: "main" });
   ok({ type: "agent.scope", agent: "11111111-1111-1111-1111-111111111111", nodeId: "n1" }); ok({ type: "agent.scope", agent: "11111111-1111-1111-1111-111111111111", nodeId: null });
+  ok({ type: "agent.scope", agent: "11111111-1111-1111-1111-111111111111", nodeIds: ["n1", "n2"] }); ok({ type: "agent.scope", agent: "11111111-1111-1111-1111-111111111111", nodeIds: [] });
   ok({ type: "viewport", targetId: TID, width: 900, height: 600, dpr: 2 });
   ok({ type: "input.mouse", targetId: TID, kind: "mouseMoved", x: 1, y: 1, button: "left", buttons: 1, clickCount: 0, modifiers: 0 });
   ok({ type: "shutdown" });
@@ -72,6 +73,7 @@ test("validateControl rejects bad types, ranges, keys and oversize text", () => 
   bad({ type: "tab.close", targetId: TID }); bad({ type: "tab.select", targetId: TID }); bad({ type: "tab.new" }); bad({ type: "nav.back", targetId: 5 });
   bad({ type: "page.open", nodeId: "../x" }); bad({ type: "page.open", nodeId: "" }); bad({ type: "page.open", nodeId: "a".repeat(65) }); bad({ type: "page.open", nodeId: "n", url: "javascript:1" });
   bad({ type: "agent.scope", agent: "x", nodeId: "n" }); bad({ type: "agent.scope", agent: "11111111-1111-1111-1111-111111111111", nodeId: "a b" });
+  bad({ type: "agent.scope", agent: "11111111-1111-1111-1111-111111111111", nodeIds: ["a b"] }); bad({ type: "agent.scope", agent: "11111111-1111-1111-1111-111111111111", nodeIds: "n1" });
   bad({ type: "viewport", targetId: TID, width: 100, height: 600, dpr: 1 }); bad({ type: "viewport", width: 900, height: 600, dpr: 1 });
 });
 
@@ -453,7 +455,7 @@ test("daemon: a linked agent sees exactly its node's page; unlinked agents never
   // It cannot reach another node's page, open new ones or close its own through a side door.
   assert.match((await linked.call("Target.attachToTarget", { targetId: p1.targetId, flatten: true })).error.message, /No target/);
   assert.match((await linked.call("Target.closeTarget", { targetId: p1.targetId })).error.message, /No target/);
-  assert.match((await linked.call("Target.createTarget", { url: "https://x.example/" })).error.message, /linked to one browser page/);
+  assert.match((await linked.call("Target.createTarget", { url: "https://x.example/" })).error.message, /linked to browser pages/);
   // The unlinked agent can still open its own page, which stays out of the node view.
   const mine = (await free.call("Target.createTarget", { url: "https://free.example/" })).result.targetId;
   assert.ok(mine);
@@ -472,6 +474,16 @@ test("daemon: a linked agent sees exactly its node's page; unlinked agents never
   await wait(200);
   const after = await pagesOf(linked);
   assert.ok(after.includes(mine) && !after.includes(p1.targetId) && !after.includes(p2.targetId));
+  // One agent may drive several nodes: it sees both pages, and dropping one keeps the other.
+  d.send({ type: "agent.scope", agent: AGENT, nodeIds: ["n1", "n2"] });
+  await wait(200);
+  assert.deepEqual(await pagesOf(linked), [p1.targetId, p2.targetId].sort(), "linked to two nodes, it sees both pages");
+  d.send({ type: "agent.scope", agent: AGENT, nodeIds: ["n2"] });
+  await wait(200);
+  assert.deepEqual(await pagesOf(linked), [p2.targetId]);
+  d.send({ type: "agent.scope", agent: AGENT, nodeIds: [] });
+  await wait(200);
+  assert.ok(!(await pagesOf(linked)).includes(p2.targetId), "an empty set unlinks");
   // Two agents may share one node: both see the page, nothing crashes.
   const second = await connectAs("22222222-2222-2222-2222-222222222222");
   d.send({ type: "agent.scope", agent: "22222222-2222-2222-2222-222222222222", nodeId: "n1" });

@@ -575,7 +575,7 @@ test("closing a node destroys its page and drops its links; a page that vanishes
   await service.ensure("alice");
   const d = state.children[0];
   await until(() => d.received.some((m) => m.type === "agent.scope"));
-  assert.deepEqual(d.received.find((m) => m.type === "agent.scope"), { type: "agent.scope", agent: "11111111-1111-1111-1111-111111111111", nodeId: "n1" }, "stored links are re-applied when the daemon starts");
+  assert.deepEqual(d.received.find((m) => m.type === "agent.scope"), { type: "agent.scope", agent: "11111111-1111-1111-1111-111111111111", nodeIds: ["n1"] }, "stored links are re-applied when the daemon starts");
   const s = sink();
   const v = await service.attachViewer("alice", s, "n1");
   await bound(s);
@@ -586,12 +586,12 @@ test("closing a node destroys its page and drops its links; a page that vanishes
   await wait(20);
   assert.ok(d.received.some((m) => m.type === "page.close" && m.nodeId === "n1"));
   assert.deepEqual(removed, [["alice", "n1"]]);
-  service.setAgentScope("alice", "22222222-2222-2222-2222-222222222222", "n9");
-  service.setAgentScope("alice", "22222222-2222-2222-2222-222222222222", null);
+  service.setAgentScope("alice", "22222222-2222-2222-2222-222222222222", ["n9", "n1"]);
+  service.setAgentScope("alice", "22222222-2222-2222-2222-222222222222", []);
   await wait(10);
   assert.deepEqual(d.received.filter((m) => m.type === "agent.scope").slice(1), [
-    { type: "agent.scope", agent: "22222222-2222-2222-2222-222222222222", nodeId: "n9" },
-    { type: "agent.scope", agent: "22222222-2222-2222-2222-222222222222", nodeId: null },
+    { type: "agent.scope", agent: "22222222-2222-2222-2222-222222222222", nodeIds: ["n9", "n1"] },
+    { type: "agent.scope", agent: "22222222-2222-2222-2222-222222222222", nodeIds: [] },
   ]);
   const e = await service.ensure("alice", { agentId: "22222222-2222-2222-2222-222222222222" });
   assert.equal(e.wsEndpoint, "ws://127.0.0.1:40111/devtools/browser?agent=22222222-2222-2222-2222-222222222222");

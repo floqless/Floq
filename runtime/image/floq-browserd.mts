@@ -7,13 +7,13 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import {
-  AGENT_ID, CdpMux, ControlLock, isChallengeUrl, sanitizeClientEnv, type ClientEnv, claimedAgent, DEFAULT_VIEWPORT, FrameDecoder, MAX_AGENT_CLIENTS, MAX_LINE_BYTES, MAX_TABS, acceptUpgrade, checkUpgrade, encodeFrame, refuseUpgrade,
+  AGENT_ID, artifactsFolderFor, freeFileName, safeDownloadName, CdpMux, ControlLock, isChallengeUrl, sanitizeClientEnv, type ClientEnv, claimedAgent, DEFAULT_VIEWPORT, FrameDecoder, MAX_AGENT_CLIENTS, MAX_LINE_BYTES, MAX_TABS, acceptUpgrade, checkUpgrade, encodeFrame, refuseUpgrade,
   requestHost, shouldBlockHost, validateControl, type CdpMsg, type Control, type MuxClient, type TargetInfo,
 } from "./floq-browserd-core.mjs";
 import { EgressMux, PeerChecker, attachMuxToStream, socketSink, startSocksListener } from "./floq-egress.mjs";
@@ -331,7 +331,9 @@ async function main() {
   const ackIds = new Map<number, { id: number; sid: string }>(); // our frame n -> Chromium screencast ack
   const nodeProject = new Map<string, string>(); // Browser node id -> the project that owns it (pages are per project)
   const agentProject = new Map<string, string>(); // agent session id -> its project
-  const agentScope = new Map<string, string | null>(); // agent session id -> node it is linked to (null/absent = unlinked)
+  const agentScope = new Map<string, Set<string>>(); // agent session id -> the nodes it is linked to (absent = unlinked)
+  /** The page targetIds of an agent's linked nodes (undefined = unlinked). */
+  const scopeTargets = (agent: string): string[] | undefined => { const set = agentScope.get(agent); return set ? [...set].map((n) => nodes.get(n)).filter((t): t is string => !!t) : undefined; };
   const muxClients = new Map<number, MuxClient>();
   let frameN = 0;
   const lastActivity = new Map<string, number>();
@@ -512,11 +514,15 @@ async function main() {
       if (msg.method === "Browser.downloadWillBegin") {
         const guid = String(p.guid ?? ""), frame = String(p.frameId ?? "");
         downloadFrames.set(guid, frame);
+        downloadNames.set(guid, safeDownloadName(p.suggestedFilename));
+        if (downloadNames.size > 64) downloadNames.delete(downloadNames.keys().next().value as string);
         if (downloadFrames.size > 64) downloadFrames.delete(downloadFrames.keys().next().value as string);
         out({ type: "download", targetId: frame, name: String(p.suggestedFilename ?? "file").slice(0, 200), state: "started" });
       } else if (p.state === "completed" || p.state === "canceled") {
-        const frame = downloadFrames.get(String(p.guid ?? ""));
-        if (frame) out({ type: "download", targetId: frame, name: "", state: p.state === "completed" ? "done" : "failed" });
+        const guid = String(p.guid ?? ""), frame = downloadFrames.get(guid);
+        const saved = frame && p.state === "completed" ? saveDownloadToArtifacts(typeof p.filePath === "string" ? p.filePath : "", downloadNames.get(guid) ?? "download", mux.pageProject.get(frame)) : null;
+        downloadNames.delete(guid);
+        if (frame) out({ type: "download", targetId: frame, name: saved ? `${saved} (saved to Artifacts)` : "", state: p.state === "completed" ? "done" : "failed" });
       }
       return;
     }
@@ -543,6 +549,20 @@ async function main() {
     else if (msg.method === "Page.frameStoppedLoading" || msg.method === "Page.frameNavigated" || msg.method === "Page.navigatedWithinDocument") void emitNav(tid, msg.method === "Page.frameNavigated" ? undefined : false);
   };
   const downloadFrames = new Map<string, string>(); // download guid -> target that started it
+  const downloadNames = new Map<string, string>(); // download guid -> the file name the page suggested
+  /** A finished download moves from ~/Downloads to the Artifacts folder of the project that owns the page, where the user sees it (Artifacts tab). Returns the saved file name. */
+  function saveDownloadToArtifacts(reported: string, name: string, project: string | undefined): string | null {
+    try {
+      const root = resolve(DOWNLOADS) + sep, source = resolve(reported || join(DOWNLOADS, name));
+      if (!source.startsWith(root) || !lstatSync(source).isFile()) return null; // only a regular file inside ~/Downloads, never a link out of it
+      const dir = join(HOME, artifactsFolderFor(project));
+      mkdirSync(dir, { recursive: true });
+      const target = freeFileName(safeDownloadName(name), (candidate) => existsSync(join(dir, candidate)));
+      try { renameSync(source, join(dir, target)); }
+      catch { copyFileSync(source, join(dir, target), fsConstants.COPYFILE_EXCL); rmSync(source, { force: true }); }
+      return target;
+    } catch { return null; } // the download stays in ~/Downloads
+  }
   const dialogs = new Map<string, Record<string, unknown>>(); // open JS dialogs by target, replayed to a viewer that attaches later
   const sessionTargetOf = (sessionId: string): string | undefined => { for (const t of mux.targets.keys()) if (mux.sessionFor(t) === sessionId) return t; return undefined; };
 
@@ -556,8 +576,7 @@ async function main() {
     mux.setClaimed(new Set(nodes.values()));
     for (const [cid, client] of muxClients) {
       if (!client.agent) continue;
-      const node = agentScope.get(client.agent);
-      mux.setScope(cid, node == null ? undefined : (nodes.get(node) ?? null));
+      mux.setScope(cid, scopeTargets(client.agent));
       mux.setClientProject(cid, agentProject.get(client.agent));
     }
   }
@@ -599,7 +618,7 @@ async function main() {
   function closePage(nodeId: string) {
     const tid = nodes.get(nodeId); if (!tid) return;
     lock.release(tid); nodes.delete(nodeId); casting.delete(tid); castInfo.delete(tid); delete lastUrls[nodeId]; nodeProject.delete(nodeId);
-    for (const [agent, node] of agentScope) if (node === nodeId) agentScope.delete(agent);
+    for (const [agent, set] of agentScope) { set.delete(nodeId); if (!set.size) agentScope.delete(agent); }
     refreshScopes();
     mux.command("Target.closeTarget", { targetId: tid }).catch(() => {});
   }
@@ -653,7 +672,7 @@ async function main() {
     muxClients.set(id, client);
     mux.addClient(client);
     // A linked agent is scoped before it asks for anything, so it only ever hears about its node's page.
-    if (client.agent && agentScope.get(client.agent) != null) mux.setScope(id, nodes.get(agentScope.get(client.agent)!) ?? null);
+    if (client.agent && agentScope.has(client.agent)) mux.setScope(id, scopeTargets(client.agent));
     if (client.agent && agentProject.has(client.agent)) mux.setClientProject(id, agentProject.get(client.agent));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -730,8 +749,8 @@ async function main() {
       }
       case "page.close": return closePage(c.nodeId);
       case "agent.scope": {
-        if (c.nodeId === null) agentScope.delete(c.agent); else agentScope.set(c.agent, c.nodeId);
-        if (c.nodeId !== null && !nodes.has(c.nodeId)) await openPage(c.nodeId, undefined, nodeProject.get(c.nodeId) ?? agentProject.get(c.agent)).catch(() => {}); // linking creates the node's page if its viewer has not
+        if (!c.nodeIds.length) agentScope.delete(c.agent); else agentScope.set(c.agent, new Set(c.nodeIds));
+        for (const nodeId of c.nodeIds) if (!nodes.has(nodeId)) await openPage(nodeId, undefined, nodeProject.get(nodeId) ?? agentProject.get(c.agent)).catch(() => {}); // linking creates the node's page if its viewer has not
         refreshScopes();
         return;
       }

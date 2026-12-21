@@ -44,16 +44,17 @@ export function useBrowserLinks(client: RuntimeClient | null, projectId: string 
     return () => clearInterval(t);
   }, [refresh]);
 
-  /** `node` is the flow id (`browser:xyz`). An agent drives one node at a time: linking it to another replaces the old wire. */
+  /** `node` is the flow id (`browser:xyz`). An agent may be wired to several nodes; each link adds a wire. */
   const link = useCallback((node: string, sessionId: string) => {
     if (!client) return;
     const nodeId = bare(node);
     if (links.some((l) => l.nodeId === nodeId && l.sessionId === sessionId)) { toast.info("Already linked", { description: `${titleOf(sessionId)} already drives this browser.` }); return; }
     const before = links;
     hidden.current.delete(browserWireId(nodeId, sessionId));
-    setLinks((list) => [...list.filter((l) => l.sessionId !== sessionId), { nodeId, sessionId, projectId: projectId ?? null }]);
-    client.linkBrowser(nodeId, sessionId).then(({ replacedNode }) => {
-      toast.success(`${titleOf(sessionId)} linked to the browser`, { description: replacedNode ? "It now drives this page instead of its previous browser." : "Its browser tools now drive this page. You can watch it live." });
+    setLinks((list) => [...list, { nodeId, sessionId, projectId: projectId ?? null }]);
+    const others = links.filter((l) => l.sessionId === sessionId).length;
+    client.linkBrowser(nodeId, sessionId).then(() => {
+      toast.success(`${titleOf(sessionId)} linked to the browser`, { description: others ? `It now drives ${others + 1} browser pages. You can watch each one live.` : "Its browser tools now drive this page. You can watch it live." });
     }).catch((error) => { setLinks(before); toast.error("Could not link the browser", { description: errorMessage(error) }); });
   }, [client, links, projectId, titleOf]);
 
