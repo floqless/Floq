@@ -183,6 +183,18 @@ export class AgentLinks {
   }
 
   /** Links of one project (a project UUID, or "none" for sessions outside a registered project). */
+  /** Every session wired to this one (either direction), for notices when it changes. */
+  async linkedSessionIds(userId: string, sessionId: string): Promise<string[]> {
+    if (!UUID.test(sessionId)) return [];
+    const r = await this.pool.query(
+      `SELECT DISTINCT o.id FROM agent_links l
+       JOIN agent_sessions o ON o.id = CASE WHEN l.from_session_id = $2 THEN l.to_session_id ELSE l.from_session_id END
+       WHERE (l.from_session_id = $2 OR l.to_session_id = $2) AND o.user_id = $1 AND o.id <> $2`,
+      [userId, sessionId],
+    );
+    return r.rows.map((row) => row.id as string);
+  }
+
   async list(userId: string, projectId: string): Promise<AgentLink[]> {
     const none = projectId === "none";
     if (!none && !UUID.test(projectId)) return [];

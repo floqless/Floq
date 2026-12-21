@@ -30,7 +30,7 @@ export interface WireItem {
   author?: string | null;
 }
 
-export interface WireRef { kind: WireKind; id: string; title: string; /** content hash (memory/system) so edits are noticed */ rev?: string; /** pinned memories only: kept so the last pinned set survives a store outage */ content?: string; author?: string | null }
+export interface WireRef { kind: WireKind; id: string; title: string; /** content hash (memory/system, and an agent's provider/role) so edits are noticed */ rev?: string; /** pinned memories only: kept so the last pinned set survives a store outage */ content?: string; /** agents: "role, provider" as last wired, shown in the update notice */ detail?: string; author?: string | null }
 
 export interface WiredRecord { block: string; digest: string; items: WireRef[]; updatedAt: string }
 
@@ -70,7 +70,7 @@ export function normalizeItems(items: WireItem[]): WireItem[] {
 }
 
 export function refsOf(items: WireItem[]): WireRef[] {
-  return normalizeItems(items).map(({ kind, id, title, content, author }) => (kind === "pinned" ? { kind, id, title, rev: digestOf(content ?? ""), content: content ?? "", author: author ?? null } : isProject(kind) ? { kind, id, title, rev: digestOf(content ?? "") } : { kind, id, title }));
+  return normalizeItems(items).map(({ kind, id, title, content, author }) => (kind === "pinned" ? { kind, id, title, rev: digestOf(content ?? ""), content: content ?? "", author: author ?? null } : isProject(kind) ? { kind, id, title, rev: digestOf(content ?? "") } : kind === "agent" ? { kind, id, title, rev: digestOf(content ?? ""), detail: content ?? "" } : { kind, id, title }));
 }
 
 /** Project memory + system notes: system rules first, then memory, each in the order given, within `budget` characters. */
@@ -151,7 +151,7 @@ export function buildWiredBlock(items: WireItem[], options: { total?: number; pr
 
 /** Short change notice for a running agent; the full block is always available via `floq wired`. */
 export function buildWiredNotice(added: WireRef[], removed: WireRef[], block: string, updated: WireRef[] = []): string {
-  const label = (r: WireRef) => `${r.kind} "${oneLine(r.title, 60) || "Untitled"}"`;
+  const label = (r: WireRef) => `${r.kind} "${oneLine(r.title, 60) || "Untitled"}"${r.kind === "agent" && r.detail ? ` (now ${oneLine(r.detail, 80)})` : ""}`;
   const parts: string[] = [];
   if (added.length) parts.push("now wired: " + added.map(label).join(", "));
   if (updated.length) parts.push("updated: " + updated.map(label).join(", "));
@@ -222,7 +222,8 @@ export async function reconcileWired(store: WiredStore, userId: string, sessionI
   const after = new Map(refs.map((r) => [key(r), r]));
   const added = refs.filter((r) => !before.has(key(r)));
   const removed = previousItems.filter((r) => !after.has(key(r)));
-  const updated = refs.filter((r) => r.rev !== undefined && before.has(key(r)) && before.get(key(r))!.rev !== r.rev);
+  // A record saved before agents carried a rev has none to compare: that is not a change.
+  const updated = refs.filter((r) => r.rev !== undefined && before.has(key(r)) && before.get(key(r))!.rev !== undefined && before.get(key(r))!.rev !== r.rev);
   const digest = digestOf(block);
   const changed = (previous?.digest ?? digestOf("")) !== digest;
   if (!block) { if (previous) await store.delete(sessionId, userId); }

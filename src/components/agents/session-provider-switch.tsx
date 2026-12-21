@@ -194,6 +194,7 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
                 ...(provider === "codex" && selectedCodexAccount ? { codexAccountId: selectedCodexAccount.id } : {}),
             });
             upsertSession(switched);
+            void refresh(); // reconcile with the server: other views read the same list
             close();
         } catch (failure) {
             setError(errorMessage(failure));

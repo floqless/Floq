@@ -128,3 +128,20 @@ test("a wired record persisted before keychains were removed does not report a b
     assert.doesNotMatch(buildWiredNotice(sync.added, sync.removed, sync.block), /keychain/i);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a linked agent switching provider is reported as updated, with its new provider, and a legacy record does not fire a notice", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wired-"));
+  try {
+    const store = new FileStore(join(dir, "memory.json"));
+    const wire = (provider: string): WireItem => ({ kind: "agent", id: "a1", title: "Reviewer", content: "reviewer, " + provider });
+    const first = await reconcileWired(store, "u1", "s1", [wire("codex")]);
+    assert.equal(first.updated.length, 0);
+    assert.equal((await reconcileWired(store, "u1", "s1", [wire("codex")])).updated.length, 0, "unchanged: no notice");
+    const switched = await reconcileWired(store, "u1", "s1", [wire("claude")]);
+    assert.deepEqual(switched.updated.map((r) => r.id), ["a1"]);
+    assert.match(buildWiredNotice(switched.added, switched.removed, switched.block, switched.updated), /updated: agent "Reviewer" \(now reviewer, claude\)/);
+    // Saved before agents carried a rev: the first sync after the upgrade stores one without announcing a change.
+    await store.put("s2", "u1", { block: "old", digest: "old", items: [{ kind: "agent", id: "a1", title: "Reviewer" }] as never, updatedAt: new Date(0).toISOString() });
+    assert.equal((await reconcileWired(store, "u1", "s2", [wire("claude")])).updated.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

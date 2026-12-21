@@ -241,6 +241,15 @@ const canvasNotes = new CanvasNotes(pool);
 const wired = new WiredContext(pool);
 wired.browserEnabled = async (userId) => browser.capability() === "available" && (await settings.agentBrowser(userId));
 manager.wired = wired;
+// A provider switch changes what "agent X (claude/codex)" means in the wired block of every agent linked to it: re-sync those and tell the running ones.
+manager.onProviderSwitched = (userId, sessionId) => {
+  void (async () => {
+    for (const id of await agentLinks.linkedSessionIds(userId, sessionId)) {
+      const r = await wired.sync(userId, id);
+      if (r.added.length || r.removed.length || r.updated.length) await manager.notifyWired(userId, id, r.added, r.removed, r.block, r.updated);
+    }
+  })().catch(() => undefined);
+};
 // Agent memory is on only when FLOQ_REDIS_URL is set. It connects in the background and never delays boot.
 const memories = new MemoryService(pool, { url: config.redisUrl ?? undefined, embedder: createEmbedder({ ...process.env, FLOQ_EMBEDDINGS: config.embeddings }, { cacheDir: process.env.FLOQ_EMBEDDINGS_CACHE?.trim() || join(dirname(config.shardRoot), "embeddings") }) });
 memories.start();

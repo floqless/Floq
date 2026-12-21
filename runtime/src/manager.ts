@@ -451,6 +451,8 @@ export class SessionManager {
   credentials!: CredentialBroker;
   /** Notes and agents wired to each agent, persisted so every start and resume re-injects them (set at startup). */
   wired?: WiredContext;
+  /** Set by the runtime: an agent changed provider or Codex account, so the agents wired to it can be told (their wired block names its provider). */
+  onProviderSwitched?: (userId: string, sessionId: string) => void;
   /** Set when agent memory is enabled (FLOQ_REDIS_URL): the [FLOQ MEMORY v1] policy is composed in only when it is configured. */
   memories?: { enabled(): boolean };
   /** Fixed always-recruit-subagents policy block, injected for every agent start and resume (set at startup). */
@@ -3105,6 +3107,7 @@ export class SessionManager {
           ...(provider === "codex" ? { toCodexAccountId: account ?? PRIMARY_CODEX_ACCOUNT } : {}),
           reason: fallback ? "fallback" : "manual",
         });
+        try { this.onProviderSwitched?.(userId, id); } catch { /* a notice failing must not fail the switch */ }
         return replacement?.toSummary() ?? summary;
       } catch (error) {
         // The launch may have spawned a PTY before setup failed. Stop that generation before restoring the old pointer.
