@@ -64,6 +64,7 @@ import { BROWSER_PREFIX, BrowserProvider, browserNodeTypes, isBrowserId, queueBr
 import VirtualAgentCard, { VirtualAgentProvider } from "./virtual-agent-node";
 import { isVirtualId, useShowKilled, useVirtualAgentNodes, useVirtualAgents } from "./use-virtual-agents";
 import { isBrowserWireId, parseBrowserWire, useBrowserLinks } from "./browser-links";
+import { registerFloqBrowserOpener } from "@/lib/open-in-floq-browser";
 import { AppWindowProvider, appWindowNodeTypes, isAppWindowId, useCanvasAppWindows } from "./app-window-node";
 import { branchChangeToFollow, hiddenByBranch, followBranchChange, isOutdatedRuntimeBranchError, OUTDATED_RUNTIME_MESSAGE, supportsBranchSwitchV2 } from "@/lib/branch-tags";
 import { sessionsForWorkspace } from "@/lib/runtime/projects";
@@ -941,6 +942,7 @@ function AgentCanvas() {
     const id = browser.open(near ? { x: near.position.x + (near.width ?? 900) + 40, y: near.position.y } : undefined);
     if (opts?.url) queueBrowserUrl(id, opts.url);
   }, [browser.open]);
+  useEffect(() => registerFloqBrowserOpener((url) => newBrowser({ url })), [newBrowser]);
   const browserCtx = useMemo(() => ({ client, openSettings: () => openSettings("browser"), close: closeBrowser, linkedAgents: browserLinks.linkedAgents, newBrowser, unlink: browserLinks.unlink }), [client, openSettings, closeBrowser, browserLinks.linkedAgents, newBrowser, browserLinks.unlink]);
   const appWindowCtx = useMemo(() => ({ client, sessions: projectSessions }), [client, projectSessions]);
   const allNodes = useMemo(() => [

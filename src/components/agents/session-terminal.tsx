@@ -45,6 +45,7 @@ export const STATE_DOT: Record<SessionState, string> = {
     failed: "bg-destructive",
 };
 import { openExternal } from "@/lib/open-external";
+import { openInFloqBrowser } from "@/lib/open-in-floq-browser";
 import { MONO_FONT_FAMILY, loadMonoFont, watchMonoFontLoad } from "@/lib/fonts";
 import { proposeTerminalDimensions, shouldSendTerminalResize } from "@/lib/terminal-fit";
 import { registerUnicode11 } from "@/lib/terminal-unicode";
@@ -300,6 +301,10 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
             setTermReady(false);
         };
 
+        // A Codex agent's links open in the Floq browser on the canvas (clicking them in the system browser failed); everything else, and any
+        // terminal shown without a canvas, keeps opening in the user's browser.
+        const openLink = (uri: string) => { if (providerRef.current === "codex" && openInFloqBrowser(uri)) return; void openExternal(uri); };
+
         function setup(host: HTMLDivElement) {
         const initialPrefs = loadTerminalPrefs();
         const term = new Terminal({
@@ -314,14 +319,14 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
             minimumContrastRatio: minimumContrastRatio(themeRef.current.dark),
             theme: terminalTheme(themeRef.current.dark, transparentBackground, providerRef.current),
             // OSC 8 links carry a label the agent chooses: show the real target and open only on an explicit click.
-            linkHandler: { activate: (_event, uri) => { toast("Open this link?", { icon: <IconExternalLink className="size-4" aria-hidden="true" />, description: uri.length > 300 ? `${uri.slice(0, 300)}…` : uri, action: { label: "Open", onClick: () => void openExternal(uri) } }); }, allowNonHttpProtocols: false },
+            linkHandler: { activate: (_event, uri) => { toast("Open this link?", { icon: <IconExternalLink className="size-4" aria-hidden="true" />, description: uri.length > 300 ? `${uri.slice(0, 300)}…` : uri, action: { label: "Open", onClick: () => openLink(uri) } }); }, allowNonHttpProtocols: false },
         });
         registerUnicode11(term);
         const fit = new FitAddon();
         const search = new SearchAddon();
         term.loadAddon(fit);
         term.loadAddon(search);
-        term.loadAddon(new WebLinksAddon((_event, uri) => void openExternal(uri)));
+        term.loadAddon(new WebLinksAddon((_event, uri) => openLink(uri)));
         term.open(host);
         termRef.current = term;
         fitRef.current = fit;
