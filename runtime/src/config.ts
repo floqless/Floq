@@ -53,6 +53,8 @@ function parseModels(value: string | undefined, defaults: ModelEntry[]): ModelEn
 const CLAUDE_MODELS: ModelEntry[] = [
   { id: "opus", label: "Opus" },
   { id: "sonnet", label: "Sonnet" },
+  { id: "claude-opus-5-6", label: "Opus 5.6" },
+  { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
   { id: "haiku", label: "Haiku" },
   { id: "fable", label: "Fable" },
   { id: "opusplan", label: "Opus Plan" },

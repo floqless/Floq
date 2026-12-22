@@ -9,6 +9,16 @@ export function createPool(config: Config): pg.Pool {
 /** App tables. Auth tables are created by better-auth's migrator. */
 export async function migrateApp(pool: pg.Pool): Promise<void> {
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS runtime_cli_versions (
+      target TEXT PRIMARY KEY,
+      version TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS runtime_update_results (
+      target TEXT PRIMARY KEY,
+      result JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
     CREATE TABLE IF NOT EXISTS user_settings (
       user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
       claude_auto_approve BOOLEAN NOT NULL DEFAULT TRUE,

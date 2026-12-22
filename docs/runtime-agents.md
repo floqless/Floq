@@ -19,7 +19,7 @@ One multi-stage `runtime/Dockerfile` (no other Dockerfile exists in the repo).
 
 ### CLIs and pinning
 
-- Both CLIs are installed globally with exact npm versions: `@anthropic-ai/claude-code@2.1.319 @openai/codex@0.167.0` (`runtime/Dockerfile:47`). Bump them there.
+- Both CLIs are installed globally with exact npm versions: `@anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0` (`runtime/Dockerfile:47`). Bump them there.
 - The build fails if Codex lacks the launch modes the runtime needs (`codex --no-daemon --help`, `codex --no-daemon resume --help`) (`runtime/Dockerfile:69-72`).
 - Binary names come from `FLOQ_CLAUDE_BIN` / `FLOQ_CODEX_BIN`, default `claude` / `codex` (`src/config.ts:232-234`).
 - Claude Code's self-update is switched off (`DISABLE_AUTOUPDATER=1`) because `/usr` is read-only for the agent uid (`src/providers.ts:154`).
@@ -312,7 +312,7 @@ sequenceDiagram
 
 | | Claude Code | Codex |
 |---|---|---|
-| Binary / version pin | `claude` 2.1.319 | `codex` 0.167.0 (`runtime/Dockerfile:47`) |
+| Binary / version pin | `claude` 2.1.355 | `codex` 0.179.0 (`runtime/Dockerfile:47`) |
 | Config home | shared `~/.claude` per user | private `~/.floq/codex/<session>` per session (`manager.ts:1474`) |
 | Conversation id | Floq session uuid, passed via `--session-id` | Codex-generated, captured from rollout file |
 | Resume | exact: `--resume <id>` | exact only once the id is captured; otherwise fresh start |

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertRoleChangeAllowed, getRole, requireAdmin, requireRoleValue, setUserRole } from "../dist/admin.js";
-import { compareVersions, isNewer, isUpdateTarget, parseCommand, parseVersion, UpdateService } from "../dist/updates.js";
+import { compareVersions, isNewer, isSemver, isUpdateTarget, parseCommand, parseVersion, UpdateService } from "../dist/updates.js";
+import { collectDockerUpdateResults } from "../dist/selfUpdate.js";
 
 /** Minimal in-memory stand-in for the role queries. */
 function fakeDb(roles: Record<string, string>, users: string[]) {
@@ -58,6 +59,42 @@ test("version parsing and comparison", () => {
   assert.equal(isNewer("0.2.0", "0.3.0"), true);
   assert.equal(isNewer("0.3.0", "0.2.0"), false);
   assert.equal(isNewer(null, "1.0.0"), false);
+  assert.equal(isSemver("1.2.3-beta.1"), true);
+  assert.equal(isSemver("1.2.3; touch /tmp/pwned"), false);
+});
+
+test("remembered CLI versions reapply only when the installed version is older", async () => {
+  const calls: string[][]=[];
+  const pool={query:async(sql:string)=>sql.includes("runtime_update_results")?{rows:[{target:"claude",result:{at:new Date().toISOString(),ok:true,from:"1.0.0",to:"2.0.0",message:"",automatic:false}}]}:sql.includes("runtime_cli_versions")?{rows:[]}:{rows:[]}} as never;
+  const newer=new UpdateService({...cfg,pool,run:async(_f,args)=>{calls.push(args);return {stdout:"2.1.0",stderr:"",ok:true};}} as never,()=>0);
+  newer.startBackground(); await new Promise(r=>setTimeout(r,30)); assert.equal(calls.filter(x=>x[0]==="install").length,0);
+  const older=new UpdateService({...cfg,pool,run:async(_f,args)=>{calls.push(args);return {stdout:args[0]==="--version"?"1.0.0":"",stderr:"",ok:true};}} as never,()=>0);
+  older.startBackground(); await new Promise(r=>setTimeout(r,30)); assert.ok(calls.some(x=>x.at(-1)?.includes("@2.0.0")),JSON.stringify(calls));
+});
+
+test("auto updates respect enabled setting, report last result, and serialize installs", async () => {
+  const installs:string[]=[];
+  const service=new UpdateService({...cfg,fetchImpl:async()=>Response.json({version:"2.0.0"}),run:async(file,args)=>{
+    if(file==="claude"||file==="codex")return {stdout:"1.0.0",stderr:"",ok:true};
+    installs.push(args.at(-1)!); await new Promise(r=>setTimeout(r,5)); return {stdout:"",stderr:"",ok:true};
+  }} as never,()=>0);
+  await service.setSettings({cliAutoUpdate:{enabled:false}});
+  await (service as any).autoUpdate(); assert.equal(installs.length,0);
+  await service.setSettings({cliAutoUpdate:{enabled:true}});
+  await (service as any).autoUpdate();
+  assert.equal(installs.length,2); assert.deepEqual(installs,["@anthropic-ai/claude-code@2.0.0","@openai/codex@2.0.0"]);
+  const status=await service.check(); assert.equal(status.items.find(x=>x.target==="claude")!.last!.to,"2.0.0");
+});
+
+test("runtime helper results are collected from fake Docker and helper is removed", async()=>{
+  const calls:string[]=[];
+  const result=await collectDockerUpdateResults({request:async(method,path)=>{calls.push(`${method} ${path}`);
+    if(path.startsWith("/containers/json"))return {status:200,body:JSON.stringify([{Id:"abc",State:"exited"}])};
+    if(path.endsWith("/json"))return {status:200,body:JSON.stringify({State:{ExitCode:1},Config:{Cmd:["old","ghcr.io/a/b:1.2.3"]}})};
+    if(path.includes("/logs"))return {status:200,body:"pull failed\nno space left"};
+    return {status:204,body:""};
+  }});
+  assert.equal(result.last!.ok,false); assert.match(result.last!.message,/no space left/); assert.ok(calls.some(c=>c.startsWith("DELETE")));
 });
 
 test("update target allowlist and operator command parsing", () => {

@@ -529,9 +529,12 @@ export class RuntimeClient {
   async myRole(): Promise<UserRole> {
     return (await this.call<{ role: UserRole }>("GET", "/v1/me/role")).role;
   }
-  checkUpdates = (refresh = false) => this.call<UpdatesStatus>("GET", `/v1/admin/updates${refresh ? "?refresh=1" : ""}`, undefined, { timeoutMs: 90_000 });
+  checkUpdates = (refresh = false, options?: { timeoutMs?: number }) =>
+    this.call<UpdatesStatus>("GET", `/v1/admin/updates${refresh ? "?refresh=1" : ""}`, undefined, { timeoutMs: options?.timeoutMs ?? 90_000 });
   applyUpdate = (target: UpdateTarget, force = false) =>
     this.call<UpdateResult>("POST", "/v1/admin/updates/apply", { target, force }, { timeoutMs: 11 * 60_000 });
+  setUpdateSettings = (body: { cliAutoUpdate: { enabled: boolean } }) =>
+    this.call<UpdatesStatus>("POST", "/v1/admin/updates/settings", body);
   whatsappServer = () => this.call<WhatsappServerStatus>("GET", "/v1/admin/whatsapp-server");
   setWhatsappAutoUpdate = (body: { enabled?: boolean; quietMinutes?: number }) => this.call<WhatsappServerStatus>("PUT", "/v1/admin/whatsapp-server/auto-update", body);
   whatsappServerHealth = () => this.call<WhatsappServerHealth>("GET", "/v1/admin/whatsapp-server/health", undefined, { timeoutMs: 30_000 });

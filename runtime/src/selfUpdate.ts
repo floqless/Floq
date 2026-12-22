@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { conflict } from "./errors.js";
+import type { UpdateLast } from "./updates.js";
 
 export const DOCKER_SOCK = "/run/floq-docker.sock";
 const API = "/v1.44";
@@ -43,6 +44,31 @@ const enc = encodeURIComponent;
 
 export function dockerSelfUpdateAvailable(): boolean {
   return existsSync(DOCKER_SOCK);
+}
+
+/** Collect completed helper outcomes; running helpers are left alone. The optional adapter keeps this testable without Docker. */
+export async function collectDockerUpdateResults(adapter: {
+  request?: typeof dockerRequest; collect?: boolean;
+} = {}): Promise<{ inProgress: boolean; last: UpdateLast | null }> {
+  const requestImpl = adapter.request ?? dockerRequest;
+  const call = async (method:string,path:string) => requestImpl(method,path);
+  const listed = await call("GET", "/containers/json?all=1&filters=" + encodeURIComponent(JSON.stringify({label:["app.floq.updater=1"]})));
+  if (listed.status >= 300) throw new Error("Could not list updater containers");
+  const containers = JSON.parse(listed.body) as {Id:string;State:string;Names?:string[]}[];
+  let inProgress=false, last:UpdateLast|null=null;
+  for (const c of containers) {
+    if (c.State === "running") { inProgress=true; continue; }
+    if (adapter.collect === false) continue;
+    const inspected=await call("GET",`/containers/${enc(c.Id)}/json`);
+    if(inspected.status>=300) continue;
+    const info=JSON.parse(inspected.body) as {State:{ExitCode:number};Config?:{Cmd?:string[]}};
+    const logs=await call("GET",`/containers/${enc(c.Id)}/logs?stdout=1&stderr=1&tail=20`);
+    const text=logs.body.replace(/[\x00-\x02]\x00\x00\x00[\s\S]{4}/g,"").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,"").trim().split("\n").slice(-20).join("\n").slice(-4000);
+    const image=info.Config?.Cmd?.[1]??null;
+    last={at:new Date().toISOString(),ok:info.State.ExitCode===0,from:null,to:image?.split(":").at(-1)??null,message:info.State.ExitCode===0?(text||"Runtime update completed"):(text||`Updater exited with code ${info.State.ExitCode}`),automatic:false};
+    await call("DELETE",`/containers/${enc(c.Id)}?force=1`);
+  }
+  return {inProgress,last};
 }
 
 interface Inspect {
@@ -80,6 +106,8 @@ export async function pullImage(repo: string, tag: string, timeoutMs = 15 * 60_0
 
 /** Started by the runtime: launch the helper and return; the helper stops this container when the new image is ready. */
 export async function startDockerSelfUpdate(repo: string, tag: string): Promise<string> {
+  const existing = await dockerRequest("GET", "/containers/json?all=1&filters=" + encodeURIComponent(JSON.stringify({label:["app.floq.updater=1"],status:["running"]})));
+  if(existing.status===200 && (JSON.parse(existing.body) as unknown[]).length) throw conflict("A runtime updater is already running.","update_in_progress");
   const image = releaseImage(repo, tag);
   // A release appears a few minutes before its image: say so now instead of failing inside the helper, where nobody sees it.
   const published = await dockerRequest("GET", `/distribution/${image}/json`);
@@ -94,7 +122,7 @@ export async function startDockerSelfUpdate(repo: string, tag: string): Promise<
     Cmd: [self.Id, image],
     Healthcheck: { Test: ["NONE"] },
     Labels: { "app.floq.updater": "1" },
-    HostConfig: { AutoRemove: true, Binds: [`${sock}:${DOCKER_SOCK}`], NetworkMode: "bridge" },
+    HostConfig: { AutoRemove: false, Binds: [`${sock}:${DOCKER_SOCK}`], NetworkMode: "bridge" },
   })) as { Id: string };
   await dockerOk("POST", `/containers/${created.Id}/start`);
   return `Updating to ${tag}: downloading ${image}, then the runtime restarts by itself.`;

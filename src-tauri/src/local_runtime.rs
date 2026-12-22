@@ -122,7 +122,7 @@ fn set_private_permissions(path: &Path) -> Result<(), String> {
         domain,
         env::var("USERNAME").map_err(|_| "Could not identify the current Windows account")?
     );
-    let output = Command::new("icacls")
+    let output = hidden_command("icacls")
         .arg(path)
         .args(["/inheritance:r", "/grant:r"])
         .arg(account)
@@ -211,8 +211,22 @@ fn is_local_engine_endpoint(endpoint: &str) -> bool {
         || endpoint.starts_with("npipe:////./pipe/")
 }
 
-fn clean_command(program: &str) -> Command {
+/// Every helper process (docker, icacls) runs without a console window: on Windows a plain spawn from the GUI app
+/// flashes a cmd window each time, and the Runtime settings poll the engine status every few seconds.
+fn hidden_command(program: &str) -> Command {
+    #[allow(unused_mut)]
     let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+fn clean_command(program: &str) -> Command {
+    let mut command = hidden_command(program);
     command.env_clear();
     for key in [
         "PATH",
@@ -258,7 +272,7 @@ fn docker_engine() -> Option<Engine> {
         .split(',')
         .next()?
         .to_string();
-    let context_output = Command::new("docker")
+    let context_output = hidden_command("docker")
         .args(["context", "show"])
         .output()
         .ok()?;
@@ -271,7 +285,7 @@ fn docker_engine() -> Option<Engine> {
     if context.is_empty() {
         return None;
     }
-    let inspect = Command::new("docker")
+    let inspect = hidden_command("docker")
         .args([
             "context",
             "inspect",

@@ -259,7 +259,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   // Optional call: test harnesses build the server around partial fake managers.
   manager.onUserNotice?.((userId, n) => { void notifications.create(userId, { title: n.title, body: n.body, level: "warning", category: "agent", projectId: n.projectId, sessionId: n.sessionId, action: { kind: "canvas", target: n.sessionId, label: "Open agent" } }).catch((error) => log.warn("session.notice_failed", { error: String(error).slice(0, 120) })); });
   manager.onSessionReady?.((userId, sessionId) => { void orchestrator.deliverPending(userId, sessionId).catch((error) => log.warn("agent.outbox_ready_failed", { userId, sessionId, error: String(error).slice(0, 120) })); });
-  const updates = new UpdateService(updatesConfigFromEnv(process.env, { version: config.version, providers: config.providers }), () => manager.activeCount, undefined, whatsapp);
+  const updates = new UpdateService({ ...updatesConfigFromEnv(process.env, { version: config.version, providers: config.providers }), pool }, () => manager.activeCount, undefined, whatsapp);
+  updates.startBackground();
 
   const setupToken = setupTokenDep ?? new SetupToken(pool);
   const clientIp = (req: IncomingMessage): string => clientIpFor(req);
@@ -1310,6 +1311,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       if (url.pathname === "/v1/me/role" && method === "GET") return send(res, 200, { role: await getRole(pool, config.bootstrapAdminEmail, userId) });
       await requireAdmin(pool, config.bootstrapAdminEmail, userId);
       if (url.pathname === "/v1/admin/updates" && method === "GET") return send(res, 200, await updates.check(url.searchParams.get("refresh") === "1"));
+      if (url.pathname === "/v1/admin/updates/settings" && method === "POST") return send(res, 200, await updates.setSettings(await readJson<{ cliAutoUpdate?: { enabled?: unknown } }>(req)));
       if (url.pathname.startsWith("/v1/admin/whatsapp-server")) {
         if (!whatsapp) throw notFound();
         if (url.pathname === "/v1/admin/whatsapp-server" && method === "GET") return send(res, 200, await whatsapp.status());

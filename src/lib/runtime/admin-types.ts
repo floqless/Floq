@@ -3,6 +3,15 @@ export type UpdateTarget = "runtime" | "claude" | "codex" | "whatsapp";
 
 export interface AdminUser { id: string; name: string; email: string; role: UserRole; createdAt: string; lastActiveAt: string | null }
 
+export interface UpdateLast {
+  at: string;
+  ok: boolean;
+  from: string | null;
+  to: string | null;
+  message: string;
+  automatic: boolean;
+}
+
 export interface UpdateItem {
   target: UpdateTarget;
   current: string | null;
@@ -12,9 +21,17 @@ export interface UpdateItem {
   error?: string;
   /** whatsapp only: false = an external server, updated where it is hosted. */
   managed?: boolean;
+  last?: UpdateLast | null;
+  inProgress?: boolean;
 }
 
-export interface UpdatesStatus { items: UpdateItem[]; checkedAt: string; activeSessions: number; applying: UpdateTarget | null }
+export interface UpdatesStatus {
+  items: UpdateItem[];
+  checkedAt: string;
+  activeSessions: number;
+  applying: UpdateTarget | null;
+  cliAutoUpdate?: { enabled: boolean };
+}
 export type WhatsappServerState = "off" | "starting" | "unreachable" | "unauthorized" | "running";
 export interface WhatsappServerStatus {
   builtin: { enabled: boolean; state: WhatsappServerState; version: string | null; engine: string | null; tier: string | null; image: string | null; managed: boolean; error?: string };
