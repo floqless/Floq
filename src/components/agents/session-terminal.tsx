@@ -45,7 +45,6 @@ export const STATE_DOT: Record<SessionState, string> = {
     failed: "bg-destructive",
 };
 import { openExternal } from "@/lib/open-external";
-import { openInFloqBrowser } from "@/lib/open-in-floq-browser";
 import { MONO_FONT_FAMILY, loadMonoFont, watchMonoFontLoad } from "@/lib/fonts";
 import { proposeTerminalDimensions, shouldSendTerminalResize } from "@/lib/terminal-fit";
 import { registerUnicode11 } from "@/lib/terminal-unicode";
@@ -301,9 +300,10 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
             setTermReady(false);
         };
 
-        // A Codex agent's links open in the Floq browser on the canvas (clicking them in the system browser failed); everything else, and any
-        // terminal shown without a canvas, keeps opening in the user's browser.
-        const openLink = (uri: string) => { if (providerRef.current === "codex" && openInFloqBrowser(uri)) return; void openExternal(uri); };
+        // Every provider's links open in the user's own browser. A failure is shown (with the link to copy), never swallowed.
+        const openLink = (uri: string) => {
+            openExternal(uri).catch((e) => toast.error("Could not open the link in your browser", { description: errorMessage(e), action: { label: "Copy link", onClick: () => void navigator.clipboard.writeText(uri).catch(() => undefined) } }));
+        };
 
         function setup(host: HTMLDivElement) {
         const initialPrefs = loadTerminalPrefs();
