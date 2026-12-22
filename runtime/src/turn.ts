@@ -192,6 +192,14 @@ function warnUnknownApiError(value: unknown): void {
   log.warn("fallback.unknown_api_error", { apiError: key });
 }
 
+/** Texts of every usage-limit block the CLI wrote into this transcript tail, handled or not (same record shape as claudeLimitEvent). */
+export function claudeLimitTexts(text: string): string[] {
+  return parseLines(text)
+    .filter((rec) => rec.isSidechain !== true && rec.type === "assistant" && rec.isApiErrorMessage === true && rec.apiError === "usage_limit_reached" && isRec(rec.message) && rec.message.model === "<synthetic>")
+    .map((rec) => blocks((rec.message as Rec).content).filter((b) => b.type === "text" && typeof b.text === "string").map((b) => b.text as string).join("").slice(0, 300))
+    .filter(Boolean);
+}
+
 /**
  * The latest usage-limit block in a Claude transcript tail. Detected only from fields the CLI sets on its own synthetic
  * record (isApiErrorMessage + apiError "usage_limit_reached" + apiErrorParams.rate_limit_info, shape captured from CLI

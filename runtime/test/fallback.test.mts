@@ -1234,6 +1234,27 @@ test("spend_limit uses the same chain: a reserve account takes over instead of p
   h.svc.stop();
 });
 
+test("a recorded limit redrawn on resume, with the usage API unavailable, does not send the agent away again; a new one does", async () => {
+  const words = "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit";
+  const base = limit(fiveHour, "five_hour", "s1") as { message: { content: Array<{ text: string }> } };
+  const spend = (uuid: string) => ({ ...base, uuid, apiErrorParams: {}, message: { ...base.message, content: [{ type: "text", text: words }] } });
+  const h = harness({ transcript: jl(user("go"), spend("s1"), user("[Floq] Back on Claude (limit reset).")), settings: accountChain() });
+  const a = fakeAccounts({ usage: { primary: null as never, acct_b0b0b0b0: [{ id: "five_hour", usedPercent: 10 }] } });
+  let asked = 0;
+  (a.api as { freshUsageOf?: unknown }).freshUsageOf = async () => { asked++; return null; };
+  h.svc.accounts = a.api;
+  h.svc.onOutput("a1", "u1", "  \u23bf  You've hit your individual spend limit \u00b7 run /usage-credits to ask your\r\n     admin for a higher limit\r\n> [Floq] Back on Claude\r\n");
+  await h.svc.evaluate("a1", "u1");
+  h.svc.onOutput("a1", "u1", "working...\r\n");
+  await h.svc.evaluate("a1", "u1");
+  assert.deepEqual([a.st.switches, h.calls, asked], [[], [], 0], "no switch, no restart, no usage request");
+  // Another kind of limit on the same screen is not the recorded one.
+  h.svc.onOutput("a1", "u1", BANNER_TEXT);
+  await h.svc.evaluate("a1", "u1");
+  assert.deepEqual(a.st.switches, ["acct_b0b0b0b0"]);
+  h.svc.stop();
+});
+
 test("old account's banner redrawn after the switch does not park or re-route the agent", async () => {
   const { h, a } = bannerSetup({ stale: [{ id: "five_hour", usedPercent: 12 }], fresh: null });
   h.svc.onOutput("a1", "u1", BANNER_TEXT);

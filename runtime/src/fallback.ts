@@ -1,10 +1,10 @@
 import type pg from "pg";
 import { badRequest, HttpError } from "./errors.js";
 import { log } from "./logger.js";
-import { claudeLimitEvent, type ClaudeLimitEvent } from "./turn.js";
+import { claudeLimitEvent, claudeLimitTexts, type ClaudeLimitEvent } from "./turn.js";
 import { backNotice, codexHandoffPrompt, codexResumeNotice, handoffPrompt } from "./handoff.js";
 import type { UsageWindow } from "./usage.js";
-import { appendTail, classifyBanner, NEAR_FULL_PERCENT, type LimitKind } from "./limitText.js";
+import { appendTail, bannerAlreadyRecorded, classifyBanner, NEAR_FULL_PERCENT, type LimitKind } from "./limitText.js";
 
 /**
  * Usage-limit fallback (docs/design/claude-swap-fallback.md). Claude steps: lower model, other account, Codex, OpenCode,
@@ -597,7 +597,12 @@ export class FallbackService {
     // The account whose limit this is: the one the CLI process was LAUNCHED with (it keeps its login until restarted), else the active one.
     const activeNow = this.accounts ? await this.accounts.activeSlot(userId) : null;
     const sessionSlot = (this.accounts ? this.host.launchSlot?.(id) : null) ?? activeNow;
-    if (!event && tty) {
+    // No open limit in the transcript (the user or Floq prompted again since), yet the screen shows one that is recorded there: a
+    // resumed CLI redraws its conversation. A new limit with the same words writes its own record, which is the event above.
+    if (!event && tty && text && bannerAlreadyRecorded(this.screen.get(id) ?? tty.text, claudeLimitTexts(text))) {
+      log.info("fallback.banner_ignored", { sessionId: id, rateLimitType: tty.rateLimitType, reason: "redrawn_record" });
+      this.screen.delete(id);
+    } else if (!event && tty) {
       const slot = sessionSlot ?? "primary";
       const when = this.now();
       // The banner is a TRIGGER to ask the usage API now, not a verdict: only usage fetched after it can say the window has room.
@@ -615,7 +620,11 @@ export class FallbackService {
       }
     }
     const done = () => { if (stamp !== null && event?.source !== "terminal") this.seenStamp.set(id, stamp); };
-    if (!event || event.uuid === row.fallback_state?.lastEventUuid || event.uuid === row.fallback_last_event) return done();
+    if (!event || event.uuid === row.fallback_state?.lastEventUuid || event.uuid === row.fallback_last_event) {
+      // Handled already: forget the text too, or every further output frame asks the usage API about it again (and gets rate-limited).
+      if (event?.source === "terminal") this.screen.delete(id);
+      return done();
+    }
     const now = this.now();
     const resets = event.resetsAt ? Date.parse(event.resetsAt) : NaN;
     // A structured block with a reset time in the past is stale (an old record in the tail): nothing to do.

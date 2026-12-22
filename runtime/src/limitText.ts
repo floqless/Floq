@@ -62,6 +62,25 @@ export function classifyLimitText(raw: string, now: number): LimitText | null {
 const BANNER = /(usage limit reached\s*[\u00b7\u2022]\s*continuing automatically at|you['\u2019]ve hit your [^\n\u00b7]{0,80}\s[\u00b7\u2022]\s)/i;
 
 export function classifyBanner(raw: string, now: number): LimitText | null {
+  const banner = bannerLine(raw);
+  return banner === null ? null : classifyLimitText(banner, now);
+}
+
+/** Letters and digits only: a TUI redraws the same sentence with other spacing, wrapping and separators. */
+const squash = (text: string) => stripAnsiText(text).toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/** True when the last limit banner on the screen is the text of a limit the CLI already recorded, i.e. old conversation being redrawn. */
+export function bannerAlreadyRecorded(screen: string, recorded: string[]): boolean {
+  const banner = squash(bannerLine(screen) ?? "");
+  // The banner can be cut by the screen tail or a wrap: the recorded sentence and the line must agree over the shorter of the two.
+  return banner.length >= 20 && recorded.some((text) => {
+    const known = squash(text);
+    const at = banner.indexOf(known.slice(0, 20));
+    return known.length >= 20 && at >= 0 && (banner.slice(at).startsWith(known) || known.startsWith(banner.slice(at)));
+  });
+}
+
+function bannerLine(raw: string): string | null {
   // Classify only the banner's own line (the LAST one on the screen), never the whole screen tail: agent output or an older message
   // above it that mentions a "spend limit" or an org limit used to turn an ordinary 5-hour banner into a spend_limit.
   const lines = stripAnsiText(raw).split("\n");
@@ -70,7 +89,7 @@ export function classifyBanner(raw: string, now: number): LimitText | null {
     const next = lines[i + 1] ?? "";
     // A narrow terminal can wrap the reset clock onto the next line.
     const banner = /\b(resets?|continuing automatically at)\b/i.test(next) && !/\b(resets?|continuing automatically at)\b/i.test(lines[i]!) ? lines[i] + " " + next : lines[i]!;
-    return classifyLimitText(banner, now);
+    return banner;
   }
   return null;
 }
