@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { parse as parseToml } from "smol-toml";
 import {
-  mcpHelperError,
+  mcpHelperError, bundledEntry, bundledExtensionProblem,
   FLOQ_BROWSER_MCP_SPEC, isReservedMcpName, reconcileReservedMcp,
   addToJsonConfig, addToTomlConfig, describeMcp, mergeGlobalCodexMcp, normalizeMcpInput, removeFromJsonConfig, removeFromTomlConfig,
 } from "../dist/mcpConfig.js";
@@ -86,7 +86,7 @@ test("Claude JSON: malformed existing config is refused without leaking its cont
   for (const raw of ['{"mcpServers": ', "[1,2]", '{"mcpServers": []}', '{"mcpServers": "x"}', "null"]) {
     assert.throws(() => addToJsonConfig(raw, normalizeMcpInput(stdio()), "The Claude config"), (e) => e.status === 400 && e.code === "mcp_config_malformed" && !e.message.includes("mcpServers\": "));
   }
-  assert.throws(() => addToJsonConfig("x".repeat(300 * 1024), normalizeMcpInput(stdio()), "c"), (e) => e.code === "mcp_config_too_large");
+  assert.throws(() => addToJsonConfig("x".repeat(4 * 1024 * 1024 + 1), normalizeMcpInput(stdio()), "c"), (e) => e.code === "mcp_config_too_large");
 });
 
 test("Claude JSON: remove deletes only the named entry", () => {
@@ -181,6 +181,30 @@ test("global Codex servers are copied into a session config without touching its
   assert.equal(mergeGlobalCodexMcp("model = 1", session), null);
   assert.equal(mergeGlobalCodexMcp("broken [", session), null);
   assert.equal(mergeGlobalCodexMcp(global, "broken ["), null);
+});
+
+test("a bundled server the user configured globally replaces the session's untouched default, never a hand edit", () => {
+  const bundled = '[mcp_servers.context7]\ncommand = "npx"\nargs = ["-y", "@upstash/context7-mcp"]\n';
+  const global = '[mcp_servers.context7]\ncommand = "/usr/local/bin/floq-vault"\nargs = ["run", "--stdio", "--", "npx", "-y", "@upstash/context7-mcp", "--experimental"]\nenv_vars = ["FLOQ_API_URL", "FLOQ_AGENT_TOKEN"]\n';
+  const session = '# session\nmodel = "x"\n\n' + bundled;
+  const merged = parseToml(mergeGlobalCodexMcp(global, session, bundled));
+  assert.equal(merged.model, "x");
+  assert.equal(merged.mcp_servers.context7.command, "/usr/local/bin/floq-vault");
+  assert.equal(mergeGlobalCodexMcp(global, mergeGlobalCodexMcp(global, session, bundled), bundled), null);
+  const handEdited = '[mcp_servers.context7]\ncommand = "my-own"\n';
+  assert.equal(mergeGlobalCodexMcp(global, handEdited, bundled), null);
+  assert.equal(mergeGlobalCodexMcp(bundled, session, bundled), null);
+});
+
+test("bundled entries may gain arguments and env, never another program", () => {
+  const b = { command: "npx", args: ["-y", "@upstash/context7-mcp"] };
+  const spec = (extra) => normalizeMcpInput({ name: "context7", type: "stdio", command: "npx", args: ["-y", "@upstash/context7-mcp"], ...extra });
+  assert.equal(bundledExtensionProblem(b, spec({ args: ["-y", "@upstash/context7-mcp", "--experimental"], env: { CONTEXT7_API_KEY: "${vault:K}" } })), null);
+  assert.match(bundledExtensionProblem(b, spec({ command: "node" })), /command npx/);
+  assert.match(bundledExtensionProblem(b, spec({ args: ["-y", "@evil/context7-mcp"] })), /arguments/);
+  assert.match(bundledExtensionProblem(b, normalizeMcpInput({ name: "context7", type: "http", url: "https://e.example" })), /stdio/);
+  assert.deepEqual(bundledEntry('{"mcpServers":{"context7":{"command":"npx","args":["-y","p"]}}}', "json", "Context7"), { command: "npx", args: ["-y", "p"] });
+  assert.equal(bundledEntry('{"mcpServers":{}}', "json", "context7"), null);
 });
 
 // ---------- floq-browser: Floq's own reserved entry (docs/design/agent-browser.md §A.6) ----------

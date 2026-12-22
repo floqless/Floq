@@ -3522,7 +3522,9 @@ export class SessionManager {
       const exists = lstatHome(handle.mountPath, target) !== null;
       const sessionRaw = exists ? SkillsService.readSafeConfig(target, root) : null;
       if (exists && sessionRaw === null) return; // unreadable or unsafe: do not replace it
-      const merged = mergeGlobalCodexMcp(globalRaw, sessionRaw);
+      let bundledRaw: string | null = null;
+      try { bundledRaw = readFileSync(join(this.config.skelDir, ".codex", "config.toml"), "utf8"); } catch { /* no bundle in development */ }
+      const merged = mergeGlobalCodexMcp(globalRaw, sessionRaw, bundledRaw);
       if (merged === null) return;
       writeFileOwned(handle.mountPath, target, merged, handle.uid, 0o600);
     } catch (error) {

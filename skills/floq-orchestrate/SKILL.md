@@ -174,7 +174,7 @@ floq mcp add NAME --dry-run -- npx -y @scope/some-mcp     # shows exactly what w
 floq mcp add NAME -- npx -y @scope/some-mcp               # lead only: installs it
 floq mcp add NAME --url https://example.com/mcp           # a remote HTTP server
 floq mcp add --json config.json                           # JSON copied from a server's docs (the only way to set env or headers)
-floq mcp remove NAME                                      # lead only; bundled servers such as context7 cannot be removed
+floq mcp remove NAME                                      # lead only; bundled servers such as context7 cannot be removed or swapped, but "mcp add --json" under the same name with the same command and leading args configures them (extra args, env from ${vault:NAME})
 floq secrets list                                         # names and descriptions only
 ```
 

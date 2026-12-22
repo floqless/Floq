@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import { spawn as spawnChild } from "node:child_process";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -5,7 +6,7 @@ import type pg from "pg";
 import { parse as parseToml } from "smol-toml";
 import type { Config } from "./config.js";
 import { HttpError, badRequest, conflict, forbidden, notFound } from "./errors.js";
-import { DEFAULT_LAUNCHER, MCP_FILE_SCRIPT, addToJsonConfig, describeMcp, specSecretNames, vaultUsage, type VaultLauncher, addToTomlConfig, mcpHelperError, normalizeMcpInput, removeFromJsonConfig, removeFromTomlConfig, sha256, isReservedMcpName, reconcileReservedMcp, type McpProvider, type McpServerSpec, type ReservedMcpState } from "./mcpConfig.js";
+import { DEFAULT_LAUNCHER, MCP_FILE_SCRIPT, addToJsonConfig, describeMcp, specSecretNames, vaultUsage, type VaultLauncher, addToTomlConfig, mcpHelperError, normalizeMcpInput, removeFromJsonConfig, removeFromTomlConfig, sha256, isReservedMcpName, reconcileReservedMcp, type McpProvider, type McpServerSpec, type ReservedMcpState, MAX_MCP_CONFIG_BYTES, replaceInJsonConfig, replaceInTomlConfig, bundledEntry, bundledExtensionProblem } from "./mcpConfig.js";
 import { safeRelative, type ShardHandle } from "./shard.js";
 import type { ShardService } from "./shards.js";
 
@@ -35,7 +36,6 @@ const MAX_LISTED_SKILL_BYTES = 64 * 1024;
 const MAX_SKILL_PACKAGE_FILES = 120;
 const MAX_SKILL_PACKAGE_BYTES = 512 * 1024;
 const MAX_SKILL_PACKAGE_FILE_BYTES = 64 * 1024;
-const MAX_MCP_CONFIG_BYTES = 256 * 1024;
 /** Floq's own skills: always installed, never deletable, even when PREINSTALL_SKILLS is off. */
 export const PROTECTED_SKILLS: readonly string[] = ["floq-orchestrate", "floq-vault", "floq-app-debug", "floq-setup"];
 const SAFE_SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -359,6 +359,9 @@ export function mergeSkillSources(bundled: SkillInfo[], home: SkillInfo[]): Skil
 /** Location prefix of plugin-published skills: `plugin:<id>/<folder>`. */
 export const PLUGIN_SKILL_PREFIX = "plugin:";
 
+/** Up to this many bytes are written in one helper run; larger files are staged in pieces of this size (argv is limited). */
+const MCP_INLINE_WRITE_BYTES = 768 * 1024;
+
 export class SkillsService {
   /** Skill folders plugins publish into the bundled scope: pluginId -> directory holding the skill folders, and the folders to expose. */
   private readonly pluginSkillRoots = new Map<string, { root: string; names: string[] }>();
@@ -563,7 +566,7 @@ export class SkillsService {
    * `floq skills create`: authors a skill from instructions (a SKILL.md is generated) or from a whole package of text files.
    * Same validation, limits and sandboxed write as the app; global or project scope; refuses duplicates and Floq's protected skills.
    */
-  async createSkill(userId: string, input: { scope?: unknown; projectId?: unknown; provider?: unknown; name?: unknown; description?: unknown; instructions?: unknown; files?: unknown; dryRun?: unknown }): Promise<{ skill: SkillInfo; files: Array<{ path: string; size: number }>; dryRun?: true }> {
+  async createSkill(userId: string, input: { scope?: unknown; projectId?: unknown; provider?: unknown; name?: unknown; description?: unknown; instructions?: unknown; files?: unknown; dryRun?: unknown }): Promise<{ skill: SkillInfo; files: Array<{ path: string; size: number }>; dryRun?: true; configuresBundled?: McpProvider[] }> {
     if (typeof input.name !== "string" || !SAFE_SKILL_NAME.test(input.name) || input.name.length > 64) throw badRequest("name must be a lowercase skill slug (letters, digits, hyphens)", "invalid_skill");
     const files = input.files !== undefined ? input.files : { "SKILL.md": this.buildSkillManifest(input).raw };
     return this.addSkillPackage(userId, { scope: input.scope === "global" ? "global" : "project", projectId: input.projectId, provider: input.provider, files, expectName: input.name, dryRun: input.dryRun === true });
@@ -661,7 +664,7 @@ export class SkillsService {
   private async editMcpFile(handle: ShardHandle, target: { cwd: string; parts: string[] }, transform: (raw: string | null) => string | null, dryRun = false): Promise<boolean> {
     const encode = (value: unknown) => Buffer.from(JSON.stringify(value), "utf8").toString("base64");
     for (let attempt = 0; attempt < 3; attempt++) {
-      const read = await this.runInSandbox(handle, target.cwd, MCP_FILE_SCRIPT, [encode({ op: "read", parts: target.parts })], "mcp_read_timeout", 600_000);
+      const read = await this.runInSandbox(handle, target.cwd, MCP_FILE_SCRIPT, [encode({ op: "read", parts: target.parts })], "mcp_read_timeout", Math.ceil(MAX_MCP_CONFIG_BYTES * 4 / 3) + 4_096);
       let raw: string | null = null;
       let expect = "absent";
       if (!(read.exitCode === 0 && read.output.includes("MCP_ABSENT"))) {
@@ -677,15 +680,41 @@ export class SkillsService {
       if (next === null || next === raw) return false;
       if (dryRun) return true;
       const body = Buffer.from(next, "utf8");
-      const chunks: string[] = [];
-      for (let offset = 0; offset < body.length; offset += 48 * 1024) chunks.push(body.subarray(offset, offset + 48 * 1024).toString("base64"));
-      const write = await this.runInSandbox(handle, target.cwd, MCP_FILE_SCRIPT, [encode({ op: "write", parts: target.parts, expect, bytes: body.length, chunks: chunks.length }), ...chunks], "mcp_write_timeout");
+      if (body.length > MAX_MCP_CONFIG_BYTES) throw mcpHelperError("MCP_TOO_LARGE");
+      const split = (from: number, to: number) => { const out: string[] = []; for (let offset = from; offset < to; offset += 48 * 1024) out.push(body.subarray(offset, Math.min(to, offset + 48 * 1024)).toString("base64")); return out; };
+      let write: { exitCode: number | undefined; output: string };
+      if (body.length <= MCP_INLINE_WRITE_BYTES) {
+        const chunks = split(0, body.length);
+        write = await this.runInSandbox(handle, target.cwd, MCP_FILE_SCRIPT, [encode({ op: "write", parts: target.parts, expect, bytes: body.length, chunks: chunks.length }), ...chunks], "mcp_write_timeout");
+      } else {
+        // One process's argv is limited (about 2 MiB on Linux), so a large file is staged in pieces and then swapped in with the same checks.
+        const token = randomBytes(12).toString("hex");
+        try {
+          for (let from = 0; from < body.length; from += MCP_INLINE_WRITE_BYTES) {
+            const chunks = split(from, Math.min(body.length, from + MCP_INLINE_WRITE_BYTES));
+            const staged = await this.runInSandbox(handle, target.cwd, MCP_FILE_SCRIPT, [encode({ op: "stage", parts: target.parts, token, offset: from, chunks: chunks.length }), ...chunks], "mcp_write_timeout");
+            if (staged.exitCode !== 0 || !staged.output.includes("MCP_STAGED")) throw mcpHelperError(staged.output, staged.exitCode);
+          }
+          write = await this.runInSandbox(handle, target.cwd, MCP_FILE_SCRIPT, [encode({ op: "write", parts: target.parts, expect, token, bytes: body.length, sha: sha256(body) })], "mcp_write_timeout");
+        } finally {
+          await this.runInSandbox(handle, target.cwd, MCP_FILE_SCRIPT, [encode({ op: "drop", parts: target.parts, token })], "mcp_write_timeout").catch(() => undefined);
+        }
+      }
       if (write.exitCode === 0 && write.output.includes("MCP_WRITTEN")) return true;
       if (write.exitCode === 0 && write.output.includes("MCP_GONE")) return false;
       if (write.output.includes("MCP_CHANGED")) continue;
       throw mcpHelperError(write.output, write.exitCode);
     }
     throw conflict("The MCP config kept changing while Floq updated it. Try again.", "mcp_config_busy");
+  }
+
+  /** The bundled (image) definition of a global server for one provider, or null when it is not bundled. */
+  private bundledMcp(provider: McpProvider, name: string): { command: string; args: string[] } | null {
+    try {
+      const root = realpathSync(this.config.skelDir);
+      const raw = SkillsService.readSafeConfig(join(root, provider === "claude" ? ".claude.json" : ".codex/config.toml"), root);
+      return raw === null ? null : bundledEntry(raw, provider === "claude" ? "json" : "toml", name);
+    } catch { return null; }
   }
 
   private mcpScope(input: { scope?: unknown }): "global" | "project" {
@@ -718,24 +747,39 @@ export class SkillsService {
       if (missing.length) throw badRequest("Vault secret " + missing.join(", ") + " does not exist. Create it first (Secrets page, or floq secrets add).", "mcp_secret_missing");
       if (spec.type === "http" && providers.includes("codex")) throw badRequest("Codex cannot read vault secrets for HTTP headers: its header helper runs without Floq's session credentials. Install this server for Claude Code only, or keep the header as plain text.", "mcp_secret_unsupported");
     }
-    if (input.dryRun === true) return { servers: [], restartRequired: true, installed, dryRun: true };
     try {
       return await this.withShardActivity(userId, async (handle) => {
         const targets = await this.mcpTargets(userId, handle, scope, input.projectId, providers);
-        if (scope === "global") {
-          const bundled = new Set(this.scanBundledMcp().servers.map((server) => `${server.provider}:${server.name.toLowerCase()}`));
-          for (const target of targets) if (bundled.has(`${target.provider}:${spec.name.toLowerCase()}`)) throw conflict(spec.name + " is bundled with Floq for " + target.provider + " and cannot be replaced", "mcp_protected");
+        // A server bundled with the image (for example context7) can be configured (extra args, env from the vault) but not
+        // replaced by another program or removed: the configured entry takes the bundled one's place in the home config.
+        const configures = new Set<McpProvider>();
+        if (scope === "global") for (const target of targets) {
+          const bundled = this.bundledMcp(target.provider, spec.name);
+          if (!bundled) continue;
+          const problem = bundledExtensionProblem(bundled, spec);
+          if (problem) throw conflict(spec.name + " is bundled with Floq for " + target.provider + ": you can add arguments or vault env values, but " + problem + ".", "mcp_protected");
+          configures.add(target.provider);
         }
-        const transformFor = (target: McpTarget) => (raw: string | null) => target.json ? addToJsonConfig(raw, spec, target.label, this.vaultLauncher) : addToTomlConfig(raw, spec, target.label, this.vaultLauncher);
+        const transformFor = (target: McpTarget) => (raw: string | null) => configures.has(target.provider)
+          ? (target.json ? replaceInJsonConfig(raw, spec, target.label, this.vaultLauncher) : replaceInTomlConfig(raw, spec, target.label, this.vaultLauncher))
+          : (target.json ? addToJsonConfig(raw, spec, target.label, this.vaultLauncher) : addToTomlConfig(raw, spec, target.label, this.vaultLauncher));
+        // Every check that needs the real files (size, malformed, duplicate, layout) runs here, also for a dry run.
         for (const target of targets) await this.editMcpFile(handle, target, transformFor(target), true);
-        const done: McpTarget[] = [];
+        const source = scope === "global" ? "home" : "project";
+        if (input.dryRun === true) return { servers: [], restartRequired: true as const, installed, dryRun: true as const, ...(configures.size ? { configuresBundled: [...configures] } : {}) };
+        const done: Array<{ target: McpTarget; before: string | null }> = [];
         try {
-          for (const target of targets) { await this.editMcpFile(handle, target, transformFor(target)); done.push(target); }
+          for (const target of targets) {
+            let before: string | null = null;
+            const transform = transformFor(target);
+            await this.editMcpFile(handle, target, (raw) => { before = raw; return transform(raw); });
+            done.push({ target, before });
+          }
         } catch (error) {
-          for (const target of done.reverse()) await this.editMcpFile(handle, target, (raw) => target.json ? removeFromJsonConfig(raw, spec.name, target.label) : removeFromTomlConfig(raw, spec.name, target.label)).catch(() => undefined);
+          // Undo what was written: a configured bundled entry gets its previous text back, a new entry is removed.
+          for (const { target, before } of done.reverse()) await this.editMcpFile(handle, target, (raw) => configures.has(target.provider) && before !== null ? before : target.json ? removeFromJsonConfig(raw, spec.name, target.label) : removeFromTomlConfig(raw, spec.name, target.label)).catch(() => undefined);
           throw error;
         }
-        const source = scope === "global" ? "home" : "project";
         return { servers: targets.map((target) => ({ ...sanitizeMcp(spec.name, target.provider, scope, source, spec.type, spec.command, spec.url), ...(secretNames.length ? { usesSecrets: true, secretNames } : {}) })), restartRequired: true as const, installed };
       });
     } catch (error) {

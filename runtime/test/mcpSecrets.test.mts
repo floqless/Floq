@@ -166,7 +166,7 @@ test("a new secret whose name is taken is a conflict: nothing is overwritten and
   assert.equal(h.configText(), "");
 });
 
-test("if writing the config fails, only the secrets created by this attempt are removed", async (t) => {
+test("a conflict in the config is found by the validation run, before any secret is created", async (t) => {
   const h = await harness(t, { existing: { KEEP_ME: "pre-existing" } });
   const first = await h.post("/v1/mcp", { scope: "global", providers: ["claude"], server: { name: "files", type: "stdio", command: "npx" } });
   assert.equal(first.status, 201);
@@ -177,10 +177,10 @@ test("if writing the config fails, only the secrets created by this attempt are 
   });
   assert.equal(r.status, 409);
   assert.equal(r.json.error.code, "mcp_exists");
-  assert.ok(!h.vaultRows.has("ONE_NEW"), "the secret created for the failed attempt is gone");
+  assert.ok(!h.vaultRows.has("ONE_NEW"), "no secret is created for a request that cannot succeed");
   assert.ok(h.vaultRows.has("KEEP_ME"), "a secret that existed before is never touched");
   assert.equal(h.configText(), before);
-  assert.ok(h.audits.some((a) => a[2] === "ONE_NEW" && a[3] === "create") && h.audits.some((a) => a[2] === "ONE_NEW" && a[3] === "delete"));
+  assert.ok(!h.audits.some((a) => a[2] === "ONE_NEW"));
 });
 
 test("a bad request creates no secrets at all (validated before anything is created)", async (t) => {

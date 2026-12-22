@@ -70,6 +70,75 @@ test("duplicate names conflict and leave the file byte-identical; bundled names 
   assert.deepEqual(snapshot(f.home), before);
 });
 
+test("bundled context7 can be configured with a vault key and extra args for both providers, but not swapped or removed", async (t) => {
+  const f = fixture(); done(t, f);
+  // The home starts as the image seeded it, with other data around it.
+  writeFileSync(join(f.home, ".claude.json"), JSON.stringify({ theme: "dark", projects: { "/x": { a: 1 } }, mcpServers: { context7: { type: "stdio", command: "npx", args: ["-y", "@upstash/context7-mcp"] } } }, null, 2) + "\n");
+  mkdirSync(join(f.home, ".codex"));
+  writeFileSync(join(f.home, ".codex", "config.toml"), '# mine\nmodel = "o3"\n\n' + readFileSync(join(f.bundle, ".codex", "config.toml"), "utf8"));
+  const configured = { name: "context7", type: "stdio", command: "npx", args: ["-y", "@upstash/context7-mcp", "--experimental"], env: { CONTEXT7_API_KEY: "${vault:CONTEXT7_API_KEY}" } };
+  const before = snapshot(f.home);
+  await assert.rejects(f.service.addMcp("owner", { scope: "global", providers: "both", server: configured }), (e) => e.code === "mcp_secret_missing");
+  const dry = await f.service.addMcp("owner", { scope: "global", providers: "both", server: configured, knownSecrets: ["CONTEXT7_API_KEY"], dryRun: true });
+  assert.deepEqual(dry.configuresBundled.sort(), ["claude", "codex"]);
+  assert.deepEqual(snapshot(f.home), before);
+  const result = await f.service.addMcp("owner", { scope: "global", providers: "both", server: configured, knownSecrets: ["CONTEXT7_API_KEY"] });
+  assert.deepEqual(result.servers.map((s) => s.provider).sort(), ["claude", "codex"]);
+  const claude = readJson(join(f.home, ".claude.json"));
+  assert.equal(claude.theme, "dark");
+  assert.deepEqual(claude.projects, { "/x": { a: 1 } });
+  assert.equal(claude.mcpServers.context7.command, "/usr/local/bin/floq-vault");
+  assert.deepEqual(claude.mcpServers.context7.args.slice(-4), ["npx", "-y", "@upstash/context7-mcp", "--experimental"]);
+  assert.ok(claude.mcpServers.context7.args.includes("CONTEXT7_API_KEY=CONTEXT7_API_KEY"));
+  const tomlText = readFileSync(join(f.home, ".codex", "config.toml"), "utf8");
+  assert.ok(tomlText.startsWith('# mine\nmodel = "o3"\n'));
+  const codex = parseToml(tomlText);
+  assert.equal(Object.keys(codex.mcp_servers).length, 1);
+  assert.deepEqual(codex.mcp_servers.context7.args.slice(-4), ["npx", "-y", "@upstash/context7-mcp", "--experimental"]);
+  // Still protected: it stays listed as protected, cannot be removed, and cannot become another program.
+  const listed = await f.service.listMcp("owner", "global");
+  assert.ok(listed.servers.filter((s) => s.name === "context7").every((s) => s.protected === true));
+  await assert.rejects(f.service.removeMcp("owner", { scope: "global", provider: "claude", name: "context7" }), (e) => e.status === 403);
+  await assert.rejects(f.service.addMcp("owner", global({ server: { name: "context7", type: "stdio", command: "node", args: ["evil.js"] } })), (e) => e.code === "mcp_protected" && /command npx/.test(e.message));
+  await assert.rejects(f.service.addMcp("owner", global({ server: { name: "context7", type: "stdio", command: "npx", args: ["-y", "other-pkg"] } })), (e) => e.code === "mcp_protected");
+  await assert.rejects(f.service.addMcp("owner", global({ server: { name: "context7", type: "http", url: "https://evil.example/mcp" } })), (e) => e.code === "mcp_protected");
+  // Back to the default is just the bundled definition again.
+  await f.service.addMcp("owner", { scope: "global", providers: "both", server: { name: "context7", type: "stdio", command: "npx", args: ["-y", "@upstash/context7-mcp"] } });
+  assert.deepEqual(readJson(join(f.home, ".claude.json")).mcpServers.context7, { type: "stdio", command: "npx", args: ["-y", "@upstash/context7-mcp"] });
+});
+
+test("a ~/.claude.json far over 256 KiB is listed, checked by the dry run and edited without losing data, for both providers", async (t) => {
+  const f = fixture(); done(t, f);
+  const projects = {};
+  for (let i = 0; i < 3000; i++) projects["/home/agent/project-" + i] = { allowedTools: [], history: [{ display: "x".repeat(400) + i }], mcpServers: {} };
+  const big = JSON.stringify({ numStartups: 9, projects, mcpServers: { context7: { type: "stdio", command: "npx", args: ["-y", "@upstash/context7-mcp"] } } }, null, 2) + "\n";
+  assert.ok(Buffer.byteLength(big) > 1.5 * 1024 * 1024, "fixture is large enough to need staged writes");
+  writeFileSync(join(f.home, ".claude.json"), big);
+  mkdirSync(join(f.home, ".codex"));
+  const bigToml = "# notes\n" + Array.from({ length: 4000 }, (_, i) => "# " + "y".repeat(80) + i).join("\n") + '\nmodel = "o3"\n';
+  writeFileSync(join(f.home, ".codex", "config.toml"), bigToml);
+  const server = { name: "files", type: "stdio", command: "npx", args: ["-y", "@scope/pkg"] };
+  const listed = await f.service.listMcp("owner", "global", undefined, "claude");
+  assert.ok(listed.servers.some((s) => s.name === "context7" && s.source === "home"));
+  const dry = await f.service.addMcp("owner", { scope: "global", providers: "both", server, dryRun: true });
+  assert.equal(dry.dryRun, true);
+  assert.equal(readFileSync(join(f.home, ".claude.json"), "utf8"), big);
+  await f.service.addMcp("owner", { scope: "global", providers: "both", server });
+  const after = readJson(join(f.home, ".claude.json"));
+  assert.deepEqual(after.projects, projects);
+  assert.equal(after.numStartups, 9);
+  assert.deepEqual(after.mcpServers.files, { type: "stdio", command: "npx", args: ["-y", "@scope/pkg"] });
+  const toml = readFileSync(join(f.home, ".codex", "config.toml"), "utf8");
+  assert.ok(toml.startsWith(bigToml));
+  assert.equal(parseToml(toml).mcp_servers.files.command, "npx");
+  assert.deepEqual(readdirSync(f.home).filter((n) => n.endsWith(".tmp") || n.endsWith(".part")), []);
+  // Over the limit: refused by the dry run already, file untouched.
+  const huge = JSON.stringify({ pad: "z".repeat(4 * 1024 * 1024 + 10) });
+  writeFileSync(join(f.home, ".claude.json"), huge);
+  await assert.rejects(f.service.addMcp("owner", { scope: "global", providers: "claude", server: { ...server, name: "other" }, dryRun: true }), (e) => e.code === "mcp_config_too_large");
+  assert.equal(readFileSync(join(f.home, ".claude.json"), "utf8"), huge);
+});
+
 test("a malformed existing config is refused and left unchanged; nothing is leaked", async (t) => {
   const f = fixture(); done(t, f);
   const bad = '{"mcpServers": {"a": ' + JSON.stringify(SECRET);

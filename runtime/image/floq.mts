@@ -114,6 +114,7 @@ Commands:
   floq mcp add NAME --url URL [options]   |   floq mcp add NAME [options] -- COMMAND [ARGS...]
   floq mcp add --json FILE|- [--name NAME] [options]       (JSON from docs; "-" reads stdin; the only way to set env/headers; a value of "\${vault:NAME}" reads that vault secret)
       options: [--provider claude|codex|both] [--project [UUID] | --global] [--dry-run] [--allow-plaintext]
+      a bundled server (context7) is configured, not duplicated: add it under its own name with the same command and leading args, plus extra args (e.g. --experimental) and env such as CONTEXT7_API_KEY="\${vault:CONTEXT7_API_KEY}"; it stays protected
   floq mcp remove NAME [--provider claude|codex] [--project [UUID] | --global]
   floq secret list                       names of the vault secrets available to this agent (those the user exposed as env)
   floq secret get NAME                   print one such value (never echo or commit it)
@@ -1065,6 +1066,8 @@ switch (command) {
       }
       const r = await call<ScopeResponse & { dryRun: boolean; installed: McpReview; servers: { provider: string }[] }>("mcp/add", { ...body, ...scope, providers, dryRun: named["dry-run"] === true, allowPlaintext: named["allow-plaintext"] === true });
       console.log(formatMcpReview(r.installed, r));
+      const bundled = (r as { configuresBundled?: string[] }).configuresBundled;
+      if (bundled?.length) console.log("configures the server bundled with Floq for: " + bundled.join(", ") + " (it stays protected: same program, extra args and env only)");
       if (r.dryRun) console.log("dry run: nothing was changed");
       else {
         console.log("installed for: " + r.servers.map((server) => server.provider).join(", "));

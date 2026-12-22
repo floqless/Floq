@@ -8,7 +8,11 @@ import { HttpError, badRequest, conflict } from "./errors.js";
  * Nothing here touches the filesystem: the edits are computed on text and written by the sandboxed helper below.
  * No error produced here ever contains a value from the user's env/headers or a raw parser message.
  */
-export const MAX_MCP_CONFIG_BYTES = 256 * 1024;
+/**
+ * Largest config file Floq reads or rewrites. Claude keeps its whole state in ~/.claude.json (project history, caches), so a
+ * long-used home easily passes a few hundred KiB; the file is still edited structurally and written atomically at any size.
+ */
+export const MAX_MCP_CONFIG_BYTES = 4 * 1024 * 1024;
 export type McpProvider = "claude" | "codex";
 export interface McpServerSpec {
   name: string;
@@ -214,7 +218,7 @@ function claudeEntry(spec: McpServerSpec, launcher: VaultLauncher): Record<strin
 }
 
 const malformed = (what: string) => badRequest(what + " could not be read, so Floq did not change it. Fix or remove the file by hand and try again.", "mcp_config_malformed");
-const tooLarge = () => badRequest("That MCP config is too large to edit safely (over 256 KiB).", "mcp_config_too_large");
+const tooLarge = () => badRequest("That MCP config is too large to edit safely (over " + MAX_MCP_CONFIG_BYTES / 1024 / 1024 + " MiB).", "mcp_config_too_large");
 
 function parseJsonConfig(raw: string | null, label: string): { root: Record<string, unknown>; servers: Record<string, unknown> | undefined } {
   if (raw === null || raw.trim() === "") return { root: {}, servers: undefined };
@@ -251,6 +255,40 @@ export function removeFromJsonConfig(raw: string | null, name: string, label: st
   if (!servers || !Object.prototype.hasOwnProperty.call(servers, name)) return null;
   delete servers[name];
   return serializeJson(root, raw);
+}
+
+/** Sets the entry with exactly this name (adding or replacing it); every other key of the file is kept. A same name in another letter case is refused. */
+export function replaceInJsonConfig(raw: string | null, spec: McpServerSpec, label: string, launcher: VaultLauncher = DEFAULT_LAUNCHER): string {
+  if (raw !== null && Buffer.byteLength(raw, "utf8") > MAX_MCP_CONFIG_BYTES) throw tooLarge();
+  const { root, servers } = parseJsonConfig(raw, label);
+  if (Object.keys(servers ?? {}).some((key) => key !== spec.name && key.toLowerCase() === spec.name.toLowerCase())) throw conflict("An MCP server named " + spec.name + " exists there in another letter case", "mcp_exists");
+  root.mcpServers = { ...(servers ?? {}), [spec.name]: claudeEntry(spec, launcher) };
+  return serializeJson(root, raw);
+}
+
+/**
+ * A bundled server (shipped in the image, for example context7) may be configured but not replaced: the result must start the
+ * same program with the same leading arguments. Extra arguments (for example --experimental) and env values are allowed;
+ * an env value that looks secret must come from the vault, which the normal plain-text check already enforces.
+ */
+export function bundledExtensionProblem(bundled: { command: string; args: string[] }, spec: McpServerSpec): string | null {
+  if (spec.type !== "stdio") return "it must stay a stdio server";
+  if (spec.command !== bundled.command) return "it must keep the command " + bundled.command;
+  if (spec.args.length < bundled.args.length || bundled.args.some((arg, i) => spec.args[i] !== arg)) return "its arguments must start with " + bundled.args.join(" ");
+  return null;
+}
+
+/** The command and args of one entry in a bundled (image) config, or null. Only plain stdio entries qualify. */
+export function bundledEntry(raw: string | null, kind: "json" | "toml", name: string): { command: string; args: string[] } | null {
+  try {
+    const servers = kind === "json" ? parseJsonConfig(raw, "bundle").servers : tomlServers(parseTomlConfig(raw, "bundle"), "bundle");
+    const key = Object.keys(servers ?? {}).find((k) => k.toLowerCase() === name.toLowerCase());
+    const entry = key ? (servers as Record<string, unknown>)[key] : undefined;
+    if (!entry || typeof entry !== "object") return null;
+    const { command, args } = entry as { command?: unknown; args?: unknown };
+    if (typeof command !== "string" || (args !== undefined && (!Array.isArray(args) || args.some((a) => typeof a !== "string")))) return null;
+    return { command, args: (args as string[] | undefined) ?? [] };
+  } catch { return null; }
 }
 
 // ---------- Codex (TOML) ----------
@@ -366,6 +404,14 @@ export function removeFromTomlConfig(raw: string | null, name: string, label: st
   return next;
 }
 
+/** Adds or replaces the server with exactly this name, keeping the rest of the file (comments included). */
+export function replaceInTomlConfig(raw: string | null, spec: McpServerSpec, label: string, launcher: VaultLauncher = DEFAULT_LAUNCHER): string {
+  const servers = tomlServers(parseTomlConfig(raw, label), label);
+  if (Object.keys(servers ?? {}).some((key) => key !== spec.name && key.toLowerCase() === spec.name.toLowerCase())) throw conflict("An MCP server named " + spec.name + " exists there in another letter case", "mcp_exists");
+  const without = servers && Object.prototype.hasOwnProperty.call(servers, spec.name) ? removeFromTomlConfig(raw, spec.name, label) : raw;
+  return addToTomlConfig(without, spec, label, launcher);
+}
+
 function parseTomlConfigSafe(raw: string): Plain | null {
   try { return parseToml(raw) as Plain; } catch { return null; }
 }
@@ -381,11 +427,24 @@ function canonical(value: unknown): unknown {
  * Returns the session config text with the global servers it does not already define appended, or null when
  * nothing changes or either file cannot be handled safely. Only `mcp_servers` is copied, never other settings.
  */
-export function mergeGlobalCodexMcp(globalRaw: string, sessionRaw: string | null): string | null {
+export function mergeGlobalCodexMcp(globalRaw: string, sessionRaw: string | null, bundledRaw: string | null = null): string | null {
   try {
     if (Buffer.byteLength(globalRaw, "utf8") > MAX_MCP_CONFIG_BYTES || (sessionRaw !== null && Buffer.byteLength(sessionRaw, "utf8") > MAX_MCP_CONFIG_BYTES)) return null;
     const global = tomlServers(parseToml(globalRaw) as Plain, "global");
     if (!global) return null;
+    // A bundled server the user configured globally (for example context7 with a vault key): a session that still has the image's
+    // untouched default gets the configured version. A session entry that differs from the default is a hand edit and is kept.
+    const bundled = bundledRaw ? tomlServers(parseToml(bundledRaw) as Plain, "bundle") ?? {} : {};
+    let changed = false;
+    for (const [name, table] of Object.entries(bundled)) {
+      const mine = global[name];
+      const theirs = sessionRaw ? tomlServers(parseToml(sessionRaw) as Plain, "session")?.[name] : undefined;
+      if (!mine || theirs === undefined || sameJson(mine, table) || !sameJson(theirs, table) || typeof mine !== "object" || Array.isArray(mine)) continue;
+      const without = removeFromTomlConfig(sessionRaw, name, "session");
+      if (without === null) continue;
+      sessionRaw = (without.endsWith("\n") || without === "" ? without : without + "\n") + (without.trim() ? "\n" : "") + renderTomlTable(["mcp_servers", name], mine as Plain);
+      changed = true;
+    }
     const session = sessionRaw === null || sessionRaw.trim() === "" ? {} : (parseToml(sessionRaw) as Plain);
     const have = tomlServers(session, "session") ?? {};
     const present = new Set(Object.keys(have).map((key) => key.toLowerCase()));
@@ -394,7 +453,7 @@ export function mergeGlobalCodexMcp(globalRaw: string, sessionRaw: string | null
       if (present.has(name.toLowerCase()) || !table || typeof table !== "object" || Array.isArray(table)) continue;
       blocks.push(renderTomlTable(["mcp_servers", name], table as Plain));
     }
-    if (!blocks.length) return null;
+    if (!blocks.length) return changed ? sessionRaw : null;
     const base = sessionRaw === null || sessionRaw.trim() === "" ? "" : sessionRaw.endsWith("\n") ? sessionRaw + "\n" : sessionRaw + "\n\n";
     const next = base + blocks.join("\n");
     const check = parseToml(next) as Plain;
@@ -445,7 +504,7 @@ export const MCP_FILE_SCRIPT = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const MAX = 262144;
+const MAX = 4194304;
 const fail = (code) => { process.stderr.write(code); process.exitCode = 1; };
 const NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
 let tmp = null;
@@ -489,6 +548,38 @@ try {
   const now = current();
   if (payload.op === "read") {
     process.stdout.write(now ? "MCP_FILE:" + hash(now) + ":" + now.buffer.toString("base64") : "MCP_ABSENT");
+  } else if (payload.op === "stage" || payload.op === "drop") {
+    // Large files arrive in several runs (one argv list is limited): each run appends to a private staging file next to the target.
+    if (!/^[0-9a-f]{24}$/.test(String(payload.token))) throw new Error("UNSAFE");
+    const staged = path.join(dir, "." + name + "." + payload.token + ".part");
+    if (payload.op === "drop") { try { fs.unlinkSync(staged); } catch {} process.stdout.write("MCP_DROPPED"); process.exit(0); }
+    const chunks = process.argv.slice(2).map((chunk) => Buffer.from(chunk, "base64"));
+    const contents = Buffer.concat(chunks);
+    if (!Number.isSafeInteger(payload.offset) || chunks.length !== payload.chunks || payload.offset + contents.length > MAX) throw new Error("UNSAFE");
+    const fd = fs.openSync(staged, payload.offset === 0 ? fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NOFOLLOW : fs.constants.O_WRONLY | fs.constants.O_APPEND | NOFOLLOW, 0o600);
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.size !== payload.offset) throw new Error("UNSAFE");
+      let offset = 0;
+      while (offset < contents.length) offset += fs.writeSync(fd, contents, offset, contents.length - offset);
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    process.stdout.write("MCP_STAGED");
+  } else if (payload.op === "write" && payload.token !== undefined) {
+    if (!/^[0-9a-f]{24}$/.test(String(payload.token)) || !/^[0-9a-f]{64}$/.test(String(payload.sha))) throw new Error("UNSAFE");
+    tmp = path.join(dir, "." + name + "." + payload.token + ".part");
+    if (hash(now) !== payload.expect) throw new Error("CHANGED");
+    const fd = fs.openSync(tmp, fs.constants.O_RDWR | NOFOLLOW);
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.size !== payload.bytes || st.size > MAX) throw new Error("UNSAFE");
+      if (crypto.createHash("sha256").update(fs.readFileSync(fd)).digest("hex") !== payload.sha) throw new Error("UNSAFE");
+      fs.fchmodSync(fd, now ? now.mode : 0o600);
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+    tmp = null;
+    process.stdout.write("MCP_WRITTEN");
   } else if (payload.op === "write") {
     if (hash(now) !== payload.expect) throw new Error("CHANGED");
     const chunks = process.argv.slice(2).map((chunk) => Buffer.from(chunk, "base64"));
