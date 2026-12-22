@@ -1,26 +1,26 @@
 /**
  * "Update runtime" inside Docker, with no platform API: the runtime talks to the Docker Engine through the socket that
  * docker-compose.yml mounts at DOCKER_SOCK (under /run, which agent sandboxes replace with a tmpfs, and owned by root, so
- * agents never reach it). The runtime starts a short-lived helper container from its own image; the helper clones the
- * release tag, rebuilds the runtime image under the same name, then recreates the runtime container with its exact
- * config (env, volumes, networks, labels). If the new container fails to start, the old one is put back.
+ * agents never reach it). The runtime starts a short-lived helper container from its own image; the helper pulls the
+ * image published for that release (.github/workflows/release-runtime.yml; nothing is compiled on this server), then
+ * recreates the runtime container with its exact config (env, volumes, networks, labels). If the new container fails to
+ * start, the old one is put back.
  */
 import { request } from "node:http";
-import { spawn, execFileSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
+import { conflict } from "./errors.js";
 
 export const DOCKER_SOCK = "/run/floq-docker.sock";
 const API = "/v1.44";
 
 interface DockerRes { status: number; body: string }
 
-export function dockerRequest(method: string, path: string, body?: unknown, opts: { tar?: NodeJS.ReadableStream; timeoutMs?: number } = {}): Promise<DockerRes> {
+export function dockerRequest(method: string, path: string, body?: unknown, opts: { timeoutMs?: number } = {}): Promise<DockerRes> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = {};
-    if (opts.tar) headers["Content-Type"] = "application/x-tar";
-    else if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (body !== undefined) headers["Content-Type"] = "application/json";
     const req = request({ socketPath: DOCKER_SOCK, path: API + path, method, headers, timeout: opts.timeoutMs ?? 60_000 }, (res) => {
       let data = "";
       res.setEncoding("utf8");
@@ -29,12 +29,11 @@ export function dockerRequest(method: string, path: string, body?: unknown, opts
     });
     req.on("timeout", () => req.destroy(new Error(`Docker ${method} ${path} timed out`)));
     req.on("error", reject);
-    if (opts.tar) opts.tar.pipe(req);
-    else req.end(body === undefined ? undefined : JSON.stringify(body));
+    req.end(body === undefined ? undefined : JSON.stringify(body));
   });
 }
 
-export async function dockerOk(method: string, path: string, body?: unknown, opts?: { tar?: NodeJS.ReadableStream; timeoutMs?: number }): Promise<string> {
+export async function dockerOk(method: string, path: string, body?: unknown, opts?: { timeoutMs?: number }): Promise<string> {
   const r = await dockerRequest(method, path, body, opts);
   if (r.status >= 300) throw new Error(`Docker ${method} ${path.split("?")[0]} answered ${r.status}: ${r.body.slice(0, 300)}`);
   return r.body;
@@ -56,9 +55,35 @@ interface Inspect {
   Mounts?: { Source: string; Destination: string }[];
 }
 
+const RELEASE_TAG = /^v?\d+\.\d+\.\d+$/;
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+
+/** The image a release publishes: floqless/Floq v1.2.3 -> ghcr.io/floqless/floq-runtime:1.2.3. */
+export function releaseImage(repo: string, tag: string): string {
+  if (!REPO.test(repo) || !RELEASE_TAG.test(tag)) throw new Error("invalid release");
+  return `ghcr.io/${repo.toLowerCase()}-runtime:${tag.replace(/^v/, "")}`;
+}
+
+/** Docker answers a failed pull with 200 and an error line in the progress stream. */
+export function assertPulled(progress: string): void {
+  for (const line of progress.split("\n")) {
+    if (!line.trim()) continue;
+    let msg: { error?: string };
+    try { msg = JSON.parse(line); } catch { continue; }
+    if (msg.error) throw new Error("image pull failed: " + msg.error.slice(0, 300));
+  }
+}
+
+export async function pullImage(repo: string, tag: string, timeoutMs = 15 * 60_000): Promise<void> {
+  assertPulled(await dockerOk("POST", `/images/create?fromImage=${enc(repo)}&tag=${enc(tag)}`, undefined, { timeoutMs }));
+}
+
 /** Started by the runtime: launch the helper and return; the helper stops this container when the new image is ready. */
 export async function startDockerSelfUpdate(repo: string, tag: string): Promise<string> {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^v?\d+\.\d+\.\d+$/.test(tag)) throw new Error("invalid release");
+  const image = releaseImage(repo, tag);
+  // A release appears a few minutes before its image: say so now instead of failing inside the helper, where nobody sees it.
+  const published = await dockerRequest("GET", `/distribution/${image}/json`);
+  if (published.status !== 200) throw conflict(`The image of ${tag} (${image}) is not available yet. It is published a few minutes after the release: try again shortly.`, "image_not_ready");
   const self = JSON.parse(await dockerOk("GET", `/containers/${enc(hostname())}/json`)) as Inspect;
   const sock = self.Mounts?.find((m) => m.Destination === DOCKER_SOCK)?.Source;
   if (!sock) throw new Error(`the Docker socket is not mounted at ${DOCKER_SOCK}`);
@@ -66,12 +91,13 @@ export async function startDockerSelfUpdate(repo: string, tag: string): Promise<
   const created = JSON.parse(await dockerOk("POST", `/containers/create?name=${name}`, {
     Image: self.Image,
     Entrypoint: [process.execPath, fileURLToPath(import.meta.url)],
-    Cmd: [self.Id, repo, tag, self.Config.Image],
+    Cmd: [self.Id, image],
+    Healthcheck: { Test: ["NONE"] },
     Labels: { "app.floq.updater": "1" },
     HostConfig: { AutoRemove: true, Binds: [`${sock}:${DOCKER_SOCK}`], NetworkMode: "bridge" },
   })) as { Id: string };
   await dockerOk("POST", `/containers/${created.Id}/start`);
-  return `Updating to ${tag}: building the new image, then the runtime restarts by itself (a few minutes).`;
+  return `Updating to ${tag}: downloading ${image}, then the runtime restarts by itself.`;
 }
 
 /** Highest x.y.z tag among recent releases (prereleases included; Floq publishes them as such). */
@@ -84,18 +110,6 @@ export async function latestReleaseTag(repo: string): Promise<string | null> {
   const key = (t: string) => t.replace(/^v/, "").split(".").map(Number);
   tags.sort((a, b) => { const x = key(a), y = key(b); return y[0] - x[0] || y[1] - x[1] || y[2] - x[2]; });
   return tags[0] ?? null;
-}
-
-async function build(src: string, image: string): Promise<void> {
-  const tar = spawn("tar", ["-C", src, "-c", "."], { stdio: ["ignore", "pipe", "inherit"] });
-  const out = await dockerOk("POST", `/build?t=${enc(image)}&rm=1&forcerm=1`, undefined, { tar: tar.stdout, timeoutMs: 60 * 60_000 });
-  for (const line of out.split("\n")) {
-    if (!line.trim()) continue;
-    let msg: { error?: string; stream?: string };
-    try { msg = JSON.parse(line); } catch { continue; }
-    if (msg.error) throw new Error("image build failed: " + msg.error.slice(0, 500));
-    if (msg.stream?.trim()) process.stdout.write(msg.stream);
-  }
 }
 
 async function recreate(oldId: string, image: string): Promise<void> {
@@ -126,18 +140,13 @@ async function recreate(oldId: string, image: string): Promise<void> {
   await dockerRequest("DELETE", `/containers/${oldId}?force=1`).catch(() => {});
 }
 
-/** Helper entry: node selfUpdate.js <containerId> <owner/repo> <tag> <imageName> */
-async function helperMain([oldId, repo, tag, image]: string[]): Promise<void> {
-  if (!/^[0-9a-f]{12,64}$/.test(oldId) || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^v?\d+\.\d+\.\d+$/.test(tag) || !/^[\w./:@-]+$/.test(image)) throw new Error("bad arguments");
-  const src = `/tmp/floq-src-${Date.now()}`;
-  try {
-    execFileSync("git", ["clone", "--depth", "1", "--branch", tag, `https://github.com/${repo}.git`, src], { stdio: "inherit", timeout: 10 * 60_000 });
-    await build(`${src}/runtime`, image);
-  } finally {
-    rmSync(src, { recursive: true, force: true });
-  }
+/** Helper entry: node selfUpdate.js <containerId> <image:tag> */
+async function helperMain([oldId, image]: string[]): Promise<void> {
+  if (!/^[0-9a-f]{12,64}$/.test(oldId) || !/^ghcr\.io\/[\w.-]+\/[\w.-]+:\d+\.\d+\.\d+$/.test(image)) throw new Error("bad arguments");
+  const i = image.lastIndexOf(":");
+  await pullImage(image.slice(0, i), image.slice(i + 1), 60 * 60_000);
   await recreate(oldId, image);
-  console.log(`Floq runtime updated to ${tag}.`);
+  console.log(`Floq runtime now runs ${image}.`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

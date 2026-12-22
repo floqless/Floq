@@ -208,7 +208,7 @@ export class UpdateService {
     ];
   }
 
-  /** Docker: start the updater container; it rebuilds the image from the newest release and swaps this container. */
+  /** Docker: start the updater container; it pulls the newest release's published image and swaps this container. */
   private async applyDocker(actorId: string, live: number, force: boolean) {
     this.applying = "runtime";
     try {

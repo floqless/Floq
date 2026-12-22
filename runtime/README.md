@@ -4,12 +4,12 @@ Cloud runtime that runs Claude Code and Codex CLI sessions inside a container, e
 
 ## Deploy on Dokploy
 
-1. Create a **Compose** service, source = this repo, compose path `runtime/docker-compose.yml`.
+1. Create a **Compose** service, source = `floqless/Floq` branch `main`, compose path `runtime/docker-compose.yml`. The repo only supplies the compose file and the seccomp profile: the runtime itself is the published image, `latest` unless you pin `FLOQ_VERSION`. Turn **Auto Deploy** off: a push to `main` happens before its image exists, so deploy (or use Update runtime) after the release's "Release runtime image" workflow finishes.
 2. Environment tab: paste `.env.example` and fill every secret (commands are in the comments). Set `BETTER_AUTH_URL` to your public https URL and `FLOQ_BOOTSTRAP_ADMIN_EMAIL` for the first account (no password in env; read the one-time setup token from the logs: see First run).
 3. Domains tab: service `runtime`, port `8787`, HTTPS on. Do not add host ports.
 4. Deploy. Postgres (`db`) starts first. Runtime startup applies the checked-in Prisma migrations to the isolated `collaboration` schema, then runs the existing idempotent app bootstrap and Better Auth migrations. The database role needs permission to create that schema and its tables.
 5. In Floq point the runtime URL at your domain and sign in.
-6. Updates: Settings › Runtime › Updates › **Update runtime** rebuilds the runtime from the newest GitHub release and swaps its container in place (same env, volumes, networks); if the new container does not start, the old one comes back. It uses the Docker socket that `docker-compose.yml` mounts at `/run/floq-docker.sock` (hidden from agent sandboxes); remove that volume to disable in-app updates. `FLOQ_UPDATE_RUNTIME_COMMAND` (JSON argv) overrides it with your own deploy script.
+6. Updates: Settings › Runtime › Updates › **Update runtime** downloads the image published for the newest release (`ghcr.io/floqless/floq-runtime:<version>`; nothing is compiled on the server) and swaps the container in place (same env, volumes, networks); if the new container does not start, the old one comes back. It uses the Docker socket that `docker-compose.yml` mounts at `/run/floq-docker.sock` (hidden from agent sandboxes); remove that volume to disable in-app updates. `FLOQ_UPDATE_RUNTIME_COMMAND` (JSON argv) overrides it with your own deploy script.
 
 ## First run (admin account)
 

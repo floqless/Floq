@@ -1,0 +1,9 @@
+# Development override: build the runtime image from this checkout instead of pulling the published one. From the repo root:
+#   docker compose --project-directory . -f runtime/docker-compose.yml -f runtime/docker-compose.build.yml up -d --build
+services:
+  runtime:
+    build:
+      context: ./runtime
+      dockerfile: Dockerfile
+    image: floq-runtime:dev
+    pull_policy: build

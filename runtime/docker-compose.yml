@@ -1,4 +1,6 @@
-# Dokploy-ready: deploy as a "Docker Compose" service (build context = this folder).
+# Dokploy-ready: deploy as a "Docker Compose" service. The runtime is the published image ghcr.io/floqless/floq-runtime
+# (one per release, amd64 + arm64); nothing is compiled on the server. To build from source instead, add the override:
+#   docker compose --project-directory . -f runtime/docker-compose.yml -f runtime/docker-compose.build.yml up -d --build
 # Set the variables below in Dokploy > Environment. Do NOT publish host ports:
 # in Dokploy > Domains add a domain for service `runtime`, container port 8787,
 # HTTPS on (Let's Encrypt). Traefik proxies WebSocket upgrades automatically.
@@ -161,10 +163,9 @@ services:
         max-file: "3"
 
   runtime:
-    build:
-      context: ./runtime
-      dockerfile: Dockerfile
-    image: floq-runtime:latest
+    # Leave FLOQ_VERSION unset to follow the newest release on every deploy; set it (e.g. 1.0.99) only to pin one.
+    image: ghcr.io/floqless/floq-runtime:${FLOQ_VERSION:-latest}
+    pull_policy: always
     restart: unless-stopped
     depends_on:
       db:
@@ -238,7 +239,7 @@ services:
       - wahakey:/var/lib/floq/whatsapp
       # Downloaded embedding models survive image rebuilds.
       - embeddings3:/var/lib/floq/embeddings
-      # In-app "Update runtime" (Settings > Runtime > Updates): the runtime rebuilds itself from the newest release and
+      # In-app "Update runtime" (Settings > Runtime > Updates): the runtime downloads the newest release's image and
       # swaps its own container through the Docker Engine. Mounted under /run, which agent sandboxes replace with an
       # empty tmpfs, and root-only on the host, so agents cannot reach it. Remove this line to turn in-app updates off.
       - /var/run/docker.sock:/run/floq-docker.sock

@@ -11,7 +11,7 @@ import type pg from "pg";
 import { HttpError, badRequest, conflict } from "./errors.js";
 import { log } from "./logger.js";
 import { compareVersions, isNewer, type UpdateItem } from "./updates.js";
-import { dockerOk, dockerRequest, dockerSelfUpdateAvailable } from "./selfUpdate.js";
+import { dockerOk, dockerRequest, dockerSelfUpdateAvailable, pullImage } from "./selfUpdate.js";
 
 export const WHATSAPP_PLUGIN_ID = "waha";
 export const WAHA_IMAGE = "devlikeapro/waha";
@@ -214,15 +214,7 @@ export function engineDocker(): WahaDocker {
       const hit = list.find((c) => !(c.Names ?? []).some((n) => n.includes("-floq-old-")));
       return hit ? inspect(hit.Id) : null;
     },
-    async pull(repo, tag) {
-      const out = await dockerOk("POST", `/images/create?fromImage=${enc(repo)}&tag=${enc(tag)}`, undefined, { timeoutMs: 15 * 60_000 });
-      for (const line of out.split("\n")) {
-        if (!line.trim()) continue;
-        let msg: { error?: string };
-        try { msg = JSON.parse(line); } catch { continue; }
-        if (msg.error) throw new Error("image pull failed: " + msg.error.slice(0, 300));
-      }
-    },
+    pull: (repo, tag) => pullImage(repo, tag),
     async stop(id) { const r = await dockerRequest("POST", `/containers/${enc(id)}/stop?t=30`, undefined, { timeoutMs: 90_000 }); if (r.status >= 300 && r.status !== 304) throw new Error(`Docker stop answered ${r.status}`); },
     async rename(id, name) { await dockerOk("POST", `/containers/${enc(id)}/rename?name=${enc(name)}`); },
     async createLike(old, image, name) {
