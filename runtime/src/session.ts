@@ -5,6 +5,13 @@ import type { ProviderId, ServerFrame, SessionState, SessionSummary } from "./ty
 import type { ModelDecision } from "./plugins/modelAdvisor.js";
 import type { ReasoningEffort } from "./plugins/sdk.js";
 
+/**
+ * What a terminal sends by itself, with nobody typing: focus in/out, mouse reports, and answers to the program's queries (cursor
+ * position, device attributes, modes, colours, keyboard protocol). They reach the program as input but are not the user's input.
+ */
+const TERMINAL_REPORT = /^(?:\x1b\[[IO]|\x1b\[<[\d;]+[Mm]|\x1b\[M[\s\S]{3}|\x1b\[\??\d+(?:;\d+)*R|\x1b\[[?>=][\d;]*c|\x1b\[\??[\d;]+\$y|\x1b\[\?\d+u|\x1b\[\d*n|\x1b\[[\d;]+t|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
+export const isTerminalReport = (data: string): boolean => data.startsWith("\x1b") && TERMINAL_REPORT.test(data);
+
 export interface OutputChunk {
   seq: number;
   data: string;
@@ -306,7 +313,8 @@ export class Session {
 
   write(data: string): void {
     if (!this.isAlive || this.disposed) return;
-    this._lastActivity = this._lastInputAt = Date.now();
+    this._lastActivity = Date.now();
+    if (!isTerminalReport(data)) this._lastInputAt = this._lastActivity;
     this.pty.write(data);
   }
 

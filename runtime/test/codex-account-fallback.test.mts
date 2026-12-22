@@ -159,6 +159,21 @@ test("ignores an earlier launch's quota error and yields to new input during the
   assert.deepEqual(calls.switches, []);
 });
 
+test("something typed after the limit only postpones the swap: it happens once the user stops, without a new turn", async () => {
+  const { calls, started, source, host } = fixture();
+  let clock = now + 5_000;
+  const service = new CodexAccountFallback(host, () => clock);
+  source.lastInputAt = now + 4_000;
+  await service.inspect(started);
+  assert.deepEqual(calls.switches, [], "not while the user is typing");
+  clock = now + 10_000;
+  await service.inspect(started);
+  assert.deepEqual(calls.switches, []);
+  clock = now + 24_001;
+  await service.inspect(started);
+  assert.deepEqual(calls.switches, [second], "the unchanged transcript is read again");
+});
+
 test("does not rotate back to an account that just hit a confirmed limit", async () => {
   const { service, calls, started, source, host, transcript } = fixture();
   host.proceed = async () => {};

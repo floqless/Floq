@@ -74,6 +74,22 @@ test("provider switching preserves agent metadata, history and other rows throug
   manager.live.delete(id);
   assert.ok(events.every(([kind]) => kind === "credential"), "validation never stops the source or writes a handoff");
 
+  // The user can force it: the working agent is stopped once and its Codex conversation is resumed on the other account.
+  const working = { userId: "owner", isAlive: true, state: "running", provider: "codex", lastInputAt: Date.now() };
+  manager.live.set(id, working);
+  await assert.rejects(change({ provider: "codex", codexAccountId: reserveId, force: "yes" }), { code: "invalid_force" });
+  await assert.rejects(change({ provider: "codex", codexAccountId: reserveId }), { code: "session_busy" });
+  manager.stoppingSessions.set(id, { hasExited: false });
+  await assert.rejects(change({ provider: "codex", codexAccountId: reserveId, force: true }), { code: "session_busy" }, "a process that is still stopping is never raced");
+  manager.stoppingSessions.delete(id);
+  assert.equal(events.filter(([kind]) => kind === "stop").length, 0);
+  const forced = await change({ provider: "codex", codexAccountId: reserveId, force: true });
+  assert.equal(forced.codexAccountId, reserveId);
+  assert.equal(events.filter(([kind]) => kind === "stop").length, 1);
+  assert.equal((await stored()).provider_session_id, "old-codex");
+  await pool.query("UPDATE agent_sessions SET codex_account_id = NULL WHERE id = $1", [id]);
+  events.length = 0;
+
   const same = await change({ provider: "codex", codexAccountId: reserveId });
   assert.deepEqual([same.id, same.model, same.codexAccountId], [id, "gpt-test", reserveId]);
   assert.equal((await stored()).provider_session_id, "old-codex");

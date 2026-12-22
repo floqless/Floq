@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import { acpAgentsToModelChoices } from "@/lib/acp-agents";
 import type { AgentProviderId, ClaudeAccount, CodexAccount, SessionSummary } from "@/lib/runtime/types";
@@ -82,6 +83,7 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
     const [codexAccountsError, setCodexAccountsError] = useState(false);
     const [accountFetchAttempt, setAccountFetchAttempt] = useState(0);
     const [error, setError] = useState<string | null>(null);
+    const [busyOnServer, setBusyOnServer] = useState(false);
     const submitting = useRef(false);
     const currentCodexAccountId = session.codexAccountId ?? PRIMARY_CODEX_ACCOUNT;
 
@@ -113,10 +115,15 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
         selectedCodexAccount && selectedCodexAccount.id !== currentCodexAccountId;
     const providerChange = provider !== currentProvider;
     const pendingAction = session.activity === "waiting-for-input";
-    const sessionBusy = session.state === "starting" || session.activity === "working";
-    const holdMessage = pendingAction
-        ? "This agent is waiting at a permission or choice prompt. Switching will dismiss it."
-        : "This agent is still working on its current turn.";
+    // The runtime reads the turn live, so it can know the agent is working before this list does.
+    const sessionBusy = session.state === "starting" || session.activity === "working" || busyOnServer;
+    const canForce = Boolean(info?.server.capabilities?.includes("session-provider-switch-force"));
+    const force = sessionBusy && canForce;
+    const holdMessage = sessionBusy
+        ? canForce
+            ? "This agent is still working. Forcing the switch interrupts its current turn; send it a message afterwards to continue."
+            : "This agent is still working on its current turn. Update the runtime to be able to force the switch."
+        : "This agent is waiting at a permission or choice prompt. Switching will dismiss it.";
     const models = provider === "acp"
         ? acpAgentsToModelChoices(acpAgents)
         : normalizeModels(info?.providers.find((entry) => entry.id === provider)?.models);
@@ -172,7 +179,7 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
         return { ready: true, detail: plan ? `${label} · ${plan}` : label };
     }
 
-    const canSwitch = Boolean(client && readiness(provider).ready && !sessionBusy && !switching &&
+    const canSwitch = Boolean(client && readiness(provider).ready && (!sessionBusy || canForce) && !switching &&
         (providerChange || accountChange) && (provider !== "codex" || selectedCodexAccount));
 
     function chooseProvider(next: AgentProviderId) {
@@ -192,12 +199,14 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
                 provider,
                 ...(providerChange ? { model: models.some((entry) => entry.value === model) ? model || null : null } : {}),
                 ...(provider === "codex" && selectedCodexAccount ? { codexAccountId: selectedCodexAccount.id } : {}),
+                ...(force ? { force: true } : {}),
             });
             upsertSession(switched);
             void refresh(); // reconcile with the server: other views read the same list
             close();
         } catch (failure) {
             setError(errorMessage(failure));
+            if (failure instanceof RuntimeError && failure.code === "session_busy") setBusyOnServer(true);
             void refresh();
             void reload();
             if (provider === "codex") setAccountFetchAttempt((attempt) => attempt + 1);
@@ -293,9 +302,9 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
             </div>
             <DialogFooter>
                 <Button type="button" variant="outline" onClick={close} disabled={switching}>Cancel</Button>
-                <Button type="button" onClick={() => void submit()} disabled={!canSwitch}>
+                <Button type="button" variant={force ? "destructive" : "default"} onClick={() => void submit()} disabled={!canSwitch}>
                     {switching ? <Spinner /> : <IconArrowsExchange />}
-                    {switching ? "Switching…" : pendingAction ? "Switch anyway" : "Switch and restart"}
+                    {switching ? "Switching…" : force ? "Force switch" : pendingAction ? "Switch anyway" : "Switch and restart"}
                 </Button>
             </DialogFooter>
         </>

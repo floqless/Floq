@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "../dist/manager.js";
-import { Session } from "../dist/session.js";
+import { Session, isTerminalReport } from "../dist/session.js";
 
 const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
@@ -62,7 +62,7 @@ test("rename validates title, persists lock, broadcasts state, and keeps Floq ID
   await manager.updateNativeTitle(id, true);
   assert.equal(stored.title, "A clearer name", "native metadata cannot overwrite a manual rename");
   assert.equal(session.title, "A clearer name");
-  assert.equal(manager.nativeTitleSessions.has(id), false, "native sync stops after the manual-title lock is observed");
+  assert.equal(manager.nativeTitleSessions.get(id).titleStopped, true, "title sync stops, but the agent's transcript is still tracked");
   assert.equal(updateCount, 1, "manual rename removes native sync state before another DB update can run");
   t.after(() => rmSync(home, { recursive: true, force: true }));
 });
@@ -129,5 +129,31 @@ test("a delayed native-title DB response cannot overwrite a completed manual ren
   await nativeUpdate;
   assert.equal(stored.title, "Manual title");
   assert.equal(session.title, "Manual title");
-  assert.deepEqual(manager.nativeTitleSessions.has(id), false);
+  assert.equal(manager.nativeTitleSessions.get(id).titleStopped, true);
+});
+
+test("a locked title that differs from the CLI's own keeps the transcript tracked (activity and usage-limit fallback)", async (t) => {
+  const home = join(tmpdir(), `floq-title-locked-${process.pid}-${Date.now()}`);
+  const project = join(home, ".claude", "projects", "-work-repo");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, id + ".jsonl"), JSON.stringify({ type: "ai-title", aiTitle: "Continue o trabalho" }) + "\n");
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const manager = Object.create(SessionManager.prototype);
+  manager.live = new Map();
+  manager.nativeTitleSessions = new Map([[id, { userId: "user-1", provider: "claude", fallback: "Coordinate project tasks", lastNativeTitle: null, providerSessionId: id, handle: {}, checkedAt: 0, checking: false }]]);
+  manager.shards = { driver: { homePath: () => "/home/agent", hostPath: () => home } };
+  let queries = 0;
+  manager.pool = { query: async () => { queries += 1; return { rows: [] }; } }; // title_locked: the guarded UPDATE matches nothing
+  await manager.updateNativeTitle(id, true);
+  await manager.updateNativeTitle(id, true);
+  assert.equal(queries, 1);
+  assert.equal(manager.nativeTitleSessions.has(id), true);
+});
+
+test("focus, mouse and query answers are not user input; keys and pasted text are", () => {
+  const pty = { onData() {}, onExit() {}, write() {}, resize() {}, kill() {}, pid: 42 };
+  const session = new Session({ id, userId: "user-1", provider: "codex", title: "x", cwd: "/work", cols: 120, rows: 32, outputBufferBytes: 1024, pty });
+  for (const report of ["\x1b[I", "\x1b[O", "\x1b[O\x1b[I", "\x1b[<0;12;7M\x1b[<0;12;7m", "\x1b[24;80R", "\x1b[?1;2c", "\x1b[?2026;2$y", "\x1b[?0u", "\x1b]11;rgb:1a1a/1a1a/1a1a\x07", "\x1b]10;rgb:ff/ff/ff\x1b\\"]) assert.equal(isTerminalReport(report), true, JSON.stringify(report));
+  for (const typed of ["a", "\r", "\x1b", "\x1b[A", "\x1bOP", "\x1b[200~oi\x1b[201~", "\x1b[Ix", "\x03", "\x1b[13;2u"]) assert.equal(isTerminalReport(typed), false, JSON.stringify(typed));
+  assert.equal(typeof session.lastInputAt, "number");
 });

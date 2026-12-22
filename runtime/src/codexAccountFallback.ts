@@ -11,6 +11,8 @@ const INEFFECTIVE_WINDOW_MS = 10 * 60_000;
 /** While every login is exhausted the failure is looked at again this often. */
 const RETRY_MS = 60_000;
 const MIN_COOLDOWN_MS = 5 * 60_000;
+/** The user typed after the failure without starting a turn: wait until they stop before restarting the agent under them. */
+const TYPING_QUIET_MS = 20_000;
 
 type Destination = "claude" | ProviderStepKind;
 
@@ -136,13 +138,17 @@ export class CodexAccountFallback {
       state.stamp = tail.stamp;
       const failure = codexQuotaFailure(tail.text);
       const lastInput = session.lastInputAt;
-      if (!failure || failure.timestamp < Math.max(session.startedAtMs, lastInput)) { state.retryAt = undefined; return; }
+      if (!failure || failure.timestamp < session.startedAtMs) { state.retryAt = undefined; return; }
+      // A submitted message starts a turn, and then this is no longer the latest failure. Anything else typed only postpones the recovery.
+      if (lastInput > failure.timestamp && this.now() - lastInput < TYPING_QUIET_MS) { state.retryAt = lastInput + TYPING_QUIET_MS; return; }
       if (state.handledTurn === failure.turnId && !retrying) return;
       if (state.handledTurn !== failure.turnId) state.announced = false;
       state.handledTurn = failure.turnId;
       state.retryAt = undefined;
       const outcome = await this.recover(session, failure, lastInput, state);
       if (outcome === "exhausted") state.retryAt = this.now() + RETRY_MS;
+      // Interrupted by typing halfway: look again once the user stops.
+      else if (session.isAlive && session.lastInputAt !== lastInput) state.retryAt = session.lastInputAt + TYPING_QUIET_MS;
     } finally {
       state.checking = false;
     }

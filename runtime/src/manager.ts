@@ -161,6 +161,8 @@ interface ManualProviderSwitchInput {
   provider?: unknown;
   model?: unknown;
   codexAccountId?: unknown;
+  /** The user chose to interrupt the current turn: switch even while the agent is working. */
+  force?: unknown;
 }
 
 interface CodexFallbackSwitch {
@@ -491,6 +493,8 @@ export class SessionManager {
     checkedAt: number;
     lastNativeTitle: string | null;
     checking: boolean;
+    /** The title is the user's (or fixed by a provider switch): stop syncing it. Everything else that uses this entry goes on. */
+    titleStopped?: boolean;
   }>();
   /** "Last-good" transcript checkpoints (checkpoints.ts): debounced per session, flushed on sleep. */
   private readonly checkpointStamps = new Map<string, string>();
@@ -1775,8 +1779,10 @@ export class SessionManager {
     );
     const row = result.rows[0] as Row | undefined;
     if (!row) throw notFound("Session " + id + " not found");
-    // Invalidates any best-effort native-title read already in flight as well as future checks.
-    this.nativeTitleSessions.delete(id);
+    // Stops title syncing only, including a read already in flight. The entry itself stays: it is also how Floq finds the agent's
+    // transcript (activity, usage-limit fallback, checkpoints), which must keep working for a renamed agent.
+    const titleState = this.nativeTitleSessions.get(id);
+    if (titleState) titleState.titleStopped = true;
     this.live.get(id)?.setTitle(title);
     return summaryFromRow(row);
   }
@@ -2468,7 +2474,8 @@ export class SessionManager {
   private pollNativeTitleSoon(id: string): void {
     const startedAt = Date.now();
     const timer = setInterval(() => {
-      if (!this.nativeTitleSessions.has(id) || Date.now() - startedAt > 60_000) return clearInterval(timer);
+      const state = this.nativeTitleSessions.get(id);
+      if (!state || state.titleStopped || Date.now() - startedAt > 60_000) return clearInterval(timer);
       void this.updateNativeTitle(id, true);
     }, 3_000);
     timer.unref();
@@ -2482,7 +2489,7 @@ export class SessionManager {
   private async updateNativeTitle(id: string, force = false): Promise<void> {
     const now = Date.now();
     const state = this.nativeTitleSessions.get(id);
-    if (!state || state.checking || (!force && now - state.checkedAt < 5_000)) return;
+    if (!state || state.titleStopped || state.checking || (!force && now - state.checkedAt < 5_000)) return;
     state.checkedAt = now;
     state.checking = true;
     try {
@@ -2500,13 +2507,13 @@ export class SessionManager {
         [id, title, state.userId],
       );
       // A manual rename may have completed while this native metadata write was waiting on the DB.
-      if (this.nativeTitleSessions.get(id) !== state) return;
+      if (this.nativeTitleSessions.get(id) !== state || state.titleStopped) return;
       if (updated.rows[0]) {
         state.lastNativeTitle = title;
         this.live.get(id)?.setTitle(title);
       } else if (updated.rows.length === 0) {
-        // Another edit changed the title; preserve it instead of overwriting it.
-        this.nativeTitleSessions.delete(id);
+        // The title is locked (renamed, or fixed by a provider switch): keep it, and keep tracking the transcript.
+        state.titleStopped = true;
       }
     } catch {
       // Native metadata is best-effort; CLI startup and session recovery do not depend on it.
@@ -3033,9 +3040,10 @@ export class SessionManager {
     if (initial.archived_at) throw conflict("Restore this agent before changing its provider.", "session_archived");
     if (to.model !== undefined && to.model !== null && typeof to.model !== "string") throw badRequest("model must be a model ID or null.", "invalid_model");
     if (to.codexAccountId !== undefined && provider !== "codex") throw badRequest("codexAccountId requires Codex.", "invalid_provider");
+    if (to.force !== undefined && typeof to.force !== "boolean") throw badRequest("force must be a boolean.", "invalid_force");
     const fallback = options.fallback;
     const assertSource = () => {
-      if (!fallback) return this.assertProviderSwitchIdle(userId, id);
+      if (!fallback) return this.assertProviderSwitchIdle(userId, id, to.force === true);
       const live = this.findLive(id, userId);
       if (initial.provider !== "codex" || (initial.codex_account_id ?? PRIMARY_CODEX_ACCOUNT) !== fallback.fromCodexAccountId ||
           live !== fallback.fromLaunch || !live.isAlive || live.lastInputAt !== fallback.expectedLastInputAt) {
@@ -3106,6 +3114,7 @@ export class SessionManager {
           ...(previous.provider === "codex" ? { fromCodexAccountId: previous.codex_account_id ?? PRIMARY_CODEX_ACCOUNT } : {}),
           ...(provider === "codex" ? { toCodexAccountId: account ?? PRIMARY_CODEX_ACCOUNT } : {}),
           reason: fallback ? "fallback" : "manual",
+          ...(to.force === true ? { forced: true } : {}),
         });
         try { this.onProviderSwitched?.(userId, id); } catch { /* a notice failing must not fail the switch */ }
         return replacement?.toSummary() ?? summary;
@@ -3123,16 +3132,17 @@ export class SessionManager {
     }
   }
 
-  private assertProviderSwitchIdle(userId: string, id: string): void {
+  /** `force` skips only the "still working" check; a process that is still stopping is never raced. */
+  private assertProviderSwitchIdle(userId: string, id: string, force = false): void {
     const stopping = this.stoppingSessions.get(id);
     if (stopping && !stopping.hasExited) throw conflict("The agent's previous process is still stopping.", "session_busy");
     const live = this.findLive(id, userId);
-    if (!live?.isAlive) return;
+    if (!live?.isAlive || force) return;
     const turn = this.readAgentTurn(id, userId);
     const terminalText = live.provider === "claude" || live.provider === "acp" ? live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192) : "";
     const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(terminalText) : live.provider === "acp" ? acpTerminalStatus(terminalText) : null;
     const status = agentStatus({ alive: true, sessionState: live.state, turn, outputQuietMs: this.outputQuietMs(id), transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
-    if (live.state === "starting" || status === "working") throw conflict("This agent is still working on its current turn. Wait for it to finish before switching.", "session_busy");
+    if (live.state === "starting" || status === "working") throw conflict("This agent is still working on its current turn. Wait for it to finish, or force the switch to interrupt it.", "session_busy");
   }
 
   private async prepareManualSwitch(previous: Row, provider: ProviderId, model: string | null, account: string | null, fresh: boolean, claudeId: string | null, keepFallback: boolean): Promise<string[]> {

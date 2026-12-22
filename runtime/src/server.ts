@@ -2285,7 +2285,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     const providerSwitch = /^\/v1\/sessions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/provider$/i.exec(url.pathname);
     if (providerSwitch) {
       if (method !== "POST") throw new HttpError(405, "method_not_allowed", "Unsupported method");
-      const body = await readJson<{ provider?: unknown; model?: unknown; codexAccountId?: unknown } | null>(req);
+      const body = await readJson<{ provider?: unknown; model?: unknown; codexAccountId?: unknown; force?: unknown } | null>(req);
       if (!body || typeof body !== "object" || Array.isArray(body)) throw badRequest("Body must be an object", "invalid_json");
       const id = providerSwitch[1]!.toLowerCase();
       const session = await manager.manualSwitchProvider(userId, await settings.profile(userId), id, body, () => gitReview.changes(userId, id));

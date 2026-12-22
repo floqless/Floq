@@ -29,6 +29,8 @@ export interface SwitchAgentProviderInput {
   provider: AgentProviderId;
   model?: string | null;
   codexAccountId?: string;
+  /** Interrupt the agent's current turn. Needs the runtime capability "session-provider-switch-force". */
+  force?: boolean;
 }
 
 /** Providers authenticated by an API key or env var from the vault (no subscription login flow). */
