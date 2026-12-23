@@ -2,7 +2,7 @@
 
 ## Vault
 
-Secrets live in the per-user vault (Vault screen, `${vault:NAME}` in MCP configs): write-only over the API, encrypted with AES-256-GCM and `FLOQ_ENCRYPTION_KEY` (`runtime/src/vault.ts`, `crypto.ts`). Entries with expose "env" are injected as env into every agent at start; `floq secret get/list` additionally reads those through `/internal/secrets/global`. Tool-only entries are never returned; they are used through `floq-vault run`. Agents cannot create, change or delete vault secrets.
+Secrets live in the per-user vault (Vault screen, `${vault:NAME}` in MCP configs): never listed with their values (the owner can view one in the app after entering the account password, `runtime/src/vaultUnlock.ts`), encrypted with AES-256-GCM and `FLOQ_ENCRYPTION_KEY` (`runtime/src/vault.ts`, `crypto.ts`). Entries with expose "env" are injected as env into every agent at start; `floq secret get/list` additionally reads those through `/internal/secrets/global`. Tool-only entries are never returned; they are used through `floq-vault run`. Agents cannot create, change or delete vault secrets.
 
 The earlier canvas **keychain** feature (scoped wallets wired to agents) was removed. Its tables (`keychains`, `keychain_secrets`, `keychain_secret_uses`, `keychain_links`) are left in the database untouched so no user data is lost; nothing reads or writes them, and a project's rows are removed when that project is deleted.
 

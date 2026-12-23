@@ -71,7 +71,7 @@ Floq is a Tauri desktop app that connects to a **runtime** you host. The runtime
       <h3>🗂️ Workspace</h3>
       <b>Organizations and projects</b>: a Personal organization per user, shared ones with owner, admin and member roles and invitation tokens. Clone by URL or from GitHub, group projects into folders, review changes from the titlebar branch pill.<br/><br/>
       <b>Files and Artifacts</b>: create files inline, preview docx, xlsx, xls, csv and pdf, download files and folders.<br/><br/>
-      <b>Vault</b>: a per-user write-only vault for secrets.
+      <b>Vault</b>: a per-user vault for secrets. Agents use them without seeing them; you can view a value after entering your password.
     </td>
   </tr>
 </table>

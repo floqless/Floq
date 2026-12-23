@@ -43,8 +43,9 @@ interface TokenScope {
 }
 
 /**
- * Per-user secret vault. Values are encrypted at rest and write-only over the public API:
- * they only leave the runtime through (a) env injection for secrets the user marked `env`, or
+ * Per-user secret vault. Values are encrypted at rest and never listed by the public API.
+ * The owner can read one at a time in the app after entering their password again (view(), see vaultUnlock.ts).
+ * Otherwise they only leave the runtime through (a) env injection for secrets the user marked `env`, or
  * (b) the in-sandbox `floq-vault` CLI, which authenticates with a per-session token.
  */
 export class Vault {
@@ -216,6 +217,16 @@ export class Vault {
       await Promise.all(used.map((name) => this.audit(userId, sessionId, name, "reveal")));
     }
     return out;
+  }
+
+  /** One value for the owner to read in the app. Audited as "view"; it is not a use, so last_used_at stays. The caller checks the unlock. */
+  async view(userId: string, name: string): Promise<string> {
+    const result = await this.pool.query("SELECT value_enc FROM vault_secrets WHERE user_id = $1 AND name = $2", [userId, name]);
+    const row = result.rows[0] as { value_enc: string } | undefined;
+    if (!row) throw notFound("Secret not found");
+    const value = decryptSecret(this.config.encryptionKey, row.value_enc, this.aad(userId, name));
+    await this.audit(userId, null, name, "view");
+    return value;
   }
 
   /** Every value of the user's vault, only for redacting text before it leaves the server: nothing is used, so nothing is audited. */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { IconPencil, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { IconEye, IconPencil, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { toast } from "sonner";
 import {
     AlertDialog,
@@ -21,15 +21,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FloqReveal } from "@/components/ui/skeleton";
 import { LoadingState } from "@/components/ui/spinner";
-import { errorMessage, useClient } from "@/lib/runtime/store";
+import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { Exposure, PluginSecretMigration, SecretInfo } from "@/lib/runtime/types";
 import { MovedSecretsNotice } from "../settings/plugin-credentials";
 import { SettingsGroup } from "../settings/ui";
+import { ViewSecretDialog } from "./view-secret-dialog";
 
 const NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 export default function SecretsPage() {
     const client = useClient();
+    const { info } = useRuntime();
+    const canView = Boolean(info?.server.capabilities?.includes("vault-view"));
     const [secrets, setSecrets] = useState<SecretInfo[] | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [name, setName] = useState("");
@@ -41,6 +44,7 @@ export default function SecretsPage() {
     const [saveError, setSaveError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [deleting, setDeleting] = useState<string | null>(null);
+    const [viewing, setViewing] = useState<string | null>(null);
     const [moved, setMoved] = useState<PluginSecretMigration[]>([]);
     const nameInputRef = useRef<HTMLInputElement>(null);
     const addButtonRef = useRef<HTMLButtonElement>(null);
@@ -123,7 +127,7 @@ export default function SecretsPage() {
                 toast.success("Secret changes saved", { description: "Agents that use this secret get the new value in new sessions." });
             } else {
                 setSecrets(await client.putSecret(name, { value, description: description.trim(), expose })); window.dispatchEvent(new Event("floq:vault-changed"));
-                toast.success("Secret added", { description: "It is stored in your vault and never shown again in full." });
+                toast.success("Secret added", { description: "It is stored encrypted in your vault. Agents never see it unless you expose it as env." });
             }
             resetForm();
         } catch (e) {
@@ -169,7 +173,7 @@ export default function SecretsPage() {
                             <TableHead>Description</TableHead>
                             <TableHead>Exposure</TableHead>
                             <TableHead>Last used</TableHead>
-                            <TableHead className="w-20">Actions</TableHead>
+                            <TableHead className="w-28">Actions</TableHead>
                         </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -184,6 +188,16 @@ export default function SecretsPage() {
                                     {secret.lastUsedAt ? new Date(secret.lastUsedAt).toLocaleString() : "never"}
                                 </TableCell>
                                 <TableCell>
+                                    {canView && (
+                                        <Button
+                                            variant="ghost"
+                                            size="icon-xs"
+                                            aria-label={"Show value of " + secret.name}
+                                            onClick={() => setViewing(secret.name)}
+                                        >
+                                            <IconEye />
+                                        </Button>
+                                    )}
                                     <Button
                                         variant="ghost"
                                         size="icon-xs"
@@ -289,6 +303,8 @@ export default function SecretsPage() {
                 </div>
             </form>
             </SettingsGroup>}
+
+            <ViewSecretDialog name={viewing} onClose={() => setViewing(null)} />
 
             <AlertDialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
                 <AlertDialogContent>

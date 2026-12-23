@@ -32,6 +32,7 @@ import type { WiredContext } from "./wiredContext.js";
 import { selectableAgentModels, type Orchestrator, type PendingCounts } from "./orchestrator.js";
 import { buildSubagentInstruction, TOOL_SPECS, type SubagentService } from "./subagents.js";
 import type { PatchSecret, PutSecret, Vault } from "./vault.js";
+import { VaultUnlock } from "./vaultUnlock.js";
 import { listProviders } from "./providers.js";
 import { IdempotencyCache } from "./idempotency.js";
 import { ConversationTransferService } from "./conversationTransfer.js";
@@ -283,6 +284,17 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
 
   async function userFor(headers: IncomingMessage["headers"]): Promise<string> {
     return (await authFor(headers)).userId;
+  }
+
+  const vaultUnlock = new VaultUnlock();
+  /** The signed-in user's own account password, checked again (wrong password is an answer, any other failure is an error). */
+  async function passwordMatches(headers: IncomingMessage["headers"], password: string): Promise<boolean> {
+    try {
+      return (await auth.api.verifyPassword({ headers: fromNodeHeaders(headers), body: { password } })).status === true;
+    } catch (error) {
+      if ((error as { body?: { code?: unknown } }).body?.code === "INVALID_PASSWORD") return false;
+      throw error;
+    }
   }
 
   const davMounts = new DavMounts(pool);
@@ -1566,6 +1578,20 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     if (url.pathname === "/v1/vault" && method === "GET") return send(res, 200, { secrets: await vault.list(userId) });
     // Create-only (never overwrites): used by the MCP dialog for a secret the user types in.
     if (url.pathname === "/v1/vault" && method === "POST") return send(res, 201, { secrets: await vault.create(userId, null, await readJson(req)) });
+    // Seeing a value again needs the account password, then one value per request. App sign-in only: agents have no route to this.
+    if (url.pathname === "/v1/vault/unlock" && method === "POST") {
+      const { password } = await readJson<{ password?: unknown }>(req);
+      if (typeof password !== "string" || !password || password.length > 128) throw badRequest("Enter your account password.", "invalid_password");
+      const { authSessionId } = await authFor(req.headers);
+      return send(res, 200, await vaultUnlock.unlock(userId, authSessionId, () => passwordMatches(req.headers, password)));
+    }
+    const viewMatch = /^\/v1\/vault\/([A-Z][A-Z0-9_]{0,63})\/view$/.exec(url.pathname);
+    if (viewMatch && method === "POST") {
+      const { unlockToken } = await readJson<{ unlockToken?: unknown }>(req);
+      const { authSessionId } = await authFor(req.headers);
+      vaultUnlock.require(userId, authSessionId, unlockToken);
+      return send(res, 200, { value: await vault.view(userId, viewMatch[1]) });
+    }
     const secretMatch = /^\/v1\/vault\/([A-Z][A-Z0-9_]{0,63})$/.exec(url.pathname);
     if (secretMatch) {
       if (method === "PATCH") {

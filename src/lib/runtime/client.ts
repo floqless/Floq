@@ -1153,6 +1153,15 @@ export class RuntimeClient {
     return (await this.call<{ secrets: SecretInfo[] }>("DELETE", `/v1/vault/${name}`)).secrets;
   }
 
+  /** Trades the account password for a few minutes of reading secrets. Needs the runtime capability "vault-view". */
+  async unlockVault(password: string): Promise<{ unlockToken: string; expiresAt: string }> {
+    return this.call("POST", "/v1/vault/unlock", { password });
+  }
+
+  async viewSecret(name: string, unlockToken: string): Promise<string> {
+    return (await this.call<{ value: string }>("POST", `/v1/vault/${encodeURIComponent(name)}/view`, { unlockToken })).value;
+  }
+
   // --- canvas notes, agent secrets, orchestrator role (runtime block) ---
 
   /** Notes of a project (UUID, or "none" for the scratch canvas). */
