@@ -1,5 +1,6 @@
 import pg from "pg";
 import type { Config } from "./config.js";
+import { CLAUDE_BACKFILL_SQL } from "./agentConversations.js";
 import { MODEL_OUTCOMES_SQL } from "./modelOutcomes.js";
 
 export function createPool(config: Config): pg.Pool {
@@ -121,9 +122,7 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
       ended_reason TEXT,
       UNIQUE (session_id, provider, provider_session_id)
     );
-    INSERT INTO agent_conversations (session_id, provider, provider_session_id, started_at)
-      SELECT id, provider, id::text, created_at FROM agent_sessions WHERE provider = 'claude'
-      ON CONFLICT DO NOTHING;
+    ${CLAUDE_BACKFILL_SQL}
     INSERT INTO agent_conversations (session_id, provider, provider_session_id, started_at)
       SELECT id, provider, provider_session_id, created_at FROM agent_sessions WHERE provider <> 'claude' AND provider_session_id IS NOT NULL
       ON CONFLICT DO NOTHING;

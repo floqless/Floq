@@ -87,7 +87,7 @@ const REAP_INTERVAL_MS = 15_000;
 const CHECKPOINT_SWEEP_INTERVAL_MS = 3600_000;
 const CHECKPOINT_SWEEP_FIRST_MS = 60_000;
 /** If a resumed agent dies this fast with an error, there was nothing to resume: start fresh. */
-const RESUME_FALLBACK_MS = 8_000;
+const RESUME_FALLBACK_MS = 30_000; // on a loaded machine the CLI took 11 s just to say "No conversation found"
 const CODEX_ID_POLL_MS = 3_000;
 const CODEX_MODEL_TIMEOUT_MS = 20_000;
 const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;

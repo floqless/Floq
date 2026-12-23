@@ -41,6 +41,21 @@ export function canSwitchTo(agentProvider: string, target: { provider: string; e
 export const CLAUDE_CONVERSATION_SQL =
   "(SELECT c.provider_session_id FROM agent_conversations c WHERE c.session_id = s.id AND c.provider = 'claude' AND (c.ended_reason IS NULL OR c.ended_reason = 'provider_switch') ORDER BY c.id DESC LIMIT 1)";
 
+/**
+ * Boot backfill for Claude agents that predate agent_conversations: their conversation id is the agent id. Only when the agent has
+ * NO Claude row: an agent that started on another provider and moved to Claude has its own conversation id, and a row added here
+ * would be the newest one and hide it (the next resume then failed with "No conversation found"). The DELETE repairs agents
+ * already hit: a genuine agent-id row is written at creation, so it is never newer than another Claude row of the same agent.
+ */
+export const CLAUDE_BACKFILL_SQL = `
+    DELETE FROM agent_conversations c
+      WHERE c.provider = 'claude' AND c.provider_session_id = c.session_id::text AND c.ended_reason IS NULL
+        AND EXISTS (SELECT 1 FROM agent_conversations o WHERE o.session_id = c.session_id AND o.provider = 'claude' AND o.id < c.id);
+    INSERT INTO agent_conversations (session_id, provider, provider_session_id, started_at)
+      SELECT s.id, s.provider, s.id::text, s.created_at FROM agent_sessions s
+      WHERE s.provider = 'claude' AND NOT EXISTS (SELECT 1 FROM agent_conversations o WHERE o.session_id = s.id AND o.provider = 'claude')
+      ON CONFLICT DO NOTHING;`;
+
 /** Record a pointer as the agent's current conversation for that provider; an older current one is marked superseded. */
 export async function recordConversation(db: Queryable, sessionId: string, provider: string, providerSessionId: string): Promise<void> {
   await db.query(
