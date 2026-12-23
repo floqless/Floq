@@ -287,6 +287,11 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
         let disposed = false;
         let cleanup: (() => void) | undefined;
 
+        // Every provider's links open in the user's own browser. A failure is shown (with the link to copy), never swallowed.
+        const openLink = (uri: string) => {
+            openExternal(uri).catch((e) => toast.error("Could not open the link in your browser", { description: errorMessage(e), action: { label: "Copy link", onClick: () => void navigator.clipboard.writeText(uri).catch(() => undefined) } }));
+        };
+
         // xterm measures glyphs on open, so wait for the mono font first.
         void loadMonoFont(loadTerminalPrefs().fontSize).then(() => {
             if (disposed) return;
@@ -298,11 +303,6 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
             disposed = true;
             cleanup?.();
             setTermReady(false);
-        };
-
-        // Every provider's links open in the user's own browser. A failure is shown (with the link to copy), never swallowed.
-        const openLink = (uri: string) => {
-            openExternal(uri).catch((e) => toast.error("Could not open the link in your browser", { description: errorMessage(e), action: { label: "Copy link", onClick: () => void navigator.clipboard.writeText(uri).catch(() => undefined) } }));
         };
 
         function setup(host: HTMLDivElement) {
