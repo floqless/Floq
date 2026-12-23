@@ -2425,6 +2425,11 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   });
   // Large attachment uploads can take longer than Node's default 5 minute whole-request limit; headersTimeout still applies.
   server.requestTimeout = 0;
+  // Must outlive the reverse proxy's idle connections (Traefik keeps them 90 s; Node's default is 5 s). Otherwise the proxy
+  // sends a request on a connection Node is closing and answers 502 without CORS headers: "Runtime unreachable" in the app.
+  // Proxies retry GETs on their own, so only POST/PATCH/PUT/DELETE failed. headersTimeout has to stay above it.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
 
   // Browsers cannot set headers on a WebSocket. The token may ride in the query string (legacy) or, preferably, as a
 // Sec-WebSocket-Protocol entry "floq.bearer.<token>" next to "floq.v1": URLs end up in logs and proxies, subprotocols do not.
