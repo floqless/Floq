@@ -1,0 +1,40 @@
+name: WSL root filesystem
+
+# Builds the desktop root filesystem, boots it and reports sizes and idle memory. It publishes nothing.
+on:
+  push:
+    branches: ['build/wsl-rootfs']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wsl-rootfs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rootfs:
+    name: Build, boot and check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Build the wsl stage
+        run: DOCKER_BUILDKIT=1 docker build --target wsl -t floq-wsl runtime
+
+      - name: Environment parity with the image config
+        run: docker image inspect --format '{{json .Config}}' floq-wsl | node runtime/wsl/check-env-parity.mjs runtime/wsl/etc/runtime.env
+
+      - name: Export, boot and check
+        shell: bash
+        run: |
+          set -o pipefail
+          docker image inspect --format 'image bytes unpacked: {{.Size}}' floq-wsl | tee -a "$GITHUB_STEP_SUMMARY"
+          sh runtime/wsl/test/boot.sh floq-wsl 2>&1 | tee boot.log
+          { echo '```'; sed -n '/^PASS\|^FAIL/p; /^rootfs /p; /^## Root filesystem/,$p' boot.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

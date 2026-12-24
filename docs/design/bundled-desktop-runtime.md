@@ -1,6 +1,6 @@
 # Bundled desktop runtime
 
-Status: design only, nothing implemented. Written 2026-12-24. Claims marked **[unverified]** need a test or a real Windows machine; nothing here was run on Windows or WSL.
+Status: tasks 2 to 4 are written but no image has been built or booted; the rest is design only. Written 2026-12-24. Claims marked **[unverified]** need a test or a real Windows machine; nothing here was run on Windows or WSL.
 
 ## Recommendations
 
@@ -28,13 +28,13 @@ Supervision: systemd ([supported in WSL 0.67.6+](https://learn.microsoft.com/en-
 | Unit | Role |
 |---|---|
 | `floq-data.mount` | bind mount of the data distribution's directory |
-| `postgresql` | Unix socket only (`listen_addresses=''`), on ext4 |
+| `floq-postgres` | Unix socket only (`listen_addresses=''`), peer authentication, on ext4. Debian's `postgresql.service` is masked |
 | `floq-storage.target` | `local`: a plain directory on ext4 |
-| `floq-runtime` | `Requires=` the two above; `Restart=on-failure`; `TasksMax=4096` |
+| `floq-runtime` | `Requires=` the two above; `Restart=on-failure`; `TasksMax=4096`. Not enabled at boot: `floq-secrets` starts it |
 
 The runtime runs `prisma` migrations as it does today; that they work over a Unix socket URL is **[unverified]**.
 
-**Gap that leaving Docker opens.** Today the container gets a capability bounding set and [a seccomp profile](../../runtime/seccomp-floq.json) that blocks `AF_ALG` and `AF_VSOCK` sockets; agent sandboxes inherit both, and `shard.ts` adds no seccomp of its own. In WSL, vsock is how a guest reaches the host. `floq-runtime.service` must therefore set the same `CapabilityBoundingSet=` as the compose file, `RestrictAddressFamilies=` and a `SystemCallFilter=` equivalent to the profile, and a test must show an agent cannot open a vsock socket.
+**Gap that leaving Docker opens.** Today the container gets a capability bounding set and [a seccomp profile](../../runtime/seccomp-floq.json) that blocks `AF_ALG` and `AF_VSOCK` sockets; agent sandboxes inherit both, and `shard.ts` adds no seccomp of its own. In WSL, vsock is how a guest reaches the host. `floq-runtime.service` therefore sets the same `CapabilityBoundingSet=` as the compose file and `RestrictAddressFamilies=~AF_VSOCK AF_ALG`, and starts through `floq-seccomp`, which loads `runtime/seccomp-floq.json` itself with libseccomp. `SystemCallFilter=` cannot express the profile's argument filters. Two differences from Docker: syscalls libseccomp 2.5.4 does not know stay denied to 32-bit processes, and syscalls newer than the profile return `EPERM`, not `ENOSYS`. `runtime/wsl/test/hardening.sh` checks that an agent sandbox cannot open a vsock or `AF_ALG` socket.
 
 ## 2. Delivery and size
 
@@ -126,7 +126,7 @@ floq-storage probe|format|start|stop|status|check   # JSON on stdout, exit 0 = o
 ## 6. Security
 
 - **Loopback only.** `FLOQ_HOST=127.0.0.1`; NAT mode [forwards localhost binds](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) to Windows. Check with `netstat` in NAT and [mirrored](https://learn.microsoft.com/en-us/windows/wsl/networking) modes that nothing listens on a LAN address (**[unverified]**).
-- **Secrets.** The app generates the database password, `BETTER_AUTH_SECRET`, `FLOQ_ENCRYPTION_KEY` and the per-install secret with the current CSPRNG code and stores them **DPAPI-protected** in `%LOCALAPPDATA%\\FloqRuntime\\secrets.bin`. At each start they go by **stdin** (never argv or environment) into `/run/floq/env` (tmpfs, root 0600). A copied VHDX is then useless without the Windows login. Because losing the Windows profile loses the data, offer "Export recovery key".
+- **Secrets.** There is **no database password**: PostgreSQL identifies the caller on the Unix socket (peer authentication maps `root` to the role `floq`), so the app sends no `DATABASE_URL` and runs `pg_dump` inside the distribution as the `postgres` user. The app generates `BETTER_AUTH_SECRET`, `FLOQ_ENCRYPTION_KEY` and the per-install secret with the current CSPRNG code and stores them **DPAPI-protected** in `%LOCALAPPDATA%\\FloqRuntime\\secrets.bin`. At each start they go by **stdin** (never argv or environment) to `floq-secrets`, which writes `/run/floq/env` and `/run/floq/local-secret` (tmpfs, root 0600) and restarts `floq-runtime`. It accepts `BETTER_AUTH_SECRET`, `FLOQ_ENCRYPTION_KEY`, and optionally `FLOQ_LOCAL_SECRET` and `FLOQ_PORT`; anything else is refused. A copied data VHDX is then useless without the Windows login. **Caveat:** tmpfs and process memory can be swapped to WSL's swap disk on the Windows drive, so "never written to disk" covers the files Floq writes, not swap. Floq does not edit `.wslconfig`, where swap is configured. Because losing the Windows profile loses the data, offer "Export recovery key".
 - **Windows files.** `wsl.conf`: `[automount] enabled=false, mountFsTab=false`; `[interop] enabled=false, appendWindowsPath=false` ([wsl-config](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)). These are **not a boundary against root**, which can mount drives again (**[unverified]**). The boundary for agents stays the sandbox: unprivileged uid, no `/mnt`, private `/run`, plus the syscall filter from section 1.
 - **Trust limit, stated to users:** any process of the same Windows user can run `wsl -d floq-sys-<base> -u root`. Floq protects the computer from agents, not the runtime from its owner's account.
 - **Verification before import.** The release workflow builds the base and payload first and compiles their SHA-256 into the app. The app hashes a private copy and imports that copy. Downloads are checked against the same compiled hash, so no second signing key is needed. The slim installer is covered by the existing updater signature.
@@ -339,7 +339,7 @@ Order: 1 and 2 first; 3 then 4 to 7b in parallel; 9a with 9; 11a with 11; 8, the
 
 ## Handoff
 
-- Status: design accepted and updated; no product code changed; the spike script is being written and spikes S1 to S5 have not been run.
+- Status: design accepted; tasks 2 to 4 written, waiting for a first CI build and boot; the spike script is written (`scripts/wsl-spike/`) and spikes S1 to S5 have not been run.
 - Artifact: `docs/design/bundled-desktop-runtime.md`.
 - Decisions asked: none.
-- Next role: implementer for tasks 2 to 4, plus someone with a real Windows machine for task 1.
+- Next role: CI run of `.github/workflows/wsl-rootfs.yml`, plus someone with a real Windows machine for task 1.

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs as the postgres user: "init" creates the cluster once, "role" creates the runtime's role and database.
+set -eu
+bin=/usr/lib/postgresql/17/bin
+data=/var/lib/floq/postgres
+
+case ${1:-} in
+  init)
+    [ -f "$data/PG_VERSION" ] || "$bin/initdb" -D "$data" --auth=peer --encoding=UTF8 --locale=C.UTF-8
+    ;;
+  role)
+    sql() { "$bin/psql" -h /run/postgresql -d postgres -v ON_ERROR_STOP=1 -tAqc "$1"; }
+    [ -n "$(sql "SELECT 1 FROM pg_roles WHERE rolname = 'floq'")" ] || sql "CREATE ROLE floq LOGIN"
+    [ -n "$(sql "SELECT 1 FROM pg_database WHERE datname = 'floq'")" ] || sql "CREATE DATABASE floq OWNER floq"
+    ;;
+  *) echo "usage: floq-postgres-setup init|role" >&2; exit 2 ;;
+esac
