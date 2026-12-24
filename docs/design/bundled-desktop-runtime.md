@@ -145,9 +145,9 @@ Same calling rules: root, one JSON object on stdout, progress text on stderr. Er
 
 | Command | stdin | Success | Time limit |
 |---|---|---|---|
-| `status` | | `{current, previous, pending, backups}`; `current` and `previous` are `{version, path}` or `null`; `pending` is `{phase, from, to}` or `null` | 30 s |
+| `status` | | `{current, previous, pending, restoring, backups}`; `restoring` is the name of the copy an unfinished restore is loading, or `null`; `current` and `previous` are `{version, path}` or `null`; `pending` is `{phase, from, to}` or `null` | 30 s |
 | `apply --sha256 <64 hex> [--health-timeout <s>]` | the `.tar.gz`, at most 512 MiB | `{changed:true, current, previous, backup}`, or `{changed:false, current}` for the version already installed | 45 min |
-| `recover [--health-timeout <s>]` | | `{recovered:"nothing"\|"committed"\|"unchanged"\|"rolled-back", current}` | 30 min |
+| `recover [--health-timeout <s>]` | | `{recovered:"nothing"\|"committed"\|"unchanged"\|"rolled-back"\|"restored", current}` | 30 min |
 | `backup` | | `{backup:{name, sha256, bytes}}` | 15 min |
 | `restore <name>` | | `{restored:name}` | 30 min |
 
@@ -159,11 +159,15 @@ Same calling rules: root, one JSON object on stdout, progress text on stderr. Er
 | 1 | failed, the previous version and database are as before. Codes: `no-secrets`, `postgres`, `disk-full`, `pending`, `runtime-running`, `no-backup`, `failed` | show the message; retry later |
 | 2 | usage | a bug in the caller |
 | 3 | `rolled-back`: the new version ran and failed; the previous one is back | keep the old version; do not retry this payload on its own |
-| 4 | `rollback-incomplete`, `backup-damaged`, `restore-incomplete` or `corrupt-state` | call `recover`; if it fails again show the message and the log. Never delete `data` or the backups |
+| 4 | `rollback-incomplete`, `backup-damaged`, `restore-incomplete`, `database-missing` or `corrupt-state` | call `recover`; if it fails again show the message and the log; `restore <name>` with another copy also ends an unfinished restore. Never delete `data` or the backups |
 | 5 | payload refused, nothing changed: `hash-mismatch`, `too-large`, `unsafe-archive`, `bad-payload`, `needs-base` | download again, or for `needs-base` update the base |
 | 6 | `busy`: another one is running | wait and ask `status` |
 
 Order for `apply`: `floq-secrets` first (it starts the runtime), then `apply`. **If `apply` is killed or its exit code is lost, call `recover`** before using the runtime. For a base update (task 10): stop the runtime in the old system, `backup`, stop the old system, start the new one; on failure stop the new one and, in the old one, `restore <name>` before `floq-secrets`.
+
+**Who vouches for a payload.** `floq-payload` does **not** verify a publisher's signature. `--sha256` only proves that the bytes are the ones the caller meant. The app must take that hash from something a signature covers: the hash compiled into the app binary at release (section 6), which the Tauri updater's signature verifies before installing. It must never take it from the downloaded payload, from a file beside it, or from an unsigned feed.
+
+**Restoring.** Every restore, manual or part of a rollback, first writes `restore-pending.json` next to the copies on the **data** disk and removes it only when the copy is fully loaded. While it exists, the runtime does not start (`recover --boot` finishes the restore from the same copy, and fails if it cannot), whichever system boots. The database is created once: if it is later missing, `floq-postgres` does not create an empty one and `recover --boot` refuses with `database-missing`.
 
 **Payload format 1.** A gzip tar with only plain files and directories, relative paths: `manifest.json` (`{"format":1,"version":"x.y.z"}`), `package.json` (same version), `dist/`, `prisma/`, `prisma.config.ts`. No `node_modules`: its `dependencies` must equal the base's, else `needs-base`.
 

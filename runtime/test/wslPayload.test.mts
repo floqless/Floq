@@ -317,6 +317,83 @@ test("payload: one update at a time, and the runtime may start while apply holds
   assert.equal((await s.call(["recover", "--boot"])).status, 6);
 });
 
+/** The real tools, except that loading a copy into the database fails. */
+function brokenRestore(root: string) {
+  const bin = join(root, "pgbin");
+  mkdirSync(bin);
+  for (const tool of ["psql", "pg_dump"]) symlinkSync(join(pgBin!, tool), join(bin, tool));
+  writeFileSync(join(bin, "pg_restore"), "#!/bin/sh\ncase \"$*\" in *--exit-on-error*) echo boom >&2; exit 1 ;; esac\nexec " + join(pgBin!, "pg_restore") + " \"$@\"\n", { mode: 0o755 });
+  return { FLOQ_PG_BIN: bin };
+}
+
+/** A copy of the database as it is now, then the runtime stopped and the database changed. */
+async function copied(s: ReturnType<typeof setup>) {
+  writeFileSync(join(s.dirs.stub, "state"), "inactive\n");
+  const before = s.snapshot();
+  const name: string = (await s.call(["backup"])).body.backup.name;
+  s.psql(s.db, "DELETE FROM notes WHERE id > 1");
+  return { before, name };
+}
+
+test("payload: a manual restore that is killed or fails blocks the runtime until it is finished", { skip }, async (t) => {
+  for (const interruption of ["restore-marked", "restore-dropped", "restore-load", "pg_restore"]) {
+    const s = setup(t);
+    const { before, name } = await copied(s);
+    const failing = interruption === "pg_restore" ? brokenRestore(s.root) : undefined;
+    const result = await s.call(["restore", name], { env: failing ?? { FLOQ_PAYLOAD_DIE_AT: interruption } });
+    assert.equal(result.status, failing ? 4 : 137, interruption + " " + result.stderr);
+    assert.equal((await s.call(["status"])).body.restoring, name, interruption);
+    assert.equal((await s.call(["backup"])).body.error.code, "pending", interruption);
+    if (failing) {
+      const boot = await s.call(["recover", "--boot"], { env: failing });
+      assert.notEqual(boot.status, 0, "the runtime must not start: " + boot.stderr);
+    }
+    const recovered = await s.call(["recover", "--boot"]);
+    assert.deepEqual([recovered.status, recovered.body.recovered], [0, "restored"], interruption + " " + recovered.stderr);
+    assert.equal(s.snapshot(), before, interruption);
+    assert.equal((await s.call(["status"])).body.restoring, null, interruption);
+  }
+});
+
+test("payload: a rollback whose pg_restore fails is finished later", { skip }, async (t) => {
+  const s = setup(t);
+  const before = s.snapshot();
+  const result = await s.apply(s.payload("2.0.0", { broken: true }), { env: brokenRestore(s.root) });
+  assert.deepEqual([result.status, result.body.error.code], [4, "rollback-incomplete"], result.stderr);
+  assert.ok((await s.call(["status"])).body.restoring && !s.running());
+  assert.equal((await s.call(["recover", "--boot"])).status, 0);
+  assert.equal(s.snapshot(), before);
+  assert.equal(s.current(), s.dirs.base);
+});
+
+test("payload: a missing database stops the start, and a restore brings it back", { skip }, async (t) => {
+  const s = setup(t);
+  const { before, name } = await copied(s);
+  s.psql("postgres", "DROP DATABASE " + s.db);
+  const boot = await s.call(["recover", "--boot"]);
+  assert.deepEqual([boot.status, boot.body.error.code], [4, "database-missing"], boot.stderr);
+  assert.equal((await s.call(["restore", name])).status, 0);
+  assert.equal(s.snapshot(), before);
+  assert.equal((await s.call(["recover", "--boot"])).status, 0);
+});
+
+test("postgres setup: the database is created once and never replaced by an empty one", { skip }, (t) => {
+  const s = setup(t);
+  const data = join(s.root, "pgdata");
+  mkdirSync(data);
+  // The script names the database and role "floq"; the test server has neither yet.
+  const setupRole = () => spawnSync("sh", [fileURLToPath(new URL("../wsl/floq-postgres-setup", import.meta.url)), "role"],
+    { encoding: "utf8", env: { ...s.env, FLOQ_PG_DATA: data } });
+  const exists = () => s.psql("postgres", "SELECT count(*) FROM pg_database WHERE datname = 'floq'");
+  assert.equal(setupRole().status, 0);
+  assert.equal(exists(), "1");
+  s.psql("postgres", "DROP DATABASE floq");
+  const again = setupRole();
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stderr, /missing/);
+  assert.equal(exists(), "0");
+});
+
 test("payload: usage errors", { skip }, async (t) => {
   const s = setup(t);
   for (const args of [[], ["apply"], ["apply", "--sha256", "abc"], ["recover", "--sha256", "0".repeat(64)], ["restore"], ["x"]]) {

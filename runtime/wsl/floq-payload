@@ -33,6 +33,8 @@ const toolTimeout = 10 * 60_000;
 const link = path.join(appRoot, "current");
 const journalFile = path.join(appRoot, "journal.json");
 const stateFile = path.join(appRoot, "state.json");
+// On the data disk, next to the copies: whatever system runs next must know the database is half replaced.
+const restoreFile = path.join(backupDir, "restore-pending.json");
 const staging = path.join(appRoot, ".staging");
 const versionPattern = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
 const backupPattern = /^[0-9A-Za-z._+-]+\.dump$/;
@@ -163,13 +165,29 @@ function verifyArchive(file) {
   const fd = fs.openSync(file, "r");
   try { pg("pg_restore", ["-f", "/dev/null"], { stdio: [fd, "ignore", "pipe"] }); } finally { fs.closeSync(fd); }
 }
-/** Replaces the database with the copy. Safe to repeat: the copy is checked first and is never touched. */
-function restoreBackup(backup) {
+/** Throws unless the copy is there, unchanged and readable to the end. Returns its path. */
+function checkBackup(backup) {
   const file = path.join(backupDir, backup.name);
   if (!fs.existsSync(file) || (backup.sha256 && hashFile(file) !== backup.sha256)) {
     throw new Failure(EXIT.incomplete, "backup-damaged", "the database copy " + file + " is missing or changed; the database was left as it is");
   }
   verifyArchive(file);
+  return file;
+}
+/**
+ * Replaces the database with the copy. A marker stays from before the first destructive step until the copy is fully
+ * loaded, and the runtime does not start while it is there. Safe to repeat: the copy is checked first and never touched.
+ * `guard` runs once the marker is in place and may still call the restore off.
+ */
+function restoreBackup(backup, guard) {
+  const file = checkBackup(backup);
+  const marked = fs.existsSync(restoreFile);
+  writeJson(restoreFile, { name: backup.name, sha256: backup.sha256, pid: process.pid });
+  try { guard?.(); } catch (e) {
+    if (!marked) fs.rmSync(restoreFile, { force: true });
+    throw e;
+  }
+  step("restore-marked");
   // Dropping first frees the space the restore needs.
   sql('DROP DATABASE IF EXISTS "' + database + '" WITH (FORCE)');
   step("restore-dropped");
@@ -179,16 +197,20 @@ function restoreBackup(backup) {
     step("restore-load");
     pg("pg_restore", ["-h", pgHost, "-d", database, "--exit-on-error", "--single-transaction"], { stdio: [fd, "ignore", "pipe"] });
   } finally { fs.closeSync(fd); }
+  fs.unlinkSync(restoreFile);
+  syncPath(backupDir);
 }
-/** Keeps the newest two copies of each kind and the one a journal refers to. */
+const pendingRestore = () => readJson(restoreFile);
+const databaseExists = () => sql("SELECT 1 FROM pg_database WHERE datname = '" + database + "'") === "1";
+/** Keeps the newest two copies of each kind and those a journal or an unfinished restore refers to. */
 function pruneBackups() {
   let names;
   try { names = fs.readdirSync(backupDir); } catch { return; }
-  const keep = readJson(journalFile)?.backup?.name;
+  const keep = [readJson(journalFile)?.backup?.name, pendingRestore()?.name];
   for (const name of names.filter((n) => n.endsWith(".tmp"))) remove(path.join(backupDir, name));
   for (const kind of ["-update.dump", "-manual.dump"]) {
     for (const name of names.filter((n) => n.endsWith(kind)).sort().slice(0, -2)) {
-      if (name !== keep) remove(path.join(backupDir, name));
+      if (!keep.includes(name)) remove(path.join(backupDir, name));
     }
   }
 }
@@ -345,6 +367,7 @@ async function apply(expected, healthSeconds) {
   if (!fs.existsSync(path.join(runDir, "env"))) throw new Failure(EXIT.failed, "no-secrets", "run floq-secrets first: the new version cannot be started without them");
   const pending = readJson(journalFile);
   if (pending) await settle(pending, true, healthSeconds);
+  if (pendingRestore()) throw new Failure(EXIT.failed, "pending", "a restore is unfinished: run recover");
   remove(staging);
   const from = currentTarget();
   let journal = null;
@@ -429,6 +452,7 @@ const commands = {
       current: describe(currentTarget()),
       previous: describe(state?.previous),
       pending: journal && { phase: journal.phase, from: versionOf(journal.from), to: journal.to },
+      restoring: pendingRestore()?.name ?? null,
       backups,
     };
   },
@@ -436,14 +460,23 @@ const commands = {
     const journal = readJson(journalFile);
     if (!journal) {
       sweep([readJson(stateFile)?.previous]);
-      return { recovered: "nothing", current: describe(currentTarget()) };
+      const restore = pendingRestore();
+      if (restore) {
+        requirePostgres();
+        restoreBackup(restore);
+      } else if (options.boot) {
+        // Never start on a database that has vanished: the migrations would fill a new, empty one.
+        requirePostgres();
+        if (!databaseExists()) throw new Failure(EXIT.incomplete, "database-missing", "the database " + database + " is missing: restore a copy with floq-payload restore <name>");
+      }
+      return { recovered: restore ? "restored" : "nothing", current: describe(currentTarget()) };
     }
     return { recovered: await settle(journal, !options.boot, options.health), current: describe(currentTarget()) };
   },
   async apply(options) { return apply(options.sha256, options.health); },
   // For a base system change (task 10): a copy before it, and the way back.
   backup() {
-    if (readJson(journalFile)) throw new Failure(EXIT.failed, "pending", "an update is unfinished: run recover");
+    if (readJson(journalFile) || pendingRestore()) throw new Failure(EXIT.failed, "pending", "an update or restore is unfinished: run recover");
     if (runtimeActive()) throw new Failure(EXIT.failed, "runtime-running", "stop the runtime first");
     requirePostgres();
     const backup = takeBackup("manual");
@@ -452,10 +485,15 @@ const commands = {
   },
   restore(options) {
     if (readJson(journalFile)) throw new Failure(EXIT.failed, "pending", "an update is unfinished: run recover");
-    if (runtimeActive()) throw new Failure(EXIT.failed, "runtime-running", "stop the runtime first");
     if (!fs.existsSync(path.join(backupDir, options.name))) throw new Failure(EXIT.failed, "no-backup", "no such database copy");
     requirePostgres();
-    try { restoreBackup({ name: options.name }); } catch (e) {
+    try {
+      // The runtime is checked after the marker is written, so one started meanwhile finds the marker and waits.
+      restoreBackup({ name: options.name, sha256: hashFile(path.join(backupDir, options.name)) }, () => {
+        if (runtimeActive()) throw new Failure(EXIT.failed, "runtime-running", "stop the runtime first");
+      });
+    } catch (e) {
+      if (!pendingRestore()) throw e instanceof Failure ? e : new Failure(EXIT.failed, "failed", e.message);
       throw e instanceof Failure ? e : new Failure(EXIT.incomplete, "restore-incomplete", e.message);
     }
     return { restored: options.name };
@@ -489,7 +527,7 @@ function underLock(command) {
   if (result.status === 75) {
     // The runtime unit calls `recover --boot` while apply, holding the lock, starts the new version: let that start.
     const journal = command.options.boot ? readJson(journalFile) : null;
-    if (command.options.boot && (!journal || (["prepared", "switched", "committed", "restored"].includes(journal.phase) && alive(journal.pid)))) {
+    if (command.options.boot && !pendingRestore() && (!journal || (["prepared", "switched", "committed", "restored"].includes(journal.phase) && alive(journal.pid)))) {
       print({ recovered: "in-progress" });
     } else {
       print({ error: { code: "busy", message: "another floq-payload is running" } });
@@ -509,6 +547,8 @@ function print(body) {
 async function main() {
   // Closing the Windows window that started an update must not stop it halfway.
   process.on("SIGHUP", () => {});
+  // The caller's directory may be a version that gets removed (the runtime unit), or one postgres cannot enter.
+  process.chdir("/");
   const command = parse(process.argv.slice(2));
   if (!command) {
     print({ error: { code: "usage", message: "floq-payload status|apply --sha256 HEX|recover [--boot]|backup|restore NAME" } });
