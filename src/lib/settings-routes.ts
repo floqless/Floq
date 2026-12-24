@@ -26,12 +26,16 @@ const ALIASES = new Map([
 /** The summary in the dialog. It is not called "permissions", because that is an old link to the approval row. */
 export const PERMISSIONS_SUMMARY = "permissions-summary";
 
+/** The part of the Permissions page that lists open requests: a heading, not a setting. */
+export const WAITING_REQUESTS = "permissions-waiting";
+
 const SECTION_OF_ROW = new Map(SETTINGS_INDEX.filter((e) => e.id).map((e) => [e.id!, e.section]));
 
 /** `id` is a section id, a row's settingId, or an old name of either. */
 export function resolveSettings(id: string): SettingsRoute {
     const view = VIEWS.get(id);
     if (view) return { kind: "view", view };
+    if (id === WAITING_REQUESTS) return { kind: "view", view: "permissions", row: id };
     const current = ALIASES.get(id) ?? id;
     const section = SECTION_OF_ROW.get(current);
     if (section === "permissions") return { kind: "view", view: "permissions", row: current };

@@ -1,4 +1,6 @@
-import { IconHome, IconLock, IconSearch, IconSparkles, IconTerminal2 } from "@tabler/icons-react";
+import { useId } from "react";
+import { cn } from "cn";
+import { IconChevronRight, IconHome, IconLock, IconSearch, IconShieldLock, IconSparkles, IconTerminal2 } from "@tabler/icons-react";
 import { Kbd } from "@/components/ui/kbd";
 import {
     Sidebar,
@@ -10,7 +12,6 @@ import {
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
-    SidebarSeparator,
     useSidebar,
 } from "@/components/ui/sidebar";
 import CommandPalette from "@/components/sidebar/command-palette";
@@ -21,21 +22,35 @@ import { useRuntime, type View } from "@/lib/runtime/store";
 import { usePlugins } from "@/plugins/host";
 import { resolvePluginIcon } from "@/plugins/icons";
 import { useInboxBadge } from "@/lib/inbox-store";
+import { useWaitingRequests } from "@/lib/use-waiting-requests";
 
-const NAV: { view: View; label: string; icon: typeof IconHome }[] = [
+type NavItem = { view: View; label: string; icon: typeof IconHome };
+/** Opened daily, above the projects. Inbox (a plugin view) comes first when it is there. */
+const MAIN: NavItem[] = [
     { view: "home", label: "Home", icon: IconHome },
+    { view: "permissions", label: "Permissions", icon: IconShieldLock },
+];
+/** Opened on purpose, at the bottom. The other plugin views follow in plugin-name order. */
+const TOOLS: NavItem[] = [
     { view: "skills", label: "Skills & MCP", icon: IconSparkles },
     { view: "secrets", label: "Secrets", icon: IconLock },
     { view: "terminal", label: "Terminal", icon: IconTerminal2 },
 ];
 
+/** Number at the end of a row; `what` says it in words. */
+function Count({ n, what }: { n: number; what: string }) {
+    if (n <= 0) return null;
+    return <><span aria-hidden="true" className="ml-auto text-[11px] tabular-nums text-muted-foreground">{n > 99 ? "99+" : n}</span><span className="sr-only">, {n} {what}</span></>;
+}
+
 export function AppSidebar() {
-    const { view, navigate, setSearchOpen, pluginViewId } = useRuntime();
-    // Core navigation order is fixed. Enabled plugin views follow below a separator, in plugin-name order.
+    const { view, navigate, setSearchOpen, pluginViewId, userPreferences, updateUserPreferences } = useRuntime();
+    const toolsId = useId();
+    const toolsOpen = userPreferences.toolsNavOpen;
     const pluginViews = usePlugins().views;
     const { setOpenMobile } = useSidebar();
     const inboxUnread = useInboxBadge();
-    // Inbox leads the navigation; the other plugin views stay below the separator.
+    const waiting = useWaitingRequests().requests.length;
     const inboxView = pluginViews.find((item) => item.label === "Inbox");
     const otherPluginViews = pluginViews.filter((item) => item !== inboxView);
     const renderPluginItem = (item: (typeof pluginViews)[number]) => {
@@ -54,11 +69,26 @@ export function AppSidebar() {
                 >
                     <Icon stroke={1.5} />
                     <span>{item.label}</span>
-                    {item === inboxView && inboxUnread > 0 && <span className="ml-auto text-[11px] tabular-nums text-muted-foreground" aria-label={`${inboxUnread} unread`}>{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
+                    {item === inboxView && <Count n={inboxUnread} what="unread" />}
                 </SidebarMenuButton>
             </SidebarMenuItem>
         );
     };
+    const renderItem = (item: NavItem) => (
+        <SidebarMenuItem key={item.view}>
+            <SidebarMenuButton
+                tooltip={item.label}
+                isActive={view === item.view}
+                aria-current={view === item.view ? "page" : undefined}
+                className="h-8 text-[13px]"
+                onClick={() => { navigate(item.view); setOpenMobile(false); }}
+            >
+                <item.icon stroke={1.5} />
+                <span>{item.label}</span>
+                {item.view === "permissions" && <Count n={waiting} what={waiting === 1 ? "request waiting" : "requests waiting"} />}
+            </SidebarMenuButton>
+        </SidebarMenuItem>
+    );
 
     return (
         <>
@@ -85,38 +115,42 @@ export function AppSidebar() {
                         </SidebarMenuItem>
                     </SidebarMenu>
                 </SidebarHeader>
-                <SidebarContent>
+                <nav aria-label="Main" className="shrink-0 px-2 pt-0.5">
                     <SidebarGroup>
                         <SidebarGroupContent>
-                            <SidebarMenu className="sidebar-nav gap-0.5 group-data-[collapsible=icon]:gap-0">
+                            <SidebarMenu className="sidebar-nav gap-0.5">
                                 {inboxView && renderPluginItem(inboxView)}
-                                {NAV.map((item) => (
-                                    <SidebarMenuItem key={item.view}>
-                                        <SidebarMenuButton
-                                            tooltip={item.label}
-                                            isActive={view === item.view}
-                                            aria-current={view === item.view ? "page" : undefined}
-                                            className="h-8 text-[13px]"
-                                            onClick={() => { navigate(item.view); setOpenMobile(false); }}
-                                        >
-                                            <item.icon stroke={1.5} />
-                                            <span>{item.label}</span>
-                                        </SidebarMenuButton>
-                                    </SidebarMenuItem>
-                                ))}
+                                {MAIN.map(renderItem)}
                             </SidebarMenu>
-                            {otherPluginViews.length > 0 && (
-                                <>
-                                    <SidebarSeparator className="mx-0 my-1.5" />
-                                    <SidebarMenu aria-label="Plugins" className="sidebar-nav gap-0.5 group-data-[collapsible=icon]:gap-0">
-                                        {otherPluginViews.map(renderPluginItem)}
-                                    </SidebarMenu>
-                                </>
-                            )}
                         </SidebarGroupContent>
                     </SidebarGroup>
-                    <ProjectList />
-                </SidebarContent>
+                </nav>
+                {/* Tools keep their place while projects scroll; in a low window both scroll together, so nothing is cut off. */}
+                <div className="no-scrollbar flex min-h-0 flex-1 flex-col [@media(max-height:640px)]:overflow-y-auto">
+                    <SidebarContent className="[@media(max-height:640px)]:flex-none [@media(max-height:640px)]:overflow-visible">
+                        <ProjectList />
+                    </SidebarContent>
+                    <nav aria-label="Tools" className="shrink-0 border-t border-sidebar-border px-2 py-1.5">
+                        <h2>
+                            <button
+                                type="button"
+                                aria-expanded={toolsOpen}
+                                aria-controls={toolsId}
+                                onClick={() => updateUserPreferences({ toolsNavOpen: !toolsOpen })}
+                                className="inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                            >
+                                <span>Tools</span>
+                                <IconChevronRight aria-hidden stroke={1.5} className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", toolsOpen && "rotate-90")} />
+                            </button>
+                        </h2>
+                        <div id={toolsId} hidden={!toolsOpen}>
+                            <SidebarMenu className="sidebar-nav gap-0.5 pt-1">
+                                {TOOLS.map(renderItem)}
+                                {otherPluginViews.map(renderPluginItem)}
+                            </SidebarMenu>
+                        </div>
+                    </nav>
+                </div>
                 <SidebarFooter>
                     <UserCard />
                 </SidebarFooter>

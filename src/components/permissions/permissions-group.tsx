@@ -8,7 +8,7 @@ export function PermissionsGroup({ id, title, description, action, children }: {
         <section aria-labelledby={id} className="flex flex-col gap-3">
             <div className="flex flex-wrap items-end justify-between gap-3 px-1">
                 <div className="min-w-0 flex-1 space-y-1">
-                    <h2 id={id} tabIndex={-1} className="scroll-mt-6 rounded-sm text-base font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring">{title}</h2>
+                    <h2 id={id} data-setting-id={id} tabIndex={-1} className="scroll-mt-6 rounded-sm text-base font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring">{title}</h2>
                     {description && <p className="max-w-prose text-xs leading-relaxed text-muted-foreground">{description}</p>}
                 </div>
                 {action}

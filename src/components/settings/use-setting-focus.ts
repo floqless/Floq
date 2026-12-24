@@ -27,6 +27,7 @@ export function useSettingFocus(scope: string, ready: boolean, place = "") {
             }
             takeSettingFocus();
             el.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+            if (el.tagName === "H2") el.focus({ preventScroll: true }); // a part of a page: go on reading from there
             el.classList.remove("setting-flash");
             void el.offsetWidth;
             el.classList.add("setting-flash");

@@ -59,3 +59,7 @@ test("links to a permission that used to be in Agents, Browser or Providers open
     for (const id of ["agents-approval", "agents-standing-approvals", "agents-claude-auto-approve", "agents-codex-auto-approve", "agents-opencode-auto-approve", "agents-antigravity-auto-approve", "agents-acp-auto-approve", "agents-cross-project", "browser-agent", "browser-egress", "accounts-connectors"])
         assert.deepEqual(resolveSettings(id), { kind: "view", view: "permissions", row: id });
 });
+
+test("the footer's Requests opens the waiting part of Permissions", () => {
+  assert.deepEqual(resolveSettings("permissions-waiting"), { kind: "view", view: "permissions", row: "permissions-waiting" });
+});

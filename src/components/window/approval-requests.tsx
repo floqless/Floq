@@ -17,6 +17,8 @@ import {
 } from "@/lib/approvals";
 import type { ApprovalAgentRef } from "@/lib/runtime/types";
 import { useRuntime, errorMessage } from "@/lib/runtime/store";
+import { WAITING_REQUESTS } from "@/lib/settings-routes";
+import { useWaitingRequests } from "@/lib/use-waiting-requests";
 
 /*
  * Why this shows up on any screen: ApprovalHost is mounted once at the app root (App.tsx), outside every view, so it
@@ -180,7 +182,7 @@ export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy, more 
   );
 }
 
-/** Persistent top-centre pill while the prompt is deferred; also reachable from the footer chip. */
+/** Persistent top-centre pill while the prompt is deferred; Permissions lists the requests too. */
 function WaitingPill({ count }: { count: number }) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -206,16 +208,16 @@ function WaitingPill({ count }: { count: number }) {
   );
 }
 
-/** Footer chip: the same count, always in reach. */
-export function ApprovalChip() {
-  const { items } = useApprovalState();
-  const count = pendingCount(items);
+/** Footer: approval and port requests in one count, the same as in the sidebar. Opens the list of them on Permissions. */
+export function RequestsChip() {
+  const { openSettings } = useRuntime();
+  const count = useWaitingRequests().requests.length;
   if (!count) return null;
-  const label = `${count} approval${count === 1 ? "" : "s"} waiting for your answer`;
+  const label = `Requests: ${count} waiting for your answer`;
   return (
-    <Button type="button" variant="ghost" size="xs" title={label} aria-label={label} onClick={reopenApprovals} className="-mr-2 ml-2 gap-1.5 px-2 text-[11px] tabular-nums">
+    <Button type="button" variant="ghost" size="xs" title={label} aria-label={label} onClick={() => openSettings(WAITING_REQUESTS)} className="gap-1.5 px-2 text-[11px] tabular-nums">
       <IconShieldLock size={12} stroke={1.5} aria-hidden="true" />
-      <span>Approvals</span>
+      <span>Requests</span>
       <span aria-hidden="true" className="rounded-full bg-destructive px-1 text-[10px] leading-4 text-white">{count}</span>
     </Button>
   );
@@ -226,7 +228,7 @@ export function ApprovalHost({ suppressed = false }: { suppressed?: boolean }) {
   const { client } = useRuntime();
   useApprovalSync(client);
   const { items, deferred, shownId, manual } = useApprovalState();
-  // The island answers approvals while it is up; the footer chip or pill (manual) still opens the dialog on request.
+  // The island answers approvals while it is up; Review on Permissions or the pill (manual) still opens the dialog on request.
   suppressed = suppressed && !manual;
   const ordered = sortedItems(items);
   const position = ordered.findIndex((item) => item.approval.id === shownId);
