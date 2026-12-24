@@ -39,7 +39,7 @@ const SECTIONS: { section: string; label: string; keywords: string; admin?: bool
     { section: "users", label: "Users", keywords: "administration admin members accounts", admin: true },
 ];
 
-const ROWS: { section: string; id: string; label: string; description: string; keywords?: string }[] = [
+const ROWS: { section: string; id: string; label: string; description: string; keywords?: string; admin?: boolean }[] = [
     { section: "account", id: "account-name", label: "Name", description: "Shown in the app and greetings.", keywords: "display name profile" },
     { section: "account", id: "account-password", label: "Change password", description: "Use at least 12 characters.", keywords: "security credentials" },
     { section: "account", id: "account-signout", label: "Sign out", description: "Sign out of this device.", keywords: "log out logout" },
@@ -77,7 +77,7 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "browser", id: "browser-clear", label: "Clear browser data", description: "Deletes the browser profile: cookies, logins and site data.", keywords: "cookies reset delete logout" },
     { section: "accounts", id: "accounts-fallback", label: "Keep agents working", description: "When an agent hits its usage limit, try the steps below in order.", keywords: "usage limit fallback chain rate limit plan claude codex opencode antigravity accounts model ladder" },
     { section: "accounts", id: "accounts-swapback", label: "Switch back after the reset", description: "Once the agent is idle.", keywords: "usage fallback limit reset model" },
-    { section: "accounts", id: "accounts-connectors", label: "Use my claude.ai connectors", description: "Claude agents can use the connectors you added at claude.ai.", keywords: "claude.ai mcp mail drive calendar" },
+    { section: "agents", id: "accounts-connectors", label: "Use my claude.ai connectors", description: "Claude agents can use the connectors you added at claude.ai.", keywords: "claude.ai mcp mail drive calendar" },
     { section: "accounts", id: "accounts-claude", label: "Connect Claude", description: "Connect a Claude Pro or Max subscription.", keywords: "anthropic claude subscription account sign in login disconnect" },
     { section: "accounts", id: "accounts-codex", label: "Connect Codex", description: "Connect your ChatGPT subscription.", keywords: "openai chatgpt codex subscription account sign in login disconnect" },
     { section: "accounts", id: "accounts-opencode", label: "Configure OpenCode", description: "Set model credentials in OpenCode or supply API keys through your vault.", keywords: "opencode model credentials api key vault" },
@@ -91,7 +91,7 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "about", id: "about-app-update", label: "Check for updates", description: "Current app version, check for updates and restart into a new version.", keywords: "update upgrade version release restart app desktop" },
     { section: "about", id: "about-auto-update", label: "Update automatically", description: "Download new versions in the background.", keywords: "auto update upgrade" },
     { section: "advanced", id: "advanced-coauthor", label: "Floq co-author on commits", description: "Add a Floq co-author trailer to agent commits.", keywords: "git trailer attribution" },
-    { section: "about", id: "about-updates", label: "Check for updates", description: "Compares installed versions with the latest releases.", keywords: "update upgrade version release" },
+    { section: "runtime", id: "about-updates", label: "Check for updates", description: "Compares installed versions with the latest releases.", keywords: "update upgrade version release runtime server cli", admin: true },
     { section: "runtime", id: "runtime-mode-local", label: "Run Floq on this computer", description: "Run a local Floq Runtime in Docker on this computer (http://127.0.0.1:8787).", keywords: "local runtime docker desktop computer" },
     { section: "runtime", id: "runtime-mode-remote", label: "Connect to a server", description: "Connect to a self-hosted Floq Runtime server by URL.", keywords: "remote server url host" },
     { section: "runtime", id: "runtime-time-zone", label: "Time zone", description: "See the runtime server's time zone.", keywords: "timezone server clock schedule" },
@@ -99,7 +99,20 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "runtime", id: "runtime-local-logs", label: "Local runtime logs", description: "View recent redacted output from the local runtime container.", keywords: "logs tail debug docker local" },
     { section: "runtime", id: "runtime-local-update", label: "Local runtime image", description: "Check for and apply updates to the local runtime image.", keywords: "update upgrade docker image local" },
     { section: "runtime", id: "runtime-local-remove", label: "Remove local runtime", description: "Remove the local runtime container and optionally delete its data.", keywords: "remove uninstall delete data docker local" },
-    { section: "runtime", id: "runtime-whatsapp-auto-update", label: "Update the WhatsApp server automatically", description: "Checks once a day and updates when WhatsApp has been quiet.", keywords: "whatsapp waha server update upgrade auto" },
+    { section: "runtime", id: "runtime-whatsapp-auto-update", label: "Update the WhatsApp server automatically", description: "Checks once a day and updates when WhatsApp has been quiet.", keywords: "whatsapp waha server update upgrade auto", admin: true },
+    { section: "runtime", id: "runtime-cli-auto-update", label: "Update Claude Code and Codex automatically", description: "Installs new versions in the background; running agents keep theirs.", keywords: "claude codex cli update upgrade auto", admin: true },
+    { section: "voice", id: "voice-enabled", label: "Voice control", description: "Talk to your agents. Speech is recognised on this computer.", keywords: "microphone speech talk" },
+    { section: "voice", id: "voice-wake", label: "Wake phrase", description: "Always listening for your phrase.", keywords: "hey olá floq always listening" },
+    { section: "voice", id: "voice-prefixes", label: "Prefixes", description: "Words said before the assistant's name.", keywords: "wake phrase hey olá" },
+    { section: "voice", id: "voice-phrases", label: "You can say", description: "The wake phrases that work now.", keywords: "wake phrase examples" },
+    { section: "voice", id: "voice-language", label: "Language", description: "Language of your spoken requests.", keywords: "portuguese english speech" },
+    { section: "voice", id: "voice-speech-model", label: "Speech model", description: "Whisper model that turns your request into text.", keywords: "whisper stt download gpu" },
+    { section: "voice", id: "voice-speak-replies", label: "Speak replies", description: "Reads a short summary of the answer aloud.", keywords: "tts read aloud" },
+    { section: "voice", id: "voice-engine", label: "Voice engine", description: "Supertonic or the voices installed in Windows.", keywords: "tts supertonic windows" },
+    { section: "voice", id: "voice-push-to-talk", label: "Push-to-talk shortcut", description: "Works anywhere, even when Floq is in the background.", keywords: "ptt hotkey keyboard microphone" },
+    { section: "voice", id: "voice-target", label: "Send requests to", description: "The agent that receives your spoken requests.", keywords: "general orchestrator last agent" },
+    { section: "voice", id: "voice-confirm-delay", label: "Confirm delay", description: "Seconds the text waits before it is sent.", keywords: "countdown edit send" },
+    { section: "voice", id: "voice-try", label: "Try it", description: "Start listening now.", keywords: "test microphone" },
     { section: "agui", id: "agui-tokens", label: "Access tokens", description: "Bearer tokens for external AG-UI clients such as CopilotKit OpenBot.", keywords: "ag-ui agui token bearer revoke new secret" },
     { section: "agui", id: "agui-openbot", label: "OpenBot", description: "Connect Floq agents to OpenBot as custom ACP agents using floq-acp.mjs.", keywords: "ag-ui agui openbot acp bridge floq-acp.mjs command download token" },
     { section: "agui", id: "agui-setup", label: "OpenBot setup", description: "Connect any Floq agent to CopilotKit OpenBot using its AG-UI endpoint.", keywords: "ag-ui agui openbot copilotkit endpoint url authorization header" },
@@ -156,7 +169,7 @@ export function scoreEntry(entry: SettingsEntry, query: string): number {
 
 export function visibleEntries(vis: SettingsVisibility): SettingsEntry[] {
     const hidden = new Set(SECTIONS.filter((s) => (s.admin && !vis.admin) || (s.windowsDesktop && !vis.desktopWindows)).map((s) => s.section));
-    return SETTINGS_INDEX.filter((e) => !hidden.has(e.section));
+    return SETTINGS_INDEX.filter((e) => !hidden.has(e.section) && (vis.admin || !e.admin));
 }
 
 export function searchSettings(query: string, vis: SettingsVisibility, limit = 8): SettingsEntry[] {

@@ -45,6 +45,7 @@ import VoiceSection from "./voice-section";
 import { isTauri } from "@tauri-apps/api/core";
 import { useIsAdmin } from "./use-admin";
 import { SETTING_FOCUS_EVENT, peekSettingFocus, takeSettingFocus } from "@/lib/settings-index";
+import { missingSectionNote } from "@/lib/settings-routes";
 
 type Item = { id: string; label: string; icon: ComponentType<{ className?: string }> };
 
@@ -91,7 +92,8 @@ export default function SettingsDialog() {
     const isAdmin = useIsAdmin();
     const groups = isAdmin ? [...GROUPS, ADMIN_GROUP] : GROUPS;
     const ALL = groups.flatMap((g) => g.items);
-    const section = ALL.some((i) => i.id === settingsSection) ? settingsSection : "account";
+    const missing = missingSectionNote(settingsSection, ALL.map((i) => i.id));
+    const section = missing ? ALL[0]!.id : settingsSection;
 
     const reload = useCallback(async () => {
         if (!client) return;
@@ -223,7 +225,10 @@ export default function SettingsDialog() {
             </nav>
 
             <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1">
-                <div className="mx-auto w-full max-w-[760px] px-5 pt-10 pb-8 sm:px-9">{content}</div>
+                <div className="mx-auto w-full max-w-[760px] px-5 pt-10 pb-8 sm:px-9">
+                    {missing && <p role="status" className="mb-6 rounded-xl border border-border bg-muted/50 px-4 py-3 text-sm">{missing}</p>}
+                    {content}
+                </div>
             </div>
         </div>
         </DialogContent>

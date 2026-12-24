@@ -43,6 +43,30 @@ test("every section of the dialog has an entry", () => {
     for (const id of ids) assert.ok(SETTINGS_INDEX.some((e) => !e.id && e.section === id), `section ${id}`);
 });
 
+test("every row is indexed under the section that renders it", () => {
+    const sources = new Map(files);
+    const dialog = sources.get("settings-dialog.tsx")!;
+    /** A file plus everything it imports from this folder. */
+    const reach = (file: string, seen = new Set<string>()): Set<string> => {
+        if (seen.has(file) || !sources.has(file)) return seen;
+        seen.add(file);
+        for (const m of sources.get(file)!.matchAll(/from "\.\/([a-z-]+)"/g)) reach(`${m[1]}.tsx`, seen);
+        return seen;
+    };
+    for (const e of SETTINGS_INDEX.filter((x) => x.id)) {
+        const component = dialog.match(new RegExp(`section === "${e.section}"[^;]*?content = <(\\w+)`))?.[1] ?? "AboutSection";
+        const file = dialog.match(new RegExp(`import ${component} from "\\./([a-z-]+)"`))?.[1];
+        assert.ok(file, `section ${e.section} has no component`);
+        const rendered = [...reach(`${file}.tsx`)].some((f) => sources.get(f)!.includes(`"${e.id}"`));
+        assert.ok(rendered, `${e.id} is indexed under ${e.section}, which does not render it`);
+    }
+});
+
+test("server updates are listed for administrators only", () => {
+    assert.ok(top("claude code automatically").includes("runtime-cli-auto-update"));
+    assert.ok(!top("claude code automatically", { admin: false, desktopWindows: true }).includes("runtime-cli-auto-update"));
+});
+
 test("ranking: synonyms find the right row first", () => {
     assert.equal(top("proxy")[0], "browser-egress");
     assert.equal(top("ip")[0], "browser-egress");

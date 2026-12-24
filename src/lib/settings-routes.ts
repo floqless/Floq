@@ -1,0 +1,37 @@
+/** Where a settings link leads. Links come from the palette, buttons, toasts and stored notifications (`floq notify --action-settings ID`),
+ *  so old ids must keep working after a section is renamed or a row moves. Pure and React free: runs under plain node tests. */
+import { SETTINGS_INDEX } from "./settings-index.ts";
+
+export type SettingsRoute =
+    /** A full page outside the Settings dialog. */
+    | { kind: "view"; view: "skills" | "secrets" }
+    /** A section of the dialog, with the row to scroll to. An id nobody knows is passed on as it is: the dialog says so. */
+    | { kind: "section"; section: string; row?: string };
+
+const VIEWS = new Map<string, "skills" | "secrets">([["skills", "skills"], ["secrets", "secrets"], ["vault", "secrets"]]);
+
+/** Former or plain names of a section or row -> the current id. */
+const ALIASES = new Map([
+    ["providers", "accounts"],
+    ["updates", "about-updates"],
+    ["approvals", "agents-approval"],
+    ["permissions", "agents-approval"],
+]);
+
+const SECTION_OF_ROW = new Map(SETTINGS_INDEX.filter((e) => e.id).map((e) => [e.id!, e.section]));
+
+/** `id` is a section id, a row's settingId, or an old name of either. */
+export function resolveSettings(id: string): SettingsRoute {
+    const view = VIEWS.get(id);
+    if (view) return { kind: "view", view };
+    const current = ALIASES.get(id) ?? id;
+    const section = SECTION_OF_ROW.get(current);
+    return section ? { kind: "section", section, row: current } : { kind: "section", section: current };
+}
+
+/** What to tell someone whose link names a section this dialog does not show; null when it does. */
+export function missingSectionNote(section: string, shown: readonly string[]): string | null {
+    if (shown.includes(section)) return null;
+    const known = SETTINGS_INDEX.find((e) => !e.id && e.section === section);
+    return known ? `${known.label} settings are not available here.` : `There is no settings section named "${section.slice(0, 40)}". Choose one from the list.`;
+}

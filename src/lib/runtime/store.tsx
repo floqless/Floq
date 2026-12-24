@@ -15,6 +15,8 @@ import { RuntimeClient, RuntimeError, normalizeBaseUrl } from "./client";
 import { ProjectRefreshCoordinator } from "./project-refresh";
 import { loadAutoResumeOnClick, runtimePollInterval, usePerformancePrefs } from "@/lib/prefs";
 import { savePendingSetupEmail } from "@/lib/local-runtime";
+import { requestSettingFocus } from "@/lib/settings-index";
+import { resolveSettings } from "@/lib/settings-routes";
 import { runViewTransition } from "@/lib/view-transition";
 import { canTransitionViewChange, moveEntry, normalizeView, pluginEntry, pushEntry, type AppView } from "@/lib/view-visibility";
 import { useUndoDelete } from "@/lib/use-undo-delete";
@@ -197,6 +199,7 @@ interface RuntimeContextValue {
   /** Select a project and open its Agent Canvas. */
   openCanvas: (projectId: string, workspaceId?: string | null) => void;
   navigate: (view: View | "tasks", arg?: string | null) => void;
+  /** Opens Settings at a section or row id (old ids keep working), or the page that replaced it. */
   openSettings: (section?: string) => void;
   settingsSection: string;
   settingsOpen: boolean;
@@ -328,12 +331,16 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState("account");
   const openSettings = useCallback((section?: string) => {
-    if (section === "skills" || section === "secrets" || section === "vault") {
-      setSettingsOpen(false);
-      navigate(section === "skills" ? "skills" : "secrets");
-      return;
+    if (section) {
+      const route = resolveSettings(section);
+      if (route.kind === "view") {
+        setSettingsOpen(false);
+        navigate(route.view);
+        return;
+      }
+      if (route.row) requestSettingFocus(route.row);
+      setSettingsSection(route.section);
     }
-    if (section) setSettingsSection(section);
     setSettingsOpen(true);
   }, [navigate]);
   const goBack = useCallback(() => go(-1), [go]);
