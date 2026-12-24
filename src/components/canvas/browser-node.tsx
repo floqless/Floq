@@ -38,7 +38,8 @@ const pendingUrls = new Map<string, string>();
 export const queueBrowserUrl = (nodeId: string, url: string) => { pendingUrls.set(nodeId, url); };
 interface BrowserCtxValue {
   client: RuntimeClient | null;
-  openSettings?: () => void;
+  /** Opens Permissions at the browser switch, or at the internet connection. */
+  openSettings?: (row?: "browser-agent" | "browser-egress") => void;
   /** Closes a node (id incl. the `browser:` prefix). */
   close: (nodeId: string) => void;
   linkedAgents: (nodeId: string) => BrowserLinkedAgent[];
@@ -320,7 +321,7 @@ const BrowserCard = memo(function BrowserCard({ id, selected, data }: NodeProps<
                   <Overlay title="Paused" body="The browser uses your computer's connection and Floq isn't open there. Open Floq on your computer, or switch to the server connection.">
                     <div className="flex gap-2">
                       <Button size="sm" disabled={switching} onClick={useServerNow}>Use server connection this time</Button>
-                      {openSettings && <Button size="sm" variant="outline" onClick={() => openSettings()}>Settings</Button>}
+                      {openSettings && <Button size="sm" variant="outline" onClick={() => openSettings("browser-egress")}>Open Permissions</Button>}
                     </div>
                   </Overlay>
                 </div>
@@ -329,7 +330,7 @@ const BrowserCard = memo(function BrowserCard({ id, selected, data }: NodeProps<
             </>
           ) : state === "disabled" ? (
             <Overlay title="Browser is turned off" body="Agents cannot use it while it is off.">
-              {openSettings && <Button size="sm" variant="outline" onClick={openSettings}>Open Settings</Button>}
+              {openSettings && <Button size="sm" variant="outline" onClick={() => openSettings("browser-agent")}>Open Permissions</Button>}
             </Overlay>
           ) : state === "unavailable" ? (
             <Overlay title="Browser unavailable" body="This server's image has no browser installed." />

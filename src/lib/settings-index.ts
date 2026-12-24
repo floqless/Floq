@@ -6,7 +6,7 @@
 export type SettingsVisibility = { admin: boolean; desktopWindows: boolean };
 
 export type SettingsEntry = {
-    /** Section id (openSettings argument). */
+    /** Section id. Rows of "permissions" are on the Permissions page, not in the dialog: open an entry by its row id. */
     section: string;
     /** SettingRow `settingId`; absent for a section entry. */
     id?: string;
@@ -23,7 +23,8 @@ const SECTIONS: { section: string; label: string; keywords: string; admin?: bool
     { section: "account", label: "Account", keywords: "profile name email password sign out logout" },
     { section: "organization", label: "Organization", keywords: "team workspace members role invite owner" },
     { section: "users", label: "Users", keywords: "administration admin members accounts", admin: true },
-    { section: "agents", label: "Agents", keywords: "subagents approvals standing auto-approve default agent limits advanced resume" },
+    { section: "agents", label: "Agents", keywords: "subagents default agent limits advanced resume" },
+    { section: "permissions", label: "Permissions", keywords: "approvals approve allow deny requests standing auto-approve access security revoke" },
     { section: "accounts", label: "Providers", keywords: "llm claude codex openai anthropic opencode antigravity agy gemini google acp login accounts api key vault connections usage limit fallback" },
     { section: "browser", label: "Browser", keywords: "chromium cookies proxy egress ip" },
     { section: "git", label: "Git & GitHub", keywords: "github repositories clone push token commits coauthor" },
@@ -58,24 +59,24 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "desktop", id: "performance-reduce-refresh", label: "Reduce background refresh", description: "Checks status every 30 seconds while the app is hidden.", keywords: "battery polling hidden" },
     { section: "agents", id: "agents-default", label: "Default agent", description: "Preselected when you create an agent.", keywords: "provider claude codex" },
     { section: "agents", id: "agents-always-recruit", label: "Always recruit subagents", description: "Agents split independent work across Floq subagents.", keywords: "delegate orchestrate" },
-    { section: "agents", id: "agents-cross-project", label: "Allow agents to talk across projects", description: "Agents can find and message agents in other projects.", keywords: "messaging floq ask" },
+    { section: "permissions", id: "agents-cross-project", label: "Your other projects", description: "Agents can find and message agents in other projects.", keywords: "allow talk across cross-project messaging messages floq ask" },
     { section: "agents", id: "agents-active", label: "Active agents at once", description: "How many direct subagents one agent may have at the same time.", keywords: "limit concurrent parallel children subagents" },
     { section: "agents", id: "agents-total", label: "Total agents", description: "Most subagents across all your agents, awake or sleeping.", keywords: "limit maximum subagents" },
-    { section: "agents", id: "agents-approval", label: "Your approval for irreversible actions", description: "Merging, pushing, deploying or deleting needs your approval.", keywords: "permission confirm allow deny push merge" },
-    { section: "agents", id: "agents-standing-approvals", label: "Standing approvals", description: "Pre-approve specific actions for one agent until a chosen time.", keywords: "standing approval overnight pre-approve grant revoke pattern" },
-    { section: "agents", id: "agents-claude-auto-approve", label: "Claude auto-approve", description: "Let Claude agents run without permission prompts.", keywords: "auto approve permissions yolo bypass" },
-    { section: "agents", id: "agents-codex-auto-approve", label: "Codex auto-approve", description: "Let Codex agents run without approval prompts.", keywords: "auto approve permissions yolo bypass" },
-    { section: "agents", id: "agents-opencode-auto-approve", label: "OpenCode auto-approve", description: "Let OpenCode agents run without approval prompts.", keywords: "auto approve permissions yolo bypass opencode" },
-    { section: "agents", id: "agents-antigravity-auto-approve", label: "Antigravity auto-approve", description: "Let Antigravity agents run without approval prompts.", keywords: "auto approve permissions yolo bypass antigravity agy gemini" },
-    { section: "agents", id: "agents-acp-auto-approve", label: "Auto-approve ACP permission requests", description: "Automatically allow ACP agent permission prompts.", keywords: "auto approve permissions yolo bypass acp" },
-    { section: "browser", id: "browser-agent", label: "Agent browser", description: "One shared headless browser for your agents.", keywords: "chromium playwright mcp headless" },
-    { section: "browser", id: "browser-egress", label: "Route browser traffic through this computer", description: "Websites see your own internet connection instead of Floq's server.", keywords: "ip proxy egress vpn location network" },
+    { section: "permissions", id: "agents-approval", label: "Pushing, merging and deploying", description: "Agents are told to ask you first.", keywords: "approval approvals irreversible permission confirm allow deny push merge deploy delete" },
+    { section: "permissions", id: "agents-standing-approvals", label: "Standing approvals", description: "Pre-approve specific actions for one agent until a chosen time.", keywords: "standing approval overnight pre-approve grant revoke pattern" },
+    { section: "permissions", id: "agents-claude-auto-approve", label: "Claude runs without asking", description: "Let Claude agents run without permission prompts.", keywords: "auto approve permissions yolo bypass" },
+    { section: "permissions", id: "agents-codex-auto-approve", label: "Codex runs without asking", description: "Let Codex agents run without approval prompts.", keywords: "auto approve permissions yolo bypass" },
+    { section: "permissions", id: "agents-opencode-auto-approve", label: "OpenCode runs without asking", description: "Let OpenCode agents run without approval prompts.", keywords: "auto approve permissions yolo bypass opencode" },
+    { section: "permissions", id: "agents-antigravity-auto-approve", label: "Antigravity runs without asking", description: "Let Antigravity agents run without approval prompts.", keywords: "auto approve permissions yolo bypass antigravity agy gemini" },
+    { section: "permissions", id: "agents-acp-auto-approve", label: "ACP agents run without asking", description: "Automatically allow ACP agent permission prompts.", keywords: "auto approve permissions yolo bypass acp" },
+    { section: "permissions", id: "browser-agent", label: "Agent browser", description: "One shared headless browser for your agents.", keywords: "chromium playwright mcp headless" },
+    { section: "permissions", id: "browser-egress", label: "Browser uses your internet connection", description: "Websites see your own internet connection instead of Floq's server.", keywords: "route traffic through this computer ip proxy egress vpn location network" },
     { section: "browser", id: "browser-restart", label: "Restart browser", description: "Closes and reopens the browser.", keywords: "reload chromium" },
     { section: "browser", id: "browser-import", label: "Import cookies & data", description: "Import a cookies.txt, JSON cookie export or bookmarks file.", keywords: "cookies bookmarks login session cookie import" },
     { section: "browser", id: "browser-clear", label: "Clear browser data", description: "Deletes the browser profile: cookies, logins and site data.", keywords: "cookies reset delete logout" },
     { section: "accounts", id: "accounts-fallback", label: "Keep agents working", description: "When an agent hits its usage limit, try the steps below in order.", keywords: "usage limit fallback chain rate limit plan claude codex opencode antigravity accounts model ladder" },
     { section: "accounts", id: "accounts-swapback", label: "Switch back after the reset", description: "Once the agent is idle.", keywords: "usage fallback limit reset model" },
-    { section: "agents", id: "accounts-connectors", label: "Use my claude.ai connectors", description: "Claude agents can use the connectors you added at claude.ai.", keywords: "claude.ai mcp mail drive calendar" },
+    { section: "permissions", id: "accounts-connectors", label: "Use my claude.ai connectors", description: "Claude agents can use the connectors you added at claude.ai.", keywords: "claude.ai mcp mail drive calendar" },
     { section: "accounts", id: "accounts-claude", label: "Connect Claude", description: "Connect a Claude Pro or Max subscription.", keywords: "anthropic claude subscription account sign in login disconnect" },
     { section: "accounts", id: "accounts-codex", label: "Connect Codex", description: "Connect your ChatGPT subscription.", keywords: "openai chatgpt codex subscription account sign in login disconnect" },
     { section: "accounts", id: "accounts-opencode", label: "Configure OpenCode", description: "Set model credentials in OpenCode or supply API keys through your vault.", keywords: "opencode model credentials api key vault" },

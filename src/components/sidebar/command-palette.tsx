@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { isTauri } from "@tauri-apps/api/core";
 import {
     IconBrandGithub, IconBuilding, IconCreditCard, IconDeviceDesktop, IconFolder, IconHome,
-    IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRefresh, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
+    IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRefresh, IconRobot, IconServer, IconSettings, IconShieldLock, IconSparkles, IconTerminal2, IconUser, IconUsers,
     IconWorldWww, IconX,
 } from "@tabler/icons-react";
 import { useIsAdmin } from "@/components/settings/use-admin";
-import { requestSettingFocus, searchSettings, type SettingsEntry } from "@/lib/settings-index";
+import { searchSettings, type SettingsEntry } from "@/lib/settings-index";
 import { Button } from "@/components/ui/button";
 import {
     Command,
@@ -24,7 +24,7 @@ import { useRuntime } from "@/lib/runtime/store";
 
 const SECTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
     account: IconUser, organization: IconBuilding, accounts: IconCreditCard, appearance: IconPalette, terminal: IconTerminal2, voice: IconMicrophone,
-    integrations: IconPlugConnected, agui: IconKey, plugins: IconPlug, agents: IconRobot, browser: IconWorldWww, git: IconBrandGithub, desktop: IconDeviceDesktop, runtime: IconServer,
+    integrations: IconPlugConnected, agui: IconKey, plugins: IconPlug, agents: IconRobot, permissions: IconShieldLock, browser: IconWorldWww, git: IconBrandGithub, desktop: IconDeviceDesktop, runtime: IconServer,
     about: IconRefresh, users: IconUsers,
 };
 
@@ -42,10 +42,7 @@ export default function CommandPalette() {
         () => searchSettings(query, { admin: isAdmin, desktopWindows: isTauri() && /Windows/i.test(navigator.userAgent) }),
         [query, isAdmin],
     );
-    const openSetting = (entry: SettingsEntry) => run(() => {
-        requestSettingFocus(entry.id);
-        openSettings(entry.section);
-    });
+    const openSetting = (entry: SettingsEntry) => run(() => openSettings(entry.id ?? entry.section));
 
     const agents = sessions.filter((s) => s.provider !== "shell");
 

@@ -49,7 +49,7 @@ function Details({ status, upSince }: { status: EgressStatus; upSince: number | 
     const allow = (net: string) => {
         if (policy.allowedNetworks.includes(net)) return;
         setEgressPolicy({ ...policy, allowedNetworks: [...policy.allowedNetworks, net] });
-        toast.success(`Allowed ${net}`, { description: "The agent browser can now reach this private network through your connection (any port). Remove it in Settings > Browser." });
+        toast.success(`Allowed ${net}`, { description: "The agent browser can now reach this private network through your connection (any port). Remove it in Permissions." });
     };
     return (
         <>

@@ -8,7 +8,7 @@ import { openExternal } from "@/lib/open-external";
 import { useClient } from "@/lib/runtime/store";
 import type { ClaudeConnectors, ConnectorDiagnostic } from "@/lib/runtime/types";
 import ClaudeOAuthDialog from "./claude-oauth-dialog";
-import { SettingRow, SettingsGroup } from "./ui";
+import { SettingRow } from "./ui";
 
 const MANAGE_URL = "https://claude.ai/settings/connectors";
 
@@ -18,8 +18,8 @@ const DIAGNOSTIC_TEXT: Record<ConnectorDiagnostic, string> = {
     missing_scope: "Sign in to Claude again to grant connector access.",
 };
 
-/** Settings > Agents: the claude.ai connectors toggle, why the list may be empty, and the read-only list. */
-export default function ClaudeConnectorsGroup({ enabled, onToggle }: { enabled: boolean; onToggle: (on: boolean) => void }) {
+/** Rows for Permissions > What agents can reach: the claude.ai connectors toggle, why the list may be empty, and the read-only list. */
+export default function ClaudeConnectorsRows({ enabled, onToggle }: { enabled: boolean; onToggle: (on: boolean) => void }) {
     const client = useClient();
     const [data, setData] = useState<ClaudeConnectors | null>(null);
     const [failed, setFailed] = useState(false);
@@ -50,12 +50,13 @@ export default function ClaudeConnectorsGroup({ enabled, onToggle }: { enabled: 
     const couldNotLoad = failed || data?.error === "unavailable";
 
     return (
-        <SettingsGroup title="claude.ai connectors">
+        <>
             <SettingRow settingId="accounts-connectors"
                 label="Use my claude.ai connectors"
                 htmlFor="claude-connectors"
-                description="Claude agents can use the connectors you added at claude.ai (mail, drive, calendar and so on), with the access you granted there. Applies to new or restarted Claude sessions. Codex sessions do not use claude.ai connectors."
+                description="Your Claude agents can use the connectors you added at claude.ai (mail, drive, calendar and so on), with the access you granted there. Applies to new or restarted Claude sessions. Codex sessions do not use claude.ai connectors."
             >
+                <span aria-hidden="true" className="text-xs text-muted-foreground">{enabled ? "Allowed" : "Not allowed"}</span>
                 <Switch id="claude-connectors" checked={enabled} onCheckedChange={onToggle} />
             </SettingRow>
             <div className="flex flex-col gap-2 px-4 py-3 text-sm">
@@ -112,6 +113,6 @@ export default function ClaudeConnectorsGroup({ enabled, onToggle }: { enabled: 
                     toast.error("Sign in from Settings > Providers instead");
                 }}
             />
-        </SettingsGroup>
+        </>
     );
 }

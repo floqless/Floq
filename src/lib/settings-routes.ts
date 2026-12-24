@@ -3,8 +3,8 @@
 import { SETTINGS_INDEX } from "./settings-index.ts";
 
 export type SettingsRoute =
-    /** A full page outside the Settings dialog. */
-    | { kind: "view"; view: "skills" | "secrets" }
+    /** A full page outside the Settings dialog, with the row to scroll to on Permissions. */
+    | { kind: "view"; view: "skills" | "secrets" | "permissions"; row?: string }
     /** A section of the dialog, with the row to scroll to. An id nobody knows is passed on as it is: the dialog says so. */
     | { kind: "section"; section: string; row?: string };
 
@@ -20,7 +20,6 @@ const ALIASES = new Map([
     ["agents-acp-agents", "accounts-acp-custom"],
     ["updates", "about-updates"],
     ["approvals", "agents-approval"],
-    ["permissions", "agents-approval"],
 ]);
 
 const SECTION_OF_ROW = new Map(SETTINGS_INDEX.filter((e) => e.id).map((e) => [e.id!, e.section]));
@@ -31,6 +30,8 @@ export function resolveSettings(id: string): SettingsRoute {
     if (view) return { kind: "view", view };
     const current = ALIASES.get(id) ?? id;
     const section = SECTION_OF_ROW.get(current);
+    // "permissions" itself is a summary in the dialog; its rows are on the page.
+    if (section === "permissions") return { kind: "view", view: "permissions", row: current };
     return section ? { kind: "section", section, row: current } : { kind: "section", section: current };
 }
 

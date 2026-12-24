@@ -942,7 +942,7 @@ function AgentCanvas() {
     const id = browser.open(near ? { x: near.position.x + (near.width ?? 900) + 40, y: near.position.y } : undefined);
     if (opts?.url) queueBrowserUrl(id, opts.url);
   }, [browser.open]);
-  const browserCtx = useMemo(() => ({ client, openSettings: () => openSettings("browser"), close: closeBrowser, linkedAgents: browserLinks.linkedAgents, newBrowser, unlink: browserLinks.unlink }), [client, openSettings, closeBrowser, browserLinks.linkedAgents, newBrowser, browserLinks.unlink]);
+  const browserCtx = useMemo(() => ({ client, openSettings: (row?: "browser-agent" | "browser-egress") => openSettings(row ?? "browser"), close: closeBrowser, linkedAgents: browserLinks.linkedAgents, newBrowser, unlink: browserLinks.unlink }), [client, openSettings, closeBrowser, browserLinks.linkedAgents, newBrowser, browserLinks.unlink]);
   const appWindowCtx = useMemo(() => ({ client, sessions: projectSessions }), [client, projectSessions]);
   const allNodes = useMemo(() => [
     ...notes.nodes, ...appWindows.nodes, ...browser.nodes, ...virtual.nodes, ...nodes,

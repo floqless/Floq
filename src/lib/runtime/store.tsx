@@ -335,6 +335,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       const route = resolveSettings(section);
       if (route.kind === "view") {
         setSettingsOpen(false);
+        if (route.row) requestSettingFocus(route.row);
         navigate(route.view);
         return;
       }

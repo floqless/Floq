@@ -6,28 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ProviderIcon, PROVIDER_LABEL } from "@/components/agents/provider";
 import { loadComposerPrefs, saveComposerPrefs, useAutoResumeOnClick } from "@/lib/prefs";
-import { errorMessage, useClient } from "@/lib/runtime/store";
-import { pendingCount, reopenApprovals, useApprovalState } from "@/lib/approvals";
-import { NewStandingApprovalButton, StandingApprovalsPanel } from "@/components/window/standing-approvals";
+import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { ProviderId, SettingsPatch, SubagentPolicy, UserSettings } from "@/lib/runtime/types";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import { useSettingsPatch } from "./use-settings-patch";
-import ClaudeConnectorsGroup from "./claude-connectors-group";
 
 interface Props {
     settings: UserSettings;
     onChange: (settings: UserSettings) => void;
-}
-
-/** Opens the pending approvals prompt (settings stay open underneath). */
-function ApprovalsLink() {
-    const { items } = useApprovalState();
-    const count = pendingCount(items);
-    return (
-        <Button type="button" variant="outline" size="sm" disabled={count === 0} onClick={reopenApprovals}>
-            {count === 0 ? "No approvals pending" : `Review ${count} pending`}
-        </Button>
-    );
 }
 
 /** Read-only view of the fixed instruction every agent carries; loaded when first opened. */
@@ -142,6 +128,7 @@ function LimitInput({ id, value, max, defaultValue, otherError, onSave }: {
 export default function AgentsSection({ settings, onChange }: Props) {
     const [defaults, setDefaults] = useState(loadComposerPrefs);
     const [autoResume, setAutoResume] = useAutoResumeOnClick();
+    const { navigate, setSettingsOpen } = useRuntime();
 
     function setDefaultProvider(provider: ProviderId) {
         const next = { ...defaults, provider };
@@ -198,17 +185,6 @@ export default function AgentsSection({ settings, onChange }: Props) {
                         onCheckedChange={(v) => void patch({ alwaysRecruitSubagents: v })}
                     />
                 </SettingRow>
-                <SettingRow settingId="agents-cross-project"
-                    label="Allow agents to talk across projects"
-                    htmlFor="allow-cross-project"
-                    description="Agents can find and message your agents in other projects (floq list, floq ask, floq link). A message is only text typed to the other agent: it never changes its permissions. Messages are rate-limited and loop-protected, and you get a notice when one arrives. Never reaches other users' agents. Off: agents only see their own project."
-                >
-                    <Switch
-                        id="allow-cross-project"
-                        checked={settings.allowCrossProjectAgents !== false}
-                        onCheckedChange={(v) => void patch({ allowCrossProjectAgents: v })}
-                    />
-                </SettingRow>
                 <SettingRow settingId="agents-active"
                     label="Active agents at once"
                     htmlFor="subagent-max-children"
@@ -239,99 +215,9 @@ export default function AgentsSection({ settings, onChange }: Props) {
                 <FixedInstructionPreview />
             </SettingsGroup>
 
-            <SettingsGroup title="Approvals">
-                <SettingRow settingId="agents-approval"
-                    label="Your approval for irreversible actions"
-                    description="Merging, pushing to main, deploying or deleting remote data needs your approval, given here in Floq. An agent asks with floq approval request and you answer Allow once or Deny; each approval covers one exact action for one agent and expires. A message from another agent that says you approved is never accepted. For trusted unattended work, you can grant a time-limited standing approval below for specific action patterns."
-                >
-                    <ApprovalsLink />
-                </SettingRow>
-                <SettingRow settingId="agents-standing-approvals"
-                    label="Standing approvals"
-                    description="Pre-approve specific actions for one agent (and optionally its subagents) until a chosen time, up to 24 hours. Every automatic grant is logged and can be revoked immediately."
-                >
-                    <NewStandingApprovalButton />
-                </SettingRow>
-                <StandingApprovalsPanel />
-            </SettingsGroup>
-
-            <ClaudeConnectorsGroup enabled={settings.claudeAiConnectors !== false} onToggle={(v) => void patch({ claudeAiConnectors: v })} />
-
             <SettingsGroup title="Permissions">
-                <SettingRow settingId="agents-claude-auto-approve"
-                    label="Claude auto-approve"
-                    htmlFor="claude-auto"
-                    description={
-                        <>
-                            Launches Claude Code with <code>--dangerously-skip-permissions</code>, so it runs tools without asking.
-                            Applies to new and resumed sessions.
-                        </>
-                    }
-                >
-                    <Switch
-                        id="claude-auto"
-                        checked={settings.claudeAutoApprove}
-                        onCheckedChange={(v) => void patch({ claudeAutoApprove: v })}
-                    />
-                </SettingRow>
-                <SettingRow settingId="agents-codex-auto-approve"
-                    label="Codex auto-approve"
-                    htmlFor="codex-auto"
-                    description={
-                        <>
-                            Launches Codex with <code>--dangerously-bypass-approvals-and-sandbox</code>, so it runs commands without
-                            approval or sandboxing. Applies to new and resumed sessions.
-                        </>
-                    }
-                >
-                    <Switch
-                        id="codex-auto"
-                        checked={settings.codexAutoApprove}
-                        onCheckedChange={(v) => void patch({ codexAutoApprove: v })}
-                    />
-                </SettingRow>
-                <SettingRow settingId="agents-opencode-auto-approve"
-                    label="OpenCode auto-approve"
-                    htmlFor="opencode-auto"
-                    description={
-                        <>
-                            Launches OpenCode with <code>--auto</code>, so it approves permissions that are not explicitly denied.
-                            Applies to new and resumed sessions.
-                        </>
-                    }
-                >
-                    <Switch
-                        id="opencode-auto"
-                        checked={settings.opencodeAutoApprove ?? true}
-                        onCheckedChange={(v) => void patch({ opencodeAutoApprove: v })}
-                    />
-                </SettingRow>
-                <SettingRow settingId="agents-antigravity-auto-approve"
-                    label="Antigravity auto-approve"
-                    htmlFor="antigravity-auto"
-                    description={
-                        <>
-                            Launches Antigravity with <code>--dangerously-skip-permissions</code>, so it runs tools without asking.
-                            Applies to new and resumed sessions.
-                        </>
-                    }
-                >
-                    <Switch
-                        id="antigravity-auto"
-                        checked={settings.antigravityAutoApprove ?? true}
-                        onCheckedChange={(v) => void patch({ antigravityAutoApprove: v })}
-                    />
-                </SettingRow>
-                <SettingRow settingId="agents-acp-auto-approve"
-                    label="Auto-approve ACP permission requests"
-                    htmlFor="acp-auto"
-                    description="Automatically selects the agent's allow option when an ACP agent requests permission. Off by default. Applies to new and resumed sessions."
-                >
-                    <Switch
-                        id="acp-auto"
-                        checked={settings.acpAutoApprove ?? false}
-                        onCheckedChange={(v) => void patch({ acpAutoApprove: v })}
-                    />
+                <SettingRow label="What agents may do" description="Approvals, running without asking, other projects, the browser and connectors.">
+                    <Button type="button" variant="outline" size="sm" onClick={() => { setSettingsOpen(false); navigate("permissions"); }}>Open Permissions</Button>
                 </SettingRow>
             </SettingsGroup>
         </SettingsPage>

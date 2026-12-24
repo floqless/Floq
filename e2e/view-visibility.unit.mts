@@ -17,7 +17,7 @@ test("normalizeView sends legacy tasks and channels views to home and preserves 
   assert.equal(normalizeView("tasks"), "home");
   assert.equal(normalizeView("channels"), "home");
 
-  const kept: AppView[] = ["home", "skills", "secrets", "canvas", "terminal", "session", "plugin"];
+  const kept: AppView[] = ["home", "skills", "secrets", "permissions", "canvas", "terminal", "session", "plugin"];
   for (const view of kept) {
     assert.equal(normalizeView(view), view);
   }
@@ -38,10 +38,12 @@ test("terminal visibility and view transitions stay consistent", () => {
   assert.equal(isTerminalHidden("home"), true);
   assert.equal(isTerminalHidden("skills"), true);
   assert.equal(isTerminalHidden("secrets"), true);
+  assert.equal(isTerminalHidden("permissions"), true);
   assert.equal(isTerminalHidden("canvas"), true);
   assert.equal(isTerminalHidden("plugin"), true);
 
   assert.equal(isSimpleView("home"), true);
+  assert.equal(isSimpleView("permissions"), true);
   assert.equal(isSimpleView("terminal"), false);
   assert.equal(canTransitionViewChange("home", "skills"), true);
   assert.equal(canTransitionViewChange("home", "home"), false);

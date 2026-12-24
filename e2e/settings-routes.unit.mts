@@ -24,14 +24,16 @@ test("skills, secrets and vault open their pages", () => {
 
 test("a row id opens the section that holds it, at that row", () => {
     for (const e of SETTINGS_INDEX.filter((x) => x.id)) {
-        assert.deepEqual(resolveSettings(e.id!), { kind: "section", section: e.section, row: e.id });
+        const place = e.section === "permissions" ? { kind: "view", view: "permissions" } : { kind: "section", section: e.section };
+        assert.deepEqual(resolveSettings(e.id!), { ...place, row: e.id });
     }
 });
 
 test("plain names lead to the real place", () => {
     assert.deepEqual(resolveSettings("providers"), { kind: "section", section: "accounts" });
     assert.deepEqual(resolveSettings("updates"), { kind: "section", section: "about", row: "about-updates" });
-    for (const id of ["approvals", "permissions"]) assert.deepEqual(resolveSettings(id), { kind: "section", section: "agents", row: "agents-approval" });
+    assert.deepEqual(resolveSettings("approvals"), { kind: "view", view: "permissions", row: "agents-approval" });
+    assert.deepEqual(resolveSettings("permissions"), { kind: "section", section: "permissions" });
 });
 
 test("sections and rows that moved keep their old links", () => {
@@ -50,4 +52,9 @@ test("the note tells an unknown section from one this person cannot see", () => 
     assert.equal(missingSectionNote("agents", ["agents"]), null);
     assert.equal(missingSectionNote("users", ["agents"]), "Users settings are not available here.");
     assert.match(missingSectionNote("nope", ["agents"])!, /no settings section named "nope"/);
+});
+
+test("links to a permission that used to be in Agents, Browser or Providers open the Permissions page at that row", () => {
+    for (const id of ["agents-approval", "agents-standing-approvals", "agents-claude-auto-approve", "agents-codex-auto-approve", "agents-opencode-auto-approve", "agents-antigravity-auto-approve", "agents-acp-auto-approve", "agents-cross-project", "browser-agent", "browser-egress", "accounts-connectors"])
+        assert.deepEqual(resolveSettings(id), { kind: "view", view: "permissions", row: id });
 });

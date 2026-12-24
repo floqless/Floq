@@ -13,6 +13,7 @@ import {
     IconPalette,
     IconRobot,
     IconServer,
+    IconShieldLock,
     IconUser,
     IconUsers,
     IconMicrophone,
@@ -30,6 +31,7 @@ import AccountsSection from "./accounts-section";
 import AboutSection from "./about-section";
 import AccountSection from "./account-section";
 import AgentsSection from "./agents-section";
+import PermissionsSection from "./permissions-section";
 import BrowserSection from "./browser-section";
 import AppearanceSection from "./appearance-section";
 import TerminalSection from "./terminal-section";
@@ -44,7 +46,8 @@ import DesktopSection from "./desktop-section";
 import VoiceSection from "./voice-section";
 import { isTauri } from "@tauri-apps/api/core";
 import { useIsAdmin } from "./use-admin";
-import { SETTING_FOCUS_EVENT, peekSettingFocus, searchSettings, takeSettingFocus, type SettingsEntry } from "@/lib/settings-index";
+import { useSettingFocus } from "./use-setting-focus";
+import { searchSettings, type SettingsEntry } from "@/lib/settings-index";
 import { missingSectionNote } from "@/lib/settings-routes";
 
 type Item = { id: string; label: string; icon: ComponentType<{ className?: string }> };
@@ -63,6 +66,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
         title: "Agents",
         items: [
             { id: "agents", label: "Agents", icon: IconRobot },
+            { id: "permissions", label: "Permissions", icon: IconShieldLock },
             { id: "accounts", label: "Providers", icon: IconCreditCard },
             { id: "browser", label: "Browser", icon: IconWorldWww },
             { id: "git", label: "Git & GitHub", icon: IconBrandGithub },
@@ -161,42 +165,9 @@ export default function SettingsDialog() {
         else setQuery("");
     }, [settingsOpen, reload]);
 
-    // Ctrl+K settings search: once the target section has rendered, scroll to its row and flash it.
-    const [focusTick, setFocusTick] = useState(0);
-    useEffect(() => {
-        const bump = () => setFocusTick((n) => n + 1);
-        window.addEventListener(SETTING_FOCUS_EVENT, bump);
-        return () => window.removeEventListener(SETTING_FOCUS_EVENT, bump);
-    }, []);
-    const contentReady = !(["agents", "browser", "accounts", "git"].includes(section) && !settings);
-    useEffect(() => {
-        if (!settingsOpen || !contentReady || !peekSettingFocus()) return;
-        let frame = 0;
-        let el: Element | null = null;
-        const started = performance.now();
-        const find = () => {
-            const id = peekSettingFocus();
-            if (!id) return;
-            el = document.querySelector(`.settings-dialog [data-setting-id="${id}"]`);
-            if (!el) {
-                if (performance.now() - started < 2500) frame = requestAnimationFrame(find);
-                else takeSettingFocus();
-                return;
-            }
-            takeSettingFocus();
-            const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.classList.contains("floq-reduced-motion");
-            el.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
-            el.classList.remove("setting-flash");
-            void (el as HTMLElement).offsetWidth;
-            el.classList.add("setting-flash");
-            const target = el;
-            setTimeout(() => target.classList.remove("setting-flash"), 2200);
-        };
-        frame = requestAnimationFrame(find);
-        return () => { cancelAnimationFrame(frame); };
-    }, [settingsOpen, contentReady, section, focusTick]);
-
-    const needsSettings = ["agents", "browser", "accounts", "git"].includes(section);
+    const needsSettings = ["agents", "permissions", "browser", "accounts", "git"].includes(section);
+    // Settings search and links: once the target section has rendered, scroll to its row and flash it.
+    useSettingFocus(".settings-dialog", settingsOpen && !(needsSettings && !settings), section);
 
     let content;
     if (needsSettings && !settings) {
@@ -213,8 +184,9 @@ export default function SettingsDialog() {
     else if (section === "appearance") content = <AppearanceSection />;
     else if (section === "terminal") content = <TerminalSection />;
     else if (section === "agents" && settings) content = <AgentsSection settings={settings} onChange={setSettings} />;
+    else if (section === "permissions" && settings) content = <PermissionsSection settings={settings} />;
     else if (section === "organization") content = <OrganizationSection />;
-    else if (section === "browser" && settings) content = <BrowserSection settings={settings} onChange={setSettings} />;
+    else if (section === "browser" && settings) content = <BrowserSection settings={settings} />;
     else if (section === "accounts" && settings) content = <AccountsSection settings={settings} onChange={setSettings} />;
     else if (section === "git" && settings) content = <GitSection settings={settings} onChange={setSettings} reload={reload} />;
     else if (section === "desktop") content = <DesktopSection />;

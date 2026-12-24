@@ -31,6 +31,7 @@ import SettingsDialog from "./components/settings/settings-dialog";
 import { useRuntime } from "./lib/runtime/store";
 import SkillsPage from "./components/skills/skills-page";
 import SecretsPage from "./components/secrets/secrets-page";
+import PermissionsPage from "./components/permissions/permissions-page";
 import AgentCanvasPage from "./components/canvas/agent-canvas-page";
 import ChannelsPage from "./components/channels/channels-page";
 import { useEffect, useLayoutEffect } from "react";
@@ -53,7 +54,7 @@ function App() {
   const islandReady = useIslandBridge();
   const pendingApprovals = usePendingApprovals();
   useEffect(() => {
-    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "channels" ? "Channels — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "canvas" ? "Canvas — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", pendingApprovals);
+    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "channels" ? "Channels — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "permissions" ? "Permissions — Floq" : view === "canvas" ? "Canvas — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", pendingApprovals);
     document.title = title;
     // Native window title too, so the taskbar shows "(1) Floq" while the window is minimized or unfocused.
     if (isTauri()) void getCurrentWindow().setTitle(title).catch(() => undefined);
@@ -86,6 +87,7 @@ function App() {
             {view === "canvas" && <div className="absolute inset-0 overflow-hidden"><AgentCanvasPage /></div>}
             {view === "skills" && <div className="absolute inset-0 overflow-y-auto"><SkillsPage /></div>}
             {view === "secrets" && <div className="absolute inset-0 overflow-y-auto"><SecretsPage /></div>}
+            {view === "permissions" && <div className="absolute inset-0 overflow-y-auto"><PermissionsPage /></div>}
             {/* Visited plugin screens stay mounted (hidden) so returning to them is instant. */}
             <PluginViewsKeepAlive viewId={pluginViewId} showing={view === "plugin"} />
             {/* Kept mounted so xterm scrollback survives switching views. */}

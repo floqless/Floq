@@ -94,7 +94,7 @@ export function BrowserEgressRelay() {
         action: { label: "Allow", onClick: () => {
           const current = getEgressPolicy();
           if (!current.allowedNetworks.includes(network)) setEgressPolicy({ ...current, allowedNetworks: [...current.allowedNetworks, network] });
-          toast.success(`Allowed ${network}`, { description: "Reload the page in the agent browser. Remove it any time in Settings > Browser." });
+          toast.success(`Allowed ${network}`, { description: "Reload the page in the agent browser. Remove it any time in Permissions." });
         } },
         cancel: { label: "Keep blocked", onClick: () => undefined },
       });

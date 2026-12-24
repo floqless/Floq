@@ -16,3 +16,5 @@ export function useSettingsPatch(settings: UserSettings, onChange: (settings: Us
         }
     };
 }
+
+export type PatchSettings = ReturnType<typeof useSettingsPatch>;

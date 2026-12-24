@@ -60,6 +60,11 @@ export function dismissPortRequest(id: string) {
   set({ items: state.items.map((item) => (item.request.id === id ? { ...item, dismissed: true } : item)) });
 }
 
+/** Shows the dialog of a request the user had put off. */
+export function reopenPortRequest(id: string) {
+  set({ items: state.items.map((item) => (item.request.id === id ? { ...item, dismissed: false } : item)) });
+}
+
 function applyFrame(frame: PortRequestFrame) {
   if (frame.type === "port-request") upsertPortRequest(frame.request);
   else if (frame.type === "port-request-resolved") {
