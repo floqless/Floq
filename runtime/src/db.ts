@@ -113,6 +113,7 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     -- A start waiting for memory (capacity.ts), so it survives a restart. queued_prompt is user content: never logged,
     -- cleared when the agent starts or the start is cancelled.
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS queued_at TIMESTAMPTZ;
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS starting_at TIMESTAMPTZ;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS queued_by_user BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS queued_fresh BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS queued_prompt TEXT;

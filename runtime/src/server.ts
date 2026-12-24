@@ -256,7 +256,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   const decisions = new Decisions({ pool, deliver: (userId, sessionId, text) => orchestrator.deliverApproval(userId, sessionId, text) });
   const decisionsReady = decisions.init();
   // Approvals, and questions waiting for the user: the agent that asked is never put to sleep.
-  manager.pendingApprovals = (userId) => [...approvals.list(userId), ...decisions.list(userId).map((decision) => ({ requester: { id: decision.sessionId } }))];
+  manager.pendingApprovals = (userId) => [...approvals.list(userId), ...decisions.list(userId).map((decision) => ({ requester: { id: decision.sessionId } })), ...portRequests.list(userId).map((request) => ({ requester: { id: request.sessionId } }))];
   const notifications = sharedNotifications ?? new Notifications({ pool });
   plugins?.setAttention({ approvals, decisions });
   plugins?.setNotifications(notifications);

@@ -88,6 +88,9 @@ test("what is typed during the last step is kept and typed into the next process
   const next = realSession("a");
   Object.defineProperty(t.manager, "paintedSessions", { value: new WeakSet() });
   t.manager.waitReady = async () => true;
+  // As launch() does for a session with something held.
+  t.manager.live.set("a", next.session);
+  t.manager.holdInput(next.session);
   await t.manager.readyFlow(next.session);
   assert.deepEqual(next.typed, ["and this\rtoo\r"]);
 });
@@ -126,11 +129,12 @@ test("cancel reaches a start that left the queue but has no process, and an old 
   const { memory, state, start } = admission(0.5);
   const gate = deferred();
   const seen: boolean[] = [];
-  await memory.admit({ ...start("a"), run: async () => { await gate.promise; seen.push(memory.cancelled("a")); } });
+  await memory.admit({ ...start("a"), run: async () => { await gate.promise; seen.push(true); } });
   state.free = 8 * GiB;
   const draining = memory.drain();
   await settle();
-  assert.equal(memory.cancel("a"), true);
+  // Admitted and not yet a process: locking the home still finds it, so its gate can be revoked.
+  assert.deepEqual(memory.pending("u"), ["a"]);
   gate.resolve();
   await draining;
   assert.deepEqual(seen, [true]);
@@ -140,7 +144,7 @@ test("cancel reaches a start that left the queue but has no process, and an old 
   const second = (await memory.admit(start("b"))) as any;
   first.admitted.failed();
   first.admitted.started();
-  assert.equal(memory.launching("b"), true);
+  assert.deepEqual(memory.pending("u"), ["b"]);
   assert.equal(memory.settling("b"), true);
   second.admitted.started();
   memory.close();

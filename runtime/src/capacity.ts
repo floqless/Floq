@@ -147,7 +147,7 @@ export class QueueFullError extends Error {
 export class MemoryAdmission {
   private readonly reservations = new Map<string, { bytes: number; until: number; generation: number }>();
   /** Starts that have their memory but no process yet: still cancellable. */
-  private readonly flights = new Map<string, { userId: string; generation: number; cancelled: boolean }>();
+  private readonly flights = new Map<string, { userId: string; generation: number }>();
   private generation = 0;
   closed = false;
   private queue: QueuedStart[] = [];
@@ -202,7 +202,7 @@ export class MemoryAdmission {
   private ticket(id: string, userId: string, bytes: number): Ticket {
     const generation = ++this.generation;
     this.reservations.set(id, { bytes, until: Number.POSITIVE_INFINITY, generation });
-    this.flights.set(id, { userId, generation, cancelled: false });
+    this.flights.set(id, { userId, generation });
     let done = false;
     // Once, and only for its own reservation: an old ticket must not touch a newer start of the same session.
     const finish = (settle: boolean) => {
@@ -211,7 +211,10 @@ export class MemoryAdmission {
       if (this.flights.get(id)?.generation === generation) this.flights.delete(id);
       if (this.reservations.get(id)?.generation !== generation) return;
       if (settle) this.reservations.set(id, { bytes, until: this.now() + SETTLE_MS, generation });
-      else this.release(id);
+      else {
+        this.reservations.delete(id);
+        this.release(id);
+      }
     };
     return { started: () => finish(true), failed: () => finish(false) };
   }
@@ -234,14 +237,9 @@ export class MemoryAdmission {
     return this.ticket(id, userId, this.estimate());
   }
 
-  /** True between admission and the process: a second start or a provider switch must not run beside it. */
-  launching(id: string): boolean {
-    return this.flights.has(id);
-  }
-
-  /** The start was cancelled after admission: the launch must not create the process. */
-  cancelled(id: string): boolean {
-    return this.flights.get(id)?.cancelled === true;
+  /** The user's sessions that wait or are admitted: what locking the home has to revoke. */
+  pending(userId: string): string[] {
+    return [...this.queue.filter((start) => start.userId === userId).map((start) => start.id), ...[...this.flights].filter(([, flight]) => flight.userId === userId).map(([id]) => id)];
   }
 
   private async reserveMakingRoom(userId: string, id: string, byUser: boolean): Promise<Ticket | null> {
@@ -333,22 +331,24 @@ export class MemoryAdmission {
   /** The user's home was locked or the account signed out: nothing of theirs can start. */
   cancelUser(userId: string): void {
     this.queue = this.queue.filter((start) => start.userId !== userId);
-    for (const flight of this.flights.values()) if (flight.userId === userId) flight.cancelled = true;
     this.disarm();
   }
 
+  /** Out of the queue. A start already admitted is stopped by its session's gate (transitions.ts), not here. */
   cancel(id: string): boolean {
     const before = this.queue.length;
     this.queue = this.queue.filter((start) => start.id !== id);
     this.disarm();
-    const flight = this.flights.get(id);
-    if (flight) flight.cancelled = true;
-    return this.queue.length < before || flight !== undefined;
+    return this.queue.length < before;
   }
 
-  /** A session ended or was put to sleep: its reservation goes and the queue is looked at again. */
+  /**
+   * A session's process ended or was put to sleep: its reservation goes and the queue is looked at again. The reservation
+   * of a start or replacement still on its way is kept.
+   */
   release(id: string): void {
-    this.reservations.delete(id);
+    const held = this.reservations.get(id);
+    if (held && this.flights.get(id)?.generation !== held.generation) this.reservations.delete(id);
     if (this.queue.length) queueMicrotask(() => void this.drain());
   }
 
@@ -379,9 +379,8 @@ export class MemoryAdmission {
         await next.start.run();
         next.ticket.started();
       } catch (error) {
-        const cancelled = this.cancelled(next.start.id);
         next.ticket.failed();
-        if (cancelled || this.closed) continue;
+        if (this.closed || (error as { code?: string } | null)?.code === "start_cancelled") continue;
         if (this.hooks.retryable?.(error)) {
           next.start.retryAt = this.now() + 4 * DRAIN_MS;
           this.push(next.start);
