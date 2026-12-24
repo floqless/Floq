@@ -3,6 +3,7 @@
 // One JSON object on stdout; exit 0 = ok, 1 = not ok, 2 = usage. "local" (a plain directory on ext4) is the only backend.
 // No daemon. Contract: docs/design/bundled-desktop-runtime.md section 5a.
 "use strict";
+const crypto = process.getBuiltinModule("node:crypto");
 const fs = process.getBuiltinModule("node:fs");
 const path = process.getBuiltinModule("node:path");
 
@@ -67,9 +68,14 @@ const commands = {
   },
   start() {
     if (!directory()) return fail("not-formatted", root + " is missing");
-    const probe = path.join(root, ".floq-write-test");
-    fs.writeFileSync(probe, "ok", { mode: 0o600 });
-    fs.unlinkSync(probe);
+    const probe = path.join(root, ".floq-write-test-" + process.pid + "-" + crypto.randomBytes(8).toString("hex"));
+    const fd = fs.openSync(probe, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+    try {
+      fs.writeSync(fd, "ok");
+    } finally {
+      fs.closeSync(fd);
+      fs.unlinkSync(probe);
+    }
     say({ started: true });
   },
   // A directory needs no teardown; floq-data owns the mount.

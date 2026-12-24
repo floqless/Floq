@@ -34,10 +34,12 @@ test("storage: probe, format, start, status and stop", { skip }, (t) => {
   assert.deepEqual(call("format").body, { backend: "local", formatted: true, changed: true });
   assert.equal(statSync(env.FLOQ_SHARD_ROOT).mode & 0o777, 0o700);
   writeFileSync(join(env.FLOQ_SHARD_ROOT, "keep"), "data");
+  writeFileSync(join(env.FLOQ_SHARD_ROOT, ".floq-write-test"), "preserve");
   assert.equal(call("format").body.changed, false);
   assert.equal(readFileSync(join(env.FLOQ_SHARD_ROOT, "keep"), "utf8"), "data");
 
   assert.deepEqual(call("start").body, { backend: "local", started: true });
+  assert.equal(readFileSync(join(env.FLOQ_SHARD_ROOT, ".floq-write-test"), "utf8"), "preserve");
   const status = call("status").body;
   assert.ok(status.mounted && status.totalBytes >= status.freeBytes && status.freeBytes > 0);
   assert.deepEqual(call("stop"), { status: 0, body: { backend: "local", stopped: true } });
