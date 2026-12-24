@@ -2927,7 +2927,6 @@ export class SessionManager {
 
   private async resumeOnce(userId: string, profile: RuntimeProfile, id: string, strictResume = false, launchOpts: { fresh?: boolean; prompt?: string } = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
-    await this.assertDiskAdmission(userId);
     const stopping = this.stoppingSessions.get(id);
     if (stopping && stopping.userId !== userId) throw notFound("Session " + id + " not found");
     if (stopping && !stopping.hasExited) throw unavailable("The previous process is still stopping; try resuming again after it exits.", "session_stopping");
@@ -2936,12 +2935,14 @@ export class SessionManager {
     if (existing && existing.userId === userId && existing.isAlive) return existing.toSummary();
 
     const row = await this.row(id, userId);
-    // A session whose provider was logged out since it slept must fail clearly instead of running unauthenticated.
-    await this.assertProviderConnected(userId, row.provider, row.codex_account_id ?? null);
     if (row.workspace_id) {
       const gone = await this.pool.query("SELECT 1 FROM floq_project_workspaces WHERE id=$1 AND user_id=$2 AND is_worktree=TRUE AND available=FALSE", [row.workspace_id, userId]);
       if (gone.rows[0]) throw conflict("This agent's worktree was deleted or removed, so it cannot be resumed. You can still delete the conversation.", "worktree_deleted");
     }
+    // Validate resume-specific state before storage admission; the disk check still runs before any shard wake or launch.
+    // A session whose provider was logged out since it slept must fail clearly instead of running unauthenticated.
+    await this.assertProviderConnected(userId, row.provider, row.codex_account_id ?? null);
+    await this.assertDiskAdmission(userId);
     const releaseCapacity = this.capacityReservations.reserve(userId, this.activeCountFor(userId), this.config.maxSessions);
     if (!releaseCapacity) throw tooMany("Session limit reached (" + this.config.maxSessions + ")");
     try {
@@ -4326,12 +4327,16 @@ export class SessionManager {
   }
 
   private async assertDiskAdmission(userId: string): Promise<void> {
+    // Lightweight manager fixtures (and partially initialized shutdown paths) may not carry runtime config.
+    // Disk telemetry is fail-open, so skip the admission check when its configuration is unavailable.
+    const limits = this.config?.diskSpace;
+    const shardRoot = this.config?.shardRoot;
+    if (!limits || !shardRoot) return;
     let filesystemFreeBytes: number | null = null;
     try {
-      const st = await statfs(this.config.shardRoot);
+      const st = await statfs(shardRoot);
       if (st.blocks > 0) filesystemFreeBytes = st.bavail * st.bsize;
     } catch { /* unknown storage is fail-open; never lock users out on a missing telemetry source */ }
-    const limits = this.config.diskSpace;
     const assessment = assessDiskSpace(filesystemFreeBytes, limits.hostFreeBytes, limits);
     if (assessment.level === "unknown") {
       log.warn("disk.space_unknown", { userId, message: "Disk free-space reading is unknown; allowing agent start/resume without a disk-space gate." });
