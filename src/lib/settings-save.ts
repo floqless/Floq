@@ -42,3 +42,27 @@ export function createSettingsSaver<S extends object>(): SettingsSaver<S> {
     },
   };
 }
+
+/** Keeps a read of the settings from returning what they were before a change: every read and write of one client goes through it. */
+export function createSettingsGate<S>() {
+  let writes = 0;
+  const pending = new Set<Promise<unknown>>();
+  return {
+    write(send: () => Promise<S>): Promise<S> {
+      writes++;
+      const sent = send();
+      const done: Promise<unknown> = sent.then(() => undefined, () => undefined).then(() => { pending.delete(done); });
+      pending.add(done);
+      return sent;
+    },
+    /** Waits for writes on their way, and reads again when one started meanwhile. */
+    async read(get: () => Promise<S>): Promise<S> {
+      for (;;) {
+        while (pending.size) await Promise.all(pending);
+        const before = writes;
+        const value = await get();
+        if (writes === before) return value;
+      }
+    },
+  };
+}

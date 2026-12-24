@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types --test e2e/settings-save.unit.mts
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSettingsSaver } from "../src/lib/settings-save.ts";
+import { createSettingsGate, createSettingsSaver } from "../src/lib/settings-save.ts";
 
 type S = { a: number; b: number };
 /** A server that answers when told, and a screen. */
@@ -53,4 +53,21 @@ test("saves are sent one after the other", async () => {
   const s = setup();
   void s.save({ a: 1 }); void s.save({ a: 2 });
   await new Promise(setImmediate); assert.equal(s.waiting.length, 1);
+});
+
+test("a read that overlaps a save is read again", async () => {
+  const gate = createSettingsGate<number>(), settle = () => new Promise(setImmediate);
+  const gets: ((v: number) => void)[] = [], puts: ((v: number) => void)[] = [];
+  const get = () => new Promise<number>((r) => gets.push(r)), put = () => new Promise<number>((r) => puts.push(r));
+  const read = gate.read(get);
+  await settle(); void gate.write(put); gets.shift()!(0);
+  await settle(); assert.equal(gets.length, 0, "waits for the save");
+  puts.shift()!(1); await settle(); gets.shift()!(1);
+  assert.equal(await read, 1);
+});
+
+test("a failed save does not block reads", async () => {
+  const gate = createSettingsGate<number>();
+  await assert.rejects(gate.write(async () => { throw new Error("no"); }));
+  assert.equal(await gate.read(async () => 3), 3);
 });

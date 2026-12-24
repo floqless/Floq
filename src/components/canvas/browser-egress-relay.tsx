@@ -5,8 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { IconWorld } from "@tabler/icons-react";
 import { toast } from "sonner";
+import { stopConnection } from "@/components/window/stop-egress";
 import { errorMessage, useClient } from "@/lib/runtime/store";
-import { blockedNetworksToAsk, EGRESS_SETTINGS_EVENT, egressSupported, getEgressPolicy, refreshEgressStatus, setEgressPolicy, relayWanted, setEgressHere, setEgressStatus, startEgress, stopEgress, stopUsingMyConnection, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
+import { blockedNetworksToAsk, EGRESS_SETTINGS_EVENT, egressSupported, getEgressPolicy, refreshEgressStatus, setEgressPolicy, relayWanted, setEgressHere, setEgressStatus, startEgress, stopEgress, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
 
 const MODE_POLL_MS = 20_000;
@@ -73,7 +74,7 @@ export function BrowserEgressRelay() {
     toast("Agent browser is using your connection", {
       id: "egress-notice", duration: EGRESS_NOTICE_MS, description: "Details and the switch are in the footer's Network item.",
       icon: <IconWorld className="size-4" aria-hidden="true" />,
-      action: { label: "Stop", onClick: () => { void stopUsingMyConnection(clientRef.current).catch(stopFailed); } },
+      action: { label: "Stop", onClick: () => { void stopConnection(clientRef.current); } },
     });
   }, [active, upSince]);
 

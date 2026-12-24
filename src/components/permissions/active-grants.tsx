@@ -1,12 +1,11 @@
 import { useState } from "react";
-import { IconPlugConnected, IconPlugConnectedX, IconWorldUpload } from "@tabler/icons-react";
-import { toast } from "sonner";
+import { IconPlugConnected, IconWorldUpload } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { NewStandingApprovalButton, StandingApprovalsPanel } from "@/components/window/standing-approvals";
+import { stopConnection } from "@/components/window/stop-egress";
 import { stopPort } from "@/components/window/stop-port";
 import { SettingRow } from "@/components/settings/ui";
-import { stopUsingMyConnection } from "@/lib/browser-egress";
-import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
+import { useClient, useRuntime } from "@/lib/runtime/store";
 import { PermissionsGroup } from "./permissions-group";
 import { keepFocus } from "./keep-focus";
 import type { ActiveGrantsState } from "./use-active-grants";
@@ -15,18 +14,13 @@ import type { ActiveGrantsState } from "./use-active-grants";
 export default function ActiveGrants({ headingId, grants }: { headingId: string; grants: ActiveGrantsState }) {
     const client = useClient();
     const { sessions } = useRuntime();
-    const { ports, route } = grants;
+    const { ports, route, routeStopping } = grants;
     const [stopping, setStopping] = useState(false);
 
     async function stopEgress(button: HTMLElement) {
         const refocus = keepFocus(button);
         setStopping(true);
-        try {
-            await stopUsingMyConnection(client);
-            toast.success("Stopped using your connection", { icon: <IconPlugConnectedX className="size-4" aria-hidden="true" /> });
-        } catch (error) {
-            toast.error("Could not stop everything", { description: errorMessage(error) });
-        } finally { setStopping(false); refocus(); }
+        try { await stopConnection(client); } finally { setStopping(false); refocus(); }
     }
 
     return (
@@ -34,7 +28,9 @@ export default function ActiveGrants({ headingId, grants }: { headingId: string;
             {route && (
                 <SettingRow label={<span className="flex items-center gap-2"><IconWorldUpload size={16} aria-hidden="true" className="text-muted-foreground" />Browser uses your internet connection</span>}
                     description={`All your computers. ${route}`}>
-                    <Button type="button" size="sm" variant="outline" data-stop="" disabled={stopping} onClick={(event) => void stopEgress(event.currentTarget)}>Stop<span className="sr-only"> using your internet connection</span></Button>
+                    {routeStopping
+                        ? <span role="status" className="text-xs text-muted-foreground">Switching…</span>
+                        : <Button type="button" size="sm" variant="outline" data-stop="" disabled={stopping} onClick={(event) => void stopEgress(event.currentTarget)}>Stop<span className="sr-only"> using your internet connection</span></Button>}
                 </SettingRow>
             )}
             {ports.map(({ port, sessionId }) => (

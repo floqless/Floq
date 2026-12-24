@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { formatTokenScope, formatTokenTimestamp, isAgUiUnavailableError } from "@/lib/ag-ui";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { AgUiToken, PluginInfo } from "@/lib/runtime/types";
+import { describeWhatsappGrant, type WhatsappGrantStatus } from "@/lib/whatsapp-grant";
 import { usePlugins } from "@/plugins/host";
 import { WHATSAPP_PLUGIN_ID } from "@/plugins/integrations";
 import { keepFocus } from "./keep-focus";
@@ -21,11 +22,12 @@ function PluginGrantRow({ plugin, version }: { plugin: PluginInfo; version: numb
     const { openSettings } = useRuntime();
     const { id } = plugin, keys = standingSwitches(plugin).join();
     const load = useCallback(async () => {
+        if (id === WHATSAPP_PLUGIN_ID) return describeWhatsappGrant(await client.pluginFetch<WhatsappGrantStatus>(id, "/settings-status"));
         const values = await client.getPluginSettings(id);
         return keys.split(",").some((key) => values[key] === true) ? "Without asking" : "Asks first";
     }, [client, id, keys]);
     return id === WHATSAPP_PLUGIN_ID
-        ? <LinkRow label="WhatsApp" description="Whether agents may send messages to anyone from your account without asking. Messages to your own number have a separate switch there." load={load} version={version} open={() => openSettings("integrations")} />
+        ? <LinkRow label="WhatsApp" description="Whether agents may send messages from your account without asking. Files and reactions in your chat with yourself never ask." load={load} version={version} open={() => openSettings("integrations")} />
         : <LinkRow label={plugin.name} description="Plugin. Whether it may act without asking you each time." load={load} version={version} open={() => openSettings("plugins")} />;
 }
 

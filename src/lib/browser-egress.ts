@@ -169,7 +169,7 @@ export async function refreshEgressStatus(): Promise<EgressStatus | null> {
 
 /**
  * The kill switch everywhere (footer, indicator, tray): this computer stops relaying at once and the runtime setting goes back to "server",
- * so no other computer of the user's picks it up either.
+ * so no other computer of the user's picks it up either. Resolves when the setting is saved: the running browser changes its route later.
  */
 export async function stopUsingMyConnection(client: RuntimeClient): Promise<void> {
   await stopRouting(async () => {
@@ -224,12 +224,17 @@ export function describeEgress(status: EgressStatus | null): string {
   }
 }
 
+/** The running browser does not use the chosen connection yet: the runtime restarts it when no page is loading or in use. */
+export const routeSwitching = (egress: BrowserEgress): boolean =>
+  egress.mode === "server" ? egress.effective === "desktop" : egress.effective === "server" && egress.state === "up" && !egress.override;
+
 /**
  * The connection websites see, for the grant on Permissions; null when nothing is granted. The runtime knows it, also when another
  * computer relays: `egress` is its answer, undefined while loading and null when it could not be read. `here`: this computer relays.
  */
 export function describeRoute(egress: BrowserEgress | null | undefined, mode: BrowserEgressMode | undefined, here: boolean): string | null {
   const chosen = egress?.mode ?? mode;
+  if (egress && routeSwitching(egress) && chosen === "server") return `Switching to Floq's server. The setting is saved, but until the browser has restarted websites may still see ${egress.machine ? `the address of your computer ${egress.machine}` : "the address of a computer of yours"}. A page in use can delay this by a minute or two.`;
   if (!chosen || chosen === "server") return null;
   if (egress === undefined) return "Checking which connection is in use.";
   if (egress === null) return "Allowed. Could not read which connection is in use.";

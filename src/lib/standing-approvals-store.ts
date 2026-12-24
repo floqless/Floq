@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { subscribeConnect, subscribeFrames } from "@/lib/runtime/event-frames";
 import type { StandingApprovalFrame, StandingApprovalView } from "@/lib/runtime/types";
-import { expireStandingApprovals, isStandingApprovalsUnavailableError, nextStandingExpiry, sortStandingApprovals } from "@/lib/standing-approvals";
+import { isStandingApprovalsUnavailableError, nextStandingCheck, sortStandingApprovals } from "@/lib/standing-approvals";
 
 export type StandingApprovalUsedEvent = Extract<StandingApprovalFrame, { type: "standing-approval-used" }>;
 
@@ -34,19 +34,20 @@ const INITIAL: StandingApprovalsState = {
 let state: StandingApprovalsState = INITIAL;
 const listeners = new Set<() => void>();
 
-let expiry: ReturnType<typeof setTimeout> | undefined;
-/** The longest delay a timer takes; a rule lasts at most a day, but the clock may be wrong. */
-const MAX_DELAY_MS = 2 ** 31 - 1;
+/** Whose rules these are; an answer for anyone else is dropped. */
+let source: RuntimeClient | null = null;
+/** Counts what arrived by event, so a list requested before it does not undo it. */
+let events = 0;
+let check: ReturnType<typeof setTimeout> | undefined;
 
-/** Every reader (list, badge, counts) gets the same items, so a rule stops being active everywhere at the moment its time runs out. */
+function scheduleCheck() {
+  clearTimeout(check);
+  const delay = source ? nextStandingCheck(state.items, Date.now()) : null;
+  if (delay !== null) check = setTimeout(() => void refreshStandingApprovals(source), delay);
+}
+
 function set(patch: Partial<StandingApprovalsState>) {
   state = { ...state, ...patch };
-  if (patch.items) {
-    state.items = sortStandingApprovals(expireStandingApprovals(patch.items, Date.now()));
-    clearTimeout(expiry);
-    const next = nextStandingExpiry(state.items);
-    if (next !== null) expiry = setTimeout(() => set({ items: state.items }), Math.min(MAX_DELAY_MS, Math.max(0, next - Date.now())));
-  }
   for (const fn of [...listeners]) fn();
 }
 
@@ -68,19 +69,22 @@ export function closeNewStandingApproval(): void {
 }
 
 export function upsertStandingApproval(approval: StandingApprovalView): void {
+  events++;
   const rest = state.items.filter((item) => item.id !== approval.id);
   const nextVersion = (state.useVersions[approval.id] ?? 0) + 1;
   set({
     items: sortStandingApprovals([approval, ...rest]),
     supported: true,
-    loaded: true,
     error: null,
     useVersions: { ...state.useVersions, [approval.id]: nextVersion },
   });
+  scheduleCheck();
 }
 
 export function clearStandingApprovals(): void {
-  clearTimeout(expiry);
+  source = null;
+  inFlight = null;
+  clearTimeout(check);
   state = INITIAL;
   for (const fn of [...listeners]) fn();
 }
@@ -92,11 +96,17 @@ export async function refreshStandingApprovals(client: RuntimeClient | null): Pr
     clearStandingApprovals();
     return;
   }
+  if (source !== client) { source = client; inFlight = null; }
   if (inFlight) return inFlight;
   set({ loading: true, error: null });
   const run: Promise<void> = (async () => {
     try {
-      const list = await client.standingApprovals();
+      let list: StandingApprovalView[], before: number;
+      do {
+        before = events;
+        list = await client.standingApprovals();
+        if (source !== client) return;
+      } while (events !== before);
       set({
         items: sortStandingApprovals(list),
         loaded: true,
@@ -105,6 +115,7 @@ export async function refreshStandingApprovals(client: RuntimeClient | null): Pr
         error: null,
       });
     } catch (error) {
+      if (source !== client) return;
       if (isStandingApprovalsUnavailableError(error)) {
         set({ items: [], loaded: true, loading: false, supported: false, error: null });
       } else {
@@ -114,6 +125,7 @@ export async function refreshStandingApprovals(client: RuntimeClient | null): Pr
         });
       }
     }
+    scheduleCheck();
   })().finally(() => {
     if (inFlight === run) inFlight = null;
   });
@@ -140,6 +152,7 @@ export function applyStandingApprovalFrame(
     return;
   }
   if (frame.type === "standing-approval-used") {
+    events++;
     const nowIso = new Date().toISOString();
     const nextVersion = (state.useVersions[frame.standingId] ?? 0) + 1;
     const nextItems = state.items.map((item) => {
@@ -202,7 +215,7 @@ export function useStandingApprovalsSync(
       if (!stopped && state.loaded) refetch();
     });
     // Timers stand still while the computer sleeps, and another device may have changed a rule.
-    const onFocus = () => { if (!stopped && state.loaded) { set({ items: state.items }); refetch(); } };
+    const onFocus = () => { if (!stopped && state.loaded) refetch(); };
     window.addEventListener("focus", onFocus);
     return () => {
       stopped = true;

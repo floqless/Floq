@@ -2,13 +2,14 @@
 // kill switch (docs/design/browser-user-egress.md §3.3). The relay itself is driven by BrowserEgressRelay; this only reads, stops and restarts it.
 import { useEffect, useState } from "react";
 import { IconPlugConnectedX, IconWorldUpload } from "@tabler/icons-react";
+import { stopConnection } from "./stop-egress";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { errorMessage } from "@/lib/runtime/store";
 import type { RuntimeClient } from "@/lib/runtime/client";
-import { describeEgress, egressSupported, formatBytes, networkOf, refreshEgressStatus, setEgressPolicy, startUsingMyConnection, stopUsingMyConnection, topDestinations, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
+import { describeEgress, egressSupported, formatBytes, networkOf, refreshEgressStatus, setEgressPolicy, startUsingMyConnection, topDestinations, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
 
 const POLL_MS = 3_000;
 
@@ -136,7 +137,7 @@ export function EgressSection({ client, open }: { client: RuntimeClient | null; 
             {on && up && status && <Details status={status} upSince={upSince} />}
             {on ? (
                 <Button type="button" size="sm" variant="destructive" data-testid="network-egress-stop" disabled={busy || !client} className="w-full gap-1.5"
-                    onClick={() => run(() => stopUsingMyConnection(client!), "Stopped using your connection", "Could not stop everything", <IconPlugConnectedX className="size-4" aria-hidden="true" />)}>
+                    onClick={() => { if (!client) return; setBusy(true); void stopConnection(client).finally(() => setBusy(false)); }}>
                     <IconPlugConnectedX size={14} aria-hidden="true" /> Stop using my connection
                 </Button>
             ) : (
