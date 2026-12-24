@@ -47,7 +47,7 @@ import { fallbackBadge, type FallbackState, type ProviderSwitch } from "./fallba
 import { resolveTierModel, tierFromRole } from "./modelTiers.js";
 import { adaptiveModelFor, recordRecruit } from "./modelOutcomes.js";
 import { codexQuotaFailure, type CodexAccountFallback, type CodexQuotaFailure } from "./codexAccountFallback.js";
-import { agentStatus, analyzeTranscript, claudeTerminalStatus, acpTerminalStatus, endsWithAssistantText, type TranscriptTurn } from "./turn.js";
+import { agentStatus, analyzeTranscript, claudeTerminalStatus, acpTerminalStatus, endsWithAssistantText, type AgentStatus, type TranscriptTurn } from "./turn.js";
 import { composeRolePrompt, getAgentRole, parseRoleId, requestedModelFor } from "./roles.js";
 import { REASONING_EFFORTS, decideAutoModel, isAutoModel, type AutoModel, type ModelAdvisorRegistry, type ModelDecision } from "./plugins/modelAdvisor.js";
 import type { ReasoningEffort } from "./plugins/sdk.js";
@@ -1756,14 +1756,42 @@ export class SessionManager {
       const summary = { ...live.toSummary(), ...(organizationId ? { organizationId } : {}), fallback: fallbackBadge(row.fallback_state), fallbackOverride: overrideOf(row) };
       // Turn status only for live agents (not shells); reads a bounded transcript tail.
       if (live.state === "running" && live.provider !== "shell") {
-        const turn = this.readAgentTurn(live.id, userId);
-        const terminalText = live.provider === "claude" || live.provider === "acp" ? live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192) : "";
-        const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(terminalText) : live.provider === "acp" ? acpTerminalStatus(terminalText) : null;
-        const status = agentStatus({ alive: live.isAlive, sessionState: live.state, turn, outputQuietMs: Date.now() - live.lastActivity, transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
+        const status = this.liveStatus(live);
         if (status === "working" || status === "idle" || status === "waiting-for-input") summary.activity = status;
       }
       return summary;
     });
+  }
+
+  /** What a live agent is doing now, from its native transcript and its terminal screen. */
+  private liveStatus(live: Session): AgentStatus {
+    const turn = this.readAgentTurn(live.id, live.userId);
+    const terminalText = live.provider === "claude" || live.provider === "acp" ? live.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192) : "";
+    const terminalStatus = live.provider === "claude" ? claudeTerminalStatus(terminalText) : live.provider === "acp" ? acpTerminalStatus(terminalText) : null;
+    return agentStatus({ alive: live.isAlive, sessionState: live.state, turn, outputQuietMs: Date.now() - live.lastActivity, transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
+  }
+
+  /**
+   * How many of the user's agents would be interrupted by stopping the runtime now: working, at a permission prompt, or with
+   * an approval request open. Idle and sleeping agents do not count. "unknown" when it cannot be told, never a guessed 0.
+   */
+  async workingAgentCount(userId: string, pendingApprovals: () => Array<{ requester: { id: string } }>): Promise<number | "unknown"> {
+    try {
+      // An agent interrupted by the last shutdown and not resumed yet is about to work again.
+      const resuming = await this.pool.query("SELECT 1 FROM agent_sessions WHERE user_id = $1 AND resume_on_boot = TRUE AND interrupted_turn = TRUE AND state = 'sleeping' LIMIT 1", [userId]);
+      if (resuming.rows.length) return "unknown";
+      const asking = new Set(pendingApprovals().map((approval) => approval.requester.id));
+      let count = 0;
+      for (const live of this.live.values()) {
+        if (live.userId !== userId || live.provider === "shell" || !live.isAlive || this.logins.has(live.id)) continue;
+        const status = asking.has(live.id) ? "waiting-for-input" : this.liveStatus(live);
+        if (status === "working" || status === "waiting-for-input") count++;
+      }
+      return count;
+    } catch (error) {
+      log.warn("session.working_count_unknown", { userId, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
+      return "unknown";
+    }
   }
 
   async renameSession(userId: string, id: string, titleValue: unknown): Promise<SessionSummary> {

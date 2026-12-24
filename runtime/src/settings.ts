@@ -315,7 +315,8 @@ export class SettingsStore {
     ]);
     const row = settings.rows[0];
     const gh = github.rows[0];
-    const me = account.rows[0];
+    // A .invalid address marks the local owner's placeholder account (localMode.ts): neither it nor its name "You" signs a commit.
+    const me = account.rows[0]?.email?.endsWith(".invalid") ? null : account.rows[0];
     const key = this.config.encryptionKey;
     const ghIdentity = gh?.gh_id
       ? { name: gh.gh_name || gh.login, email: `${gh.gh_id}+${gh.login}@users.noreply.github.com` }

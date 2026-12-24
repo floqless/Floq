@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { IconDownload, IconEye, IconPencil, IconPlus, IconRefresh, IconTrash, IconUpload } from "@tabler/icons-react";
 import { toast } from "sonner";
 import {
@@ -12,24 +12,19 @@ import {
     AlertDialogMedia,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FloqReveal } from "@/components/ui/skeleton";
 import { LoadingState } from "@/components/ui/spinner";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
-import type { Exposure, PluginSecretMigration, SecretInfo } from "@/lib/runtime/types";
+import type { PluginSecretMigration, SecretInfo } from "@/lib/runtime/types";
 import { MovedSecretsNotice } from "../settings/plugin-credentials";
 import { SettingsGroup } from "../settings/ui";
 import { ExportSecretsDialog } from "./export-secrets-dialog";
 import { ImportSecretsDialog } from "./import-secrets-dialog";
+import { EXPOSURE_LABEL, SecretFormDialog } from "./secret-form-dialog";
 import { ViewSecretDialog } from "./view-secret-dialog";
-
-const NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 export default function SecretsPage() {
     const client = useClient();
@@ -38,20 +33,13 @@ export default function SecretsPage() {
     const canTransfer = Boolean(info?.server.capabilities?.includes("vault-transfer"));
     const [secrets, setSecrets] = useState<SecretInfo[] | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [name, setName] = useState("");
-    const [value, setValue] = useState("");
-    const [description, setDescription] = useState("");
-    const [expose, setExpose] = useState<Exposure>("tool");
-    const [editingOriginalName, setEditingOriginalName] = useState<string | null>(null);
+    const [editing, setEditing] = useState<SecretInfo | null>(null);
     const [formOpen, setFormOpen] = useState(false);
-    const [saveError, setSaveError] = useState<string | null>(null);
-    const [busy, setBusy] = useState(false);
     const [deleting, setDeleting] = useState<string | null>(null);
     const [viewing, setViewing] = useState<string | null>(null);
     const [exportOpen, setExportOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
     const [moved, setMoved] = useState<PluginSecretMigration[]>([]);
-    const nameInputRef = useRef<HTMLInputElement>(null);
     const addButtonRef = useRef<HTMLButtonElement>(null);
     const returnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -74,72 +62,29 @@ export default function SecretsPage() {
         void load();
     }, [load]);
 
-    useEffect(() => {
-        if (formOpen) nameInputRef.current?.focus();
-        else if (returnFocusRef.current) {
-            const target = returnFocusRef.current;
-            requestAnimationFrame(() => (target.isConnected ? target : addButtonRef.current)?.focus());
-            returnFocusRef.current = null;
-        }
-    }, [formOpen, editingOriginalName]);
-
-    const nameValid = NAME_PATTERN.test(name);
-    const duplicate = secrets?.some((s) => s.name === name && s.name !== editingOriginalName) ?? false;
+    const existingNames = useMemo(() => new Set((secrets ?? []).map((s) => s.name)), [secrets]);
 
     function edit(secret: SecretInfo, event: MouseEvent<HTMLButtonElement>) {
         returnFocusRef.current = event.currentTarget;
+        setEditing(secret);
         setFormOpen(true);
-        setEditingOriginalName(secret.name);
-        setName(secret.name);
-        setDescription(secret.description);
-        setExpose(secret.expose);
-        setValue("");
-        setSaveError(null);
-    }
-
-    function resetForm(close = true) {
-        setEditingOriginalName(null);
-        setName("");
-        setValue("");
-        setDescription("");
-        setExpose("tool");
-        setSaveError(null);
-        if (close) setFormOpen(false);
     }
 
     function beginAdd(event: MouseEvent<HTMLButtonElement>) {
         returnFocusRef.current = event.currentTarget;
-        resetForm(false);
+        setEditing(null);
         setFormOpen(true);
     }
 
-    function cancelForm() {
-        resetForm();
+    // `editing` stays until the next open, so the title does not change while the dialog fades out.
+    function closeForm() {
+        setFormOpen(false);
     }
 
-    async function onSubmit(event: FormEvent) {
-        event.preventDefault();
-        if (!nameValid || duplicate || (editingOriginalName === null && !value)) return;
-        setBusy(true);
-        setSaveError(null);
-        try {
-            if (editingOriginalName !== null) {
-                const input: { name: string; description: string; expose: Exposure; value?: string } = {
-                    name, description: description.trim(), expose,
-                };
-                if (value !== "") input.value = value;
-                setSecrets(await client.patchSecret(editingOriginalName, input)); window.dispatchEvent(new Event("floq:vault-changed"));
-                toast.success("Secret changes saved", { description: "Agents that use this secret get the new value in new sessions." });
-            } else {
-                setSecrets(await client.putSecret(name, { value, description: description.trim(), expose })); window.dispatchEvent(new Event("floq:vault-changed"));
-                toast.success("Secret added", { description: "It is stored encrypted in your vault. Agents never see it unless you expose it as env." });
-            }
-            resetForm();
-        } catch (e) {
-            setSaveError(errorMessage(e));
-        } finally {
-            setBusy(false);
-        }
+    function takeReturnFocus() {
+        const target = returnFocusRef.current;
+        returnFocusRef.current = null;
+        return target?.isConnected ? target : addButtonRef.current;
     }
 
     async function confirmDelete() {
@@ -147,7 +92,8 @@ export default function SecretsPage() {
         setDeleting(null);
         if (!target) return;
         try {
-            setSecrets(await client.deleteSecret(target)); window.dispatchEvent(new Event("floq:vault-changed"));
+            setSecrets(await client.deleteSecret(target));
+            window.dispatchEvent(new Event("floq:vault-changed"));
             toast.success("Secret deleted", { description: "It was removed from your vault." });
         } catch (e) {
             toast.error("Could not delete secret", { description: errorMessage(e) });
@@ -157,14 +103,21 @@ export default function SecretsPage() {
     return (
         <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-5 p-5 md:gap-6 md:p-8">
             <header className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0"><h1 className="page-heading font-semibold tracking-tight">Secrets</h1><p className="mt-1 text-sm text-muted-foreground">Manage values agents can use without exposing them in terminal output.</p></div>
+                <div className="min-w-0">
+                    <h1 className="page-heading font-semibold tracking-tight">Secrets</h1>
+                    <p className="mt-1 text-sm text-muted-foreground">Store encrypted values and choose when agents get them.</p>
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
+                    <Button ref={addButtonRef} shimmer onClick={beginAdd}>
+                        <IconPlus />
+                        Add secret
+                    </Button>
                     {canTransfer && (
                         <>
                             <Button
                                 type="button"
                                 variant="outline"
-                                disabled={busy || !secrets?.length}
+                                disabled={!secrets?.length}
                                 onClick={() => setExportOpen(true)}
                             >
                                 <IconDownload />
@@ -173,7 +126,6 @@ export default function SecretsPage() {
                             <Button
                                 type="button"
                                 variant="outline"
-                                disabled={busy}
                                 onClick={() => setImportOpen(true)}
                             >
                                 <IconUpload />
@@ -181,7 +133,6 @@ export default function SecretsPage() {
                             </Button>
                         </>
                     )}
-                    <Button ref={addButtonRef} shimmer onClick={beginAdd} disabled={busy || formOpen}><IconPlus />Add secret</Button>
                 </div>
             </header>
             <MovedSecretsNotice items={moved} onDismiss={() => { setMoved([]); void client.dismissPluginSecretMigrations().catch(() => undefined); }} />
@@ -200,7 +151,7 @@ export default function SecretsPage() {
                         <TableRow>
                             <TableHead>Name</TableHead>
                             <TableHead>Description</TableHead>
-                            <TableHead>Exposure</TableHead>
+                            <TableHead>When agents get it</TableHead>
                             <TableHead>Last used</TableHead>
                             <TableHead className="w-28">Actions</TableHead>
                         </TableRow>
@@ -210,9 +161,7 @@ export default function SecretsPage() {
                             <TableRow key={secret.name}>
                                 <TableCell className="font-mono text-xs">{secret.name}</TableCell>
                                 <TableCell className="max-w-40 truncate text-muted-foreground">{secret.description}</TableCell>
-                                <TableCell>
-                                    <Badge variant="secondary">{secret.expose}</Badge>
-                                </TableCell>
+                                <TableCell className="whitespace-normal text-xs">{EXPOSURE_LABEL[secret.expose]}</TableCell>
                                 <TableCell className="text-muted-foreground">
                                     {secret.lastUsedAt ? new Date(secret.lastUsedAt).toLocaleString() : "never"}
                                 </TableCell>
@@ -231,7 +180,6 @@ export default function SecretsPage() {
                                         variant="ghost"
                                         size="icon-xs"
                                         aria-label={"Edit " + secret.name}
-                                        disabled={busy || formOpen}
                                         onClick={(event) => edit(secret, event)}
                                     >
                                         <IconPencil />
@@ -240,7 +188,6 @@ export default function SecretsPage() {
                                         variant="ghost"
                                         size="icon-xs"
                                         aria-label={"Delete " + secret.name}
-                                        disabled={busy}
                                         onClick={() => setDeleting(secret.name)}
                                     >
                                         <IconTrash />
@@ -259,79 +206,14 @@ export default function SecretsPage() {
             </FloqReveal>
             </SettingsGroup>
 
-            {formOpen && <SettingsGroup>
-            <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3 p-4">
-                <p className="text-sm font-medium">{editingOriginalName !== null ? `Edit ${editingOriginalName}` : "Add a secret"}</p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="flex flex-col gap-2">
-                        <Label htmlFor="secret-name">Name</Label>
-                        <Input
-                            id="secret-name"
-                            ref={nameInputRef}
-                            className="font-mono"
-                            placeholder="MY_API_KEY"
-                            value={name}
-                            aria-invalid={(name !== "" && !nameValid) || duplicate}
-                            aria-describedby={(name !== "" && !nameValid) || duplicate ? "secret-name-error" : undefined}
-                            onChange={(e) => { setName(e.target.value.toUpperCase()); setSaveError(null); }}
-                        />
-                        {(name !== "" && !nameValid || duplicate) && (
-                            <p id="secret-name-error" className="text-xs text-destructive">
-                                {duplicate ? "A secret with this name already exists." : "Use A-Z, 0-9 and _, starting with a letter (max 64)."}
-                            </p>
-                        )}
-                    </div>
-                    <div className="flex flex-col gap-2">
-                        <Label htmlFor="secret-value">Value</Label>
-                        <Input
-                            id="secret-value"
-                            type="password"
-                            autoComplete="off"
-                            placeholder={editingOriginalName !== null ? "Enter a new value" : ""}
-                            aria-describedby={editingOriginalName !== null ? "secret-value-help" : undefined}
-                            value={value}
-                            onChange={(e) => { setValue(e.target.value); setSaveError(null); }}
-                        />
-                        {editingOriginalName !== null && <p id="secret-value-help" className="text-xs text-muted-foreground">Leave blank to keep the current value.</p>}
-                    </div>
-                </div>
-                <div className="flex flex-col gap-2">
-                    <Label htmlFor="secret-description">Description</Label>
-                    <Input
-                        id="secret-description"
-                        maxLength={300}
-                        value={description}
-                        onChange={(e) => { setDescription(e.target.value); setSaveError(null); }}
-                    />
-                </div>
-                <div className="flex flex-col gap-2">
-                    <Label htmlFor="secret-exposure">Exposure</Label>
-                    <Select value={expose} onValueChange={(v) => { setExpose(v as Exposure); setSaveError(null); }}>
-                        <SelectTrigger id="secret-exposure" className="w-full">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="tool">tool</SelectItem>
-                            <SelectItem value="env">env</SelectItem>
-                        </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">
-                        {expose === "tool"
-                            ? "tool: only available through `floq-vault run`; the agent never sees the value."
-                            : "env: injected as an environment variable into every terminal."}
-                    </p>
-                </div>
-                {saveError && <p role="alert" className="text-sm text-destructive">Could not save secret: {saveError}</p>}
-                <div>
-                    <div className="flex flex-wrap gap-2">
-                    <Button type="submit" shimmer disabled={busy || !nameValid || duplicate || (editingOriginalName === null && !value)}>
-                        {busy ? "Saving…" : editingOriginalName !== null ? "Save changes" : "Add secret"}
-                    </Button>
-                    <Button type="button" variant="outline" disabled={busy} onClick={cancelForm}>Cancel</Button>
-                    </div>
-                </div>
-            </form>
-            </SettingsGroup>}
+            <SecretFormDialog
+                open={formOpen}
+                editing={editing}
+                existingNames={existingNames}
+                onClose={closeForm}
+                onSaved={setSecrets}
+                onReturnFocus={takeReturnFocus}
+            />
 
             <ViewSecretDialog name={viewing} onClose={() => setViewing(null)} />
             <ExportSecretsDialog open={exportOpen} secrets={secrets ?? []} onClose={() => setExportOpen(false)} />

@@ -19,6 +19,7 @@ import { SessionManager } from "./manager.js";
 import { createShardDriver } from "./shard.js";
 import { ShardService } from "./shards.js";
 import { createRuntimeServer } from "./server.js";
+import { assertUsersMatchMode, ensureLocalOwner, readLocalSecret } from "./localMode.js";
 import { Notifications } from "./notifications.js";
 import { MOUNT_RECOVERY_NOTICE, RestartStormGuard, recoverFromMountDeath } from "./mountWatch.js";
 import { SetupToken } from "./setupToken.js";
@@ -65,7 +66,22 @@ import { resolveTimeZone } from "./timezone.js";
 process.on("uncaughtException", (error) => log.error("process.uncaught", { error: error instanceof Error ? error.message : String(error) }));
 process.on("unhandledRejection", (reason) => log.error("process.unhandled_rejection", { error: reason instanceof Error ? reason.message : String(reason) }));
 
-const config = loadConfig();
+/** A refused configuration must exit non-zero: the handlers above would only log it and let the process end with 0. */
+function refuseStart(error: unknown): never {
+  log.error("runtime.start_refused", { error: error instanceof Error ? error.message : String(error) });
+  process.exit(1);
+}
+
+const config = (() => {
+  try {
+    const loaded = loadConfig();
+    // Local mode without its secret stops here, before anything is touched.
+    if (loaded.localMode) readLocalSecret(loaded.localMode.secretFile);
+    return loaded;
+  } catch (error) {
+    return refuseStart(error);
+  }
+})();
 // One server zone for the process too: Date's local zone, logs and the agents' TZ (providers.ts) all agree.
 const serverZone = resolveTimeZone();
 process.env.TZ = serverZone.zone;
@@ -76,7 +92,9 @@ const pool = createPool(config);
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: config.databaseUrl }) });
 const auth = createAuth(config, pool);
 await migrateAuth(auth);
+await assertUsersMatchMode(pool, Boolean(config.localMode)).catch(refuseStart);
 await migrateApp(pool);
+if (config.localMode) await ensureLocalOwner(pool);
 
 // First-run admin claim needs a one-time token: printed once here, only its hash is stored.
 const setupToken = new SetupToken(pool);
