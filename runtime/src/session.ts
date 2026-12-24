@@ -5,6 +5,8 @@ import type { ProviderId, ServerFrame, SessionState, SessionSummary } from "./ty
 import type { ModelDecision } from "./plugins/modelAdvisor.js";
 import type { ReasoningEffort } from "./plugins/sdk.js";
 
+const PTY_TERM_GRACE_MS = 5_000;
+
 /**
  * What a terminal sends by itself, with nobody typing: focus in/out, mouse reports, and answers to the program's queries (cursor
  * position, device attributes, modes, colours, keyboard protocol). They reach the program as input but are not the user's input.
@@ -93,6 +95,7 @@ export class Session {
 
   private readonly listeners = new Set<SessionListener>();
   private disposed = false;
+  private disposalTimer: NodeJS.Timeout | undefined;
   private exitedPromise: Promise<void>;
   private resolveExited!: () => void;
   private ptyExited = false;
@@ -129,6 +132,8 @@ export class Session {
     this.pty.onData((data) => this.handleData(data));
     this.pty.onExit(({ exitCode, signal }) => {
       this.ptyExited = true;
+      clearTimeout(this.disposalTimer);
+      this.disposalTimer = undefined;
       this.handleExit(exitCode, signal ?? null);
       this.resolveExited();
     });
@@ -375,22 +380,39 @@ export class Session {
     }
   }
 
-  dispose(): void {
+  /** Stop now without blocking the caller; force-kill PTYs that ignore SIGTERM after a short grace period. */
+  dispose(graceMs = PTY_TERM_GRACE_MS): void {
     if (this.disposed) return;
     clearTimeout(this.redrawTimer);
     this.redrawTimer = undefined;
     this.kill("SIGTERM");
     this.disposed = true;
     this.listeners.clear();
+    if (!this.ptyExited) {
+      this.disposalTimer = setTimeout(() => {
+        this.disposalTimer = undefined;
+        if (this.ptyExited) return;
+        try { this.pty.kill("SIGKILL"); }
+        catch (error) {
+          log.warn("session.kill_failed", {
+            sessionId: this.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }, Math.max(0, graceMs));
+      this.disposalTimer.unref?.();
+    }
   }
 
   /** Stop the PTY and wait for its process to exit before a same-ID session is resumed. */
-  async disposeAndWait(graceMs = 5_000, killWaitMs = 2_000): Promise<boolean> {
+  async disposeAndWait(graceMs = PTY_TERM_GRACE_MS, killWaitMs = 2_000): Promise<boolean> {
     clearTimeout(this.redrawTimer);
     this.redrawTimer = undefined;
+    clearTimeout(this.disposalTimer);
+    this.disposalTimer = undefined;
     if (!this.disposed) this.kill("SIGTERM");
     let exited = await this.waitForExit(graceMs);
-    if (!exited && !this.disposed) {
+    if (!exited) {
       try { this.pty.kill("SIGKILL"); } catch { /* The process may have exited while escalating. */ }
       exited = await this.waitForExit(killWaitMs);
     }
