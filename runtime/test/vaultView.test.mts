@@ -61,7 +61,12 @@ test("the owner sees a value only after their password; it is audited and is not
 test("an agent token cannot unlock or view, even with the password or a live grant", async (t) => {
   const { post, agentToken, audits } = await harness(t);
   const { unlockToken } = (await post("one", "/v1/vault/unlock", { password: PASSWORD })).json;
-  for (const [path, body] of [["/v1/vault/unlock", { password: PASSWORD }], ["/v1/vault/API_KEY/view", { unlockToken }]]) {
+  for (const [path, body] of [
+    ["/v1/vault/unlock", { password: PASSWORD }], ["/v1/vault/API_KEY/view", { unlockToken }],
+    ["/v1/vault/export", { unlockToken, passphrase: "test-only passphrase" }],
+    ["/v1/vault/import/preview", { unlockToken, file: {}, passphrase: "test-only passphrase" }],
+    ["/v1/vault/import", { unlockToken, file: {}, passphrase: "test-only passphrase", names: [], onConflict: "skip" }],
+  ]) {
     const r = await post(agentToken, path, body);
     assert.equal(r.status, 401, path);
     assert.ok(!r.text.includes(VALUE));
@@ -69,6 +74,19 @@ test("an agent token cannot unlock or view, even with the password or a live gra
   assert.equal((await post(agentToken, "/internal/vault/unlock", { password: PASSWORD })).status, 404);
   assert.equal((await post(agentToken, "/internal/vault/view", { unlockToken })).status, 404);
   assert.deepEqual(audits, []);
+});
+
+test("vault transfer routes require the unlock grant for each request", async (t) => {
+  const { post } = await harness(t);
+  const requests = [
+    ["/v1/vault/export", { passphrase: "test-only passphrase" }],
+    ["/v1/vault/import/preview", { file: {}, passphrase: "test-only passphrase" }],
+    ["/v1/vault/import", { file: {}, passphrase: "test-only passphrase", names: [], onConflict: "skip" }],
+  ] as const;
+  for (const [path, body] of requests) {
+    const result = await post("one", path, body);
+    assert.deepEqual([result.status, result.json.error.code], [403, "vault_locked"]);
+  }
 });
 
 test("grants expire and password guesses are limited, parallel ones included", async () => {

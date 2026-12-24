@@ -1585,6 +1585,28 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       const { authSessionId } = await authFor(req.headers);
       return send(res, 200, await vaultUnlock.unlock(userId, authSessionId, () => passwordMatches(req.headers, password)));
     }
+    if (url.pathname === "/v1/vault/export" && method === "POST") {
+      const body = await readJson<{ passphrase?: unknown; names?: unknown; unlockToken?: unknown }>(req, 6 * 1024 * 1024);
+      const { authSessionId } = await authFor(req.headers);
+      vaultUnlock.require(userId, authSessionId, req.headers["x-vault-unlock-token"] ?? body.unlockToken);
+      if (body.names !== undefined && (!Array.isArray(body.names) || body.names.some((n) => typeof n !== "string"))) throw badRequest("names must be a list of secret names", "invalid_export");
+      const result = await vault.export(userId, body.passphrase as string, body.names as string[] | undefined);
+      void notifications.create(userId, { title: "Vault exported", body: `${result.file.count} secret${result.file.count === 1 ? "" : "s"} exported from your vault.`, level: "warning", category: "security" }).catch((error) => log.warn("vault.notice_failed", { error: String(error).slice(0, 120) }));
+      return send(res, 200, result);
+    }
+    if (url.pathname === "/v1/vault/import/preview" && method === "POST") {
+      const body = await readJson<{ file?: unknown; passphrase?: unknown; unlockToken?: unknown }>(req, 6 * 1024 * 1024);
+      const { authSessionId } = await authFor(req.headers);
+      vaultUnlock.require(userId, authSessionId, req.headers["x-vault-unlock-token"] ?? body.unlockToken);
+      return send(res, 200, await vault.importPreview(userId, body.file, body.passphrase as string));
+    }
+    if (url.pathname === "/v1/vault/import" && method === "POST") {
+      const body = await readJson<{ file?: unknown; passphrase?: unknown; names?: unknown; onConflict?: unknown; unlockToken?: unknown }>(req, 6 * 1024 * 1024);
+      const { authSessionId } = await authFor(req.headers);
+      vaultUnlock.require(userId, authSessionId, req.headers["x-vault-unlock-token"] ?? body.unlockToken);
+      if (!Array.isArray(body.names)) throw badRequest("names must be a list of secret names", "invalid_import");
+      return send(res, 200, await vault.import(userId, body.file, body.passphrase as string, body.names as string[], body.onConflict as "skip" | "overwrite"));
+    }
     const viewMatch = /^\/v1\/vault\/([A-Z][A-Z0-9_]{0,63})\/view$/.exec(url.pathname);
     if (viewMatch && method === "POST") {
       const { unlockToken } = await readJson<{ unlockToken?: unknown }>(req);
