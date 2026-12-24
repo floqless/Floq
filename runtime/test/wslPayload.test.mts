@@ -42,11 +42,24 @@ after(() => {
 const stub = `#!/bin/sh
 case $1 in
   is-active) cat "$STUB/state" 2>/dev/null || echo inactive ;;
-  stop) echo inactive >"$STUB/state"; rm -f "$STUB/healthy" ;;
+  show)
+    state=$(cat "$STUB/state" 2>/dev/null || echo inactive)
+    pid=$(cat "$STUB/pid" 2>/dev/null || echo 0)
+    printf 'ActiveState=%s\\nMainPID=%s\\n' "$state" "$pid" ;;
+  stop)
+    if [ -f "$STUB/pid" ]; then kill "$(cat "$STUB/pid")" 2>/dev/null || true; rm -f "$STUB/pid"; fi
+    echo inactive >"$STUB/state"
+    rm -f "$STUB/healthy" ;;
   start)
-    echo active >"$STUB/state"
+    # Match systemd: starting an already-active unit is a no-op and does not re-run ExecStartPre.
+    if [ "$(cat "$STUB/state" 2>/dev/null || echo inactive)" = "active" ]; then exit 0; fi
+    node "$FLOQ_PAYLOAD_SCRIPT" recover --boot >/dev/null || exit 1
+    target=$(readlink -f "$FLOQ_APP_ROOT/current") || exit 1
     echo "start $(readlink "$FLOQ_APP_ROOT/current")" >>"$STUB/log"
-    cd "$FLOQ_APP_ROOT/current" || exit 1
+    (cd "$target" && exec sleep 300) </dev/null >/dev/null 2>&1 &
+    echo $! >"$STUB/pid"
+    echo active >"$STUB/state"
+    cd "$target" || exit 1
     if [ -f migration.sql ]; then psql -h "$FLOQ_PG_HOST" -d "$FLOQ_DB_NAME" -v ON_ERROR_STOP=1 -qf migration.sql >/dev/null 2>&1; fi
     if [ -f broken ]; then rm -f "$STUB/healthy"; else : >"$STUB/healthy"; fi ;;
   *) : ;;
@@ -56,9 +69,15 @@ esac
 let databases = 0;
 function setup(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "fp-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   const db = "floq_" + ++databases;
   const dirs = { app: join(root, "app"), base: join(root, "base"), run: join(root, "run"), backups: join(root, "backups"), stub: join(root, "stub") };
+  t.after(() => {
+    try {
+      const pid = Number(readFileSync(join(dirs.stub, "pid"), "utf8").trim());
+      if (pid) process.kill(pid, "SIGKILL");
+    } catch {}
+    rmSync(root, { recursive: true, force: true });
+  });
   for (const dir of Object.values(dirs)) if (dir !== dirs.backups) mkdirSync(dir);
   mkdirSync(join(dirs.base, "node_modules"));
   writeFileSync(join(dirs.base, "package.json"), JSON.stringify({ version: "1.0.0", dependencies: { a: "1" } }));
@@ -68,7 +87,7 @@ function setup(t: TestContext) {
   writeFileSync(join(dirs.stub, "state"), "active\n");
   healthy = () => existsSync(join(dirs.stub, "healthy"));
   const env = {
-    ...process.env, PATH: dirs.stub + ":" + pgBin + ":" + process.env.PATH, STUB: dirs.stub,
+    ...process.env, PATH: dirs.stub + ":" + pgBin + ":" + process.env.PATH, STUB: dirs.stub, FLOQ_PAYLOAD_SCRIPT: script,
     FLOQ_APP_ROOT: dirs.app, FLOQ_BASE_APP: dirs.base, FLOQ_RUN_DIR: dirs.run, FLOQ_BACKUP_DIR: dirs.backups,
     FLOQ_DB_NAME: db, FLOQ_DB_OWNER: userInfo().username, FLOQ_PG_HOST: server, FLOQ_PG_BIN: pgBin!, FLOQ_PG_RUNAS: "", FLOQ_HEALTH_URL: health,
   };
@@ -129,9 +148,9 @@ test("payload: a healthy update migrates, switches and keeps the previous versio
   assert.equal(first.status, 0, first.stderr);
   assert.equal(first.body.current.version, "1.1.0");
   assert.equal(first.body.previous.version, "1.0.0");
-  assert.equal(s.current(), "1.1.0");
+  assert.match(s.current(), /^1\.1\.0-[0-9a-f]{8}-[0-9a-f]{8}$/);
   assert.match(s.snapshot(), /^added_1_1_0,body,id 10:/);
-  assert.equal(readlinkSync(join(s.dirs.app, "1.1.0", "node_modules")), join(s.dirs.base, "node_modules"));
+  assert.equal(readlinkSync(join(s.dirs.app, s.current(), "node_modules")), join(s.dirs.base, "node_modules"));
   assert.deepEqual(s.backups(), [first.body.backup]);
   assert.ok(s.running() && !s.journal());
 
@@ -139,7 +158,10 @@ test("payload: a healthy update migrates, switches and keeps the previous versio
   assert.deepEqual([again.status, again.body.changed], [0, false]);
 
   for (const version of ["1.2.0", "1.3.0"]) assert.equal((await s.apply(s.payload(version))).status, 0);
-  assert.deepEqual(readdirSync(s.dirs.app).sort(), ["1.2.0", "1.3.0", "current", "state.json"], "only the current and previous version stay");
+  const entries = readdirSync(s.dirs.app).sort();
+  assert.equal(entries.length, 4, "only the current and previous version stay: " + entries.join(","));
+  assert.ok(entries.some((e) => e.startsWith("1.2.0-")) && entries.some((e) => e.startsWith("1.3.0-")));
+  assert.ok(entries.includes("current") && entries.includes("state.json"));
   assert.equal(s.backups().length, 2);
   const status = await s.call(["status"]);
   assert.deepEqual([status.body.current.version, status.body.previous.version, status.body.pending], ["1.3.0", "1.2.0", null]);
@@ -200,7 +222,7 @@ test("payload: killed at every step, recovery ends in one whole version", { skip
         assert.equal(s.current(), s.dirs.base, label);
         assert.equal(s.snapshot(), before, label);
       } else {
-        assert.equal(s.current(), "1.1.0", label);
+        assert.match(s.current(), /^1\.1\.0-[0-9a-f]{8}-[0-9a-f]{8}$/, label);
         assert.match(s.snapshot(), /^added_1_1_0,body,id 10:/, label);
       }
       assert.equal(s.journal(), false, label);
@@ -235,7 +257,7 @@ test("payload: a full disk at any step leaves the previous version running", { s
     if (outcome === "new") {
       // Already committed: the update stands, and what was not tidied up is finished later.
       assert.equal(result.status, point === "committed" ? 0 : 0, point + " " + result.stderr);
-      assert.equal(s.current(), "1.1.0", point);
+      assert.match(s.current(), /^1\.1\.0-[0-9a-f]{8}-[0-9a-f]{8}$/, point);
       assert.equal((await s.call(["recover"])).status, 0, point);
     } else {
       assert.ok(result.status === 1 || result.status === 3, point + " " + result.status + " " + result.stderr);
@@ -300,21 +322,106 @@ test("payload: backup and restore for a base change, only with the runtime stopp
   assert.equal((await s.call(["restore", "none.dump"])).body.error.code, "no-backup");
 });
 
-test("payload: one update at a time, and the runtime may start while apply holds the lock", { skip }, async (t) => {
+test("payload: one update at a time, and only the lock holder's authorized start may proceed", { skip }, async (t) => {
   const s = setup(t);
   const holder = spawn("flock", [join(s.dirs.run, "payload.lock"), "sh", "-c", "echo held; sleep 30"], { detached: true });
   t.after(() => process.kill(-holder.pid!, "SIGKILL"));
   await new Promise((resolve) => holder.stdout.once("data", resolve));
   assert.equal((await s.apply(s.payload("1.1.0"))).status, 6);
-  assert.equal((await s.call(["recover", "--boot"])).body.recovered, "in-progress");
-  const journal = (phase: string, pid: number) => writeFileSync(join(s.dirs.app, "journal.json"), JSON.stringify({ from: s.dirs.base, to: "9", phase, pid }));
-  journal("switched", process.pid);
-  assert.equal((await s.call(["recover", "--boot"])).status, 0);
-  // A database being put back, or an orphaned tool still holding the lock of a dead apply: the runtime must wait.
+  // Unrelated locker with no start-auth is rejected.
+  assert.equal((await s.call(["recover", "--boot"])).status, 6);
+  const journal = (phase: string, pid: number, to = "9") => writeFileSync(join(s.dirs.app, "journal.json"), JSON.stringify({ from: s.dirs.base, to, phase, pid }));
+  const auth = (pid: number, target: string) => writeFileSync(join(s.dirs.run, "start-auth.json"), JSON.stringify({ pid, token: "tok", target, issuedAt: Date.now() }));
+  // prepared (even with auth) is rejected while the lock is held.
+  journal("prepared", process.pid);
+  auth(process.pid, s.dirs.base);
+  assert.equal((await s.call(["recover", "--boot"])).status, 6);
+  rmSync(join(s.dirs.run, "start-auth.json"), { force: true });
+  // restoring is rejected.
   journal("restoring", process.pid);
   assert.equal((await s.call(["recover", "--boot"])).status, 6);
-  journal("switched", 2 ** 22 + 1);
+  // switched with wrong target or dead pid is rejected.
+  journal("switched", 2 ** 22 + 1, "new");
+  auth(2 ** 22 + 1, join(s.dirs.app, "new"));
   assert.equal((await s.call(["recover", "--boot"])).status, 6);
+  // switched with matching current link, live pid, and auth is allowed ONCE.
+  mkdirSync(join(s.dirs.app, "new"));
+  rmSync(join(s.dirs.app, "current"));
+  symlinkSync("new", join(s.dirs.app, "current"));
+  journal("switched", process.pid, "new");
+  auth(process.pid, join(s.dirs.app, "new"));
+  assert.equal((await s.call(["recover", "--boot"])).body.recovered, "in-progress");
+  // Single-use: a second start without a fresh token is rejected.
+  assert.equal((await s.call(["recover", "--boot"])).status, 6);
+});
+
+test("payload: a .tmp version suffix survives sweep as current and previous", { skip }, async (t) => {
+  const s = setup(t);
+  const first = await s.apply(s.payload("1.2.3+build.tmp"));
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.body.current.version, "1.2.3+build.tmp");
+  assert.equal((await s.call(["recover"])).status, 0);
+  assert.equal((await s.call(["status"])).body.current.version, "1.2.3+build.tmp");
+  const second = await s.apply(s.payload("1.3.0"));
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal((await s.call(["status"])).body.previous.version, "1.2.3+build.tmp");
+});
+
+test("payload: re-applying a version matching state.previous does not clobber the retained tree", { skip }, async (t) => {
+  const s = setup(t);
+  assert.equal((await s.apply(s.payload("1.1.0"))).status, 0);
+  const prevA = s.current();
+  assert.equal((await s.apply(s.payload("1.2.0"))).status, 0);
+  // A failing candidate carrying version 1.1.0 must leave prevA intact and untouched.
+  const failed = await s.apply(s.payload("1.1.0", { broken: true }));
+  assert.equal(failed.status, 3, failed.stderr);
+  const status = await s.call(["status"]);
+  assert.equal(status.body.previous.path, join(s.dirs.app, prevA));
+  assert.equal(existsSync(join(s.dirs.app, prevA)), true);
+});
+
+test("payload: state.backup stays pinned across failed updates", { skip }, async (t) => {
+  const s = setup(t);
+  const ab = await s.apply(s.payload("1.1.0"));
+  assert.equal(ab.status, 0, ab.stderr);
+  const stateBackup = ab.body.backup;
+  assert.equal((await s.apply(s.payload("2.0.0", { broken: true }))).status, 3);
+  assert.equal((await s.apply(s.payload("2.0.1", { broken: true }))).status, 3);
+  assert.ok(s.backups().includes(stateBackup), "state.backup must remain pinned: " + s.backups().join(","));
+  assert.equal(s.backups().length, 3);
+});
+
+test("payload: a killed online rollback before restart retains journal phase restored", { skip }, async (t) => {
+  const s = setup(t);
+  const before = s.snapshot();
+  const killed = await s.apply(s.payload("2.0.0", { broken: true }), { env: { FLOQ_PAYLOAD_DIE_AT: "undo-linked" } });
+  assert.equal(killed.status, 137, killed.stderr);
+  const pending = (await s.call(["status"])).body.pending;
+  assert.equal(pending?.phase, "restored");
+  const recovered = await s.call(["recover", "--health-timeout", "3"]);
+  assert.deepEqual([recovered.status, recovered.body.recovered], [0, "rolled-back"]);
+  assert.equal(s.snapshot(), before);
+  assert.ok(s.running() && !s.journal());
+});
+
+test("payload: a no-op systemctl start is rejected and rolls back", { skip }, async (t) => {
+  const s = setup(t);
+  const before = s.snapshot();
+  // Replace stub with one where stop is ignored and start is a no-op (old process keeps answering 200 OK).
+  const noopStub = `#!/bin/sh
+case $1 in
+  is-active) echo active ;;
+  show) printf 'ActiveState=active\\nMainPID=%s\\n' "$$" ;;
+  stop) exit 0 ;;
+  start) exit 0 ;;
+  *) : ;;
+esac
+`;
+  writeFileSync(join(s.dirs.stub, "systemctl"), noopStub, { mode: 0o755 });
+  const result = await s.apply(s.payload("2.0.0"));
+  assert.notEqual(result.status, 0, "apply must fail when runtime did not stop/restart");
+  assert.equal(s.current(), s.dirs.base);
+  assert.equal(s.snapshot(), before);
 });
 
 /** The real tools, except that loading a copy into the database fails. */
