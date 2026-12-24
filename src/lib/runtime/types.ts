@@ -486,6 +486,8 @@ export interface UserSettings {
   agentBrowser?: boolean;
   /** Where the agent browser's traffic leaves from. Absent on older runtimes (treated as "server"). */
   agentBrowserEgress?: "server" | "desktop" | "desktop-fallback";
+  /** Raised every time the user stops using their own connection. Absent on older runtimes. */
+  agentBrowserEgressRevision?: number;
   /** Claude sessions load claude.ai connectors. Absent on older runtimes (treated as on). */
   claudeAiConnectors?: boolean;
 }
@@ -525,6 +527,8 @@ export interface SettingsPatch {
   usageFallback?: UsageFallback | null;
   agentBrowser?: boolean;
   agentBrowserEgress?: "server" | "desktop" | "desktop-fallback";
+  /** Filled in by the client: what the user saw when they turned their connection on. */
+  agentBrowserEgressRevision?: number;
   claudeAiConnectors?: boolean;
 }
 

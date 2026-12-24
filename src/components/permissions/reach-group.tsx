@@ -3,7 +3,7 @@ import { BrowserEgressSettings } from "@/components/settings/browser-egress-sett
 import ClaudeConnectorsRows from "@/components/settings/claude-connectors-group";
 import { SettingRow } from "@/components/settings/ui";
 import { Button } from "@/components/ui/button";
-import { EGRESS_SETTINGS_EVENT } from "@/lib/browser-egress";
+import { EGRESS_SETTINGS_EVENT, showSavedRoute } from "@/lib/browser-egress";
 import { useClient, useRuntime } from "@/lib/runtime/store";
 import type { PatchSettings } from "@/components/settings/use-settings-patch";
 import type { UserSettings } from "@/lib/runtime/types";
@@ -14,6 +14,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** The switches of "What agents can reach", ordered from the agents' own workspace outward. */
 export function ReachSwitches({ settings, save, patch }: { settings: UserSettings; /** Rejects when the save failed. */ save: PatchSettings; patch: PatchSettings }) {
+    const client = useClient();
     return (
         <>
             <SettingRow settingId="agents-cross-project" label="Your other projects" htmlFor="allow-cross-project"
@@ -26,7 +27,7 @@ export function ReachSwitches({ settings, save, patch }: { settings: UserSetting
             </SettingRow>
             <BrowserEgressSettings
                 mode={settings.agentBrowserEgress ?? "server"}
-                onMode={async (mode) => { await save({ agentBrowserEgress: mode }); window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode })); }}
+                onMode={async (mode) => { try { await save({ agentBrowserEgress: mode }); } catch (error) { showSavedRoute(client); throw error; } window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode })); }}
             />
             <ClaudeConnectorsRows enabled={settings.claudeAiConnectors !== false} onToggle={(v) => void patch({ claudeAiConnectors: v })} />
         </>

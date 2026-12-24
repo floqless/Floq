@@ -2,6 +2,7 @@ import type { BrowserData, BrowserEgress, BrowserImportPreview, BrowserImportRes
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { collectBrowserEnv } from "./browser-env.ts"; // explicit extension: client.ts is also loaded by node --test unit tests
 import { agUiAgentEndpointUrl } from "../ag-ui.ts";
+import { createRouteWriter } from "../egress-write.ts";
 import { createSettingsGate } from "../settings-save.ts";
 import type {
   AcpAgentInfo,
@@ -180,6 +181,9 @@ const LIST_TIMEOUT_MS = 20_000;
 export class RuntimeClient {
   private readonly createSessionKeys = new Map<string, string>();
   private readonly settingsGate = createSettingsGate<UserSettings>();
+  private readonly patchSettings = async (patch: SettingsPatch) => (await this.call<{ settings: UserSettings }>("PATCH", "/v1/settings", patch)).settings;
+  private readonly route = createRouteWriter<UserSettings, SettingsPatch>(this.patchSettings,
+    async () => (await this.call<{ settings: UserSettings }>("GET", "/v1/settings", undefined, { timeoutMs: 10_000 })).settings);
 
   readonly baseUrl: string;
   readonly token: string | null;
@@ -1067,7 +1071,7 @@ export class RuntimeClient {
   // --- settings ---
 
   async settings(): Promise<UserSettings> {
-    return this.settingsGate.read(async () => (await this.call<{ settings: UserSettings }>("GET", "/v1/settings")).settings);
+    return this.route.note(await this.settingsGate.read(async () => (await this.call<{ settings: UserSettings }>("GET", "/v1/settings")).settings));
   }
 
   async subagentPolicy(): Promise<SubagentPolicy> {
@@ -1075,7 +1079,8 @@ export class RuntimeClient {
   }
 
   async updateSettings(patch: SettingsPatch): Promise<UserSettings> {
-    return this.settingsGate.write(async () => (await this.call<{ settings: UserSettings }>("PATCH", "/v1/settings", patch)).settings);
+    if (patch.agentBrowserEgress !== undefined) return this.route.write(patch, (task) => this.settingsGate.write(task));
+    return this.settingsGate.write(() => this.patchSettings(patch));
   }
 
   async skills(): Promise<{ skills: Array<{ name: string; description: string; source: "home" | "bundled"; provider: "claude" | "codex"; location: string }>; homeScanned: boolean }> {

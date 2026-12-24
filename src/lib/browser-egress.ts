@@ -183,13 +183,18 @@ export async function refreshEgressStatus(): Promise<EgressStatus | null> {
   } catch { return null; }
 }
 
+/** After a save that failed or has no answer: every screen shows what the runtime has, not what was last on screen. */
+export function showSavedRoute(client: RuntimeClient) {
+  void client.settings().then((s) => { window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: s.agentBrowserEgress ?? "server" })); }, () => undefined);
+}
+
 /**
  * The kill switch everywhere (footer, indicator, tray): this computer stops relaying at once and the runtime setting goes back to "server",
  * so no other computer of the user's picks it up either. Resolves when the setting is saved: the running browser changes its route later.
  */
 export async function stopUsingMyConnection(client: RuntimeClient): Promise<void> {
   await stopRouting(async () => {
-    await client.updateSettings({ agentBrowserEgress: "server" });
+    try { await client.updateSettings({ agentBrowserEgress: "server" }); } catch (error) { showSavedRoute(client); throw error; }
     window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" }));
   });
 }
@@ -205,7 +210,7 @@ export async function startUsingMyConnection(client: RuntimeClient): Promise<voi
   setEgressHere(true);
   try {
     await client.updateSettings({ agentBrowserEgress: mode });
-  } catch (error) { setEgressHere(false); throw error; }
+  } catch (error) { setEgressHere(false); showSavedRoute(client); throw error; }
   if (mine !== choices) throw new Error("It was stopped in the meantime.");
   window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode }));
 }
