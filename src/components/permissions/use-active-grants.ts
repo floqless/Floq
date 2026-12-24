@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { describeRoute, EGRESS_SETTINGS_EVENT, noteRoute, routeSwitching, useBrowserEgress } from "@/lib/browser-egress";
+import { describeRoute, EGRESS_SETTINGS_EVENT, isRouteTokenFresh, noteRoute, routeCheckToken, routeSwitching, useBrowserEgress } from "@/lib/browser-egress";
 import { createLatestPoll } from "@/lib/latest-poll";
 import { usePortForwarding } from "@/lib/port-forwarding";
 import type { BrowserEgress, BrowserEgressMode } from "@/lib/runtime/browser-types";
@@ -20,7 +20,18 @@ function useBrowserRoute(stopAsked: boolean): { egress: BrowserEgress | null | u
     const poller = useRef<ReturnType<typeof createLatestPoll> | null>(null);
     const every = switching ? SWITCHING_POLL_MS : ROUTE_POLL_MS;
     useEffect(() => {
-        const route = createLatestPoll(() => client.browserStatus(), (s) => { setEgress(s.egress ?? null); noteRoute(s.egress); },
+        const route = createLatestPoll(
+            () => {
+                const token = routeCheckToken();
+                return client.browserStatus().then((status) => ({ status, token }));
+            },
+            ({ status, token }) => {
+                noteRoute(status.egress, token, status.state);
+                setEgress((now) => {
+                    if (stopAsked && !isRouteTokenFresh(token)) return now && routeSwitching(now) ? now : null;
+                    return status.egress ?? null;
+                });
+            },
             // Not knowing is no proof that a switch has finished.
             () => setEgress((now) => (now && now.mode === "server" && routeSwitching(now) ? now : null)));
         poller.current = route;
@@ -48,8 +59,8 @@ export function useActiveGrants(mode: BrowserEgressMode | undefined) {
     /** What to say about the browser's route; null when it only uses the server. */
     const { egress, refresh: refreshRoute } = useBrowserRoute(stopAsked);
     const route = describeRoute(egress, mode, status?.state === "up", stopAsked);
-    /** Switched off, but the browser still uses the old route. */
-    const routeStopping = egress ? egress.mode === "server" && routeSwitching(egress) : stopAsked && (!mode || mode === "server");
+    /** Switched off, but the browser still uses the old route or a stop has not been confirmed yet. */
+    const routeStopping = (egress ? egress.mode === "server" && routeSwitching(egress) : false) || (stopAsked && (!mode || mode === "server"));
     const [unconfirmed, setUnconfirmed] = useState(false);
     useEffect(() => {
         if (!routeStopping) return;

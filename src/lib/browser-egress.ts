@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { RuntimeClient } from "@/lib/runtime/client";
-import type { BrowserEgress, BrowserEgressMode } from "@/lib/runtime/browser-types";
+import type { BrowserEgress, BrowserEgressMode, BrowserState } from "@/lib/runtime/browser-types";
 
 /** Fired on `window` (detail: the new mode) after the mode setting changed so the relay host reacts without waiting for its poll. */
 export const EGRESS_SETTINGS_EVENT = "floq:browser-egress-settings";
@@ -112,9 +112,30 @@ export function useBrowserEgress(): State {
   return useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb); }, () => state, () => state);
 }
 
-/** What the runtime says about the route: it ends a stop once the browser is on the server's connection (or there is no route to speak of). */
-export function noteRoute(egress: BrowserEgress | null | undefined) {
-  if (state.stopAsked && (!egress || (egress.mode === "server" && egress.effective !== "desktop"))) set({ ...state, stopAsked: false });
+/**
+ * Generation fence for Stop acknowledgement:
+ * - stopGen increments when Stop is requested and when its save is acknowledged.
+ * - stopAckGen is null while Stop is unacknowledged; otherwise the generation of the ack.
+ * Only a status request started at or after stopAckGen may clear stopAsked.
+ */
+let stopGen = 0;
+let stopAckGen: number | null = 0;
+
+/** Snapshot taken right before calling client.browserStatus(). */
+export const routeCheckToken = (): number => stopGen;
+
+/** Whether a status check started with token is fresh enough to confirm the latest Stop. */
+export const isRouteTokenFresh = (token: number | undefined): boolean =>
+  stopAckGen !== null && token !== undefined && token >= stopAckGen;
+
+const browserNotRunning = (browserState: BrowserState | undefined): boolean =>
+  browserState === "stopped" || browserState === "disabled" || browserState === "unavailable";
+
+/** What the runtime says about the route: it ends a stop only after ack, from a fresh status reporting a known server route or a stopped browser. */
+export function noteRoute(egress: BrowserEgress | null | undefined, token?: number, browserState?: BrowserState) {
+  if (!state.stopAsked || !isRouteTokenFresh(token)) return;
+  const confirmedServer = !!egress && egress.mode === "server" && egress.effective === "server";
+  if (confirmedServer || browserNotRunning(browserState)) set({ ...state, stopAsked: false });
 }
 
 /** Whether THIS machine is the one egressing. Per machine, in local storage; the mode itself is a runtime setting. */
@@ -158,12 +179,15 @@ let choices = 0;
 /** Stops the relay here first, then lets `save` switch the setting off for every computer. Rejects with what is still open. */
 export async function stopRouting(save: () => Promise<unknown>): Promise<void> {
   choices++;
+  const myStop = ++stopGen;
+  stopAckGen = null;
   set({ ...state, stopAsked: true });
   setEgressHere(false);
   // Asked for at once: nothing the user chose before may be saved after it.
   const saved = save().then(() => null, (error: unknown) => ({ error }));
   const stopped = await stopEgress();
   const failure = await saved;
+  if (!failure && stopGen === myStop) stopAckGen = ++stopGen;
   if (failure) {
     const { error } = failure;
     const why = error instanceof Error ? error.message : String(error);
@@ -269,7 +293,7 @@ export const routeSwitching = (egress: BrowserEgress): boolean =>
 export function describeRoute(egress: BrowserEgress | null | undefined, mode: BrowserEgressMode | undefined, here: boolean, stopAsked = false): string | null {
   const chosen = egress?.mode ?? mode;
   if (egress && routeSwitching(egress) && chosen === "server") return `Switching to Floq's server. The setting is saved, but until the browser has restarted websites may still see ${egress.machine ? `the address of your computer ${egress.machine}` : "the address of a computer of yours"}. A page in use can delay this by a minute or two.`;
-  if ((!chosen || chosen === "server") && stopAsked && !egress) return "Switching to Floq's server. The setting is saved, but Floq could not check yet whether the browser has left the connection of your computer.";
+  if ((!chosen || chosen === "server") && stopAsked && (!egress || egress.effective !== "server")) return "Switching to Floq's server. The setting is saved, but Floq could not check yet whether the browser has left the connection of your computer.";
   if (!chosen || chosen === "server") return null;
   if (egress === undefined) return "Checking which connection is in use.";
   if (egress === null) return "Allowed. Could not read which connection is in use.";

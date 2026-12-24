@@ -14,7 +14,7 @@ Object.assign(globalThis, {
   isTauri: true, window: globalThis, dispatchEvent: () => true, localStorage: { getItem: () => null, setItem: () => undefined },
   __TAURI_INTERNALS__: { invoke: async () => { if (relayFails) throw "busy"; } },
 });
-const { describeRoute, noteRoute, useBrowserEgress, routeSwitching, startUsingMyConnection, stopRouting, stopUsingMyConnection } = await import("../src/lib/browser-egress.ts");
+const { describeRoute, noteRoute, routeCheckToken, useBrowserEgress, routeSwitching, startUsingMyConnection, stopRouting, stopUsingMyConnection } = await import("../src/lib/browser-egress.ts");
 
 test("the route is what the runtime says, also when another computer relays", () => {
   assert.equal(describeRoute({ mode: "server", state: "down" }, "desktop", false), null);
@@ -114,12 +114,30 @@ test("a stop whose route could not be read stays in the list", () => {
   assert.equal(describeRoute(null, "server", false), null, "nobody stopped anything");
 });
 
-test("only the runtime's word on the route ends a stop", async () => {
+test("only a fresh runtime word after stop acknowledgement ends a stop", async () => {
   const asked = () => { let now: boolean | undefined; renderToString(createElement(() => { now = useBrowserEgress().stopAsked; return null; })); return now; };
+  let unblockSave!: () => void;
+  const saving = stopRouting(() => new Promise<void>((r) => { unblockSave = r; }));
+  await new Promise(setImmediate);
+  assert.equal(asked(), true);
+  const beforeAck = routeCheckToken();
+  // Stale server/server status sampled before Stop save finished: must NOT clear stopAsked.
+  noteRoute({ mode: "server", state: "down", effective: "server" }, beforeAck, "running");
+  assert.equal(asked(), true, "status sampled while save was blocked cannot confirm stop");
+  unblockSave();
+  await saving;
+  noteRoute({ mode: "server", state: "down", effective: "server" }, beforeAck, "running");
+  assert.equal(asked(), true, "status started before ack still cannot confirm stop");
+  const afterAck = routeCheckToken();
+  // Missing egress field on running browser is not a confirmation.
+  noteRoute(undefined, afterAck, "running"); assert.equal(asked(), true, "missing egress is not confirmation");
+  noteRoute({ mode: "server", state: "down" }, afterAck, "running"); assert.equal(asked(), true, "missing effective is not confirmation");
+  noteRoute({ mode: "server", state: "up", effective: "desktop" }, afterAck, "running"); assert.equal(asked(), true, "still switching");
+  noteRoute({ mode: "server", state: "down", effective: "server" }, afterAck, "running"); assert.equal(asked(), false, "confirmed server route clears stopAsked");
+
+  // Browser stopped with no egress field also confirms the stop.
   await stopRouting(async () => undefined); assert.equal(asked(), true);
-  noteRoute({ mode: "desktop", state: "up", effective: "desktop" }); assert.equal(asked(), true, "read before the stop was saved");
-  noteRoute({ mode: "server", state: "up", effective: "desktop" }); assert.equal(asked(), true, "still switching");
-  noteRoute({ mode: "server", state: "down", effective: "server" }); assert.equal(asked(), false);
+  noteRoute(undefined, routeCheckToken(), "stopped"); assert.equal(asked(), false, "stopped browser clears stopAsked");
 });
 
 test("the route in use comes before the setting", () => {
