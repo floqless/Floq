@@ -8,7 +8,7 @@ Status: design only, nothing implemented. Written 2026-12-24. Claims marked **[u
 2. Split it in two: a `floq-data` distribution (database, shards, keys' ciphertext) and a replaceable `floq-sys` distribution (base rootfs). Ship the Floq application as a small **payload** on top of the base.
 3. Ship the base rootfs **inside** a full installer. The updater uses a slim installer that carries only the payload.
 4. Supervise with systemd. Elevate only to install WSL itself.
-5. 3FS behind a mounted-directory interface, inline over TCP. No custom kernel.
+5. Storage is a plain directory on ext4 (`local`), behind a narrow interface. 3FS is paused (appendix). No custom kernel.
 6. Do the spikes in task 1 before anything else: two assumptions can change the design.
 
 Why WSL2 holds up: the runtime needs FUSE, TUN, user and network namespaces and nftables, and the stock WSL kernel config enables them ([config-wsl](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.58.1/arch/x86/configs/config-wsl)). The alternatives are worse: a Hyper-V VM needs Pro editions and admin for every start, and a QEMU VM adds a hypervisor we would have to ship and update.
@@ -17,7 +17,7 @@ Why WSL2 holds up: the runtime needs FUSE, TUN, user and network namespaces and 
 
 `runtime/Dockerfile` stays the single source, so servers and desktop cannot drift. Docker is used to **build**, never on the user's machine.
 
-- New stage `wsl` (`FROM runtime`, built with `--target wsl`, amd64 only) adds: `systemd`, `systemd-sysv`, PostgreSQL 17 from the PGDG apt repository (same major as the server compose; pin package version and key checksum), FoundationDB client and server `.deb` (pin version and sha256), 3FS binaries built by a separate job from a pinned commit (mgmtd, meta, storage, FUSE client, admin CLI; no ClickHouse, no monitor), unit files, `/etc/wsl.conf`, `/etc/wsl-distribution.conf`.
+- New stage `wsl` (`FROM runtime`, built with `--target wsl`, amd64 only) adds: `systemd`, `systemd-sysv`, PostgreSQL 17 from the PGDG apt repository (same major as the server compose; pin package version and key checksum), unit files, `/etc/wsl.conf`, `/etc/wsl-distribution.conf`.
 - Export with `docker create` + `docker export` + `gzip -9n`. [Microsoft recommends gzip](https://learn.microsoft.com/en-us/windows/wsl/build-custom-distro) and warns other formats may break older WSL.
 - `docker export` keeps files only. Every `ENV`, `WORKDIR` and `CMD` from the Dockerfile (`NODE_ENV`, `FLOQ_*`, `PLAYWRIGHT_BROWSERS_PATH`, `UV_*`) must be written to `/etc/floq/runtime.env` and the unit. A build test compares the image config with that file.
 - Follow the [custom distribution rules](https://learn.microsoft.com/en-us/windows/wsl/build-custom-distro): no `resolv.conf`, no password hashes, root is uid 0, mask `systemd-resolved`, `systemd-networkd`, `systemd-tmpfiles-*`, `tmp.mount`, `console-getty`.
@@ -29,7 +29,7 @@ Supervision: systemd ([supported in WSL 0.67.6+](https://learn.microsoft.com/en-
 |---|---|
 | `floq-data.mount` | bind mount of the data distribution's directory |
 | `postgresql` | Unix socket only (`listen_addresses=''`), on ext4 |
-| `floq-storage.target` | `local`: plain directory. `3fs`: foundationdb, mgmtd, meta, storage, FUSE mount |
+| `floq-storage.target` | `local`: a plain directory on ext4 |
 | `floq-runtime` | `Requires=` the two above; `Restart=on-failure`; `TasksMax=4096` |
 
 The runtime runs `prisma` migrations as it does today; that they work over a Unix socket URL is **[unverified]**.
@@ -40,7 +40,7 @@ The runtime runs `prisma` migrations as it does today; that they work over a Uni
 
 Measured on 2026-12-24 from the public registry (`ghcr.io/floqless/floq-runtime:1.0.104`, amd64): **1.81 GB** compressed (sum of manifest layer sizes), **4.39 GB** unpacked (sum of gzip size trailers). The installer today is **11 MB** (release asset).
 
-Estimate for the trimmed WSL rootfs: about 4 GB unpacked, **about 1.65 GB gzip**, about 0.8 GB xz. Method: measured total, minus the trims above, plus an allowance for systemd, PostgreSQL, FoundationDB and 3FS (**[unverified]**, their sizes were not measured). The xz figure applies the xz/gzip ratio of the first 48 MB of the two largest layers (0.38 and 0.55).
+Estimate for the trimmed WSL rootfs: about 3.8 GB unpacked, **about 1.6 GB gzip**, about 0.7 GB xz. Method: measured total, minus the trims above, plus an allowance for systemd and PostgreSQL (**[unverified]**, their sizes were not measured). The xz figure applies the xz/gzip ratio of the first 48 MB of the two largest layers (0.38 and 0.55).
 
 | Limit | Value |
 |---|---|
@@ -55,9 +55,9 @@ Estimate for the trimmed WSL rootfs: about 4 GB unpacked, **about 1.65 GB gzip**
 
 **Payload and base.** The base holds the OS, CLIs, browser and `node_modules`; its id is a hash of its inputs (Dockerfile stages, lockfile). The payload holds `dist`, `prisma` and the helper scripts, a few MB, unpacked to `/opt/floq/app/<v>` with a `current` symlink. Most releases change only the payload, so the slim update is complete by itself.
 
-**The one download, and why.** When a release changes the base (CLI bumps, apt packages, dependencies), a slim-updated app downloads the new base from the same release. Putting it in every update would push 1.7 GB through the in-memory updater on each of very frequent releases. The same path covers someone who installed the slim file.
+**The one download, and why.** When a release changes the base (CLI bumps, apt packages, dependencies), a slim-updated app downloads the new base from the same release. Putting it in every update would push 1.6 GB through the in-memory updater on each of very frequent releases. The same path covers someone who installed the slim file.
 
-The margin under 2 GiB is about 20%. CI fails the build if the base exceeds 1.9 GB. If it does, or SignPath rejects a file this large (**[unverified]**), ship the base as a separate file next to the installer, picked up by a `NSIS_HOOK_POSTINSTALL` hook. If xz import is verified on the minimum WSL version, switch to xz and the margin stops mattering.
+The margin under 2 GiB is about 25%. CI fails the build if the base exceeds 1.9 GB. If it does, or SignPath rejects a file this large (**[unverified]**), ship the base as a separate file next to the installer, picked up by a `NSIS_HOOK_POSTINSTALL` hook. If xz import is verified on the minimum WSL version, switch to xz and the margin stops mattering.
 
 The app deletes the installed resource after a successful import.
 
@@ -89,12 +89,12 @@ Every state keeps "Connect to a server" available and shows the raw error in a d
 - **Closing Floq:** setting "Keep the runtime running after Floq closes", **off** by default (low RAM; this differs from the Docker stack today). Its text says: "Scheduled tasks only run while the runtime is running. With this off, they do not run while Floq is closed." If agents are working at close: "N agents are still working. Keep running until they finish?" Yes keeps the holders until the runtime reports no working agent, then stops; No stops now. With none working, stop the runtime and both distributions. The count comes from a new runtime endpoint, and the holder itself watches it, so no app process is needed. Stopping is the **Stop** step below.
 - **Start with the app:** probe, start holders, health check. After a Windows restart the existing autostart entry brings it back; with "keep running" off it runs only while Floq is open. How the runtime treats schedules missed during long downtime is **[unverified]**.
 - **Stop:** `systemctl stop`, kill holders, `wsl --terminate` both. Never `wsl --shutdown` automatically: it stops the user's other distributions.
-- **Sleep and resume:** on a wall-clock jump, probe; restart our units, then terminate and restart our distributions if still unhealthy. FoundationDB behaviour after a clock jump is **[unverified]**.
+- **Sleep and resume:** on a wall-clock jump, probe; restart our units, then terminate and restart our distributions if still unhealthy.
 - **Crash:** systemd restarts units; the app restarts holders with backoff and stops after 5 tries with the log. A distribution mounted read-only gets the documented [`e2fsck` repair](https://learn.microsoft.com/en-us/windows/wsl/disk-space), which needs admin and `--shutdown`, so show instructions.
 - **Payload update:** unpack beside the old one, `pg_dump`, flip symlink, restart, health check within 120 s. On failure flip back and restore the dump if migrations ran.
-- **Base update:** import `floq-sys-<new>` next to the old one, `pg_dump`, stop old, start new on the same data, health check, then unregister old. On failure start the old one again. A storage format change (PostgreSQL major, 3FS) is one-way and needs its own release step with a copy.
+- **Base update:** import `floq-sys-<new>` next to the old one, `pg_dump`, stop old, start new on the same data, health check, then unregister old. On failure start the old one again. A storage format change (such as a PostgreSQL major version) is one-way and needs its own release step with a copy.
 - **Uninstall:** `NSIS_HOOK_PREUNINSTALL`, skipped during upgrades (existing marker). Ask "Keep your Floq projects and agent data?" default **keep**; silent uninstall keeps. Keep: unregister `sys` only; `data` and the key file remain and a reinstall finds them. Delete: `wsl --unregister` both, then the folder.
-- **Port:** before start, bind-test `127.0.0.1:8787`. First install picks a free port if busy and persists it. Later conflicts show which process holds it. All WSL distributions share one network namespace (**[unverified]**), so another distribution can also take it, and the internal FoundationDB and 3FS ports: use uncommon ones.
+- **Port:** before start, bind-test `127.0.0.1:8787`. First install picks a free port if busy and persists it. Later conflicts show which process holds it. All WSL distributions share one network namespace (**[unverified]**), so another distribution can also take it.
 - **Identity:** before sending credentials or a setup token, the app challenges `/healthz` with a nonce and expects an HMAC with an instance secret, so another local account squatting the port is rejected.
 
 ## 5. Storage
@@ -113,22 +113,7 @@ Every state keeps "Connect to a server" available and shows the raw error in a d
 floq-storage probe|format|start|stop|status|check   # JSON on stdout, exit 0 = ok
 ```
 
-`probe` returns `{backend, supported, reason, transport}`; `status` returns `{mounted, totalBytes, freeBytes}`. Nothing else in the desktop code knows which backend runs. PostgreSQL and FoundationDB stay on ext4 in `floq-data`; 3FS holds the runtime's shard storage (decided 2026-12-24).
-
-**3FS transport.** Desktop uses inline over TCP with one replica, as the prototype validates it. Software RDMA is a later option behind a kernel check, because no released WSL can run it today:
-
-| Kernel tag | InfiniBand | Userspace verbs | RXE | In a WSL release |
-|---|---|---|---|---|
-| [6.6.114.1](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.6.114.1/arch/x86/configs/config-wsl) | m | m | no | 2.7.0 pre-release |
-| [6.18.58.1](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.58.1/arch/x86/configs/config-wsl) | no | no | no | [3.0.5](https://github.com/microsoft/WSL/releases/tag/3.0.5), latest stable |
-| [6.18.64.2](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.64.2/arch/x86/configs/config-wsl) | m | **no** | m | [3.1.0](https://github.com/microsoft/WSL/releases/tag/3.1.0) pre-release |
-| [6.18.68.2](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.68.2/arch/x86/configs/config-wsl) ([release](https://github.com/microsoft/WSL2-Linux-Kernel/releases/tag/linux-msft-wsl-6.18.68.2), 2026-12-18) | m | m | m | none found |
-
-So the RDMA path requires kernel **6.18.68.2 or newer**; the WSL version that will carry it is unknown. Gate: `uname -r` >= 6.18.68.2, then `modprobe rdma_rxe` and `/dev/infiniband/uverbs*` present. The probe decides, not the number: that releases ship the module is **[unverified]**.
-
-**A custom kernel** would mean `kernel=` and `kernelModules=` in [`.wslconfig`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config): it replaces the kernel of **every** distribution of the user, needs `wsl --shutdown`, can be [blocked by policy](https://learn.microsoft.com/en-us/windows/wsl/intune), and makes Floq responsible for kernel security updates. Not done unless the user decides it.
-
-**Open prototype risks:** RAM footprint of 3FS plus FoundationDB inside the default WSL memory limit; gocryptfs (FUSE) on top of 3FS (FUSE) for locks, rename, `mmap` and SQLite.
+`probe` returns `{backend, supported, reason}`; `status` returns `{mounted, totalBytes, freeBytes}`. Nothing else in the desktop code knows which backend runs. `local` is the only backend: a directory in `floq-data`, with gocryptfs on top as today. PostgreSQL uses ext4 too.
 
 ## 6. Security
 
@@ -147,11 +132,11 @@ Not built now. The design leaves: a Rust trait `RuntimeHost { probe, install, st
 
 Removed: the Docker and Podman engine code and embedded compose/seccomp in `local_runtime.rs`, `runtime/docker-compose.local.yml`, `runtime/test/localRuntimeCompose.test.mts`, `DOCKER_INSTALL_URL`, the `missing_docker` phase and its texts. `docs/local-runtime.md` is rewritten.
 
-Kept: `runtime/Dockerfile` `runtime` target, `runtime/docker-compose.yml`, the GHCR publish job, Docker self-update. Servers keep the same application and `local` storage until 3FS is ready, then run 3FS services as compose services using the same `floq-storage` contract. Nothing depends on the current VPS. No migration of old volumes. No tag, push or publish until 3FS and the bundled runtime are both complete.
+Kept: `runtime/Dockerfile` `runtime` target, `runtime/docker-compose.yml`, the GHCR publish job, Docker self-update. Servers keep the same application and `local` storage. Nothing depends on the current VPS. No migration of old volumes. No tag, push or publish until the storage and bundled-runtime work are both complete (the user's rule; with 3FS paused, only the user can restate it).
 
 ## 9. Memory budget
 
-Low RAM is the priority. Only two numbers below are measurements; the rest are **targets** that spike and prototype runs must confirm.
+Low RAM is the priority. Only two numbers below are measurements; the rest are **targets** that spike runs and real machines must confirm.
 
 ### The WSL virtual machine
 
@@ -166,13 +151,9 @@ Low RAM is the priority. Only two numbers below are measurements; the rest are *
 |---|---|---|---|
 | Guest kernel, systemd, journald | 250 MB | `journald RuntimeMaxUse=32M`, masked units | target |
 | PostgreSQL | 120 MB | `shared_buffers=64MB`, `max_connections=30` (runtime pool is 10), `work_mem=4MB`, `maintenance_work_mem=32MB`, `jit=off`, `max_parallel_workers_per_gather=0`, `autovacuum_max_workers=1` ([defaults](https://www.postgresql.org/docs/17/runtime-config-resource.html): 128MB, 100) | target |
-| FoundationDB, one process | 400 MB | `cache-memory=256MiB`, `memory=2GiB`. `memory` kills the process when exceeded; defaults are 2 GiB and 8 GiB ([configuration](https://apple.github.io/foundationdb/configuration.html)) | target |
-| 3FS mgmtd, meta, storage, FUSE | 700 MB | see below | target |
 | Runtime (Node) | 300 MB | | target |
 | Local embeddings | 0 (not loaded) | **on** by default: loaded at first use, unloaded after an idle period; memory search is full text while the model is not loaded. Unload is new work (RAM agent) | about +620 MB RSS while loaded, from the measurement noted in `runtime/src/embeddings.ts` |
-| **Idle total** | **about 1.8 GB** | | |
-
-**3FS must be configured down.** The default configs at commit [`e23f2af`](https://github.com/deepseek-ai/3FS/tree/e23f2af4a0c39a4270888737a35a7327a5e59a5d/configs) are sized for servers: the storage service has 1024 buffers of 4 MB and 64 of 64 MB (about 8 GB), 8 GB RocksDB and LevelDB block caches and 32-thread pools; the FUSE client has a pool of 1024 buffers with a 1 MB maximum. Starting point: `rdmabuf_count=32`, `big_rdmabuf_count=2`, block caches 128 MB, pools of 4 threads, `rdma_buf_pool_size=128`. Whether the buffers are allocated over TCP, and whether 3FS runs correctly this small, is **[unverified]**: the prototype's RAM tests decide, and their numbers replace the targets.
+| **Idle total** | **about 0.7 GB** | | |
 
 ### Per agent
 
@@ -181,21 +162,21 @@ One sample from a running Claude Code session inside today's runtime (2026-12-24
 Two changes will lower this, and the figure stays at 0.5 GB until they are measured (RAM agent): the browser tool becomes **one MCP server served by the runtime**, shared by all agents, instead of a process per agent (the sample's Playwright MCP and `floq-browser-mcp`, about 75 MB together), and the TradingView MCP server (about 80 MB of the sample) is going away.
 
 - Desktop sets `FLOQ_SESSION_IDLE_TIMEOUT_MS=300000` (the server compose value), so idle agents sleep and free their processes. The default is 0, never.
-- Admission: start or wake an agent only while free memory in the VM covers 0.5 GB; otherwise say why. `FLOQ_MAX_SESSIONS` alone (default 256) protects nothing.
+- **Admission is by free memory, never by a fixed count.** Start or wake an agent only if `MemAvailable` in the VM covers the per-agent estimate (0.5 GB until measured) plus a 0.25 GB reserve; the estimate should follow the measured size of running agents. Otherwise first put the longest-idle agents to sleep, then queue the start and say why. Pressure (`/proc/pressure/memory`, `CONFIG_PSI=y`) also holds new starts. `FLOQ_MAX_SESSIONS` (default 256) stays only as a runaway guard.
 - The browser keeps its existing idle timer; desktop uses a short one.
 
 ### Machine size
 
-With the WSL default the VM gets half of Windows RAM. Agent counts below are arithmetic on the targets above (idle stack 1.8 GB, 0.5 GB per agent, 0.25 GB headroom), **not measurements**.
+With the WSL default the VM gets half of Windows RAM. The counts are arithmetic on the targets above (idle stack 0.7 GB, 0.5 GB per agent, 0.25 GB reserve), **not measurements and not limits**: admission reads free memory at run time.
 
-| | 8 GB PC (4 GB VM, 2 GB swap) | 16 GB PC (8 GB VM) |
-|---|---|---|
-| Awake agents, no browser, no builds | about 3 | about 11 |
-| With the shared browser running | about 2 | about 10 |
-| While embeddings are loaded | 1 fewer | 1 fewer |
-| While one agent runs a heavy build (2 to 4 GB) | that agent alone, with swapping | about 5 to 8 |
+| Awake agents | 8 GB PC (4 GB VM) | 16 GB PC (8 GB VM) | 32 GB PC (16 GB VM) |
+|---|---|---|---|
+| No browser, no builds | about 6 | about 14 | about 30 |
+| Shared browser running | about 5 | about 13 | about 29 |
+| Embeddings loaded | 1 fewer | 1 fewer | 1 fewer |
+| One of them running a 2 to 4 GB build | that one and at most 1 more; swaps at 4 GB | about 6 to 10 | about 22 to 26 |
 
-**16 GB is recommended.** 8 GB is supported for light use: a few agents, others asleep, builds one at a time. This depends on 3FS fitting its 700 MB target; if the prototype cannot get there, 3FS plus FoundationDB (1.1 GB of the idle target) is what an 8 GB PC cannot afford, and the choice between the `local` backend there and a 16 GB minimum goes to the user. Admission by free memory enforces the counts, so no fixed limit per machine size is needed.
+Sleeping agents cost no processes, so a project can hold many more agents than are awake. **16 GB is recommended**; 8 GB works for a handful of agents with builds one at a time. A user can raise the VM size in `.wslconfig`, which affects all their distributions.
 
 ### What stops
 
@@ -203,8 +184,8 @@ With the WSL default the VM gets half of Windows RAM. Agent counts below are ari
 |---|---|---|
 | Agent idle 5 min | that agent's processes | session, resumable |
 | Browser idle | Chromium, display, MCP relay | runtime |
-| Floq open, no agents awake | all agents | idle stack, about 1.8 GB |
-| Floq closed (default) | runtime, 3FS, FoundationDB, PostgreSQL, both distributions | files on disk; the VM stops if no other distribution runs |
+| Floq open, no agents awake | all agents | idle stack, about 0.7 GB |
+| Floq closed (default) | runtime, PostgreSQL, both distributions | files on disk; the VM stops if no other distribution runs |
 | Floq closed, "keep running" | nothing but idle agents | as with Floq open |
 
 ## 10. Tasks
@@ -217,7 +198,7 @@ CI note: [nested virtualization on GitHub runners is not officially supported](h
 | 2 | Trim the image (parallel with 1) | `runtime/Dockerfile` | CI-U: image builds, runtime tests pass, embeddings work on CPU, size reported |
 | 3 | `wsl` stage, units, env file, secrets loader | `runtime/Dockerfile`, `runtime/wsl/` | CI-U: rootfs boots with systemd in a privileged container, `/healthz` 200; env parity test; no `resolv.conf` |
 | 4 | Sandbox hardening parity | `runtime/wsl/floq-runtime.service` | CI-U: agent sandbox cannot open `AF_VSOCK` or `AF_ALG`; capabilities equal the compose list |
-| 5 | Storage contract, `local` backend (3fs plugs in later) | `runtime/wsl/floq-storage` | CI-U: JSON contract tests |
+| 5 | Storage contract, `local` backend | `runtime/wsl/floq-storage` | CI-U: JSON contract tests |
 | 6 | Payload layout, apply and rollback (parallel with 7) | `runtime/wsl/floq-payload` | CI-U: update, forced health failure, rollback with migration |
 | 7 | Healthz challenge, and a working-agent count for close and idle stop | `runtime/src/server.ts`, test | CI-U: right and wrong HMAC; count is right with busy, idle and sleeping agents |
 | 8 | `RuntimeHost` and `WslHost`: detect, import, start/stop, port, holder, logs, token | `src-tauri/src/local_runtime.rs` split into `local_runtime/` | CI-W: unit tests with a fake `wsl.exe` (UTF-16 and localized output, each row of section 3). WIN: fresh install end to end |
@@ -233,9 +214,30 @@ Order: 1 and 2 first; 3 then 4 to 7 in parallel; 8, then 9 to 11; 12 and 13; 14 
 
 ## Decisions (2026-12-24)
 
-- PostgreSQL and FoundationDB stay on ext4; 3FS holds shard storage.
+- 3FS is paused and the user is asked to confirm dropping it; `local` is the only storage backend for now.
+- Low RAM and many agents come before 3FS.
+- Embeddings load at first use and unload when idle; the browser tool is one MCP server served by the runtime.
 - Two installers: the full one is what users download, the slim one serves the updater.
 - "Keep the runtime running after Floq closes" is off by default.
+
+## Appendix: 3FS, paused
+
+Kept so the research is not repeated. Nothing here is in the rootfs, the size estimate, the budget or the tasks.
+
+- It would plug in as a second `floq-storage` backend, adding FoundationDB (on ext4) and the mgmtd, meta, storage and FUSE services; ClickHouse and the monitor are not needed.
+- Memory: default configs at [`e23f2af`](https://github.com/deepseek-ai/3FS/tree/e23f2af4a0c39a4270888737a35a7327a5e59a5d/configs) are sized for servers (about 8 GB of storage buffers, 8 GB block caches), and FoundationDB defaults to an 8 GiB limit per process ([configuration](https://apple.github.io/foundationdb/configuration.html)).
+- Desktop transport would be inline over TCP with one replica. Software RDMA is a later option behind a kernel check, because no released WSL can run it today:
+
+| Kernel tag | InfiniBand | Userspace verbs | RXE | In a WSL release |
+|---|---|---|---|---|
+| [6.6.114.1](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.6.114.1/arch/x86/configs/config-wsl) | m | m | no | 2.7.0 pre-release |
+| [6.18.58.1](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.58.1/arch/x86/configs/config-wsl) | no | no | no | [3.0.5](https://github.com/microsoft/WSL/releases/tag/3.0.5), latest stable |
+| [6.18.64.2](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.64.2/arch/x86/configs/config-wsl) | m | **no** | m | [3.1.0](https://github.com/microsoft/WSL/releases/tag/3.1.0) pre-release |
+| [6.18.68.2](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.68.2/arch/x86/configs/config-wsl) ([release](https://github.com/microsoft/WSL2-Linux-Kernel/releases/tag/linux-msft-wsl-6.18.68.2), 2026-12-18) | m | m | m | none found |
+
+So the RDMA path requires kernel **6.18.68.2 or newer**; the WSL version that will carry it is unknown. Gate: `uname -r` >= 6.18.68.2, then `modprobe rdma_rxe` and `/dev/infiniband/uverbs*` present. The probe decides, not the number: that releases ship the module is **[unverified]**.
+
+**A custom kernel** would mean `kernel=` and `kernelModules=` in [`.wslconfig`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config): it replaces the kernel of **every** distribution of the user, needs `wsl --shutdown`, can be [blocked by policy](https://learn.microsoft.com/en-us/windows/wsl/intune), and makes Floq responsible for kernel security updates. Not done unless the user decides it.
 
 ## Handoff
 
