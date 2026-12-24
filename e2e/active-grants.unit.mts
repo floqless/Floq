@@ -1,6 +1,8 @@
 // Run: node --experimental-strip-types --test e2e/active-grants.unit.mts
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { createLatestPoll } from "../src/lib/latest-poll.ts";
 import { createSettingsGate, createSettingsSaver } from "../src/lib/settings-save.ts";
 import { nextStandingCheck } from "../src/lib/standing-approvals.ts";
@@ -11,7 +13,7 @@ Object.assign(globalThis, {
   isTauri: true, window: globalThis, dispatchEvent: () => true, localStorage: { getItem: () => null, setItem: () => undefined },
   __TAURI_INTERNALS__: { invoke: async () => { if (relayFails) throw "busy"; } },
 });
-const { describeRoute, routeSwitching, startUsingMyConnection, stopRouting, stopUsingMyConnection } = await import("../src/lib/browser-egress.ts");
+const { describeRoute, noteRoute, useBrowserEgress, routeSwitching, startUsingMyConnection, stopRouting, stopUsingMyConnection } = await import("../src/lib/browser-egress.ts");
 
 test("the route is what the runtime says, also when another computer relays", () => {
   assert.equal(describeRoute({ mode: "server", state: "down" }, "desktop", false), null);
@@ -66,6 +68,22 @@ test("a stop wins over a start that has not saved yet", async () => {
   const stopped = stopUsingMyConnection(r.client);
   await r.answer(); await Promise.all([started, stopped]);
   assert.equal(r.mode(), "server");
+});
+
+test("a stop whose route could not be read stays in the list", () => {
+  assert.match(describeRoute(null, "server", false, true)!, /could not check yet/);
+  assert.match(describeRoute(undefined, "server", false, true)!, /could not check yet/);
+  assert.match(describeRoute(null, undefined, false, true)!, /could not check yet/, "also before the settings are read");
+  assert.equal(describeRoute({ mode: "server", state: "down", effective: "server" }, "server", false, true), null);
+  assert.equal(describeRoute(null, "server", false), null, "nobody stopped anything");
+});
+
+test("only the runtime's word on the route ends a stop", async () => {
+  const asked = () => { let now: boolean | undefined; renderToString(createElement(() => { now = useBrowserEgress().stopAsked; return null; })); return now; };
+  await stopRouting(async () => undefined); assert.equal(asked(), true);
+  noteRoute({ mode: "desktop", state: "up", effective: "desktop" }); assert.equal(asked(), true, "read before the stop was saved");
+  noteRoute({ mode: "server", state: "up", effective: "desktop" }); assert.equal(asked(), true, "still switching");
+  noteRoute({ mode: "server", state: "down", effective: "server" }); assert.equal(asked(), false);
 });
 
 test("the route in use comes before the setting", () => {

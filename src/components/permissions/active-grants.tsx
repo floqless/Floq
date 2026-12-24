@@ -15,7 +15,7 @@ import type { ActiveGrantsState } from "./use-active-grants";
 export default function ActiveGrants({ headingId, grants }: { headingId: string; grants: ActiveGrantsState }) {
     const client = useClient();
     const { sessions } = useRuntime();
-    const { ports, route, routeStopping, routeUnconfirmed, refreshRoute } = grants;
+    const { ports, route, routeStopping, routeKnown, routeUnconfirmed, refreshRoute } = grants;
     const [stopping, setStopping] = useState(false);
 
     async function stopEgress(button: HTMLElement) {
@@ -36,7 +36,7 @@ export default function ActiveGrants({ headingId, grants }: { headingId: string;
         <PermissionsGroup id={headingId} title="Active now" description="Exceptions you made. Each one can be stopped here.">
             {route && (
                 <SettingRow label={<span className="flex items-center gap-2"><IconWorldUpload size={16} aria-hidden="true" className="text-muted-foreground" />Browser uses your internet connection</span>}
-                    description={routeUnconfirmed ? "All your computers. Not confirmed: the setting is off, but the browser still uses the connection of a computer of yours. Restarting the browser closes that connection; you may need to log in again on some sites." : `All your computers. ${route}`}>
+                    description={routeUnconfirmed ? `All your computers. Not confirmed: the setting is off, but ${routeKnown ? "the browser still uses" : "Floq cannot check whether the browser still uses"} the connection of a computer of yours. Restarting the browser closes that connection; you may need to log in again on some sites.` : `All your computers. ${route}`}>
                     {routeUnconfirmed
                         ? <Button type="button" size="sm" variant="outline" data-stop="" disabled={stopping} onClick={(event) => void restartBrowser(event.currentTarget)}>{stopping ? "Restarting…" : "Restart browser"}</Button>
                         : routeStopping

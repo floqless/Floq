@@ -82,6 +82,8 @@ interface State {
   status: EgressStatus | null;
   /** When the relay last went "up" on this computer (epoch ms), null while it is not up. */
   upSince: number | null;
+  /** The user pressed Stop, and the runtime has not said yet that the browser left the connection. */
+  stopAsked: boolean;
 }
 
 function readLocal(): State {
@@ -99,7 +101,7 @@ function readLocal(): State {
       };
     }
   } catch { /* storage unavailable: defaults (off) */ }
-  return { here, policy, status: null, upSince: null };
+  return { here, policy, status: null, upSince: null, stopAsked: false };
 }
 
 let state: State = readLocal();
@@ -108,6 +110,11 @@ function set(next: State) { state = next; listeners.forEach((l) => l()); }
 
 export function useBrowserEgress(): State {
   return useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb); }, () => state, () => state);
+}
+
+/** What the runtime says about the route: it ends a stop once the browser is on the server's connection (or there is no route to speak of). */
+export function noteRoute(egress: BrowserEgress | null | undefined) {
+  if (state.stopAsked && (!egress || (egress.mode === "server" && egress.effective !== "desktop"))) set({ ...state, stopAsked: false });
 }
 
 /** Whether THIS machine is the one egressing. Per machine, in local storage; the mode itself is a runtime setting. */
@@ -151,6 +158,7 @@ let choices = 0;
 /** Stops the relay here first, then lets `save` switch the setting off for every computer. Rejects with what is still open. */
 export async function stopRouting(save: () => Promise<unknown>): Promise<void> {
   choices++;
+  set({ ...state, stopAsked: true });
   setEgressHere(false);
   // Asked for at once: nothing the user chose before may be saved after it.
   const saved = save().then(() => null, (error: unknown) => ({ error }));
@@ -193,6 +201,7 @@ export async function startUsingMyConnection(client: RuntimeClient): Promise<voi
   const current = await client.settings().then((s) => s.agentBrowserEgress, () => undefined);
   if (mine !== choices) throw new Error("It was stopped in the meantime.");
   const mode: BrowserEgressMode = current === "desktop-fallback" ? "desktop-fallback" : "desktop";
+  set({ ...state, stopAsked: false });
   setEgressHere(true);
   try {
     await client.updateSettings({ agentBrowserEgress: mode });
@@ -242,10 +251,12 @@ export const routeSwitching = (egress: BrowserEgress): boolean =>
 /**
  * The connection websites see, for the grant on Permissions; null when nothing is granted. The runtime knows it, also when another
  * computer relays: `egress` is its answer, undefined while loading and null when it could not be read. `here`: this computer relays.
+ * `stopAsked`: a stop the runtime has not confirmed; not knowing the route is no proof that it is over.
  */
-export function describeRoute(egress: BrowserEgress | null | undefined, mode: BrowserEgressMode | undefined, here: boolean): string | null {
+export function describeRoute(egress: BrowserEgress | null | undefined, mode: BrowserEgressMode | undefined, here: boolean, stopAsked = false): string | null {
   const chosen = egress?.mode ?? mode;
   if (egress && routeSwitching(egress) && chosen === "server") return `Switching to Floq's server. The setting is saved, but until the browser has restarted websites may still see ${egress.machine ? `the address of your computer ${egress.machine}` : "the address of a computer of yours"}. A page in use can delay this by a minute or two.`;
+  if ((!chosen || chosen === "server") && stopAsked && !egress) return "Switching to Floq's server. The setting is saved, but Floq could not check yet whether the browser has left the connection of your computer.";
   if (!chosen || chosen === "server") return null;
   if (egress === undefined) return "Checking which connection is in use.";
   if (egress === null) return "Allowed. Could not read which connection is in use.";
