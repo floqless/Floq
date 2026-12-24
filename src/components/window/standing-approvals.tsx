@@ -217,7 +217,16 @@ export function StandingApprovalsPanel() {
     );
   }
 
+  const stale = error !== null;
+  const lastKnown = stale && (
+    <div role="alert" data-slot="standing-approvals-stale" className="flex flex-wrap items-center justify-between gap-3 px-[18px] py-3">
+      <p className="text-xs text-destructive">Could not refresh. This is the last known list, and a rule may have ended or changed since: {error}</p>
+      <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void refreshStandingApprovals(client)}>Retry</Button>
+    </div>
+  );
+
   if (items.length === 0) {
+    if (lastKnown) return lastKnown;
     return (
       <div className="px-4 py-3 text-xs text-muted-foreground" data-slot="standing-approvals-empty">
         No standing approvals yet. Create one to let a specific agent run matching actions without prompting until a chosen time.
@@ -259,7 +268,7 @@ export function StandingApprovalsPanel() {
               </Badge>
             )}
             <Badge variant="outline" className={cn("h-5 px-1.5 text-[10px] font-medium", badge.className)}>
-              {badge.label}
+              {badge.label}{isActive && stale && ", last known"}
             </Badge>
           </div>
           {isActive && (
@@ -325,6 +334,7 @@ export function StandingApprovalsPanel() {
 
   return (
     <>
+      {lastKnown}
       {active.length > 0
         ? <div role="list" aria-label="Standing approvals" className="divide-y divide-border p-0!">{active.map(row)}</div>
         : <div className="text-xs text-muted-foreground">No standing approval is active.</div>}

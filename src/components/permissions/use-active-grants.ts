@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { describeRoute, EGRESS_SETTINGS_EVENT, routeSwitching, useBrowserEgress } from "@/lib/browser-egress";
+import { createLatestPoll } from "@/lib/latest-poll";
 import { usePortForwarding } from "@/lib/port-forwarding";
 import type { BrowserEgress, BrowserEgressMode } from "@/lib/runtime/browser-types";
 import { useClient } from "@/lib/runtime/store";
@@ -8,34 +9,34 @@ import { useStandingApprovalsState } from "@/lib/standing-approvals-store";
 const ROUTE_POLL_MS = 20_000;
 /** While the browser changes its route. */
 const SWITCHING_POLL_MS = 3_000;
+/** After this long a stop counts as not confirmed, and the user can restart the browser. */
+const UNCONFIRMED_MS = 30_000;
 
 /** Where the browser's traffic leaves, as the runtime sees it: another computer may be relaying. Undefined while loading, null when unknown. */
-function useBrowserRoute(): BrowserEgress | null | undefined {
+function useBrowserRoute(): { egress: BrowserEgress | null | undefined; refresh: () => void } {
     const client = useClient();
     const [egress, setEgress] = useState<BrowserEgress | null>();
     const switching = !!egress && routeSwitching(egress);
+    const poller = useRef<ReturnType<typeof createLatestPoll> | null>(null);
     const every = switching ? SWITCHING_POLL_MS : ROUTE_POLL_MS;
     useEffect(() => {
-        let live = true, latest = 0;
-        const load = () => {
-            const mine = ++latest; // an answer asked for before the last change says what was
-            return client.browserStatus().then((s) => { if (live && mine === latest) setEgress(s.egress ?? null); },
-                // Not knowing is no proof that a switch has finished.
-                () => { if (live && mine === latest) setEgress((now) => (now && now.mode === "server" && routeSwitching(now) ? now : null)); });
-        };
-        const visible = () => { if (document.visibilityState !== "hidden") void load(); };
+        const route = createLatestPoll(() => client.browserStatus(), (s) => setEgress(s.egress ?? null),
+            // Not knowing is no proof that a switch has finished.
+            () => setEgress((now) => (now && now.mode === "server" && routeSwitching(now) ? now : null)));
+        poller.current = route;
+        const visible = () => { if (document.visibilityState !== "hidden") route.poll(); };
         const onMode = (event: Event) => {
             const mode = (event as CustomEvent<BrowserEgressMode>).detail;
             if (mode) setEgress((now) => now && { ...now, mode });
-            void load();
+            route.refresh();
         };
-        void load();
+        route.poll();
         const timer = setInterval(visible, every);
         window.addEventListener("focus", visible);
         window.addEventListener(EGRESS_SETTINGS_EVENT, onMode);
-        return () => { live = false; clearInterval(timer); window.removeEventListener("focus", visible); window.removeEventListener(EGRESS_SETTINGS_EVENT, onMode); };
+        return () => { route.stop(); clearInterval(timer); window.removeEventListener("focus", visible); window.removeEventListener(EGRESS_SETTINGS_EVENT, onMode); };
     }, [client, every]);
-    return egress;
+    return { egress, refresh: () => poller.current?.refresh() };
 }
 
 /** Exceptions in force now: standing approvals, ports open on this computer, and browser traffic through a computer of the user's. `mode` is absent until settings load. */
@@ -45,11 +46,17 @@ export function useActiveGrants(mode: BrowserEgressMode | undefined) {
     const { status } = useBrowserEgress();
     const ports = Object.entries(forwarded).map(([port, sessionId]) => ({ port: Number(port), sessionId })).sort((a, b) => a.port - b.port);
     /** What to say about the browser's route; null when it only uses the server. */
-    const egress = useBrowserRoute();
+    const { egress, refresh: refreshRoute } = useBrowserRoute();
     const route = describeRoute(egress, mode, status?.state === "up");
     /** Switched off, but the browser still uses the old route. */
     const routeStopping = !!egress && egress.mode === "server" && routeSwitching(egress);
+    const [unconfirmed, setUnconfirmed] = useState(false);
+    useEffect(() => {
+        if (!routeStopping) return;
+        const timer = setTimeout(() => setUnconfirmed(true), UNCONFIRMED_MS);
+        return () => { clearTimeout(timer); setUnconfirmed(false); };
+    }, [routeStopping]);
     const standing = items.filter((item) => item.status === "active").length;
-    return { ports, route, routeStopping, count: standing + ports.length + (route ? 1 : 0) };
+    return { ports, route, routeStopping, routeUnconfirmed: routeStopping && unconfirmed, refreshRoute, count: standing + ports.length + (route ? 1 : 0) };
 }
 export type ActiveGrantsState = ReturnType<typeof useActiveGrants>;

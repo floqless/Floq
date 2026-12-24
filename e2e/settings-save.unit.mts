@@ -8,13 +8,13 @@ type S = { a: number; b: number };
 function setup() {
   let server: S = { a: 0, b: 0 }, screen: S = { ...server };
   const waiting: { ok: () => void; fail: () => void }[] = [];
-  const saver = createSettingsSaver<S>();
+  const saver = createSettingsSaver<S>(), gate = createSettingsGate<S>(); // as the client wires them
   const settle = () => new Promise(setImmediate);
   return {
     screen: () => screen, server: () => server, waiting,
-    save: (update: Partial<S>) => saver.save(update, screen, () => new Promise<S>((resolve, reject) => waiting.push({
+    save: (update: Partial<S>) => saver.save(update, screen, () => gate.write(() => new Promise<S>((resolve, reject) => waiting.push({
       ok: () => { server = { ...server, ...update }; resolve({ ...server }); }, fail: () => reject(new Error("no")),
-    })), (change) => { screen = change(screen); }).then(() => "saved", () => "failed"),
+    }))), (change) => { screen = change(screen); }).then(() => "saved", () => "failed"),
     ok: async () => { await settle(); waiting.shift()!.ok(); await settle(); },
     fail: async () => { await settle(); waiting.shift()!.fail(); await settle(); },
   };
@@ -64,6 +64,16 @@ test("a read that overlaps a save is read again", async () => {
   await settle(); assert.equal(gets.length, 0, "waits for the save");
   puts.shift()!(1); await settle(); gets.shift()!(1);
   assert.equal(await read, 1);
+});
+
+test("writes land in the order they were asked for, also after one that failed", async () => {
+  const gate = createSettingsGate<string>(), settle = () => new Promise(setImmediate), landed: string[] = [];
+  const open: (() => void)[] = [];
+  const put = (value: string, fails = false) => gate.write(() => new Promise<string>((ok, no) => open.push(() => { if (fails) no(new Error("no")); else { landed.push(value); ok(value); } }))).catch(() => "failed");
+  void put("first"); void put("broken", true); void put("last");
+  await settle(); assert.equal(open.length, 1, "the second waits for the first");
+  for (let i = 0; i < 3; i++) { open.shift()!(); await settle(); }
+  assert.deepEqual(landed, ["first", "last"]);
 });
 
 test("a failed save does not block reads", async () => {

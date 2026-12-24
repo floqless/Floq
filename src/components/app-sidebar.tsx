@@ -125,9 +125,9 @@ export function AppSidebar() {
                         </SidebarGroupContent>
                     </SidebarGroup>
                 </nav>
-                {/* Tools keep their place while projects scroll; in a low window both scroll together, so nothing is cut off. */}
-                <div className="no-scrollbar flex min-h-0 flex-1 flex-col [@media(max-height:640px)]:overflow-y-auto">
-                    <SidebarContent className="[@media(max-height:640px)]:flex-none [@media(max-height:640px)]:overflow-visible">
+                {/* Tools keep their place while projects scroll. The project list keeps at least 160 px: when Tools need more than the rest, this whole part scrolls, so every entry can be reached. In a low window both always scroll together. */}
+                <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
+                    <SidebarContent className="min-h-40 [@media(max-height:640px)]:flex-none [@media(max-height:640px)]:overflow-visible">
                         <ProjectList />
                     </SidebarContent>
                     <nav aria-label="Tools" className="shrink-0 border-t border-sidebar-border px-2 py-1.5">

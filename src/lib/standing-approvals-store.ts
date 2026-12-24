@@ -12,6 +12,7 @@ export interface StandingApprovalsState {
   loading: boolean;
   /** null before first load; false when runtime returns 404/501; true when supported. */
   supported: boolean | null;
+  /** Why the last read failed. With `loaded`, `items` is the last known list, and this stays until a whole list arrives. */
   error: string | null;
   /** Incremented per standing approval id whenever it changes or is used so expanded audit panels refetch. */
   useVersions: Record<string, number>;
@@ -75,7 +76,7 @@ export function upsertStandingApproval(approval: StandingApprovalView): void {
   set({
     items: sortStandingApprovals([approval, ...rest]),
     supported: true,
-    error: null,
+    error: state.loaded ? state.error : null,
     useVersions: { ...state.useVersions, [approval.id]: nextVersion },
   });
   scheduleCheck();
@@ -98,7 +99,7 @@ export async function refreshStandingApprovals(client: RuntimeClient | null): Pr
   }
   if (source !== client) { source = client; inFlight = null; }
   if (inFlight) return inFlight;
-  set({ loading: true, error: null });
+  set({ loading: true, error: state.loaded ? state.error : null });
   const run: Promise<void> = (async () => {
     try {
       let list: StandingApprovalView[], before: number;

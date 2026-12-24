@@ -7,6 +7,8 @@ import { EGRESS_SETTINGS_EVENT } from "@/lib/browser-egress";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { UserSettings } from "@/lib/runtime/types";
+import { peekSettingFocus } from "@/lib/settings-index";
+import { WAITING_REQUESTS } from "@/lib/settings-routes";
 import { useWaitingRequests } from "@/lib/use-waiting-requests";
 import ActiveGrants from "./active-grants";
 import AutoApproveRows, { ToldToAskRow } from "./auto-approve-group";
@@ -49,13 +51,14 @@ export default function PermissionsPage() {
         window.addEventListener(EGRESS_SETTINGS_EVENT, onMode);
         return () => window.removeEventListener(EGRESS_SETTINGS_EVENT, onMode);
     }, []);
-    useSettingFocus(".permissions-page", settings !== null || loadError !== null);
+    // Open requests do not depend on the settings: go there at once.
+    useSettingFocus(".permissions-page", settings !== null || loadError !== null || peekSettingFocus() === WAITING_REQUESTS);
 
     const waiting = useWaitingRequests().requests.length;
     const grants = useActiveGrants(settings?.agentBrowserEgress ?? (settings ? "server" : undefined));
     const active = grants.count;
     const index = [
-        { id: "permissions-waiting", label: "Waiting for you", count: waiting },
+        { id: WAITING_REQUESTS, label: "Waiting for you", count: waiting },
         { id: "permissions-active", label: "Active now", count: active },
         { id: "permissions-auto", label: "Without asking", count: 0 },
         { id: "permissions-reach", label: "What agents can reach", count: 0 },
@@ -95,7 +98,7 @@ export default function PermissionsPage() {
                     </ul>
                 </nav>
                 <div className="flex min-w-0 flex-col gap-9">
-                    <WaitingRequests headingId="permissions-waiting" />
+                    <WaitingRequests headingId={WAITING_REQUESTS} />
                     <ActiveGrants headingId="permissions-active" grants={grants} />
                     <PermissionsGroup id="permissions-auto" title="Without asking" description="When on, these agents run commands and edit files without a prompt; an ACP agent may still ask. Applies to all your agents of that kind, in new and resumed sessions.">
                         {settings ? <Switches settings={settings} onChange={changeSettings} part="auto" /> : pending}

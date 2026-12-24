@@ -1,6 +1,8 @@
 // Run: node --experimental-strip-types --test e2e/active-grants.unit.mts
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createLatestPoll } from "../src/lib/latest-poll.ts";
+import { createSettingsGate, createSettingsSaver } from "../src/lib/settings-save.ts";
 import { nextStandingCheck } from "../src/lib/standing-approvals.ts";
 import { describeWhatsappGrant } from "../src/lib/whatsapp-grant.ts";
 
@@ -9,7 +11,7 @@ Object.assign(globalThis, {
   isTauri: true, window: globalThis, dispatchEvent: () => true, localStorage: { getItem: () => null, setItem: () => undefined },
   __TAURI_INTERNALS__: { invoke: async () => { if (relayFails) throw "busy"; } },
 });
-const { describeRoute, routeSwitching, stopRouting } = await import("../src/lib/browser-egress.ts");
+const { describeRoute, routeSwitching, startUsingMyConnection, stopRouting, stopUsingMyConnection } = await import("../src/lib/browser-egress.ts");
 
 test("the route is what the runtime says, also when another computer relays", () => {
   assert.equal(describeRoute({ mode: "server", state: "down" }, "desktop", false), null);
@@ -29,6 +31,56 @@ test("stopping says what is still open", async () => {
   relayFails = true;
   await assert.rejects(stopRouting(async () => undefined), /The setting is off, but the relay on this computer did not confirm/);
   await assert.rejects(stopRouting(async () => { throw new Error("offline"); }), /did not confirm that it stopped, and the server did not save/);
+});
+
+/** A runtime that answers each request when told, behind the client's own gate. */
+function runtime(mode = "desktop") {
+  const gate = createSettingsGate<any>(), open: (() => void)[] = [];
+  const held = <T,>(act: () => T) => new Promise<T>((ok) => open.push(() => ok(act())));
+  return {
+    mode: () => mode, open,
+    client: {
+      settings: () => gate.read(() => held(() => ({ agentBrowserEgress: mode }))),
+      updateSettings: (patch: any) => gate.write(() => held(() => { mode = patch.agentBrowserEgress; return { agentBrowserEgress: mode }; })),
+    } as never as Parameters<typeof stopUsingMyConnection>[0] & { updateSettings: (patch: object) => Promise<any> },
+    async answer() { for (let i = 0; i < 20; i++) { await new Promise(setImmediate); open.shift()?.(); } },
+  };
+}
+
+test("a stop wins over a choice whose save is still on its way, and over one waiting behind it", async () => {
+  relayFails = false;
+  const r = runtime(), saver = createSettingsSaver<any>();
+  const choose = (agentBrowserEgress: string) => saver.save({ agentBrowserEgress }, { agentBrowserEgress: "desktop" }, () => r.client.updateSettings({ agentBrowserEgress }), () => undefined);
+  void choose("desktop-fallback"); void choose("desktop");
+  const stopped = stopUsingMyConnection(r.client);
+  await new Promise(setImmediate); assert.equal(r.open.length, 1, "only the first save was sent");
+  await r.answer(); await stopped;
+  assert.equal(r.mode(), "server");
+});
+
+test("a stop wins over a start that has not saved yet", async () => {
+  relayFails = false;
+  const r = runtime("server");
+  const started = assert.rejects(startUsingMyConnection(r.client), /stopped in the meantime/);
+  await new Promise(setImmediate);
+  const stopped = stopUsingMyConnection(r.client);
+  await r.answer(); await Promise.all([started, stopped]);
+  assert.equal(r.mode(), "server");
+});
+
+test("the route in use comes before the setting", () => {
+  assert.match(describeRoute({ mode: "desktop", state: "down", effective: "server" }, "desktop", false)!, /^No computer of yours is connected. Websites see Floq's server/);
+});
+
+test("a slow answer counts, one asked for before a change does not, and only one question is open", async () => {
+  const settle = () => new Promise(setImmediate), open: ((v: string | Error) => void)[] = [], got: string[] = [];
+  const poll = createLatestPoll(() => new Promise<string>((ok, no) => open.push((v) => (v instanceof Error ? no(v) : ok(v)))), (a) => got.push(a), () => got.push("failed"));
+  poll.poll(); poll.poll(); poll.poll(); assert.equal(open.length, 1);
+  open.shift()!("slow"); await settle(); assert.deepEqual(got, ["slow"]);
+  poll.poll(); poll.refresh(); poll.refresh(); open.shift()!("old"); await settle(); assert.equal(open.length, 1);
+  open.shift()!("new"); await settle(); assert.deepEqual(got, ["slow", "new"]);
+  poll.poll(); open.shift()!(new Error("offline")); await settle(); assert.deepEqual(got, ["slow", "new", "failed"]);
+  poll.poll(); poll.stop(); open.shift()!("late"); await settle(); poll.poll(); assert.deepEqual([got.length, open.length], [3, 0]);
 });
 
 test("a stopped route stays in the list until the browser has left it", () => {
@@ -53,5 +105,5 @@ test("WhatsApp: messages to the user's own number are a grant of their own", () 
   assert.match(describeWhatsappGrant(status), /^To you: without asking/);
   assert.equal(describeWhatsappGrant({ ...status, assistantPhoneSet: false }), "Asks first");
   assert.equal(describeWhatsappGrant({ ...status, messageMe: false }), "Asks first");
-  assert.equal(describeWhatsappGrant({ ...status, alwaysAllowSend: true }), "To anyone: without asking");
+  assert.equal(describeWhatsappGrant({ ...status, alwaysAllowSend: true }), "To anyone: without asking, up to 10 a minute, then asks");
 });
