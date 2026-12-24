@@ -58,6 +58,7 @@ import { OrganizationsService, organizationLimitsFromEnv, routeOrganizations } f
 import { expireStaleCursors } from "./taskPresence.js";
 import { AgUiTokens, agUiText } from "./agUi.js";
 import { registerWithInvitation } from "./invitationRegistration.js";
+import { LOCAL_CAPABILITY, LocalMode } from "./localMode.js";
 import { WEBHOOK_MAX_BYTES, type PluginHost } from "./plugins/host.js";
 import { getRole, listUsers, requireAdmin, requireRoleValue, setUserRole } from "./admin.js";
 import { PortRequests } from "./portRequests.js";
@@ -168,6 +169,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     },
   });
   const authHandler = toNodeHandler(auth);
+  const local = config.localMode ? new LocalMode({ ...config, localMode: config.localMode }, auth) : null;
   const organizations = new OrganizationsService(pool, { limits: organizationLimitsFromEnv(), inboxRequiresVerifiedEmail: config.allowSignup, reservedEmail: config.bootstrapAdminEmail });
   const setupHits = new Map<string, { count: number; resetAt: number }>();
   const antigravityUsageCache = new Map<string, { at: number; value: import("./providerUsageAccounts.js").AntigravityQuota }>();
@@ -313,7 +315,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     providers: listProviders(config).filter((p) => p.available).map((p) => p.id),
     maxSessions: config.maxSessions,
     activeSessions: manager.activeCount,
-    capabilities: runtimeCapabilities(browser?.capability() ?? "missing"),
+    capabilities: [...runtimeCapabilities(browser?.capability() ?? "missing"), ...(local ? [LOCAL_CAPABILITY] : [])],
     browser: browser?.capability() ?? "missing",
     timeZone: resolveTimeZone(),
   });
@@ -471,8 +473,11 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     const method = req.method ?? "GET";
 
     if (method === "GET" && url.pathname === "/healthz") {
-      return send(res, 200, { ok: true });
+      return send(res, 200, local?.health(url.searchParams) ?? { ok: true });
     }
+
+    const localAnswer = await local?.answer(method, url.pathname, () => readJson(req, 1024));
+    if (localAnswer) return send(res, 200, localAnswer);
 
     if (method === "GET" && url.pathname === "/v1/ag-ui/floq-acp.mjs") {
       const script = readFileSync(new URL("./image/floq-acp.mjs", import.meta.url));
@@ -1580,7 +1585,13 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     if (url.pathname === "/v1/vault" && method === "POST") return send(res, 201, { secrets: await vault.create(userId, null, await readJson(req)) });
     // Seeing a value again needs the account password, then one value per request. App sign-in only: agents have no route to this.
     if (url.pathname === "/v1/vault/unlock" && method === "POST") {
-      const { password } = await readJson<{ password?: unknown }>(req);
+      const body = await readJson<{ password?: unknown; nonce?: unknown; proof?: unknown }>(req);
+      // Local mode has no password: the desktop app proves the person confirmed (localMode.ts).
+      if (local) {
+        const { authSessionId } = await authFor(req.headers);
+        return send(res, 200, await vaultUnlock.unlock(userId, authSessionId, local.vaultCheck(body ?? {}, authSessionId)));
+      }
+      const { password } = body;
       if (typeof password !== "string" || !password || password.length > 128) throw badRequest("Enter your account password.", "invalid_password");
       const { authSessionId } = await authFor(req.headers);
       return send(res, 200, await vaultUnlock.unlock(userId, authSessionId, () => passwordMatches(req.headers, password)));
@@ -2197,6 +2208,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       return send(res, 200, { ok: true });
     }
     if (url.pathname === "/v1/approvals" && method === "GET") return send(res, 200, { approvals: approvals.list(userId) });
+    // Read by the desktop before it closes or stops the runtime: a number, or "unknown".
+    if (url.pathname === "/v1/working-agents" && method === "GET") return send(res, 200, { working: await manager.workingAgentCount(userId, () => approvals.list(userId)) });
     if (url.pathname === "/v1/standing-approvals" && method === "GET") return send(res, 200, await standingApprovals.list(userId));
     if (url.pathname === "/v1/standing-approvals" && method === "POST") {
       const body = await readJson<any>(req);
@@ -2423,6 +2436,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
 
   const server = createServer((req, res) => {
     cors(req, res);
+    const refused = local?.refusal(req);
+    if (refused) return send(res, refused.status, { error: { code: refused.code, message: refused.message } });
     // WebDAV first: the OPTIONS short-circuit below would otherwise answer the Explorer probes with a bare 204.
     if (webdav?.handles(req)) {
       void webdav.handle(req, res);
@@ -2519,6 +2534,8 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
       socket.destroy();
     };
     try {
+      const refused = local?.refusal(req);
+      if (refused) return reject(refused.status, "Forbidden");
       const url = new URL(req.url ?? "/", "http://runtime");
       if (url.pathname === "/v1/tasks/realtime") {
         if (!originAllowed(req.headers.origin)) return reject(403, "Forbidden");

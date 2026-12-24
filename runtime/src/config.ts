@@ -1,4 +1,5 @@
 import { parseEmbeddingsMode } from "./embeddings.js";
+import { localModeConfig, type LocalModeConfig } from "./localMode.js";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -125,6 +126,8 @@ export interface Config {
   bootstrapAdminEmail: string | null;
   githubClientId: string | null;
   allowedOrigins: string[];
+  /** FLOQ_LOCAL_MODE (desktop only): no user account, see localMode.ts. Null/absent = server mode. */
+  localMode?: LocalModeConfig | null;
   /** Where encrypted user homes (ciphertext), mounts and metadata live. */
   shardRoot: string;
   /** Where decrypted homes are mounted. Must be under /mnt (see LinuxShardDriver). */
@@ -255,9 +258,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   const adminEmail = env.FLOQ_BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
 
+  const host = env.FLOQ_HOST?.trim() || DEFAULTS.host;
+  const shardDriver = (["auto", "linux", "local"].includes(env.FLOQ_SHARD_DRIVER ?? "")
+    ? env.FLOQ_SHARD_DRIVER
+    : "auto") as Config["shardDriver"];
+  const local = localModeConfig(env, { host, authUrl, allowedOrigins, shardDriver });
+
   return {
     version: env.FLOQ_RUNTIME_VERSION?.trim() || packageVersion(),
-    host: env.FLOQ_HOST?.trim() || DEFAULTS.host,
+    host,
     port: readInt(env.FLOQ_PORT, DEFAULTS.port, 1, 65535),
     databaseUrl: required(env, "DATABASE_URL"),
     authSecret,
@@ -269,12 +278,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // Default: the GitHub CLI's public OAuth client id (device flow enabled). Tokens appear as "GitHub CLI" in the
     // user's authorized apps. Set GITHUB_CLIENT_ID to use your own OAuth App instead.
     githubClientId: env.GITHUB_CLIENT_ID?.trim() || "178c6fc778ccc68e1d6a",
-    allowedOrigins,
+    allowedOrigins: local.allowedOrigins,
+    localMode: local.localMode,
     shardRoot: resolve(env.FLOQ_SHARD_ROOT?.trim() || "/var/lib/floq/shards"),
     mountRoot: resolve(env.FLOQ_MOUNT_ROOT?.trim() || "/mnt/floq"),
-    shardDriver: (["auto", "linux", "local"].includes(env.FLOQ_SHARD_DRIVER ?? "")
-      ? env.FLOQ_SHARD_DRIVER
-      : "auto") as Config["shardDriver"],
+    shardDriver,
     preinstallSkills: readBool(env.PREINSTALL_SKILLS, false),
     redisUrl: env.FLOQ_REDIS_URL?.trim() || null,
     embeddings: parseEmbeddingsMode(env.FLOQ_EMBEDDINGS),
