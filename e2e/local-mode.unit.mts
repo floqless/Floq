@@ -9,6 +9,7 @@ import {
   isHiddenInLocalMode,
   isLocalMode,
   shouldShowLocalFirstStart,
+  vaultUnlockMode,
 } from "../src/lib/local-mode.ts";
 import { searchSettings, visibleEntries } from "../src/lib/settings-index.ts";
 import { missingSectionNote } from "../src/lib/settings-routes.ts";
@@ -83,4 +84,40 @@ test("localHostToRuntimeState keeps starting until health proof and maps unhealt
   assert.equal(localHostToRuntimeState({ state: "running", healthy: true }), "running");
   assert.equal(localHostToRuntimeState({ state: "unhealthy" }), "needs_repair");
   assert.equal(localHostToRuntimeState({ state: "stopped" }), "stopped");
+});
+
+test("vaultUnlockMode uses proof in local mode and password otherwise", () => {
+  assert.equal(vaultUnlockMode(undefined), "password");
+  assert.equal(vaultUnlockMode([]), "password");
+  assert.equal(vaultUnlockMode(["vault-view"]), "password");
+  assert.equal(vaultUnlockMode(["local-mode", "vault-view"]), "proof");
+});
+
+test("RuntimeClient.unlockVaultWithProof posts nonce and proof without password", async () => {
+  const { RuntimeClient } = await import("../src/lib/runtime/client.ts");
+  const seen: Array<{ url: string; method: string; body: unknown }> = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    return new Response(JSON.stringify({ unlockToken: "tok_123", expiresAt: "2026-12-25T00:00:00Z" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const client = new RuntimeClient("http://127.0.0.1:8787", "session-tok");
+    const res = await client.unlockVaultWithProof({ nonce: "n1", proof: "p1" });
+    assert.equal(res.unlockToken, "tok_123");
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].method, "POST");
+    assert.match(seen[0].url, /\/v1\/vault\/unlock$/);
+    assert.deepEqual(seen[0].body, { nonce: "n1", proof: "p1" });
+    assert.equal("password" in (seen[0].body as Record<string, unknown>), false);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

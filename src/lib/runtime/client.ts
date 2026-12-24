@@ -1175,6 +1175,11 @@ export class RuntimeClient {
     return this.call("POST", "/v1/vault/unlock", { password });
   }
 
+  /** Local mode stand-in for unlockVault: trades a signed nonce/proof from the desktop app. Never sends a password. */
+  async unlockVaultWithProof(proof: { nonce: string; proof: string }): Promise<{ unlockToken: string; expiresAt: string }> {
+    return this.call("POST", "/v1/vault/unlock", { nonce: proof.nonce, proof: proof.proof });
+  }
+
   async viewSecret(name: string, unlockToken: string): Promise<string> {
     return (await this.call<{ value: string }>("POST", `/v1/vault/${encodeURIComponent(name)}/view`, { unlockToken })).value;
   }

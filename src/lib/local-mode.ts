@@ -28,6 +28,11 @@ export function isLocalMode(capabilities: readonly string[] | undefined | null):
   return Boolean(capabilities?.includes(LOCAL_MODE_CAPABILITY));
 }
 
+/** How vault unlock authenticates: native confirmation proof in local mode, account password on a server. */
+export function vaultUnlockMode(capabilities: readonly string[] | undefined | null): "proof" | "password" {
+  return isLocalMode(capabilities) ? "proof" : "password";
+}
+
 /** Whether a settings section or row should be hidden in local mode. */
 export function isHiddenInLocalMode(section: string, id?: string): boolean {
   if (LOCAL_MODE_HIDDEN_SECTIONS.has(section)) return true;
