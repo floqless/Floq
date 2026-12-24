@@ -53,7 +53,7 @@ Estimate for the trimmed WSL rootfs: about 3.8 GB unpacked, **about 1.6 GB gzip*
 - `Floq_<v>_x64-full-setup.exe`: app, payload and `floq-base-<hash>.tar.gz` as a resource, NSIS `compression: none` (already compressed). This is the download for new users, with no first-run download.
 - `Floq_<v>_x64-setup.exe`: app and payload, about 15 MB. The updater feed points here.
 
-**Payload and base.** The base holds the OS, CLIs, browser and `node_modules`; its id is a hash of its inputs (Dockerfile stages, lockfile). The payload holds `dist`, `prisma` and the helper scripts, a few MB, unpacked to `/opt/floq/app/<v>` with a `current` symlink. Most releases change only the payload, so the slim update is complete by itself.
+**Payload and base.** The base holds the OS, CLIs, browser and `node_modules`; its id is a hash of its inputs (Dockerfile stages, lockfile). The payload holds `dist` and `prisma`, a few MB (the helper scripts stay in the base, see section 5b), unpacked to `/opt/floq/app/<v>` with a `current` symlink. Most releases change only the payload, so the slim update is complete by itself.
 
 **The one download, and why.** When a release changes the base (CLI bumps, apt packages, dependencies), a slim-updated app downloads the new base from the same release. Putting it in every update would push 1.6 GB through the in-memory updater on each of very frequent releases. The same path covers someone who installed the slim file.
 
@@ -91,7 +91,7 @@ Every state keeps "Connect to a server" available and shows the raw error in a d
 - **Stop:** `systemctl stop`, kill holders, `wsl --terminate` both. Never `wsl --shutdown` automatically: it stops the user's other distributions.
 - **Sleep and resume:** on a wall-clock jump, probe; restart our units, then terminate and restart our distributions if still unhealthy.
 - **Crash:** systemd restarts units; the app restarts holders with backoff and stops after 5 tries with the log. A distribution mounted read-only gets the documented [`e2fsck` repair](https://learn.microsoft.com/en-us/windows/wsl/disk-space), which needs admin and `--shutdown`, so show instructions.
-- **Payload update:** unpack beside the old one, `pg_dump`, flip symlink, restart, health check within 120 s. On failure flip back and restore the dump if migrations ran.
+- **Payload update:** `floq-payload apply` (section 5b): unpack beside the old one, stop, `pg_dump`, flip symlink, start, health check within 120 s. On failure flip back and restore the dump.
 - **Base update:** import `floq-sys-<new>` next to the old one, `pg_dump`, stop old, start new on the same data, health check, then unregister old. On failure start the old one again. A storage format change (such as a PostgreSQL major version) is one-way and needs its own release step with a copy.
 - **Uninstall:** `NSIS_HOOK_PREUNINSTALL`, skipped during upgrades (existing marker). Ask "Keep your Floq projects and agent data?" default **keep**; silent uninstall keeps. Keep: unregister `sys` only; `data` and the key file remain and a reinstall finds them. Delete: `wsl --unregister` both, then the folder.
 - **Port:** before start, bind-test `127.0.0.1:8787`. First install picks a free port if busy and persists it. Later conflicts show which process holds it. All WSL distributions share one network namespace (**[unverified]**), so another distribution can also take it.
