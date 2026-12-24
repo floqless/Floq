@@ -38,7 +38,7 @@ test('status card: plugin uses an external server', async ({ page }) => {
 });
 
 test('updates: row with update, confirm, auto-update switch and minutes save', async ({ page }) => {
-  await page.goto(url('runtime'));
+  await page.goto(url('about'));
   const row = page.locator('div', { has: page.getByText('WhatsApp server', { exact: true }) }).filter({ has: page.getByRole('button', { name: 'Update', exact: true }) }).last();
   await expect(page.getByText('WhatsApp server', { exact: true })).toBeVisible();
   await expect(page.getByText('Installed 2026.10.1 / latest 2026.11.2')).toBeVisible();
@@ -60,7 +60,7 @@ test('updates: row with update, confirm, auto-update switch and minutes save', a
 });
 
 test('updates: external server shows update available without an Update button', async ({ page }) => {
-  await page.goto(url('runtime', '&scenario=external&theme=dark'));
+  await page.goto(url('about', '&scenario=external&theme=dark'));
   await expect(page.getByText('Runs outside Floq: update it where it is hosted')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Update', exact: true })).toHaveCount(0);
   await expect(page.getByRole('switch', { name: 'Update the WhatsApp server automatically' })).toHaveCount(0);
@@ -69,7 +69,7 @@ test('updates: external server shows update available without an Update button',
 });
 
 test('updates: whatsapp_busy offers Update anyway and retries with force', async ({ page }) => {
-  await page.goto(url('runtime', '&scenario=busy'));
+  await page.goto(url('about', '&scenario=busy'));
   await page.getByRole('button', { name: 'Update', exact: true }).click();
   await expect(page.getByText('WhatsApp disconnects for about a minute while the server restarts. Sessions and media are kept. If the new version does not come up healthy, Floq puts the previous one back.')).toBeVisible();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Update', exact: true }).click();
@@ -83,7 +83,7 @@ test('updates: whatsapp_busy offers Update anyway and retries with force', async
 });
 
 test('updates: QR login in progress shows an error, no force offered', async ({ page }) => {
-  await page.goto(url('runtime', '&scenario=login'));
+  await page.goto(url('about', '&scenario=login'));
   await page.getByRole('button', { name: 'Update', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Update', exact: true }).click();
   await expect(page.getByText('A QR login is in progress')).toBeVisible();

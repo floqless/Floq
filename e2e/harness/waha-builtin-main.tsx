@@ -1,4 +1,4 @@
-// Test harness: Settings > Integrations (?section=integrations) or Runtime (?section=runtime) with a stub client for the built-in WhatsApp server.
+// Test harness: Settings > Integrations (?section=integrations) or Updates and about (?section=about) with a stub client for the built-in WhatsApp server.
 // ?theme=dark ; ?mode=builtin|external ; ?scenario=available|external|busy|login ; window.__calls records calls.
 import React from "react";
 import ReactDOM from "react-dom/client";

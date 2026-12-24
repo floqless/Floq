@@ -11,6 +11,7 @@ test('shown on first run, "Got it" dismisses and it never returns', async ({ pag
   await page.goto(URL);
   await expect(notice(page)).toContainText('Auto-approve is on by default');
   await expect(notice(page)).toContainText('Each person can turn this off');
+  await expect(notice(page)).toContainText('Claude, Codex, OpenCode, Antigravity.');
   await page.screenshot({ path: '.tmp/shots/onboarding-light.png' });
   await page.getByRole('button', { name: 'Got it' }).click();
   await expect(notice(page)).toHaveCount(0);
@@ -31,14 +32,14 @@ test('Escape also counts as seen', async ({ page }) => {
   await expect(notice(page)).toHaveCount(0);
 });
 
-test('settings action lands on the Claude auto-approve row, highlighted', async ({ page }) => {
+test('the Permissions action lands on the Claude row, highlighted', async ({ page }) => {
   await page.goto(URL);
   await page.evaluate(() => localStorage.clear());
   await page.goto(URL);
-  await page.getByRole('button', { name: 'Turn it off in Settings' }).click();
-  const dlg = page.locator('.settings-dialog');
-  await expect(dlg.getByRole('button', { name: 'Agents' })).toHaveAttribute('aria-current', 'page');
-  const row = dlg.locator('[data-setting-id="agents-claude-auto-approve"]');
+  await page.getByRole('button', { name: 'Turn it off in Permissions' }).click();
+  await expect(page.getByRole('heading', { name: 'Permissions', level: 1 })).toBeVisible();
+  await expect(page.locator('.settings-dialog')).toHaveCount(0);
+  const row = page.locator('.permissions-page').locator('[data-setting-id="agents-claude-auto-approve"]');
   await expect(row).toBeVisible();
   await expect(row).toHaveClass(/setting-flash/);
   await expect(row).toBeInViewport();

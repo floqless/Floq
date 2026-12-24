@@ -4,16 +4,17 @@ test.use({ viewport: { width: 1280, height: 900 } });
 
 const dialog = (page: import('@playwright/test').Page) => page.locator('.settings-dialog');
 
-test('Ctrl+K "proxy" opens Browser on the egress row and highlights it, keyboard only', async ({ page }) => {
+test('Ctrl+K "proxy" opens Permissions on the internet connection row and highlights it, keyboard only', async ({ page }) => {
   await page.goto('/e2e/harness/palette-settings.html');
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox', { name: 'Search workspace' }).fill('proxy');
   const first = page.getByRole('option').first();
-  await expect(first).toContainText('Browser › Route browser traffic through this computer');
+  await expect(first).toContainText('Permissions › Browser uses your internet connection');
   await page.screenshot({ path: '.tmp/shots/palette-settings.png' });
   await page.keyboard.press('Enter');
-  await expect(dialog(page).getByRole('button', { name: 'Browser' })).toHaveAttribute('aria-current', 'page');
-  const row = dialog(page).locator('[data-setting-id="browser-egress"]');
+  await expect(page.getByRole('heading', { name: 'Permissions', level: 1 })).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  const row = page.locator('.permissions-page').locator('[data-setting-id="browser-egress"]');
   await expect(row).toBeVisible();
   await expect(row).toHaveClass(/setting-flash/);
   await expect(row).toBeInViewport();
@@ -37,9 +38,10 @@ test('"settings" and a section name list sections; Users only for admins', async
   const group = page.getByRole('group', { name: 'Settings' });
   await expect(group.getByRole('option', { name: /Browser/ })).toBeVisible();
   await expect(group.getByRole('option', { name: /Users/ })).toHaveCount(0);
+  // Performance is gone as a section: its name finds the one that took most of its rows.
   await input.fill('perf');
-  await page.keyboard.press('Enter');
-  await expect(dialog(page).getByRole('button', { name: 'Performance' })).toHaveAttribute('aria-current', 'page');
+  await group.getByRole('option', { name: /Terminal/ }).click();
+  await expect(dialog(page).getByRole('button', { name: 'Terminal', exact: true })).toHaveAttribute('aria-current', 'page');
 
   await page.goto('/e2e/harness/palette-settings.html?admin=1');
   await page.waitForTimeout(300);
