@@ -73,7 +73,7 @@ function BarList({ rows, emptyLabel = "No data in this range." }: { rows: { labe
 
 export type OpsDashboardData = ReturnType<typeof import("./ops-model").toOpsViewModel>;
 
-export function OpsDashboard({ data, range = "7d", onRangeChange, projectPicker, refreshError, onRetry, onOpenInbox, onOpenAgent }: { data: OpsDashboardData; range?: OpsRange; onRangeChange?: (range: OpsRange) => void; projectPicker?: React.ReactNode; refreshError?: string | null; onRetry?: () => void; onOpenInbox?: () => void; onOpenAgent?: (s: SessionSummary) => void }) {
+export function OpsDashboard({ data, range = "7d", onRangeChange, projectPicker, refreshError, onRetry, onOpenNow, onOpenAgent }: { data: OpsDashboardData; range?: OpsRange; onRangeChange?: (range: OpsRange) => void; projectPicker?: React.ReactNode; refreshError?: string | null; onRetry?: () => void; onOpenNow?: () => void; onOpenAgent?: (s: SessionSummary) => void }) {
     const [metric, setMetric] = useState<"tokens" | "cost">("tokens");
     const t = data.totals;
     const maxAgent = Math.max(1, ...data.topAgents.map((a) => a.tokens));
@@ -82,7 +82,7 @@ export function OpsDashboard({ data, range = "7d", onRangeChange, projectPicker,
         <div className="grid gap-10">
             {refreshError && <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground" role="status"><IconInfoCircle className="size-4 shrink-0" />Could not refresh operations data. Showing the last result.<Button variant="ghost" size="sm" className="ml-auto h-7" onClick={onRetry}>Retry</Button></div>}
             <div className="flex flex-wrap items-center gap-2">
-                <h1 className="page-heading mr-auto font-medium text-foreground">Overview</h1>
+                <h2 className="mr-auto text-base font-semibold tracking-tight">Overview</h2>
                 <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={(v) => v && onRangeChange?.(v as OpsRange)} aria-label="Range">
                     <ToggleGroupItem value="24h">24h</ToggleGroupItem><ToggleGroupItem value="7d">7 days</ToggleGroupItem><ToggleGroupItem value="30d">30 days</ToggleGroupItem>
                 </ToggleGroup>
@@ -94,7 +94,7 @@ export function OpsDashboard({ data, range = "7d", onRangeChange, projectPicker,
                 <Kpi icon={IconCoin} label="Estimated cost" hint="API list-price estimate. Subscription logins are not billed per token." value={usd(t.cost)} sub={<><Delta value={t.costDelta} invert /> · API-equivalent</>} />
                 <Kpi icon={IconDatabase} label="Cache hit" value={Math.round(t.cacheHit * 100) + "%"} sub={"Saved about " + usd(t.cacheSaved)}><span className="mt-1"><Meter value={t.cacheHit * 100} /></span></Kpi>
                 <Kpi icon={IconRobot} label="Active agents" value={<>{t.active}<span className="text-sm font-normal text-muted-foreground"> of {t.agents}</span></>} sub={t.subagents + " subagents awake"} />
-                <Kpi icon={IconClockHour4} label="Waiting on you" tone="attention" value={t.waiting} sub={t.waitingDetail} onClick={onOpenInbox} />
+                <Kpi icon={IconClockHour4} label="Questions and approvals" tone={t.waiting ? "attention" : undefined} value={t.waiting} sub={t.waitingDetail} onClick={onOpenNow} />
                 <Kpi icon={IconGauge} label="Lowest usage left" value={t.headroom === null ? "—" : t.headroom + "%"} sub={t.headroomDetail}>{t.headroom !== null && <span className="mt-1"><Meter value={100 - t.headroom} tone="warn" /></span>}</Kpi>
             </div>
 

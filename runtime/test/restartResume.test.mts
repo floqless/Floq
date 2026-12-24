@@ -34,6 +34,9 @@ function shutdownManager(sessions: any[], working: Set<string>, queries: Array<{
     lifecycle: { close() {} },
     reaper: setTimeout(() => {}, 0),
     lockTimers: new Map(),
+    checkpointSweepTimers: [],
+    checkpointStamps: new Map(),
+    bootRetryTimers: new Set(),
     shardActivities: new Set(),
     restartTasks: new Map(),
     live: new Map(sessions.map((s) => [s.id, s])),
@@ -44,6 +47,7 @@ function shutdownManager(sessions: any[], working: Set<string>, queries: Array<{
     cliProbes: new Map(),
     logins: new Map(),
     vault: { revokeSession() {} },
+    checkpoints: { async flush() {}, forget() {} },
     scheduleLock() {},
     shards: { sleepAll: async () => {} },
     pool: { async query(sql: string, params: unknown[]) { queries.push({ sql, params }); return { rows: [] }; } },
@@ -81,6 +85,8 @@ function bootManager(rows: any[], resumed: string[], opts: { fail?: Set<string>;
   const manager = Object.create(SessionManager.prototype) as any;
   Object.assign(manager, {
     shuttingDown: false,
+    bootRetryTimers: new Set(),
+    bootResumeDeferred: false,
     live: new Map([...(opts.live ?? [])].map((id) => [id, {}])),
     pool: {
       async query(sql: string, params: unknown[]) {
@@ -100,19 +106,20 @@ function bootManager(rows: any[], resumed: string[], opts: { fail?: Set<string>;
   return { manager, queries, maxRunning: () => maxRunning };
 }
 
-test("boot resumes only flagged sleeping sessions, skips deleted projects / failures, bounds concurrency and clears flags", async () => {
+test("boot resumes flagged sleeping sessions, requeues transient failures, skips deleted projects and bounds concurrency", async () => {
   const rows = ["a", "b", "c", "d", "e"].map((id) => ({ id, user_id: "u1", provider: "claude", interrupted_turn: false, project_gone: false }));
   rows.push({ id: "gone", user_id: "u1", provider: "claude", interrupted_turn: false, project_gone: true });
   const resumed: string[] = [];
   const { manager, queries, maxRunning } = bootManager(rows, resumed, { fail: new Set(["c"]) });
   const result = await manager.resumeAfterBoot(async () => ({}), 3);
   assert.deepEqual(resumed.sort(), ["a", "b", "d", "e"]);
-  assert.deepEqual(result, { resumed: 4, skipped: 2 });
+  assert.deepEqual(result, { resumed: 4, skipped: 1 });
   assert.ok(maxRunning() <= 3 && maxRunning() > 1, "bounded, parallel concurrency: " + maxRunning());
   const select = queries.find((q) => q.sql.startsWith("SELECT"))!.sql;
   assert.match(select, /resume_on_boot = TRUE AND s\.state = 'sleeping'/, "user-slept or exited sessions are never selected");
   const cleared = queries.filter((q) => q.sql.includes("resume_on_boot = FALSE") && q.sql.includes("WHERE id = $1")).map((q) => q.params[0]).sort();
-  assert.deepEqual(cleared, ["c", "gone"], "skipped rows get their flag cleared (resumed ones are cleared by launch)");
+  assert.deepEqual(cleared, ["gone"], "the deleted project is cleared; the transient failure keeps its boot-resume flag for retry");
+  assert.equal(manager.bootRetryTimers.size, 1, "the transient failure is scheduled for retry");
 });
 
 test("boot: interrupted agents get the notice queued, idle ones and shells do not", async () => {
@@ -225,7 +232,7 @@ test("sandbox args bind the per-user /tmp from inside the encrypted home (not tm
 });
 
 test("prepareTmp creates <home>/.floq/tmp as sticky 1777 and prunes unused entries", async () => {
-  const { LinuxShardDriver, TMP_MAX_AGE_MS } = await import("../dist/shard.js");
+  const { LinuxShardDriver, TMP_MAX_AGE_MS, pruneHomeEntriesAsync } = await import("../dist/shard.js");
   const home = mkdtempSync(join(tmpdir(), "floq-home-"));
   try {
     const driver = Object.create(LinuxShardDriver.prototype) as any;
@@ -236,14 +243,92 @@ test("prepareTmp creates <home>/.floq/tmp as sticky 1777 and prunes unused entri
     writeFileSync(join(dir, "old"), "x");
     writeFileSync(join(dir, "keep"), "x");
     const past = new Date(Date.now() - TMP_MAX_AGE_MS - 3600_000);
+    const future = new Date(Date.now() + TMP_MAX_AGE_MS + 3600_000);
     utimesSync(join(dir, "old"), past, past);
+    utimesSync(join(dir, "keep"), future, future);
     await driver.prepareTmp(handle);
+    await pruneHomeEntriesAsync(home, dir, TMP_MAX_AGE_MS, Date.now() + TMP_MAX_AGE_MS + 60_000, 0);
     assert.equal(statSync(dir).mode & 0o7777, 0o1777);
     assert.equal(existsSync(join(dir, "old")), false);
     assert.equal(existsSync(join(dir, "keep")), true);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("persistent tmp enforces a byte cap by pruning oldest entries while the shard is inactive", async () => {
+  const { pruneHomeEntriesAsync, TMP_CAP_MIN_AGE_MS } = await import("../dist/shard.js");
+  const home = mkdtempSync(join(tmpdir(), "floq-tmp-cap-"));
+  const dir = join(home, ".floq/tmp");
+  try {
+    mkdirSync(join(dir, "older"), { recursive: true });
+    mkdirSync(join(dir, "newer"), { recursive: true });
+    writeFileSync(join(dir, "older/data"), "12");
+    writeFileSync(join(dir, "newer/data"), "34");
+    const now = Date.now() + TMP_CAP_MIN_AGE_MS + 60_000;
+    const older = new Date(now - TMP_CAP_MIN_AGE_MS - 20_000), newer = new Date(now - TMP_CAP_MIN_AGE_MS - 10_000);
+    utimesSync(join(dir, "older/data"), older, older); utimesSync(join(dir, "older"), older, older);
+    utimesSync(join(dir, "newer/data"), newer, newer); utimesSync(join(dir, "newer"), newer, newer);
+    const removed = await pruneHomeEntriesAsync(home, dir, Number.MAX_SAFE_INTEGER, now, 3);
+    assert.equal(removed, 1);
+    assert.equal(existsSync(join(dir, "older")), false);
+    assert.equal(existsSync(join(dir, "newer")), true);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("persistent tmp size cleanup skips recent entries, git trees and session scratchpads, and zero disables the cap", async () => {
+  const { pruneHomeEntriesAsync, TMP_CAP_MIN_AGE_MS, tmpTreeInfo } = await import("../dist/shard.js");
+  const home = mkdtempSync(join(tmpdir(), "floq-tmp-protect-"));
+  const dir = join(home, ".floq/tmp");
+  const now = Date.now() + TMP_CAP_MIN_AGE_MS + 60_000;
+  try {
+    mkdirSync(join(dir, "aged"), { recursive: true }); writeFileSync(join(dir, "aged/data"), "1234");
+    mkdirSync(join(dir, "recent"), { recursive: true }); writeFileSync(join(dir, "recent/data"), "1234567890");
+    mkdirSync(join(dir, "git-tree/.git"), { recursive: true }); writeFileSync(join(dir, "git-tree/.git/config"), "gitdir: ../repo"); writeFileSync(join(dir, "git-tree/data"), "1234567890");
+    mkdirSync(join(dir, "claude-42/project/00000000-0000-4000-8000-000000000001"), { recursive: true });
+    writeFileSync(join(dir, "claude-42/project/00000000-0000-4000-8000-000000000001/scratch"), "1234567890");
+    const aged = new Date(now - TMP_CAP_MIN_AGE_MS - 1), recent = new Date(now - TMP_CAP_MIN_AGE_MS + 1);
+    utimesSync(join(dir, "aged/data"), aged, aged); utimesSync(join(dir, "aged"), aged, aged);
+    utimesSync(join(dir, "recent/data"), recent, recent); utimesSync(join(dir, "recent"), recent, recent);
+    utimesSync(join(dir, "git-tree/data"), aged, aged); utimesSync(join(dir, "git-tree/.git/config"), aged, aged); utimesSync(join(dir, "git-tree/.git"), aged, aged);
+    utimesSync(join(dir, "claude-42"), aged, aged);
+    assert.equal(tmpTreeInfo(join(dir, "gone"), { left: 20 }), null, "an unreadable/missing walk is unknown rather than throwing");
+    await pruneHomeEntriesAsync(home, dir, Number.MAX_SAFE_INTEGER, now, 1);
+    assert.equal(existsSync(join(dir, "aged")), false);
+    assert.equal(existsSync(join(dir, "recent")), true);
+    assert.equal(existsSync(join(dir, "git-tree")), true);
+    assert.equal(existsSync(join(dir, "claude-42")), true);
+
+    mkdirSync(join(dir, "disabled"), { recursive: true }); writeFileSync(join(dir, "disabled/data"), "1234");
+    const veryOld = new Date(now - TMP_CAP_MIN_AGE_MS - 10_000); utimesSync(join(dir, "disabled"), veryOld, veryOld); utimesSync(join(dir, "disabled/data"), veryOld, veryOld);
+    await pruneHomeEntriesAsync(home, dir, Number.MAX_SAFE_INTEGER, now, 0);
+    assert.equal(existsSync(join(dir, "disabled")), true);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("persistent tmp gives each entry a bounded size walk and still prunes measured entries when another is unknown", async () => {
+  const { pruneHomeEntriesAsync, TMP_CAP_MIN_AGE_MS } = await import("../dist/shard.js");
+  const home = mkdtempSync(join(tmpdir(), "floq-tmp-budget-"));
+  const dir = join(home, ".floq/tmp");
+  const unknown: string[] = [];
+  const now = Date.now() + TMP_CAP_MIN_AGE_MS + 60_000;
+  try {
+    let deep = join(dir, "0-too-deep");
+    for (let i = 0; i < 8; i++) deep = join(deep, `d${i}`);
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, "payload"), "too deep to measure");
+    const eligible = join(dir, "1-measured");
+    mkdirSync(eligible, { recursive: true });
+    writeFileSync(join(eligible, "payload"), "measured payload");
+    const aged = new Date(now - TMP_CAP_MIN_AGE_MS - 10_000);
+    for (const path of [dir, eligible]) utimesSync(path, aged, aged);
+    utimesSync(join(eligible, "payload"), aged, aged);
+    const removed = await pruneHomeEntriesAsync(home, dir, Number.MAX_SAFE_INTEGER, now, 1, undefined, (entry, count) => { unknown.push(`${entry ?? "overflow"}:${count}`); });
+    assert.equal(removed, 1, "the measured eligible sibling is still removed to enforce the cap");
+    assert.deepEqual(unknown, ["0-too-deep:1"]);
+    assert.equal(existsSync(join(dir, "0-too-deep")), true, "the incomplete tree is kept");
+    assert.equal(existsSync(eligible), false);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("reconcile marks rows left 'running' by a killed process as resume-on-boot AND interrupted", async () => {

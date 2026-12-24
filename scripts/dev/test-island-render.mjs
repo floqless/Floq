@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 
 test('renders pill, approval card and decision card states', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { default: Island } = await server.ssrLoadModule('/src/components/island/island-root.tsx');
     const approval = { kind:'approval', id:'a', createdAt:'2026-01-01', approval:{ id:'a', action:'Deploy main', detail:'Ship it', irreversible:true, requester:{name:'Ada'}, target:{name:'app'}, expiresAt:'2027-01-01' } };
@@ -25,7 +25,7 @@ test('renders pill, approval card and decision card states', async () => {
 });
 
 test('empty initial snapshot renders no capsule and non-empty snapshot enters', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { default: Island } = await server.ssrLoadModule('/src/components/island/island-root.tsx');
     const snapshot = {epoch:'test', revision:1, connected:true, items:[], busy:[]};
@@ -36,7 +36,7 @@ test('empty initial snapshot renders no capsule and non-empty snapshot enters', 
 });
 
 test('an answered request shows a colored Accepted/Refused result, never the stale "N waiting" pill', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { default: Island } = await server.ssrLoadModule('/src/components/island/island-root.tsx');
     const empty = {epoch:'test', revision:1, connected:true, items:[], busy:[]};

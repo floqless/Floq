@@ -29,7 +29,7 @@ export default function SetupAgentsDialog({ open, onOpenChange, preferred, onCon
 
     function configureAcp() {
         onOpenChange(false);
-        openSettings("agents");
+        openSettings("accounts-acp-custom");
     }
 
     return (

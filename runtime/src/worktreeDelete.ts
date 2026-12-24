@@ -217,8 +217,9 @@ export async function inspectWorktree(ctx: WorktreeContext): Promise<WorktreeIns
   };
 }
 
-export function assertCanDelete(status: WorktreeStatus, force: boolean): void {
-  if (force || (status.uncommittedFiles === 0 && status.unsavedCommits === 0)) return;
+export function assertCanDelete(status: WorktreeStatus, force: boolean, allowRetainedBranchCommits = false): void {
+  const commitsRetained = allowRetainedBranchCommits && status.branch !== null;
+  if (force || (status.uncommittedFiles === 0 && (status.unsavedCommits === 0 || commitsRetained))) return;
   const parts: string[] = [];
   if (status.uncommittedFiles) parts.push(`${status.uncommittedFiles} uncommitted ${status.uncommittedFiles === 1 ? "file" : "files"}`);
   if (status.unsavedCommits) parts.push(`${status.unsavedCommits} ${status.unsavedCommits === 1 ? "commit" : "commits"} that exist nowhere else`);
@@ -226,8 +227,8 @@ export function assertCanDelete(status: WorktreeStatus, force: boolean): void {
 }
 
 /** Removes the worktree with Git, then its Floq-created local branch. Never touches remotes or other branches. */
-export async function deleteWorktree(ctx: WorktreeContext, inspection: WorktreeInspection, force: boolean): Promise<WorktreeDeleteResult> {
-  assertCanDelete(inspection, force);
+export async function deleteWorktree(ctx: WorktreeContext, inspection: WorktreeInspection, force: boolean, allowRetainedBranchCommits = false): Promise<WorktreeDeleteResult> {
+  assertCanDelete(inspection, force, allowRetainedBranchCommits);
   const projectCwd = safeRelative(ctx.projectCwd);
   if (inspection.missing) {
     // The directory is already gone, so there is no working tree for `git worktree remove` to validate; drop the

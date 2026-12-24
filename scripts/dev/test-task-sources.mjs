@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 
 const L = await import('../../src/lib/task-sources.ts');
 const src = (pluginId, sourceId, label = sourceId) => ({ pluginId, sourceId, label, view: 'generic', missingSecrets: [] });
@@ -69,7 +69,7 @@ test('tabs: arrow keys cross board and source tabs, and the source list refreshe
 });
 
 test('client task-source methods hit the documented routes', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   const calls = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => { calls.push([init.method, String(url)]); return new Response(JSON.stringify({ sources: [], items: [], item: {} }), { status: 200 }); };
@@ -88,7 +88,7 @@ test('client task-source methods hit the documented routes', async () => {
 });
 
 test('the generic list renders its states through the kit', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const mod = await server.ssrLoadModule('/src/components/tasks/external-task-list.tsx');
     assert.equal(typeof mod.ExternalTaskList, 'function');

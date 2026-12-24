@@ -176,8 +176,8 @@ export class StorageSense {
           if (again.action !== "remove") return { kept: again };
           const context = { home, projectCwd, cwd, run };
           const inspection = await inspectWorktree(context);
-          assertCanDelete(inspection, false);
-          const result = await deleteWorktree(context, inspection, false);
+          assertCanDelete(inspection, false, true);
+          const result = await deleteWorktree(context, inspection, false, true);
           await this.host.markWorkspaceUnavailable(userId, w.projectId, w.id);
           return { removed: result };
         });
@@ -209,7 +209,18 @@ export class StorageSense {
       }
       if (inspection.floqBranch) tips.push(`refs/heads/${inspection.floqBranch}`);
       const patches = tips.length ? await unmergedPatches(run, projectCwd, inspection.baseBranch, tips) : inspection.baseBranch ? 0 : null;
-      return { ...base, git: { uncommittedFiles: inspection.uncommittedFiles, unmergedPatches: patches, missing: inspection.missing } };
+      const remote = await run(projectCwd, ["remote"]);
+      const hasRemote = remote.exitCode === 0 ? remote.stdout.trim().length > 0 : null;
+      return { ...base, git: {
+        uncommittedFiles: inspection.uncommittedFiles,
+        unmergedPatches: patches,
+        unpushedCommits: hasRemote ? (inspection.unsavedCommits > 0 ? inspection.unpushedCommits : 0) : null,
+        // A floq/<id> ref may still exist in Git, but the checked-out worktree is detached. Keep it until it is
+        // attached to a local branch so removing this checkout cannot silently discard its own state.
+        branchRetained: inspection.branch !== null,
+        hasRemote,
+        missing: inspection.missing,
+      } };
     } catch { return { ...base, git: null }; }
   }
 
@@ -359,10 +370,12 @@ export class StorageSense {
     if (!f.linked || f.isSymlink || base.referenced || base.inUse !== false) return base;
     try {
       const top = await topNewest(join(home, f.path), Date.now() + 5_000);
-      const [status, commit, unpushed] = await Promise.all([
+      const [status, commit, unpushed, remotes, branch] = await Promise.all([
         run(f.path, ["status", "--porcelain", "--untracked-files=normal"]),
         run(f.path, ["log", "-1", "--format=%ct"]),
         run(f.path, ["rev-list", "--count", "HEAD", "--not", "--remotes"]),
+        run(f.path, ["remote"]),
+        run(f.path, ["rev-parse", "--abbrev-ref", "HEAD"]),
       ]);
       const commitMs = commit.exitCode === 0 && /^\d+$/.test(commit.stdout.trim()) ? Number(commit.stdout.trim()) * 1000 : null;
       // An unreadable folder time makes the idle time unknown (kept), never "old".
@@ -374,8 +387,11 @@ export class StorageSense {
       }
       base.git = {
         uncommittedFiles: status.exitCode === 0 ? status.stdout.split(/\r?\n/).filter(Boolean).length : null,
-        unpushed: unpushed.exitCode === 0 && /^\d+$/.test(unpushed.stdout.trim()) ? Number(unpushed.stdout.trim()) : null,
+        unpushed: branch.exitCode === 0 && Boolean(branch.stdout.trim()) && branch.stdout.trim() !== "HEAD" ? 0 : remotes.exitCode === 0 && remotes.stdout.trim().length > 0 && unpushed.exitCode === 0 && /^\d+$/.test(unpushed.stdout.trim()) ? Number(unpushed.stdout.trim()) : null,
         unmerged, mainRepo: f.mainRepo,
+        hasRemote: remotes.exitCode === 0 ? remotes.stdout.trim().length > 0 : null,
+        branchRetained: branch.exitCode === 0 ? Boolean(branch.stdout.trim()) && branch.stdout.trim() !== "HEAD" : null,
+        stashes: 0,
       };
     } catch { base.git = null; }
     return base;
@@ -423,7 +439,7 @@ export class StorageSense {
 export function sessionIndex(sessions: SessionRow[]): ScanContext["sessions"] {
   const map: ScanContext["sessions"] = new Map();
   for (const s of sessions) {
-    const info = { live: LIVE.has(s.state), sleeping: s.state === "sleeping", lastActiveMs: s.lastActiveMs, dismissedAtMs: s.dismissedAtMs };
+    const info = { live: LIVE.has(s.state) && s.dismissedAtMs == null, sleeping: s.state === "sleeping" && s.dismissedAtMs == null, lastActiveMs: s.lastActiveMs, dismissedAtMs: s.dismissedAtMs };
     for (const id of [s.id, ...(s.providerIds ?? [])]) {
       const key = id.toLowerCase();
       const prev = map.get(key);

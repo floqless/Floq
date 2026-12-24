@@ -377,7 +377,7 @@ export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: 
     );
 }
 
-/** Settings > LLM Providers: the usage-limit fallback chains, one per origin provider. Every step is optional and the order can be changed. */
+/** Settings > Providers: the usage-limit fallback chains, one per origin provider. Every step is optional and the order can be changed. */
 export function UsageFallbackGroup(props: UsageFallbackProps) {
     const { codexAccounts, provider } = props;
     const {

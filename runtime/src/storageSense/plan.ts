@@ -40,11 +40,15 @@ export interface StorageSenseConfig {
   idleCheckoutDays: number;
   agentCacheDays: number;
   removedHomesDays: number;
+  /** Large homes of removed agents use this shorter age before cleanup. */
+  removedHomesLargeDays: number;
+  /** Per-home size threshold (MiB) for the shorter removed-home age. 0 disables the size trigger. */
+  removedHomesMaxMB: number;
   /** Run an extra cleanup when the home's free space drops below this percentage (0 = never). */
   lowSpacePercent: number;
 }
 
-export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 60, tmpDays: 3, historyDays: 60, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, idleCheckoutDays: 0, agentCacheDays: 3, removedHomesDays: 30, lowSpacePercent: 15 };
+export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 60, tmpDays: 3, historyDays: 60, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, idleCheckoutDays: 0, agentCacheDays: 3, removedHomesDays: 30, removedHomesLargeDays: 7, removedHomesMaxMB: 512, lowSpacePercent: 15 };
 
 export type ReasonCode =
   | "eligible"
@@ -60,10 +64,13 @@ export type ReasonCode =
   | "walk_incomplete"
   | "lock_file"
   | "protected_path"
+  | "contains_git_metadata"
   | "checked_out"
   | "in_use"
   | "under_cap"
   | "unpushed"
+  | "stashed_work"
+  | "no_remote"
   | "unverifiable"
   | "newest_kept"
   | "deferred";
@@ -93,7 +100,14 @@ export interface WorktreeCandidate {
   /** Newest sign of activity: sessions' last activity, the workspace row, the directory. */
   lastActivityMs: number;
   /** Null when git could not be inspected. */
-  git: { uncommittedFiles: number; /** Commits whose patch is not in the base branch (git cherry '+'). null: no base to compare with. */ unmergedPatches: number | null; missing: boolean } | null;
+  git: {
+    uncommittedFiles: number | null;
+    /** Commits whose patch is not in the base branch (git cherry '+'). null: no base to compare with. */ unmergedPatches: number | null;
+    /** Commits not present on any remote-tracking ref. null: no remote or check failed. */ unpushedCommits: number | null;
+    /** True when at least one local branch ref remains after removal; false for a detached HEAD. */ branchRetained: boolean | null;
+    hasRemote: boolean | null;
+    missing: boolean;
+  } | null;
 }
 
 export interface BranchCandidate {
@@ -120,6 +134,8 @@ export interface FsCandidate {
   isSymlink: boolean;
   isDirectory: boolean;
   sameDevice: boolean;
+  /** Git metadata exists inside this entry; it is never a temporary-file deletion target. */
+  hasGit?: boolean;
   /** Newest mtime/ctime anywhere inside; null when the bounded walk was cut short. */
   newestMs: number | null;
   hasLock: boolean;
@@ -154,7 +170,7 @@ const ALLOWED_FS: Record<FsCandidate["category"], RegExp> = {
   // Generated, re-downloadable Gradle folders: versioned/generation folders under caches/, old daemon folders and old wrapper distributions.
   gradle: /^\.gradle\/(caches\/(transforms-\d+|jars-\d+|build-cache-\d+|\d+\.\d+(\.\d+)?(-[A-Za-z0-9.]+)?)|daemon\/\d+\.\d+(\.\d+)?(-[A-Za-z0-9.]+)?|wrapper\/dists\/gradle-[A-Za-z0-9.-]+)$/,
   idleCheckout: /^(\.floq\/projects|\.floq\/worktrees|workspace)\/[^/]+(?:\/[^/]+)*\/(?:node_modules|\.next|\.turbo|dist|target)$/,
-  agentCache: new RegExp(`^\\.floq/(?:codex|opencode)/${UUID}/cache(?:/(?:remote_plugin_catalog|codex_apps_tools|models_cache\\.json|[^/]+))?$`, "i"),
+  agentCache: new RegExp(`^\\.floq/(?:(?:codex|opencode)/${UUID}|(?:codex|opencode)-shared)/cache(?:/(?:remote_plugin_catalog|codex_apps_tools|models_cache\\.json|[^/]+))?$`, "i"),
   removedHomes: new RegExp(`^\\.floq/(?:codex|opencode)/${UUID}$`, "i"),
 };
 
@@ -197,11 +213,12 @@ export function decideWorktree(c: WorktreeCandidate, config: StorageSenseConfig,
   if (c.activeSessions > 0) return keep(c, c.path, "agent_live", "An agent in this worktree is running or sleeping");
   if (!c.git) return keep(c, c.path, "unknown_state", "Git could not inspect this worktree");
   if (now - c.lastActivityMs < limit) return keep(c, c.path, "too_recent", `Active ${days(now - c.lastActivityMs)} days ago (threshold ${days(limit)})`);
-  if (c.git.missing) return remove(c, c.path, "Directory is already gone; drops the stale git entry");
+  if (c.git.uncommittedFiles === null) return keep(c, c.path, "unknown_state", "Could not check for uncommitted files", true);
   if (c.git.uncommittedFiles > 0) return keep(c, c.path, "unsaved_work", `Has unsaved work: ${c.git.uncommittedFiles} uncommitted file(s)`, true);
-  if (c.git.unmergedPatches === null) return keep(c, c.path, "unknown_state", "No base branch to compare with", true);
-  if (c.git.unmergedPatches > 0) return keep(c, c.path, "not_merged", `Has unsaved work: ${c.git.unmergedPatches} commit(s) not in the base branch`, true);
-  return remove(c, c.path, "Clean, merged into the base branch and idle");
+  if (c.git.branchRetained === null) return keep(c, c.path, "unknown_state", "Could not tell whether a local branch will retain its commits", true);
+  if (c.git.branchRetained === false) return keep(c, c.path, "unpushed", "Detached commits have no local branch and are kept", true);
+  if (c.git.missing) return remove(c, c.path, "Directory is already gone; drops the stale git entry");
+  return remove(c, c.path, "No unsaved files; every commit remains reachable by a local branch after worktree removal");
 }
 
 export function decideBranch(c: BranchCandidate, config: StorageSenseConfig, now: number): Decision<BranchCandidate> {
@@ -217,13 +234,17 @@ export function decideBranch(c: BranchCandidate, config: StorageSenseConfig, now
 }
 
 export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number): Decision<FsCandidate> {
-  const limit = threshold(config, c.category);
+  const regularLimit = threshold(config, c.category);
+  if (!regularLimit) return keep(c, c.path, "disabled", "This category is off", false, c.bytes);
+  const largeRemovedHome = c.category === "removedHomes" && config.removedHomesLargeDays > 0 && config.removedHomesMaxMB > 0 && c.bytes > config.removedHomesMaxMB * 1024 * 1024;
+  const limit = largeRemovedHome ? config.removedHomesLargeDays * DAY_MS : regularLimit;
   if (!limit) return keep(c, c.path, "disabled", "This category is off", false, c.bytes);
   if (!isAllowedFsPath(c.category, c.path)) return keep(c, c.path, "protected_path", "Outside the locations Storage Sense may clean", false, c.bytes);
   if (c.isSymlink) return keep(c, c.path, "symlink", "Symbolic links are never followed or removed");
   if (!c.sameDevice) return keep(c, c.path, "other_device", "On another filesystem", false, c.bytes);
   if (c.inUse) return keep(c, c.path, "in_use", "A running process is using it", false, c.bytes);
   if (c.session?.state === "live" && !(c.category === "checkpoint" && c.staleGeneration)) return keep(c, c.path, "agent_live", "Its session is running or sleeping", false, c.bytes);
+  if (c.hasGit) return keep(c, c.path, "contains_git_metadata", "Contains a Git repository or worktree", false, c.bytes);
   if (c.category === "checkpoint" && !c.staleGeneration && c.session?.state !== "missing") return keep(c, c.path, "agent_exists", "Its session still exists; only superseded generations are cleaned", false, c.bytes);
   if (c.category === "removedHomes" && c.session?.state !== "missing") return keep(c, c.path, "agent_exists", "Its session still exists; its home is kept for resume", false, c.bytes);
   if (c.category === "pkgcache") return keep(c, c.path, "protected_path", "Package caches are judged together against the size cap", false, c.bytes);
@@ -241,7 +262,7 @@ export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number
   if (now - idleSince < limit) return keep(c, c.path, "too_recent", `Used ${days(now - idleSince)} days ago (threshold ${days(limit)})`, false, c.bytes);
   if (c.category === "gradle") return remove(c, c.path, "Generated Gradle data, not the newest of its kind (re-created on demand)", c.bytes);
   if (c.category === "idleCheckout") return remove(c, c.path, "Dependencies or build output in an idle checkout (re-created on demand)", c.bytes);
-  return remove(c, c.path, c.category === "build" ? "Build output (rebuilt on the next build)" : c.category === "history" ? (c.session?.state === "ended" ? "Saved history of an ended session" : "Saved history of a session that no longer exists") : c.category === "checkpoint" ? (c.staleGeneration ? "Superseded checkpoint generation (the newest is kept)" : "Checkpoint of a session that no longer exists") : c.session ? "Scratch data of an ended session" : "Unused", c.bytes);
+  return remove(c, c.path, c.category === "removedHomes" && largeRemovedHome ? `Removed agent home exceeds ${config.removedHomesMaxMB} MiB; past the ${config.removedHomesLargeDays}-day inactive grace` : c.category === "build" ? "Build output (rebuilt on the next build)" : c.category === "history" ? (c.session?.state === "ended" ? "Saved history of an ended session" : "Saved history of a session that no longer exists") : c.category === "checkpoint" ? (c.staleGeneration ? "Superseded checkpoint generation (the newest is kept)" : "Checkpoint of a session that no longer exists") : c.session ? "Scratch data of an ended session" : "Unused", c.bytes);
 }
 
 /** Where one package cache stands against the shared cap. Pure: the executor removes only what is "remove". */
@@ -329,7 +350,15 @@ export interface SiblingCandidate {
   /** Newest sign of life: folder, top-level entries, last commit. */
   lastActivityMs: number | null;
   /** Null when git could not inspect it. */
-  git: { uncommittedFiles: number | null; /** Commits of HEAD that no remote-tracking ref contains. null: unknown. */ unpushed: number | null; /** Commits of HEAD whose patch is not in the base branch. null: no base to compare with. */ unmerged: number | null; /** The main repository this worktree belongs to, relative to the home; null if it cannot be located. */ mainRepo: string | null } | null;
+  git: {
+    uncommittedFiles: number | null;
+    /** Commits of HEAD that no remote-tracking ref contains. null: unknown. */ unpushed: number | null;
+    /** Commits of HEAD whose patch is not in the base branch. null: no base to compare with. */ unmerged: number | null;
+    hasRemote: boolean | null;
+    stashes: number | null;
+    /** True when a local branch ref remains, false for detached HEAD, null when Git could not tell. */ branchRetained?: boolean | null;
+    /** The main repository this worktree belongs to, relative to the home; null if it cannot be located. */ mainRepo: string | null;
+  } | null;
   bytes?: number;
 }
 
@@ -348,9 +377,16 @@ export function decideSibling(c: SiblingCandidate, config: StorageSenseConfig, n
   if (now - c.lastActivityMs < limit) return keep(c, c.path, "too_recent", `Active ${days(now - c.lastActivityMs)} days ago (threshold ${days(limit)})`, false, bytes);
   if (c.git.uncommittedFiles === null) return keep(c, c.path, "unknown_state", "Could not check for uncommitted files", true, bytes);
   if (c.git.uncommittedFiles > 0) return keep(c, c.path, "unsaved_work", `Has unsaved work: ${c.git.uncommittedFiles} uncommitted file(s)`, true, bytes);
+  if (c.git.stashes === null) return keep(c, c.path, "unknown_state", "Could not check for stashed work", true, bytes);
+  if (c.git.stashes > 0) return keep(c, c.path, "stashed_work", `Has ${c.git.stashes} stashed change(s)`, true, bytes);
+  if (c.git.branchRetained === null) return keep(c, c.path, "unknown_state", "Could not tell whether another local branch will retain commits", true, bytes);
+  if (c.git.branchRetained === false) return keep(c, c.path, "unpushed", "Detached commits have no local branch and are kept", true, bytes);
   if (!c.git.mainRepo) return keep(c, c.path, "unverifiable", "Could not locate the repository this worktree belongs to", true, bytes);
-  const pushed = c.git.unpushed === 0, merged = c.git.unmerged === 0;
+  if (c.git.branchRetained === true) return remove(c, c.path, "Clean, its local branch retains commits, and idle", bytes);
+  if (c.git.hasRemote === null) return keep(c, c.path, "unknown_state", "Could not check whether the repository has a remote", true, bytes);
+  if (!c.git.hasRemote) return keep(c, c.path, "no_remote", "Detached commits have no remote branch retaining them", true, bytes);
   if (c.git.unpushed === null && c.git.unmerged === null) return keep(c, c.path, "unknown_state", "Could not check its commits against the remotes or the base branch", true, bytes);
+  const pushed = c.git.unpushed === 0, merged = c.git.unmerged === 0;
   if (!pushed && !merged) return keep(c, c.path, "unpushed", `Has unsaved work: ${c.git.unpushed ?? c.git.unmerged} commit(s) are neither pushed nor merged`, true, bytes);
   return remove(c, c.path, pushed ? "Clean, every commit is on a remote, and idle" : "Clean, merged into the base branch, and idle", bytes);
 }

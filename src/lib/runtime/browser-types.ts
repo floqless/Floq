@@ -4,7 +4,7 @@ export interface BrowserNav { targetId: string; url: string; title: string; load
 export interface BrowserFrame { n: number; targetId: string; jpeg: string; w: number; h: number; scale: number }
 /** Egress of the agent browser (docs/design/browser-user-egress.md §4.2): `mode` is the user's choice, `state` the truth. */
 export type BrowserEgressMode = "server" | "desktop" | "desktop-fallback";
-export interface BrowserEgress { mode: BrowserEgressMode; state: "up" | "down" | "standby"; machine?: string; rttMs?: number; /** "Use the server connection this time" is active: transient on the runtime, the saved mode is unchanged. */ override?: boolean }
+export interface BrowserEgress { mode: BrowserEgressMode; state: "up" | "down" | "standby"; /** What the running browser does right now; absent in stream frames of older runtimes. */ effective?: "server" | "desktop"; machine?: string; rttMs?: number; /** "Use the server connection this time" is active: transient on the runtime, the saved mode is unchanged. */ override?: boolean }
 /** runtime -> app. */
 export type BrowserServerMessage =
   | { type: "state"; state: BrowserState }

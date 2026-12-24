@@ -6,14 +6,19 @@ import type { PortRequest, PortRequestFrame } from "@/lib/runtime/types";
 export interface PortRequestItem {
   request: PortRequest;
   deadline: number;
-  /** "expired" stays visible briefly so the user sees why Allow went away. */
-  state: "pending" | "expired";
+  /** "expired": ended without an answer; "answered": ended by something other than this window. Both stay visible so the user sees why Allow went away. */
+  state: "pending" | "expired" | "answered";
   /** The user closed the dialog without answering; the request stays reachable from the footer. */
   dismissed: boolean;
 }
 
-interface State { items: PortRequestItem[] }
-let state: State = { items: [] };
+interface State { items: PortRequestItem[]; /** Id of the request in the dialog; null when it is closed. Only the user moves on from it. */ shownId: string | null; /** Whether the last look at the runtime's list worked; null before the first one. */ known: boolean | null }
+const EMPTY: State = { items: [], shownId: null, known: null };
+let state: State = EMPTY;
+/** Requests this window is answering: the runtime's own "resolved" frame can arrive before its reply, and is not news. */
+const answering = new Set<string>();
+/** What was heard about them meanwhile. It counts if the answer fails: the request is then over, not open again. */
+const endedMeanwhile = new Map<string, "expired" | "answered">();
 const listeners = new Set<() => void>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const EXPIRED_VISIBLE_MS = 5000;
@@ -23,8 +28,13 @@ function set(next: State) {
   listeners.forEach((listener) => listener());
 }
 
-export function usePortRequests(): PortRequestItem[] {
-  return useSyncExternalStore((callback) => { listeners.add(callback); return () => listeners.delete(callback); }, () => state, () => state).items;
+const usePortState = () => useSyncExternalStore((callback) => { listeners.add(callback); return () => listeners.delete(callback); }, () => state, () => state);
+export function usePortRequests(): PortRequestItem[] { return usePortState().items; }
+export function usePortRequestsKnown(): boolean | null { return usePortState().known; }
+/** The request in the dialog, if any. */
+export function useShownPortRequest(): PortRequestItem | undefined {
+  const { items, shownId } = usePortState();
+  return items.find((item) => item.request.id === shownId);
 }
 
 function clearTimer(id: string) {
@@ -33,46 +43,76 @@ function clearTimer(id: string) {
   timers.delete(id);
 }
 
+/** The oldest request that can still be answered and was not put off. */
+const nextId = (items: PortRequestItem[]) => items.find((item) => item.state === "pending" && !item.dismissed)?.request.id ?? null;
+/** Keeps the request in the dialog; when it is gone or was put off, the next one takes its place. */
+const settle = (items: PortRequestItem[]): State => ({ ...state, items, shownId: items.some((item) => item.request.id === state.shownId && !item.dismissed) ? state.shownId : nextId(items) });
+
 export function removePortRequest(id: string) {
   clearTimer(id);
-  if (state.items.some((item) => item.request.id === id)) set({ items: state.items.filter((item) => item.request.id !== id) });
+  if (state.items.some((item) => item.request.id === id)) set(settle(state.items.filter((item) => item.request.id !== id)));
 }
 
-function expirePortRequest(id: string) {
-  clearTimer(id);
+/** The request ended, and not by an answer from this window. In the dialog it stays, without Allow, until the user moves on; otherwise it leaves. */
+export function endPortRequest(id: string, how: "expired" | "answered") {
   if (!state.items.some((item) => item.request.id === id && item.state === "pending")) return;
-  set({ items: state.items.map((item) => (item.request.id === id ? { ...item, state: "expired" } : item)) });
-  timers.set(id, setTimeout(() => removePortRequest(id), EXPIRED_VISIBLE_MS));
+  if (answering.has(id)) { endedMeanwhile.set(id, how); return; }
+  clearTimer(id);
+  const onScreen = state.shownId === id;
+  if (how === "answered" && !onScreen) { removePortRequest(id); return; }
+  set({ ...state, items: state.items.map((item) => (item.request.id === id ? { ...item, state: how } : item)) });
+  // The user may have opened it by then: what is on screen leaves only when they move on.
+  if (!onScreen) timers.set(id, setTimeout(() => { if (state.shownId !== id) removePortRequest(id); }, EXPIRED_VISIBLE_MS));
+}
+
+/** Before an answer is sent from this window. Always followed by settlePortAnswer. */
+export function beginPortAnswer(id: string) { answering.add(id); }
+/** The answer is through, and the request removed, or it failed: then what was heard meanwhile applies. */
+export function settlePortAnswer(id: string) {
+  const ended = endedMeanwhile.get(id);
+  answering.delete(id); endedMeanwhile.delete(id);
+  if (ended) endPortRequest(id, ended);
 }
 
 /** Add (or refresh) a request. The local timer is a UI convenience; the runtime's timeout is what ends the request. */
 export function upsertPortRequest(request: PortRequest) {
   const existing = state.items.find((item) => item.request.id === request.id);
-  if (existing?.state === "expired") return;
+  if (existing && existing.state !== "pending") return;
   const deadline = Date.now() + request.remainingMs;
   clearTimer(request.id);
-  timers.set(request.id, setTimeout(() => expirePortRequest(request.id), Math.max(0, request.remainingMs)));
+  timers.set(request.id, setTimeout(() => endPortRequest(request.id, "expired"), Math.max(0, request.remainingMs)));
   const item: PortRequestItem = { request, deadline, state: "pending", dismissed: existing?.dismissed ?? false };
-  set({ items: existing ? state.items.map((i) => (i.request.id === request.id ? item : i)) : [...state.items, item] });
+  set(settle(existing ? state.items.map((i) => (i.request.id === request.id ? item : i)) : [...state.items, item]));
 }
 
 export function dismissPortRequest(id: string) {
-  set({ items: state.items.map((item) => (item.request.id === id ? { ...item, dismissed: true } : item)) });
+  if (state.items.some((item) => item.request.id === id && item.state !== "pending")) { removePortRequest(id); return; }
+  set(settle(state.items.map((item) => (item.request.id === id ? { ...item, dismissed: true } : item))));
+}
+
+/** The user picked this request: show exactly it, whatever else is waiting. False when it is gone. */
+export function reopenPortRequest(id: string): boolean {
+  if (!state.items.some((item) => item.request.id === id)) return false;
+  set({ ...state, items: state.items.map((item) => (item.request.id === id ? { ...item, dismissed: false } : item)), shownId: id });
+  return true;
 }
 
 function applyFrame(frame: PortRequestFrame) {
   if (frame.type === "port-request") upsertPortRequest(frame.request);
   else if (frame.type === "port-request-resolved") {
-    if (frame.status === "timeout" || frame.status === "cancelled") expirePortRequest(frame.id);
-    else removePortRequest(frame.id);
+    endPortRequest(frame.id, frame.status === "timeout" || frame.status === "cancelled" ? "expired" : "answered");
   }
 }
 
 /** Reconcile with the runtime's list: add what is new and drop what is gone (e.g. resolved while disconnected). */
-async function refetch(client: RuntimeClient) {
-  const requests = await client.portRequests();
+async function refetch(client: RuntimeClient, active: () => boolean) {
+  let requests: PortRequest[];
+  try { requests = await client.portRequests(); }
+  catch (error) { const known = (error as { status?: number } | null)?.status === 404; if (active() && state.known !== known) set({ ...state, known }); return; } // 404: a runtime without port requests has none
+  if (!active()) return;
+  if (!state.known) set({ ...state, known: true });
   const live = new Set(requests.map((request) => request.id));
-  for (const item of state.items) if (item.state === "pending" && !live.has(item.request.id)) removePortRequest(item.request.id);
+  for (const item of state.items) if (item.state === "pending" && !live.has(item.request.id)) endPortRequest(item.request.id, "answered");
   for (const request of requests) upsertPortRequest(request);
 }
 
@@ -84,7 +124,7 @@ export function usePortRequestSync(client: RuntimeClient | null) {
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
-    const sync = () => { void refetch(client).catch(() => undefined); };
+    const sync = () => { void refetch(client, () => !stopped); };
     const connect = () => {
       if (stopped) return;
       try { ws = new WebSocket(client.eventsUrl()); } catch { return; }
@@ -109,7 +149,8 @@ export function usePortRequestSync(client: RuntimeClient | null) {
       clearInterval(poll);
       ws?.close();
       for (const id of [...timers.keys()]) clearTimer(id);
-      set({ items: [] });
+      answering.clear(); endedMeanwhile.clear();
+      set(EMPTY);
     };
   }, [client]);
 }

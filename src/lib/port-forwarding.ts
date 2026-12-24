@@ -62,19 +62,23 @@ export async function openDebugLink(client: RuntimeClient, sessionId: string, li
   await openUrl(localLinkUrl(link));
 }
 
+/** Tauri rejects with a plain string. */
+const readable = (error: unknown, fallback: string) => new Error(typeof error === "string" ? error : error instanceof Error ? error.message : fallback);
+
 /** Throws with a readable message when the local port cannot be bound. */
 export async function startForward(client: RuntimeClient, sessionId: string, port: number, manual = false): Promise<void> {
   if (!portForwardingSupported) throw new Error("Port forwarding is only available in the Floq desktop app.");
   try {
     await invoke("port_forward_start", { port, url: client.portTunnelUrl(sessionId, port, manual) });
-  } catch (error) {
-    throw new Error(typeof error === "string" ? error : error instanceof Error ? error.message : "Could not start forwarding");
-  }
+  } catch (error) { throw readable(error, "Could not start forwarding"); }
   set({ ...state, forwarded: { ...state.forwarded, [port]: sessionId } });
 }
 
+/** Throws when the desktop app could not close the port. It then stays listed as forwarded, because it may still be open. */
 export async function stopForward(port: number): Promise<void> {
-  if (portForwardingSupported) await invoke("port_forward_stop", { port }).catch(() => undefined);
+  if (portForwardingSupported) {
+    try { await invoke("port_forward_stop", { port }); } catch (error) { throw readable(error, "The desktop app did not answer"); }
+  }
   const { [port]: _removed, ...rest } = state.forwarded;
   set({ ...state, forwarded: rest });
 }

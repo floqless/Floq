@@ -547,6 +547,53 @@ export interface SecretInfo {
   lastUsedAt: string | null;
 }
 
+export interface VaultExportFile {
+  format: "floq-vault-export";
+  version: 1;
+  createdAt: string;
+  count: number;
+  kdf: {
+    name: "scrypt";
+    N: 131072;
+    r: 8;
+    p: 1;
+    salt: string;
+  };
+  cipher: {
+    name: "aes-256-gcm";
+    iv: string;
+    tag: string;
+  };
+  data: string;
+}
+
+export interface VaultExportResult {
+  filename: string;
+  file: VaultExportFile;
+}
+
+export type VaultImportItemStatus = "new" | "exists" | "invalid";
+
+export interface VaultImportPreviewItem {
+  name: string;
+  description: string;
+  expose: Exposure | null;
+  status: VaultImportItemStatus;
+  reason?: string;
+}
+
+export interface VaultImportPreviewResult {
+  items: VaultImportPreviewItem[];
+}
+
+export type VaultImportConflict = "skip" | "overwrite";
+
+export interface VaultImportResult {
+  imported: string[];
+  skipped: string[];
+  secrets: SecretInfo[];
+}
+
 /** A wire between two agent sessions on the Canvas (directed from -> to). */
 /** An agent wired to a canvas Browser node (node ids are the part after `browser:`). */
 export interface BrowserLink { nodeId: string; sessionId: string; projectId: string | null }

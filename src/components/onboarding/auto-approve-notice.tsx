@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useRuntime } from "@/lib/runtime/store";
-import { requestSettingFocus } from "@/lib/settings-index";
+import { runsWithoutAsking } from "@/components/settings/permissions-section";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 export function AutoApproveNotice() {
     const { client, user, openSettings } = useRuntime();
     const [open, setOpen] = useState(false);
+    const [names, setNames] = useState<string[]>([]);
     const userId = user?.id;
 
     useEffect(() => {
@@ -25,6 +26,7 @@ export function AutoApproveNotice() {
                 void client.updateSettings({ autoApproveAcknowledged: true }).catch(() => undefined);
                 return;
             }
+            setNames(runsWithoutAsking(s));
             setOpen(true);
         }).catch(() => undefined);
         return () => { cancelled = true; };
@@ -33,10 +35,7 @@ export function AutoApproveNotice() {
     function dismiss(thenOpenSettings: boolean) {
         setOpen(false);
         void client?.updateSettings({ autoApproveAcknowledged: true }).catch(() => undefined); // failure: it simply appears again next time
-        if (thenOpenSettings) {
-            requestSettingFocus("agents-claude-auto-approve");
-            openSettings("agents");
-        }
+        if (thenOpenSettings) openSettings("agents-claude-auto-approve");
     }
 
     return (
@@ -45,12 +44,12 @@ export function AutoApproveNotice() {
                 <DialogHeader>
                     <DialogTitle>Auto-approve is on by default</DialogTitle>
                     <DialogDescription>
-                        Claude Code and Codex run commands and edit files in your runtime container without asking first.
-                        Each person can turn this off for themselves in Settings &gt; Agents, any time.
+                        These agents run commands and edit files in your runtime container without asking first: {names.join(", ")}.
+                        Each person can turn this off for themselves in Permissions, any time.
                     </DialogDescription>
                 </DialogHeader>
                 <DialogFooter>
-                    <Button variant="outline" onClick={() => dismiss(true)}>Turn it off in Settings</Button>
+                    <Button variant="outline" onClick={() => dismiss(true)}>Turn it off in Permissions</Button>
                     <Button autoFocus onClick={() => dismiss(false)}>Got it</Button>
                 </DialogFooter>
             </DialogContent>

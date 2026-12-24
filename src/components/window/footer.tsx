@@ -1,7 +1,7 @@
 import { UsageMeters } from "@/components/window/usage-meter";
 import { MemoryUsageButton } from "@/components/window/memory-usage";
 import { StorageSenseFooterButton } from "@/components/window/storage-sense-footer";
-import { ApprovalChip } from "@/components/window/approval-requests";
+import { RequestsChip } from "@/components/window/approval-requests";
 import { NetworkStatus } from "@/components/window/forwarded-ports";
 
 export default function Footer() {
@@ -12,10 +12,10 @@ export default function Footer() {
         >
             <UsageMeters />
             <div className="flex min-w-0 items-center">
+                <RequestsChip />
+                <NetworkStatus />
                 <MemoryUsageButton />
                 <StorageSenseFooterButton />
-                <ApprovalChip />
-                <NetworkStatus />
             </div>
         </footer>
     );

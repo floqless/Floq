@@ -1,8 +1,7 @@
 import { useTheme } from "next-themes";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { useTerminalPrefs, type CursorStyle } from "@/lib/prefs";
+import { usePerformancePrefs } from "@/lib/prefs";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import { useCanvasScroll } from "@/lib/canvas-scroll-pref";
 import type { WheelMode } from "@/lib/wheel-gesture";
@@ -14,7 +13,7 @@ import { useNativeMaterialSupport } from "@/lib/native-material";
 export default function AppearanceSection() {
     const [canvasScroll, setCanvasScroll] = useCanvasScroll();
     const { theme = "system", setTheme } = useTheme();
-    const [terminal, setTerminal] = useTerminalPrefs();
+    const [prefs, setPrefs] = usePerformancePrefs();
     const [material, setMaterial] = useMaterialPreference();
     const [cursors, setCursors] = useCursorPreference();
     const [avatars, setAvatars] = useAvatarPreference();
@@ -37,7 +36,7 @@ export default function AppearanceSection() {
         : `${support.includes("vibrancy") ? "Vibrancy lets" : acrylicOnly ? "Acrylic lets" : "Mica and Acrylic let"} the desktop show through the window shell. The window turns solid when transparency effects are off in your OS settings${support.includes("acrylic") ? ", and with Acrylic while Floq is in the background" : ""}.${acrylicOnly ? " Acrylic may lag while moving or resizing the window." : ""}`;
 
     return (
-        <SettingsPage title="Appearance" description="Theme and terminal look. Stored on this device only.">
+        <SettingsPage title="Appearance" description="Theme, window and motion. Stored on this device only.">
             <SettingsGroup title="App">
                 <SettingRow settingId="appearance-material" label="Material" htmlFor="appearance-material" description={materialDescription}>
                     <Select value={materialValue} onValueChange={(value) => setMaterial(value as MaterialPreference)} disabled={support.length === 0}>
@@ -78,33 +77,17 @@ export default function AppearanceSection() {
                 </SettingRow>
             </SettingsGroup>
 
-            <SettingsGroup title="Terminal">
-                <SettingRow settingId="appearance-font-size" label="Font size" description="Applies to open terminals immediately.">
-                    <span className="w-10 text-right text-sm tabular-nums text-muted-foreground">{terminal.fontSize}px</span>
-                    <Slider
-                        aria-label="Terminal font size"
-                        className="w-40"
-                        min={11}
-                        max={18}
-                        step={1}
-                        value={[terminal.fontSize]}
-                        onValueChange={([v]) => setTerminal({ fontSize: v })}
+            <SettingsGroup title="Motion">
+                <SettingRow settingId="performance-reduce-motion"
+                    label="Reduce interface motion"
+                    htmlFor="performance-reduce-motion"
+                    description="Reduces interface transitions and animations. Terminal cursor blink is set under Terminal."
+                >
+                    <Switch
+                        id="performance-reduce-motion"
+                        checked={prefs.reduceMotion}
+                        onCheckedChange={(reduceMotion) => setPrefs({ reduceMotion })}
                     />
-                </SettingRow>
-                <SettingRow settingId="appearance-cursor-style" label="Cursor style" htmlFor="appearance-cursor">
-                    <Select value={terminal.cursorStyle} onValueChange={(v) => setTerminal({ cursorStyle: v as CursorStyle })}>
-                        <SelectTrigger id="appearance-cursor" className="w-36">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="block">Block</SelectItem>
-                            <SelectItem value="bar">Bar</SelectItem>
-                            <SelectItem value="underline">Underline</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </SettingRow>
-                <SettingRow settingId="appearance-cursor-blink" label="Cursor blink" htmlFor="appearance-cursor-blink">
-                    <Switch id="appearance-cursor-blink" checked={terminal.cursorBlink} onCheckedChange={(v) => setTerminal({ cursorBlink: v })} />
                 </SettingRow>
             </SettingsGroup>
         </SettingsPage>

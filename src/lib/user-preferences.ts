@@ -3,6 +3,8 @@ export interface UserPreferences {
     activeOrganizationId: string | null;
     sidebarOpen: boolean;
     taskNavigatorOpen: boolean;
+    /** Tools, at the bottom of the sidebar. */
+    toolsNavOpen: boolean;
     /** Legacy: workspace collapse state now lives on the server; read once to migrate, then emptied. */
     workspaceNavExpanded: Record<string, boolean>;
     folderNavExpanded: Record<string, boolean>;
@@ -34,6 +36,7 @@ export const USER_PREFERENCE_DEFAULTS: UserPreferences = {
     activeOrganizationId: null,
     sidebarOpen: true,
     taskNavigatorOpen: true,
+    toolsNavOpen: true,
     workspaceNavExpanded: {},
     folderNavExpanded: {},
     hiddenSessionIds: {},
@@ -147,6 +150,7 @@ export function loadUserPreferences(baseUrl: string | null, userId: string | nul
                 : null,
             sidebarOpen: typeof parsed.sidebarOpen === "boolean" ? parsed.sidebarOpen : true,
             taskNavigatorOpen: typeof parsed.taskNavigatorOpen === "boolean" ? parsed.taskNavigatorOpen : true,
+            toolsNavOpen: typeof parsed.toolsNavOpen === "boolean" ? parsed.toolsNavOpen : true,
             workspaceNavExpanded: booleanMap(parsed.workspaceNavExpanded),
             folderNavExpanded: booleanMap(parsed.folderNavExpanded),
             hiddenSessionIds: booleanMap(parsed.hiddenSessionIds),

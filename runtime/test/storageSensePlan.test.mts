@@ -8,7 +8,7 @@ const old = NOW - 90 * DAY_MS;
 
 const wt = (over: Partial<WorktreeCandidate> = {}): WorktreeCandidate => ({
   category: "worktree", workspaceId: "w", projectId: "p", path: `.floq/worktrees/${ID}`, activeSessions: 0, lastActivityMs: old,
-  git: { uncommittedFiles: 0, unmergedPatches: 0, missing: false }, ...over,
+  git: { uncommittedFiles: 0, unmergedPatches: 0, unpushedCommits: 0, branchRetained: true, hasRemote: true, missing: false }, ...over,
 });
 const br = (over: Partial<BranchCandidate> = {}): BranchCandidate => ({
   category: "branch", projectId: "p", branch: `floq/${ID}`, agentId: ID, sessionExists: false, checkedOutSomewhere: false, lastCommitMs: old, unmergedPatches: 0, ...over,
@@ -30,16 +30,23 @@ test("worktree: clean, merged, idle is removed", () => {
   assert.equal(decideWorktree(wt(), DEFAULT_CONFIG, NOW).action, "remove");
 });
 test("worktree: uncommitted work is kept and flagged", () => {
-  const d = decideWorktree(wt({ git: { uncommittedFiles: 2, unmergedPatches: 0, missing: false } }), DEFAULT_CONFIG, NOW);
+  const d = decideWorktree(wt({ git: { ...wt().git!, uncommittedFiles: 2 } }), DEFAULT_CONFIG, NOW);
   assert.deepEqual([d.action, d.reason, d.attention], ["keep", "unsaved_work", true]);
 });
-test("worktree: unmerged commits are kept and flagged", () => {
-  const d = decideWorktree(wt({ git: { uncommittedFiles: 0, unmergedPatches: 3, missing: false } }), DEFAULT_CONFIG, NOW);
-  assert.deepEqual([d.action, d.reason, d.attention], ["keep", "not_merged", true]);
+test("worktree: a remaining local branch retains unmerged commits", () => {
+  const d = decideWorktree(wt({ git: { ...wt().git!, unmergedPatches: 3 } }), DEFAULT_CONFIG, NOW);
+  assert.equal(d.action, "remove");
 });
 test("worktree: a cherry-picked branch (no unmerged patches) counts as merged", () => {
   // `git cherry` reports a cherry-picked commit with '-', so unmergedPatches is 0 even though ancestry differs.
-  assert.equal(decideWorktree(wt({ git: { uncommittedFiles: 0, unmergedPatches: 0, missing: false } }), DEFAULT_CONFIG, NOW).action, "remove");
+  assert.equal(decideWorktree(wt({ git: { ...wt().git!, unmergedPatches: 0 } }), DEFAULT_CONFIG, NOW).action, "remove");
+});
+test("worktree: only commits that lose their last local ref block cleanup", () => {
+  const base = { uncommittedFiles: 0, unmergedPatches: 0, unpushedCommits: 0, branchRetained: true, hasRemote: true, missing: false };
+  assert.equal(decideWorktree(wt({ git: { ...base, branchRetained: false, unpushedCommits: 0 } }), DEFAULT_CONFIG, NOW).reason, "unpushed");
+  assert.equal(decideWorktree(wt({ git: { ...base, hasRemote: false } }), DEFAULT_CONFIG, NOW).action, "remove");
+  assert.equal(decideWorktree(wt({ git: { ...base, uncommittedFiles: null } }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
+  assert.equal(decideWorktree(wt({ git: { ...base, branchRetained: null } }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
 });
 test("worktree: live or sleeping agent keeps it, even when old and clean", () => {
   assert.equal(decideWorktree(wt({ activeSessions: 1 }), DEFAULT_CONFIG, NOW).reason, "agent_live");
@@ -47,7 +54,7 @@ test("worktree: live or sleeping agent keeps it, even when old and clean", () =>
 test("worktree: recent activity, unknown git state and unknown base are kept", () => {
   assert.equal(decideWorktree(wt({ lastActivityMs: NOW - DAY_MS }), DEFAULT_CONFIG, NOW).reason, "too_recent");
   assert.equal(decideWorktree(wt({ git: null }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
-  assert.equal(decideWorktree(wt({ git: { uncommittedFiles: 0, unmergedPatches: null, missing: false } }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
+  assert.equal(decideWorktree(wt({ git: { ...wt().git!, branchRetained: false, unmergedPatches: null } }), DEFAULT_CONFIG, NOW).reason, "unpushed");
 });
 test("worktree: only Floq-managed paths, and 0 days switches the category off", () => {
   assert.equal(decideWorktree(wt({ path: "projects/mine" }), DEFAULT_CONFIG, NOW).reason, "protected_path");
@@ -75,6 +82,34 @@ test("agent CLI cache and removed home paths are narrowly allowed and only remov
   assert.equal(decideFs(cache, DEFAULT_CONFIG, NOW).action, "remove");
   assert.equal(decideFs(home, DEFAULT_CONFIG, NOW).action, "remove");
   assert.equal(decideFs({ ...home, session: { state: "ended", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_exists");
+});
+
+test("finished agent data ages out while sleeping data is protected across history, cache, checkpoint and scratchpad", () => {
+  const paths: Array<FsCandidate["category"]> = ["history", "agentCache", "scratchpad"];
+  for (const category of paths) {
+    const path = category === "history" ? `.floq/codex/${ID}`
+      : category === "agentCache" ? `.floq/codex/${ID}/cache/remote_plugin_catalog`
+        : category === "checkpoint" ? `.floq/checkpoints/${ID}/generation-1.json`
+          : `.floq/tmp/claude-1000/project/${ID}`;
+    const entry = fsc({ category, path });
+    assert.equal(decideFs({ ...entry, session: { state: "live", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_live", `${category} for a sleeping agent`);
+    assert.equal(decideFs({ ...entry, session: { state: "ended", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).action, "remove", `${category} for an exited or dismissed agent`);
+  }
+  const checkpoint = fsc({ category: "checkpoint", path: `.floq/checkpoints/${ID}/generation-1.json` });
+  assert.equal(decideFs({ ...checkpoint, session: { state: "live", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_live");
+  assert.equal(decideFs({ ...checkpoint, session: { state: "ended", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_exists", "the newest generation stays while an ended or dismissed session row exists");
+  assert.equal(decideFs({ ...checkpoint, session: { state: "missing", lastActiveMs: null } }, DEFAULT_CONFIG, NOW).action, "remove", "a missing session's checkpoint ages out");
+  assert.equal(decideFs({ ...checkpoint, staleGeneration: true, session: { state: "live", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).action, "remove", "superseded generations may be cleaned while a session is live");
+});
+test("large homes of removed agents use a shorter age limit; small and still-existing homes keep the longer grace", () => {
+  const now = 200 * DAY_MS;
+  const home: FsCandidate = {
+    category: "removedHomes", path: `.floq/opencode/${ID}`, isSymlink: false, isDirectory: true, sameDevice: true,
+    newestMs: now - 10 * DAY_MS, hasLock: false, bytes: 600 * 1024 ** 2, session: { state: "missing", lastActiveMs: now - 10 * DAY_MS },
+  };
+  assert.equal(decideFs(home, DEFAULT_CONFIG, now).action, "remove");
+  assert.equal(decideFs({ ...home, bytes: 400 * 1024 ** 2 }, DEFAULT_CONFIG, now).reason, "too_recent");
+  assert.equal(decideFs({ ...home, session: { state: "ended", lastActiveMs: now - 100 * DAY_MS } }, DEFAULT_CONFIG, now).reason, "agent_exists");
 });
 test("fs: other device, incomplete walk, lock file and recent use are kept", () => {
   assert.equal(decideFs(fsc({ sameDevice: false }), DEFAULT_CONFIG, NOW).reason, "other_device");

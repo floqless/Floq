@@ -2,6 +2,7 @@ import type { BrowserData, BrowserEgress, BrowserImportPreview, BrowserImportRes
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { collectBrowserEnv } from "./browser-env.ts"; // explicit extension: client.ts is also loaded by node --test unit tests
 import { agUiAgentEndpointUrl } from "../ag-ui.ts";
+import { createSettingsGate } from "../settings-save.ts";
 import type {
   AcpAgentInfo,
   AgUiToken,
@@ -175,6 +176,7 @@ function dataQuery(target: RuntimeDataTarget, path: string): string {
 
 export class RuntimeClient {
   private readonly createSessionKeys = new Map<string, string>();
+  private readonly settingsGate = createSettingsGate<UserSettings>();
 
   readonly baseUrl: string;
   readonly token: string | null;
@@ -1058,7 +1060,7 @@ export class RuntimeClient {
   // --- settings ---
 
   async settings(): Promise<UserSettings> {
-    return (await this.call<{ settings: UserSettings }>("GET", "/v1/settings")).settings;
+    return this.settingsGate.read(async () => (await this.call<{ settings: UserSettings }>("GET", "/v1/settings")).settings);
   }
 
   async subagentPolicy(): Promise<SubagentPolicy> {
@@ -1066,7 +1068,7 @@ export class RuntimeClient {
   }
 
   async updateSettings(patch: SettingsPatch): Promise<UserSettings> {
-    return (await this.call<{ settings: UserSettings }>("PATCH", "/v1/settings", patch)).settings;
+    return this.settingsGate.write(async () => (await this.call<{ settings: UserSettings }>("PATCH", "/v1/settings", patch)).settings);
   }
 
   async skills(): Promise<{ skills: Array<{ name: string; description: string; source: "home" | "bundled"; provider: "claude" | "codex"; location: string }>; homeScanned: boolean }> {
@@ -1160,6 +1162,29 @@ export class RuntimeClient {
 
   async viewSecret(name: string, unlockToken: string): Promise<string> {
     return (await this.call<{ value: string }>("POST", `/v1/vault/${encodeURIComponent(name)}/view`, { unlockToken })).value;
+  }
+
+  /** Exports selected (or all) vault secrets as an encrypted .floqvault JSON envelope. Needs "vault-transfer". */
+  async exportVault(passphrase: string, unlockToken: string, names?: string[]): Promise<{ filename: string; file: import("./types").VaultExportFile }> {
+    const body: { passphrase: string; unlockToken: string; names?: string[] } = { passphrase, unlockToken };
+    if (names !== undefined) body.names = names;
+    return this.call("POST", "/v1/vault/export", body);
+  }
+
+  /** Decrypts and previews a .floqvault file without returning secret values. Needs "vault-transfer". */
+  async previewVaultImport(file: import("./types").VaultExportFile, passphrase: string, unlockToken: string): Promise<import("./types").VaultImportPreviewResult> {
+    return this.call("POST", "/v1/vault/import/preview", { file, passphrase, unlockToken });
+  }
+
+  /** Imports selected secrets from a .floqvault file in a single transaction. Needs "vault-transfer". */
+  async importVault(
+    file: import("./types").VaultExportFile,
+    passphrase: string,
+    names: string[],
+    onConflict: import("./types").VaultImportConflict,
+    unlockToken: string,
+  ): Promise<import("./types").VaultImportResult> {
+    return this.call("POST", "/v1/vault/import", { file, passphrase, names, onConflict, unlockToken });
   }
 
   // --- canvas notes, agent secrets, orchestrator role (runtime block) ---

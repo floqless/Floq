@@ -19,6 +19,7 @@ import { SessionManager } from "./manager.js";
 import { createShardDriver } from "./shard.js";
 import { ShardService } from "./shards.js";
 import { createRuntimeServer } from "./server.js";
+import { assertUsersMatchMode, ensureLocalOwner, readLocalSecret } from "./localMode.js";
 import { Notifications } from "./notifications.js";
 import { MOUNT_RECOVERY_NOTICE, RestartStormGuard, recoverFromMountDeath } from "./mountWatch.js";
 import { SetupToken } from "./setupToken.js";
@@ -65,7 +66,22 @@ import { resolveTimeZone } from "./timezone.js";
 process.on("uncaughtException", (error) => log.error("process.uncaught", { error: error instanceof Error ? error.message : String(error) }));
 process.on("unhandledRejection", (reason) => log.error("process.unhandled_rejection", { error: reason instanceof Error ? reason.message : String(reason) }));
 
-const config = loadConfig();
+/** A refused configuration must exit non-zero: the handlers above would only log it and let the process end with 0. */
+function refuseStart(error: unknown): never {
+  log.error("runtime.start_refused", { error: error instanceof Error ? error.message : String(error) });
+  process.exit(1);
+}
+
+const config = (() => {
+  try {
+    const loaded = loadConfig();
+    // Local mode without its secret stops here, before anything is touched.
+    if (loaded.localMode) readLocalSecret(loaded.localMode.secretFile);
+    return loaded;
+  } catch (error) {
+    return refuseStart(error);
+  }
+})();
 // One server zone for the process too: Date's local zone, logs and the agents' TZ (providers.ts) all agree.
 const serverZone = resolveTimeZone();
 process.env.TZ = serverZone.zone;
@@ -76,7 +92,9 @@ const pool = createPool(config);
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: config.databaseUrl }) });
 const auth = createAuth(config, pool);
 await migrateAuth(auth);
+await assertUsersMatchMode(pool, Boolean(config.localMode)).catch(refuseStart);
 await migrateApp(pool);
+if (config.localMode) await ensureLocalOwner(pool);
 
 // First-run admin claim needs a one-time token: printed once here, only its hash is stored.
 const setupToken = new SetupToken(pool);
@@ -303,6 +321,13 @@ await plugins.load();
 manager.modelAdvisors = plugins.modelAdvisors;
 // A dead gocryptfs mount was remounted: live agent sandboxes still hold the dead mount, so restart them (guarded) and tell the user.
 const notifications = new Notifications({ pool });
+manager.onDiskSpaceChange((level, body) => {
+  const severity = level === "critical" || level === "refuse" ? "error" : level === "warning" ? "warning" : "success";
+  void pool.query('SELECT id FROM "user"').then(({ rows }) => Promise.all(rows.map((row: { id: string }) =>
+    notifications.create(row.id, { title: "Floq disk space", body, level: severity, category: "system" }).catch((error) => log.warn("disk.space_notification_failed", { userId: row.id, error: error instanceof Error ? error.message.slice(0, 120) : String(error) })),
+  ))).catch((error) => log.warn("disk.space_users_failed", { error: error instanceof Error ? error.message.slice(0, 120) : String(error) }));
+});
+manager.startDiskSpaceMonitor();
 const mountStormGuard = new RestartStormGuard();
 // Storage Sense (bundled plugin) reaches awake homes only through this narrow host API.
 {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 
 const { activeContributions, idsToLoad, isActive } = await import('../../src/plugins/registry.ts');
 
@@ -52,7 +52,7 @@ test('idsToLoad only requests active plugins that have a loader and were not att
 });
 
 test('a component that throws renders the boundary fallback instead of a blank app', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { PluginBoundary } = await server.ssrLoadModule('/src/plugins/host.tsx');
     assert.equal(typeof PluginBoundary.getDerivedStateFromError, 'function');
@@ -73,7 +73,7 @@ test('a component that throws renders the boundary fallback instead of a blank a
 });
 
 test('client methods hit the documented routes', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   const calls = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => { calls.push([init.method, String(url), init.body]); return new Response(JSON.stringify({ plugins: [], plugin: {}, settings: {}, ok: 1 }), { status: 200 }); };
@@ -146,7 +146,7 @@ test('right sidebar: core tabs unchanged, plugin tabs resolve only while active,
 });
 
 test('plugin icons resolve by name with a safe fallback', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { resolvePluginIcon, PLUGIN_ICONS } = await server.ssrLoadModule('/src/plugins/icons.ts');
     assert.equal(resolvePluginIcon('IconHeadset'), PLUGIN_ICONS.IconHeadset);

@@ -140,7 +140,7 @@ Decided 2026-12-24: on this computer there is no sign-up, email, password, admin
 
 At first start in local mode the runtime creates one owner: fixed id `00000000-0000-4000-8000-000000000001`, name "You", email `owner@floq.invalid` (the column is required; [`.invalid`](https://www.rfc-editor.org/rfc/rfc2606) can never be delivered to), `emailVerified` true, `admin` in `collaboration.user_roles`, no `credential` account row. The personal organization is created by the existing `ensurePersonal`.
 
-**Smallest change to better-auth:** keep it, and have the runtime create a session for that owner (`(await auth.$context).internalAdapter.createSession`), returned as a bearer token. `userFor`, WebSocket revalidation and every `/v1` route stay as they are. Local mode sets `session.expiresIn` to 1 hour and `updateAge` to 5 minutes, otherwise the 7 day sliding refresh applies. That the `bearer` plugin accepts such a token in the locked version (`better-auth` ^1.7.18) is **[unverified]**: first test of the task.
+**Smallest change to better-auth:** keep it, and have the runtime create a session for that owner (`(await auth.$context).internalAdapter.createSession`), returned as a bearer token. `userFor`, WebSocket revalidation and every `/v1` route stay as they are. Local mode sets `session.expiresIn` to 1 hour and `updateAge` to 5 minutes, otherwise the 7 day sliding refresh applies. The hour is **sliding**: a session expires after 1 hour of inactivity, not 1 hour after sign-in, and the app's open `/v1/events` socket (revalidated every 30 s) keeps it alive. `better-auth` 1.7.18 accepts such a token as a bearer on `/v1` and WebSockets (tested in `runtime/test/localMode.test.mts`).
 
 ### Proving the caller is the app
 
@@ -149,6 +149,40 @@ The per-install secret of section 6 reaches the runtime as `/run/floq/local-secr
 1. `GET /v1/local/challenge` returns a single-use nonce, valid 30 s.
 2. The app's **Rust** side posts `/v1/local/session` with `HMAC(secret, "floq-session-v1" | nonce)` and gets the token. The webview receives only the token, holds it in memory and asks again when it expires.
 3. The `/healthz` challenge (section 4) runs first and uses the label `floq-health-v1`, so its answer cannot be replayed as a session proof.
+
+Wire format (`runtime/src/localMode.ts`). The HMAC key is the text of the secret file without trailing whitespace (at least 32 bytes, file mode 0600). A proof is HMAC-SHA256 over the label and its parts joined with `|`, as 64 lowercase hex characters. Every request carries `Host: 127.0.0.1:<port>` (or `localhost:<port>`); the Rust side sends no `Origin`.
+
+```text
+GET /healthz?nonce=<app nonce: 16-128 characters of A-Z a-z 0-9 _ ->
+200 {"ok":true,"proof":"<HMAC(secret, "floq-health-v1|<app nonce>")>"}
+400 {"error":{"code":"invalid_nonce",...}}            (without ?nonce the reply is {"ok":true})
+
+GET /v1/local/challenge
+200 {"nonce":"<runtime nonce, opaque>"}               (valid 30 s, one session)
+
+POST /v1/local/session
+{"nonce":"<runtime nonce>","proof":"<HMAC(secret, "floq-session-v1|<runtime nonce>")>"}
+200 {"token":"<bearer token>","expiresAt":"<ISO 8601>","sessionId":"<id of this session>"}
+401 {"error":{"code":"unauthorized",...}}
+
+POST /v1/vault/unlock                                 (Authorization: Bearer <token>)
+{"nonce":"<fresh runtime nonce>","proof":"<HMAC(secret, "floq-vault-v1|<runtime nonce>|<sessionId>")>"}
+200 {"unlockToken":"...","expiresAt":"<ISO 8601>"}   (5 minutes, this session only)
+403 {"error":{"code":"invalid_proof",...}}
+400 {"error":{"code":"password_not_accepted",...}}   (a body with "password")
+429                                                   (5 attempts a minute)
+```
+
+**The session id** is returned with the token by `/v1/local/session`. It is not a credential: without the token it opens nothing and without the secret nothing can be signed for it. Rust keeps the id of the session it obtained and signs only that one; it never takes a session id from the webview. So the vault command takes no argument that the webview chooses: Rust fetches the nonce, shows the Windows prompt, signs, and either posts the unlock itself or hands the webview the `nonce` and `proof`, which work once and only for its own session. A nonce serves one session or one unlock, never both.
+
+```text
+GET /v1/working-agents                                (Authorization: Bearer <token>)
+200 {"working": 2}  or  {"working": "unknown"}
+```
+
+`working` counts the user's live agents that are working, at a permission prompt, or have an approval request open; idle and sleeping agents and plain shells do not count. It is `"unknown"`, never 0, when it cannot be told (unreadable state, or an agent interrupted by the last shutdown is still being resumed). The close dialog and the idle stop must treat `"unknown"` as "agents may be working". A holder that outlives the app signs in with the secret like the app does.
+
+The app must use a fresh random nonce for each health check and compare the proof before it sends anything else.
 
 Request checks in local mode, applied to everything except the agents' `/internal` routes:
 
@@ -162,7 +196,7 @@ Agents in sandboxes can reach the port (that is how `floq` works) but cannot rea
 
 ### Impossible to enable on a server
 
-`FLOQ_LOCAL_MODE=1` is set only by the desktop's unit. The runtime **refuses to start** if it is combined with: a `FLOQ_HOST` other than `127.0.0.1` or `::1` (the default is `0.0.0.0`), a `BETTER_AUTH_URL` that is not loopback HTTP, `FLOQ_PUBLIC_URL`, `FLOQ_TRUST_PROXY=true`, `FLOQ_ALLOW_SIGNUP=1`, `FLOQ_BOOTSTRAP_ADMIN_EMAIL`, any user row other than the local owner, or a missing secret file. The reverse is refused too: server mode on a database containing the local owner. Each case has a test, including the server compose file with the flag added.
+`FLOQ_LOCAL_MODE=1` is set only by the desktop's unit. The runtime **refuses to start** if it is combined with: a `FLOQ_HOST` other than `127.0.0.1` (the default is `0.0.0.0`; not `::1`, which agents calling `127.0.0.1` would not reach), a shard driver that does not resolve to `linux` (agents without the sandbox could read the secret; development only: `FLOQ_LOCAL_ALLOW_UNSANDBOXED=1`, logged as a warning), a `BETTER_AUTH_URL` that is not loopback HTTP, `FLOQ_PUBLIC_URL`, `FLOQ_TRUST_PROXY=true`, `FLOQ_ALLOW_SIGNUP=1`, `FLOQ_BOOTSTRAP_ADMIN_EMAIL`, any user row other than the local owner, or a missing secret file. The reverse is refused too: server mode on a database containing the local owner. Each case has a test, including the server compose file with the flag added.
 
 ### Actions that asked for the password
 
@@ -181,7 +215,7 @@ Approvals still need a click in the app.
 | `auth.ts` (email and password, reserved email hook) | routes off; sessions only from the app |
 | `index.ts`, `setupToken.ts`, `bootstrapRegistration.ts`, `/v1/setup/*` | not used; replaced by owner creation |
 | `invitationRegistration.ts`, invitation routes and accept or decline in `organizations.ts` (verified email) | 404, hidden in the UI |
-| `settings.ts` git email falls back to the account email | **skip `.invalid`**, or commits carry the placeholder; use the GitHub identity or leave unset |
+| `settings.ts` git email falls back to the account email | **skip the owner's `.invalid` email and name "You"**, or commits carry the placeholders; use the GitHub identity or leave unset |
 | `admin.ts` roles, `requireAdmin` (plugins, admin routes) | owner is admin; user management hidden |
 | `server.ts` `passwordMatches`, `/v1/vault/unlock` | HMAC proof as above |
 | `server.ts` task presence name (name or email) | name is "You" |

@@ -8,6 +8,7 @@ import {
   IconShieldLock,
   IconShieldOff,
 } from "@tabler/icons-react";
+import { keepFocus } from "@/components/permissions/keep-focus";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
@@ -24,7 +25,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { relativeTime } from "@/lib/notifications";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { SessionSummary, StandingApprovalStatus, StandingApprovalUse, StandingApprovalView } from "@/lib/runtime/types";
-import { requestSettingFocus } from "@/lib/settings-index";
 import {
   MAX_STANDING_NOTE_LEN,
   MAX_STANDING_USES,
@@ -153,17 +153,18 @@ function StandingApprovalAudit({ standingId, usesCount, version }: { standingId:
   );
 }
 
-/** List panel rendered inside Settings > Agents > Approvals. */
+/** List rendered in Permissions > Active now: grants in force first, ended ones (with their audit logs) folded below. */
 export function StandingApprovalsPanel() {
   const { client, sessions, projects } = useRuntime();
   const { items, loaded, loading, supported, error, useVersions } = useStandingApprovalsState();
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (client && !loaded && !loading) {
+    // After a failure the person decides (Retry): asking again here would repeat without pause.
+    if (client && !loaded && !loading && !error) {
       void refreshStandingApprovals(client);
     }
-  }, [client, loaded, loading]);
+  }, [client, loaded, loading, error]);
 
   const sessionMap = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
   const projectMap = useMemo(
@@ -171,8 +172,9 @@ export function StandingApprovalsPanel() {
     [projects],
   );
 
-  async function handleRevoke(item: StandingApprovalView) {
+  async function handleRevoke(item: StandingApprovalView, button: HTMLElement) {
     if (!client || revokingId) return;
+    const refocus = keepFocus(button);
     setRevokingId(item.id);
     try {
       const updated = await client.revokeStandingApproval(item.id);
@@ -184,6 +186,7 @@ export function StandingApprovalsPanel() {
       toast.error("Could not revoke standing approval", { description: errorMessage(err) });
     } finally {
       setRevokingId(null);
+      refocus();
     }
   }
 
@@ -214,7 +217,16 @@ export function StandingApprovalsPanel() {
     );
   }
 
+  const stale = error !== null;
+  const lastKnown = stale && (
+    <div role="alert" data-slot="standing-approvals-stale" className="flex flex-wrap items-center justify-between gap-3 px-[18px] py-3">
+      <p className="text-xs text-destructive">Could not refresh. This is the last known list, and a rule may have ended or changed since: {error}</p>
+      <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void refreshStandingApprovals(client)}>Retry</Button>
+    </div>
+  );
+
   if (items.length === 0) {
+    if (lastKnown) return lastKnown;
     return (
       <div className="px-4 py-3 text-xs text-muted-foreground" data-slot="standing-approvals-empty">
         No standing approvals yet. Create one to let a specific agent run matching actions without prompting until a chosen time.
@@ -222,107 +234,121 @@ export function StandingApprovalsPanel() {
     );
   }
 
-  return (
-    <div role="list" aria-label="Standing approvals" className="divide-y divide-border">
-      {items.map((item) => {
-        const session = sessionMap.get(item.session.id);
-        const projectName = item.session.projectName ?? (item.session.projectId ? projectMap.get(item.session.projectId) ?? null : null);
-        const badge = STATUS_BADGE[item.status];
-        const dangerousSet = new Set(item.dangerousPatterns);
-        const isActive = item.status === "active";
+  const active = items.filter((item) => item.status === "active");
+  const ended = items.filter((item) => item.status !== "active");
+  const row = (item: StandingApprovalView) => {
+    const session = sessionMap.get(item.session.id);
+    const projectName = item.session.projectName ?? (item.session.projectId ? projectMap.get(item.session.projectId) ?? null : null);
+    const badge = STATUS_BADGE[item.status];
+    const dangerousSet = new Set(item.dangerousPatterns);
+    const isActive = item.status === "active";
 
-        return (
-          <div
-            key={item.id}
-            role="listitem"
-            data-slot="standing-approval-row"
-            data-status={item.status}
-            className={cn("flex flex-col gap-2.5 px-4 py-3.5", !isActive && "opacity-75")}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                {session ? (
-                  <AgentAvatar session={session} size={20} />
-                ) : (
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                    <IconShieldLock size={13} aria-hidden="true" />
-                  </span>
-                )}
-                <span className="truncate text-sm font-medium">{item.session.name}</span>
-                {projectName && <span className="truncate text-xs text-muted-foreground">· {projectName}</span>}
-                {item.includeSubagents && (
-                  <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-normal">
-                    + subagents
-                  </Badge>
-                )}
-                <Badge variant="outline" className={cn("h-5 px-1.5 text-[10px] font-medium", badge.className)}>
-                  {badge.label}
-                </Badge>
-              </div>
-              {isActive && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={revokingId !== null}
-                  onClick={() => void handleRevoke(item)}
-                  className="h-7 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                >
-                  {revokingId === item.id ? <Spinner /> : <IconShieldOff size={14} aria-hidden="true" />}
-                  Revoke
-                </Button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-              <span className="inline-flex items-center gap-1" title={`Expires ${formatFullLocal(item.expiresAt)}`}>
-                <IconClock size={12} aria-hidden="true" />
-                Until {formatUntilTime(item.expiresAt)}
+    return (
+      <div
+        key={item.id}
+        role="listitem"
+        data-slot="standing-approval-row"
+        data-status={item.status}
+        className={cn("flex flex-col gap-2.5 px-[18px] py-3.5", !isActive && "opacity-75")}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            {session ? (
+              <AgentAvatar session={session} size={20} />
+            ) : (
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                <IconShieldLock size={13} aria-hidden="true" />
               </span>
-              <span>Uses {formatUsesCount(item.uses, item.maxUses)}</span>
-              {item.lastUsedAt && (
-                <span title={formatFullLocal(item.lastUsedAt)}>Last used {relativeTime(item.lastUsedAt)}</span>
-              )}
-              {item.revokedAt && (
-                <span title={formatFullLocal(item.revokedAt)}>Revoked {relativeTime(item.revokedAt)}</span>
-              )}
-            </div>
-
-            {item.note && <p className="text-xs text-muted-foreground">{item.note}</p>}
-
-            <div className="flex flex-wrap gap-1.5">
-              {item.patterns.map((pattern, idx) => {
-                const isDanger = dangerousSet.has(pattern) || dangerTokens(pattern).length > 0;
-                return (
-                  <code
-                    key={`${idx}-${pattern}`}
-                    className={cn(
-                      "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] break-all",
-                      isDanger
-                        ? "border-destructive/40 bg-destructive/10 text-destructive"
-                        : "border-border bg-muted/50 text-foreground",
-                    )}
-                  >
-                    {isDanger && <IconAlertTriangle size={12} aria-hidden="true" className="shrink-0" />}
-                    {pattern}
-                  </code>
-                );
-              })}
-            </div>
-
-            <StandingApprovalAudit
-              standingId={item.id}
-              usesCount={item.uses}
-              version={useVersions[item.id] ?? 0}
-            />
+            )}
+            <span className="truncate text-sm font-medium">{item.session.name}</span>
+            {projectName && <span className="truncate text-xs text-muted-foreground">· {projectName}</span>}
+            {item.includeSubagents && (
+              <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-normal">
+                + subagents
+              </Badge>
+            )}
+            <Badge variant="outline" className={cn("h-5 px-1.5 text-[10px] font-medium", badge.className)}>
+              {badge.label}{isActive && stale && ", last known"}
+            </Badge>
           </div>
-        );
-      })}
-    </div>
+          {isActive && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={revokingId !== null}
+              data-stop=""
+              onClick={(event) => void handleRevoke(item, event.currentTarget)}
+              className="h-7 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            >
+              {revokingId === item.id ? <Spinner /> : <IconShieldOff size={14} aria-hidden="true" />}
+              Revoke<span className="sr-only"> standing approval of {item.session.name}</span>
+            </Button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+          <span className="inline-flex items-center gap-1" title={`Expires ${formatFullLocal(item.expiresAt)}`}>
+            <IconClock size={12} aria-hidden="true" />
+            Until {formatUntilTime(item.expiresAt)}
+          </span>
+          <span>Uses {formatUsesCount(item.uses, item.maxUses)}</span>
+          {item.lastUsedAt && (
+            <span title={formatFullLocal(item.lastUsedAt)}>Last used {relativeTime(item.lastUsedAt)}</span>
+          )}
+          {item.revokedAt && (
+            <span title={formatFullLocal(item.revokedAt)}>Revoked {relativeTime(item.revokedAt)}</span>
+          )}
+        </div>
+
+        {item.note && <p className="text-xs text-muted-foreground">{item.note}</p>}
+
+        <div className="flex flex-wrap gap-1.5">
+          {item.patterns.map((pattern, idx) => {
+            const isDanger = dangerousSet.has(pattern) || dangerTokens(pattern).length > 0;
+            return (
+              <code
+                key={`${idx}-${pattern}`}
+                className={cn(
+                  "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] break-all",
+                  isDanger
+                    ? "border-destructive/40 bg-destructive/10 text-destructive"
+                    : "border-border bg-muted/50 text-foreground",
+                )}
+              >
+                {isDanger && <IconAlertTriangle size={12} aria-hidden="true" className="shrink-0" />}
+                {pattern}
+              </code>
+            );
+          })}
+        </div>
+
+        <StandingApprovalAudit
+          standingId={item.id}
+          usesCount={item.uses}
+          version={useVersions[item.id] ?? 0}
+        />
+      </div>
+    );
+  };
+
+  return (
+    <>
+      {lastKnown}
+      {active.length > 0
+        ? <div role="list" aria-label="Standing approvals" className="divide-y divide-border p-0!">{active.map(row)}</div>
+        : <div className="text-xs text-muted-foreground">No standing approval is active.</div>}
+      {ended.length > 0 && (
+        <details>
+          <summary className="cursor-pointer px-[18px] py-3.5 text-sm font-medium select-none">Ended standing approvals ({ended.length})</summary>
+          <div role="list" aria-label="Ended standing approvals" className="divide-y divide-border border-t border-border">{ended.map(row)}</div>
+        </details>
+      )}
+    </>
   );
 }
 
-/** Trigger button for Settings > Agents > Approvals. */
+/** Trigger button in Permissions > Active now. */
 export function NewStandingApprovalButton({ sessionId }: { sessionId?: string | null }) {
   const { supported } = useStandingApprovalsState();
   return (
@@ -339,7 +365,7 @@ export function NewStandingApprovalButton({ sessionId }: { sessionId?: string | 
   );
 }
 
-/** Two-step dialog (configure -> review summary -> grant). Reachable from Settings and agent context menus. */
+/** Two-step dialog (configure -> review summary -> grant). Reachable from Permissions and agent context menus. */
 export function NewStandingApprovalDialog() {
   const { client, sessions, projects } = useRuntime();
   const { dialogOpen, dialogPrefillSessionId } = useStandingApprovalsState();
@@ -744,8 +770,7 @@ export function StandingApprovalHost() {
         action: {
           label: "Review",
           onClick: () => {
-            requestSettingFocus("agents-standing-approvals");
-            openSettings("agents");
+            openSettings("agents-standing-approvals");
           },
         },
       });

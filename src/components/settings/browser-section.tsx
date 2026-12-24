@@ -1,22 +1,13 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { errorMessage, useClient } from "@/lib/runtime/store";
+import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { UserSettings } from "@/lib/runtime/types";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import type { BrowserData, BrowserStatus } from "@/lib/runtime/browser-types";
 import { BrowserImportDialog } from "@/components/canvas/browser-import-dialog";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
-import { BrowserEgressSettings } from "./browser-egress-settings";
-import { EGRESS_SETTINGS_EVENT } from "@/lib/browser-egress";
-import { useSettingsPatch } from "./use-settings-patch";
-
-interface Props {
-    settings: UserSettings;
-    onChange: (settings: UserSettings) => void;
-}
 
 const CLEAR_WORD = "clear";
 
@@ -116,28 +107,21 @@ function BrowserControls({ enabled }: { enabled: boolean }) {
     );
 }
 
-export default function BrowserSection({ settings, onChange }: Props) {
-    const client = useClient();
-    const patch = useSettingsPatch(settings, onChange);
+export default function BrowserSection({ settings }: { settings: UserSettings }) {
+    const { openSettings } = useRuntime();
+    const enabled = settings.agentBrowser !== false;
     return (
-        <SettingsPage title="Browser" description="The shared headless browser your agents use, and how its traffic leaves your network.">
+        <SettingsPage title="Browser" description="The shared headless browser your agents use: its status and stored data.">
             <SettingsGroup title="Browser">
-                <SettingRow settingId="browser-agent"
-                    label="Agent browser"
-                    htmlFor="agent-browser"
-                    description="Gives your agents one shared headless browser (MCP server floq-browser) that you can watch and use on the canvas Browser node, for example to log in to a site. Agents can use sites you log in to here. Applies to new or restarted sessions."
-                >
-                    <Switch
-                        id="agent-browser"
-                        checked={settings.agentBrowser !== false}
-                        onCheckedChange={(v) => void patch({ agentBrowser: v })}
-                    />
+                <SettingRow label="Agent browser" description="Turned on or off in Permissions.">
+                    <span className="text-xs text-muted-foreground">{enabled ? "On" : "Off"}</span>
+                    <Button type="button" variant="outline" size="sm" onClick={() => openSettings("browser-agent")}>Open Permissions</Button>
                 </SettingRow>
-                <BrowserControls enabled={settings.agentBrowser !== false} />
-                <BrowserEgressSettings
-                    mode={settings.agentBrowserEgress ?? "server"}
-                    onMode={async (mode) => { onChange(await client.updateSettings({ agentBrowserEgress: mode })); window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode })); }}
-                />
+                <SettingRow label="Internet connection" description="Where the browser's traffic leaves from. Changed in Permissions.">
+                    <span className="text-xs text-muted-foreground">{(settings.agentBrowserEgress ?? "server") === "server" ? "Floq's server" : "Your computer"}</span>
+                    <Button type="button" variant="outline" size="sm" onClick={() => openSettings("browser-egress")}>Change<span className="sr-only"> internet connection</span></Button>
+                </SettingRow>
+                <BrowserControls enabled={enabled} />
             </SettingsGroup>
         </SettingsPage>
     );

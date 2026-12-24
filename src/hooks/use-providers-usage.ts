@@ -26,5 +26,5 @@ export function useProvidersUsage() {
     }, [resource]);
 
     const unsupported = state.error instanceof RuntimeError && (state.error.status === 404 || state.error.status === 405);
-    return { usage: client ? state.data : null, unsupported, isRefreshing: state.loading, refresh };
+    return { usage: client ? state.data : null, error: state.error, unsupported, isRefreshing: state.loading, refresh };
 }

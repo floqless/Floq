@@ -1,4 +1,4 @@
-// Settings > Browser: route the agent browser's traffic through this computer (docs/design/browser-user-egress.md §4.1, §6).
+// Permissions > What agents can reach: route the agent browser's traffic through this computer (docs/design/browser-user-egress.md §4.1, §6).
 // Presentational: the parent owns the runtime setting (`mode`) and saves it; this owns the per-machine choice and policy.
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { describeEgress, egressSupported, formatBytes, GIB, parseNetwork, refreshEgressStatus, setEgressHere, setEgressPolicy, stopEgress, useBrowserEgress } from "@/lib/browser-egress";
+import { describeEgress, egressSupported, formatBytes, GIB, parseNetwork, refreshEgressStatus, setEgressHere, setEgressPolicy, stopRouting, useBrowserEgress } from "@/lib/browser-egress";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
 import { SettingRow } from "./ui";
 
@@ -33,16 +33,16 @@ export function BrowserEgressSettings({ mode, onMode }: { mode: BrowserEgressMod
         setBusy(true);
         try {
             if (next) { setEgressHere(true); await onMode(mode === "desktop-fallback" ? "desktop-fallback" : "desktop"); }
-            else { setEgressHere(false); await stopEgress(); await onMode("server"); }
+            else await stopRouting(() => onMode("server"));
         } catch (error) {
-            setEgressHere(!next);
-            toast.error("Could not change the browser connection", { description: error instanceof Error ? error.message : String(error) });
+            if (next) setEgressHere(false); // a stop that was not saved everywhere must not start the relay here again
+            toast.error(next ? "Could not change the browser connection" : "Could not stop everything", { description: error instanceof Error ? error.message : String(error) });
         } finally { setBusy(false); }
     }
 
     if (!supported) {
         return (
-            <SettingRow settingId="browser-egress" label="Route browser traffic through this computer" description="Websites would see your own internet connection instead of Floq's server.">
+            <SettingRow settingId="browser-egress" label="Browser uses your internet connection" description="This computer. Websites would see your own internet connection instead of Floq's server.">
                 <span data-testid="egress-web-note" className="text-xs text-muted-foreground">Available in the desktop app</span>
             </SettingRow>
         );
@@ -50,13 +50,14 @@ export function BrowserEgressSettings({ mode, onMode }: { mode: BrowserEgressMod
     return (
         <>
             <SettingRow settingId="browser-egress"
-                label="Route browser traffic through this computer"
+                label="Browser uses your internet connection"
                 htmlFor="browser-egress"
                 description={<>
-                    Websites will see your internet connection and location instead of Floq&apos;s server. Your computer must be on with Floq open. Agents can then browse as you, from your IP.
+                    This computer. Websites will see your internet connection and location instead of Floq&apos;s server. Your computer must be on with Floq open. Agents can then browse as you, from your IP.
                     <span className="mt-1 block">Switching restarts the browser; you may need to log in again on some sites.</span>
                 </>}
             >
+                <span aria-hidden="true" className="text-xs text-muted-foreground">{on ? "In use" : "Not used"}</span>
                 <Switch id="browser-egress" checked={on} disabled={busy} onCheckedChange={(v) => void toggle(v)} />
             </SettingRow>
             <EgressHelp />
@@ -125,14 +126,17 @@ function RecentList({ recent }: { recent: NonNullable<ReturnType<typeof useBrows
     );
 }
 
-/** The honest limits (design §6): shown in Settings so nobody expects this to defeat bot checks. */
+/** The honest limits (design §6): next to the switch so nobody expects this to defeat bot checks. */
 function EgressHelp() {
     return (
-        <div data-testid="egress-help" className="space-y-1.5 px-4 pb-4 text-xs leading-relaxed text-muted-foreground">
+        <details className="p-4" data-testid="egress-help">
+            <summary className="cursor-pointer select-none text-sm font-medium">What this does, and its limits</summary>
+            <div className="mt-3 max-w-prose space-y-1.5 text-xs leading-relaxed text-muted-foreground">
             <p><span className="font-medium text-foreground">What it does.</span> Sites see your IP, your internet provider and your approximate location. Blocks aimed at server IP ranges, &quot;unusual traffic&quot; warnings, region-locked content and &quot;new location&quot; login checks caused by Floq&apos;s server should go away or calm down.</p>
             <p><span className="font-medium text-foreground">What it does not do.</span> It does not make the browser look human. Bot checks such as Cloudflare or DataDome also look at the browser itself, so challenges may still appear; you can solve them in the Browser node. Floq changes nothing about the browser&apos;s identity. Time zone and language stay the server&apos;s, so a site may notice they differ from your location.</p>
-            <p><span className="font-medium text-foreground">Cost and limits.</span> Every request makes an extra trip through your computer, so pages load slower, more so on a weak connection. It only works while your computer is on, online and running Floq. Browser traffic comes from your IP, so you are responsible for what agents do with it. Only websites (web ports) are reachable, never your local network.</p>
-        </div>
+            <p><span className="font-medium text-foreground">Cost and limits.</span> Every request makes an extra trip through your computer, so pages load slower, more so on a weak connection. It only works while your computer is on, online and running Floq. Browser traffic comes from your IP, so you are responsible for what agents do with it. By default only websites (web ports) are reachable, and your local network is not; Advanced can allow other ports and the private networks you add.</p>
+            </div>
+        </details>
     );
 }
 

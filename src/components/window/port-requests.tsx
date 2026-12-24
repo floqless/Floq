@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconAlertTriangle, IconPlugConnected } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -6,7 +6,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useActiveForwardSession } from "@/components/window/manual-forward-form";
 import { portForwardingSupported, startForward, stopForward, usePortForwarding } from "@/lib/port-forwarding";
-import { dismissPortRequest, removePortRequest, usePortRequestSync, usePortRequests, type PortRequestItem } from "@/lib/port-requests";
+import { createAnswerGuard } from "@/lib/answer-guard";
+import { dismissPortRequest, endPortRequest, removePortRequest, reopenPortRequest, beginPortAnswer, settlePortAnswer, usePortRequestSync, usePortRequests, useShownPortRequest, type PortRequestItem } from "@/lib/port-requests";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
 
@@ -48,6 +49,7 @@ function useAnnouncement(item: PortRequestItem, seconds: number): string {
   if (last.current.key !== key) {
     const text = item.state === "expired"
       ? `Port request for ${request.port} expired.`
+      : item.state === "answered" ? `Port request for ${request.port} is no longer waiting.`
       : bucket === 0
         ? `${request.agentName} asks to open port ${request.port}. Expires in ${Math.round(request.timeoutMs / 1000)} seconds.`
         : `${bucket} seconds left to answer for port ${request.port}.`;
@@ -61,11 +63,17 @@ function describe(item: PortRequestItem): string {
   return `${request.agentName} wants to open ${request.protocol.toUpperCase()} port ${request.port}.`;
 }
 
-/** One request with Allow / Deny. Used in the dialog (first request) and in the footer popover (all of them). */
-export function PortRequestCard({ item, client, autoFocusDeny = false, onAnswered }: { item: PortRequestItem; client: RuntimeClient | null; autoFocusDeny?: boolean; onAnswered?: () => void }) {
+/**
+ * One request with Allow / Deny. Used in the dialog (the one it shows) and in the footer popover (all of them).
+ * `place` changes when the card may have moved on screen: a click that was meant for what was there before is then ignored.
+ */
+export function PortRequestCard({ item, client, place = "", autoFocusDeny = false, closeLabel = "Dismiss" }: { item: PortRequestItem; client: RuntimeClient | null; place?: string; autoFocusDeny?: boolean; closeLabel?: string }) {
   const { request } = item;
-  const expired = item.state === "expired";
-  const seconds = useSecondsLeft(item.deadline, !expired);
+  const ended = item.state !== "pending";
+  const seconds = useSecondsLeft(item.deadline, !ended);
+  const [guard] = useState(() => createAnswerGuard());
+  const guardKey = `${request.id}|${place}`;
+  useLayoutEffect(() => { guard.show(guardKey); }, [guard, guardKey]);
   const live = useAnnouncement(item, seconds);
   const { forwarded } = usePortForwarding();
   const [understood, setUnderstood] = useState(false);
@@ -78,17 +86,17 @@ export function PortRequestCard({ item, client, autoFocusDeny = false, onAnswere
     : owner && !alreadyHere ? `Port ${request.port} is already forwarded from another session.`
     : null;
   const needsAck = request.privileged && !alreadyHere;
-  const canAllow = !!client && !expired && !blockedBy && !busy && (!needsAck || understood);
+  const canAllow = !!client && !ended && !blockedBy && !busy && (!needsAck || understood);
 
   async function answer(decision: "allow" | "deny") {
-    if (!client || busy) return;
+    if (!client || busy || ended || !guard.take(guardKey)) return;
     setBusy(decision);
     setError(null);
+    beginPortAnswer(request.id);
     try {
       if (decision === "deny") {
         await client.resolvePortRequest(request.id, { decision: "deny" });
         removePortRequest(request.id);
-        onAnswered?.();
         return;
       }
       let opened = false;
@@ -101,7 +109,6 @@ export function PortRequestCard({ item, client, autoFocusDeny = false, onAnswere
           await client.resolvePortRequest(request.id, { decision: "error", message: errorMessage(failure) }).catch(() => undefined);
           removePortRequest(request.id);
           toast.error(`Could not open port ${request.port}`, { description: errorMessage(failure) });
-          onAnswered?.();
           return;
         }
       }
@@ -109,8 +116,14 @@ export function PortRequestCard({ item, client, autoFocusDeny = false, onAnswere
         await client.resolvePortRequest(request.id, { decision: "allow" });
       } catch {
         // The runtime already ended the request (timeout, agent gone): undo what we opened.
-        if (opened) await stopForward(request.port);
-        setError(`This request already expired, so port ${request.port} was not opened.`);
+        try {
+          if (opened) await stopForward(request.port);
+          setError(alreadyHere ? "This request had already ended." : `This request had already ended, so port ${request.port} was closed again.`);
+        } catch (failure) {
+          setError(`This request had already ended, but port ${request.port} could not be closed and may still be open. Stop it from Network in the footer. ${errorMessage(failure)}`);
+        }
+        settlePortAnswer(request.id);
+        endPortRequest(request.id, "answered");
         return;
       }
       removePortRequest(request.id);
@@ -118,16 +131,23 @@ export function PortRequestCard({ item, client, autoFocusDeny = false, onAnswere
         icon: <IconPlugConnected className="size-4" aria-hidden="true" />,
         description: "Open it in a browser on this computer.",
       });
-      onAnswered?.();
     } catch (failure) {
-      setError(errorMessage(failure));
+      settlePortAnswer(request.id);
+      // Only the runtime's "no such request" means that it is over; after any other failure it can be answered again.
+      if (/not found|no longer pending|404|409/i.test(errorMessage(failure))) endPortRequest(request.id, "answered");
+      else setError(errorMessage(failure));
     } finally {
+      settlePortAnswer(request.id);
+      guard.release(guardKey);
       setBusy(null);
     }
   }
 
   return (
-    <div data-slot="port-request" data-state={item.state} className="flex flex-col gap-3">
+    <div data-slot="port-request" data-state={item.state} className="flex flex-col gap-3" onKeyDown={(event) => {
+      // A key held down since before this card appeared must not press its buttons.
+      if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+    }}>
       <div className="flex items-start gap-3">
         <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><IconPlugConnected size={16} aria-hidden="true" /></span>
         <div className="min-w-0 flex-1 space-y-1">
@@ -138,20 +158,21 @@ export function PortRequestCard({ item, client, autoFocusDeny = false, onAnswere
             {request.purpose && (<><dt>Purpose</dt><dd className="text-pretty text-foreground">{request.purpose}</dd></>)}
           </dl>
         </div>
-        {expired ? <span className="shrink-0 text-xs text-muted-foreground">Expired</span> : <Countdown seconds={seconds} total={Math.round(request.timeoutMs / 1000)} />}
+        {ended ? <span className="shrink-0 text-xs text-muted-foreground">{item.state === "expired" ? "Expired" : "Ended"}</span> : <Countdown seconds={seconds} total={Math.round(request.timeoutMs / 1000)} />}
       </div>
-      {!expired && <p className="text-xs text-muted-foreground tabular-nums">{seconds}s left. No answer cancels the request.</p>}
+      <p className="text-xs text-muted-foreground tabular-nums">{!ended ? `${seconds}s left. No answer cancels the request.`
+        : item.state === "expired" ? "This request expired or was cancelled before it was answered." : "This request was answered somewhere else, or it expired."}</p>
       {request.privileged && (
         <p className="flex items-start gap-1.5 text-xs"><IconAlertTriangle size={14} className="mt-px shrink-0 text-destructive" aria-hidden="true" />Privileged port (below 1024), normally reserved for system services.</p>
       )}
-      {needsAck && !expired && (
+      {needsAck && !ended && (
         <label className="flex items-center gap-2 text-xs"><Checkbox checked={understood} onCheckedChange={(value) => setUnderstood(value === true)} />I understand this is a privileged port</label>
       )}
-      {blockedBy && !expired && <p className="text-xs text-muted-foreground">{blockedBy}</p>}
+      {blockedBy && !ended && <p className="text-xs text-muted-foreground">{blockedBy}</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       <div className="flex justify-end gap-2">
-        {expired ? (
-          <Button type="button" variant="outline" size="sm" onClick={() => { removePortRequest(request.id); onAnswered?.(); }}>Dismiss</Button>
+        {ended ? (
+          <Button type="button" variant="outline" size="sm" data-autofocus={autoFocusDeny ? "" : undefined} onClick={() => removePortRequest(request.id)}>{closeLabel}</Button>
         ) : (
           <>
             <Button type="button" variant="outline" size="sm" data-autofocus={autoFocusDeny ? "" : undefined} disabled={!client || !!busy} onClick={() => void answer("deny")}>Deny</Button>
@@ -164,15 +185,27 @@ export function PortRequestCard({ item, client, autoFocusDeny = false, onAnswere
   );
 }
 
-/** Mounted once at the app root: syncs requests and shows the first unanswered one in a dialog. */
+/** Mounted once at the app root: syncs requests and shows one in a dialog. It stays in front until the user answers it or moves on. */
 export function PortRequestHost() {
   const { client } = useActiveForwardSession();
   usePortRequestSync(client);
   const items = usePortRequests();
-  const current = items.find((item) => !item.dismissed);
+  const current = useShownPortRequest();
   const body = useRef<HTMLDivElement>(null);
+  const currentId = current?.request.id;
+  const currentState = current?.state;
+  useEffect(() => {
+    // Another request came in front, or this one ended: focus Deny or the way out, never Allow.
+    if (!currentId) return;
+    const frame = requestAnimationFrame(() => body.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [currentId, currentState]);
   if (!current) return null;
-  const waiting = items.filter((item) => item.request.id !== current.request.id && item.state === "pending").length;
+  const pending = items.filter((item) => item.state === "pending");
+  const others = pending.filter((item) => item.request.id !== current.request.id);
+  const waiting = others.length;
+  /** The one after this in the queue, going round. */
+  const next = pending[(pending.findIndex((item) => item.request.id === current.request.id) + 1) % Math.max(1, pending.length)];
   return (
     <Dialog open onOpenChange={(open) => { if (!open) dismissPortRequest(current.request.id); }}>
       <DialogContent
@@ -188,9 +221,10 @@ export function PortRequestHost() {
           <DialogTitle>Open a port?</DialogTitle>
           <DialogDescription>An agent is asking to reach a port from this computer. Nothing is opened unless you allow it.{waiting > 0 ? ` ${waiting} more waiting.` : ""}</DialogDescription>
         </DialogHeader>
-        <div ref={body}><PortRequestCard key={current.request.id} item={current} client={client} autoFocusDeny /></div>
+        <div ref={body}><PortRequestCard key={current.request.id} item={current} client={client} autoFocusDeny closeLabel={others.some((item) => !item.dismissed) ? "Next request" : "Close"} /></div>
         <DialogFooter className="bg-transparent text-xs text-muted-foreground sm:justify-start">
-          <span>Esc decides later from Network in the footer.</span>
+          <span className="flex-1">Esc decides later from Network in the footer.</span>
+          {current.state === "pending" && waiting > 0 && <Button type="button" variant="ghost" size="xs" onClick={() => reopenPortRequest(next.request.id)}>Next request</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

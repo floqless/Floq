@@ -15,7 +15,7 @@ const message = (id: string, extra: Record<string, unknown> = {}, plugin: Record
   ...extra } }) as any;
 const intents = (page: Page) => page.evaluate(() => (window as any).__calls.filter((c: any) => c.cmd === 'island_intent').map((c: any) => c.args.intent));
 const emit = (page: Page, s: unknown) => page.evaluate(x => (window as any).__emit('island:snapshot', x), s);
-const open = async (page: Page) => { await page.locator('.island').hover(); await expect(page.locator('.island.expanded')).toBeVisible(); await page.waitForTimeout(500); };
+const open = async (page: Page) => { await page.locator('.island').hover(); await expect(page.locator('.island.expanded')).toBeVisible(); await page.waitForTimeout(700); }; // an answer counts only after ANSWER_GUARD_MS
 
 test('a message shows the sender, the account and a preview; the pill carries the avatar', async ({ page }) => {
   await boot(page, { items: [message('m1')] });

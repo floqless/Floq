@@ -138,10 +138,32 @@ export async function startEgress(client: RuntimeClient, policy: EgressPolicy): 
   } catch (error) { throw new Error(message(error)); }
 }
 
-/** The kill switch: closes the WebSocket and every stream at once. */
-export async function stopEgress(): Promise<void> {
-  if (egressSupported()) await invoke("egress_stop").catch(() => undefined);
+/** The kill switch: closes the WebSocket and every stream at once. False when the relay did not confirm it. */
+export async function stopEgress(): Promise<boolean> {
+  const stopped = !egressSupported() || await invoke("egress_stop").then(() => true, () => false);
   setEgressStatus(null);
+  return stopped;
+}
+
+/** Counts the user's choices about the route, so one that is still being prepared does not undo a later one. */
+let choices = 0;
+
+/** Stops the relay here first, then lets `save` switch the setting off for every computer. Rejects with what is still open. */
+export async function stopRouting(save: () => Promise<unknown>): Promise<void> {
+  choices++;
+  setEgressHere(false);
+  // Asked for at once: nothing the user chose before may be saved after it.
+  const saved = save().then(() => null, (error: unknown) => ({ error }));
+  const stopped = await stopEgress();
+  const failure = await saved;
+  if (failure) {
+    const { error } = failure;
+    const why = error instanceof Error ? error.message : String(error);
+    throw new Error(stopped
+      ? `This computer stopped, but the server did not save the change, so another computer of yours may still be used. Try again. (${why})`
+      : `The relay on this computer did not confirm that it stopped, and the server did not save the change. Try again, or close Floq here. (${why})`);
+  }
+  if (!stopped) throw new Error("The setting is off, but the relay on this computer did not confirm that it stopped. Restart Floq here to be sure.");
 }
 
 export async function refreshEgressStatus(): Promise<EgressStatus | null> {
@@ -155,24 +177,27 @@ export async function refreshEgressStatus(): Promise<EgressStatus | null> {
 
 /**
  * The kill switch everywhere (footer, indicator, tray): this computer stops relaying at once and the runtime setting goes back to "server",
- * so no other computer of the user's picks it up either.
+ * so no other computer of the user's picks it up either. Resolves when the setting is saved: the running browser changes its route later.
  */
 export async function stopUsingMyConnection(client: RuntimeClient): Promise<void> {
-  setEgressHere(false);
-  await stopEgress();
-  await client.updateSettings({ agentBrowserEgress: "server" });
-  window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" }));
+  await stopRouting(async () => {
+    await client.updateSettings({ agentBrowserEgress: "server" });
+    window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" }));
+  });
 }
 
 /** Turns routing through this computer back on (same as the Settings switch): keeps "desktop-fallback" if that was chosen. */
 export async function startUsingMyConnection(client: RuntimeClient): Promise<void> {
   if (!egressSupported()) throw new Error("Available in the desktop app");
+  const mine = ++choices;
   const current = await client.settings().then((s) => s.agentBrowserEgress, () => undefined);
+  if (mine !== choices) throw new Error("It was stopped in the meantime.");
   const mode: BrowserEgressMode = current === "desktop-fallback" ? "desktop-fallback" : "desktop";
   setEgressHere(true);
   try {
     await client.updateSettings({ agentBrowserEgress: mode });
   } catch (error) { setEgressHere(false); throw error; }
+  if (mine !== choices) throw new Error("It was stopped in the meantime.");
   window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode }));
 }
 
@@ -208,6 +233,30 @@ export function describeEgress(status: EgressStatus | null): string {
     case "error": return status.error ?? "Could not connect";
     default: return status.streams > 0 ? `Agent browser is using your connection · ${status.streams} connection${status.streams === 1 ? "" : "s"}` : "Connected, idle";
   }
+}
+
+/** The running browser does not use the chosen connection yet: the runtime restarts it when no page is loading or in use. */
+export const routeSwitching = (egress: BrowserEgress): boolean =>
+  egress.mode === "server" ? egress.effective === "desktop" : egress.effective === "server" && egress.state === "up" && !egress.override;
+
+/**
+ * The connection websites see, for the grant on Permissions; null when nothing is granted. The runtime knows it, also when another
+ * computer relays: `egress` is its answer, undefined while loading and null when it could not be read. `here`: this computer relays.
+ */
+export function describeRoute(egress: BrowserEgress | null | undefined, mode: BrowserEgressMode | undefined, here: boolean): string | null {
+  const chosen = egress?.mode ?? mode;
+  if (egress && routeSwitching(egress) && chosen === "server") return `Switching to Floq's server. The setting is saved, but until the browser has restarted websites may still see ${egress.machine ? `the address of your computer ${egress.machine}` : "the address of a computer of yours"}. A page in use can delay this by a minute or two.`;
+  if (!chosen || chosen === "server") return null;
+  if (egress === undefined) return "Checking which connection is in use.";
+  if (egress === null) return "Allowed. Could not read which connection is in use.";
+  const who = here ? "this computer" : egress.machine ? `another computer of yours, ${egress.machine}` : "another computer of yours";
+  if (egress.override) return "Set aside for now: websites see Floq's server until your computer reconnects.";
+  if (egress.state === "down" && egress.effective === "server" && chosen === "desktop") return "No computer of yours is connected. Websites see Floq's server until the browser has restarted; after that it has no internet.";
+  if (egress.state === "down") return chosen === "desktop-fallback"
+    ? "On standby: no computer of yours is connected, so websites see Floq's server. It takes over when one connects."
+    : "Paused: no computer of yours is connected, so the browser has no internet.";
+  if (egress.effective === "server") return `Changing to ${who}. Websites see Floq's server until the browser has restarted.`;
+  return `Websites see the address and location of ${who}.`;
 }
 
 export interface EgressBadge { label: string; tone: "green" | "neutral" | "amber"; title: string; paused: boolean }
