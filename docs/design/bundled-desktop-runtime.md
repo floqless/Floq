@@ -169,7 +169,7 @@ Low RAM is the priority. Only two numbers below are measurements; the rest are *
 | FoundationDB, one process | 400 MB | `cache-memory=256MiB`, `memory=2GiB`. `memory` kills the process when exceeded; defaults are 2 GiB and 8 GiB ([configuration](https://apple.github.io/foundationdb/configuration.html)) | target |
 | 3FS mgmtd, meta, storage, FUSE | 700 MB | see below | target |
 | Runtime (Node) | 300 MB | | target |
-| Local embeddings | 0 | `FLOQ_EMBEDDINGS=off` by default on desktop (memory search stays full text); opt-in | about +620 MB RSS, from the measurement noted in `runtime/src/embeddings.ts` |
+| Local embeddings | 0 (not loaded) | **on** by default: loaded at first use, unloaded after an idle period; memory search is full text while the model is not loaded. Unload is new work (RAM agent) | about +620 MB RSS while loaded, from the measurement noted in `runtime/src/embeddings.ts` |
 | **Idle total** | **about 1.8 GB** | | |
 
 **3FS must be configured down.** The default configs at commit [`e23f2af`](https://github.com/deepseek-ai/3FS/tree/e23f2af4a0c39a4270888737a35a7327a5e59a5d/configs) are sized for servers: the storage service has 1024 buffers of 4 MB and 64 of 64 MB (about 8 GB), 8 GB RocksDB and LevelDB block caches and 32-thread pools; the FUSE client has a pool of 1024 buffers with a 1 MB maximum. Starting point: `rdmabuf_count=32`, `big_rdmabuf_count=2`, block caches 128 MB, pools of 4 threads, `rdma_buf_pool_size=128`. Whether the buffers are allocated over TCP, and whether 3FS runs correctly this small, is **[unverified]**: the prototype's RAM tests decide, and their numbers replace the targets.
@@ -178,13 +178,24 @@ Low RAM is the priority. Only two numbers below are measurements; the rest are *
 
 One sample from a running Claude Code session inside today's runtime (2026-12-24, proportional set size): **CLI 160 MB, its three MCP servers about 155 MB, total about 320 MB**. Budget **0.5 GB per awake agent**, plus about 0.5 GB while the shared browser runs (**[unverified]**), plus whatever builds use (often gigabytes).
 
+Two changes will lower this, and the figure stays at 0.5 GB until they are measured (RAM agent): the browser tool becomes **one MCP server served by the runtime**, shared by all agents, instead of a process per agent (the sample's Playwright MCP and `floq-browser-mcp`, about 75 MB together), and the TradingView MCP server (about 80 MB of the sample) is going away.
+
 - Desktop sets `FLOQ_SESSION_IDLE_TIMEOUT_MS=300000` (the server compose value), so idle agents sleep and free their processes. The default is 0, never.
 - Admission: start or wake an agent only while free memory in the VM covers 0.5 GB; otherwise say why. `FLOQ_MAX_SESSIONS` alone (default 256) protects nothing.
 - The browser keeps its existing idle timer; desktop uses a short one.
 
 ### Machine size
 
-With the WSL default, a 16 GB PC gives an 8 GB VM: idle stack plus roughly 8 to 10 awake agents without builds. An 8 GB PC gives 4 GB, which leaves little after Windows' own needs and may not fit 3FS. Proposal: **16 GB recommended; 8 GB shows a warning and allows 2 agents**, pending measurement.
+With the WSL default the VM gets half of Windows RAM. Agent counts below are arithmetic on the targets above (idle stack 1.8 GB, 0.5 GB per agent, 0.25 GB headroom), **not measurements**.
+
+| | 8 GB PC (4 GB VM, 2 GB swap) | 16 GB PC (8 GB VM) |
+|---|---|---|
+| Awake agents, no browser, no builds | about 3 | about 11 |
+| With the shared browser running | about 2 | about 10 |
+| While embeddings are loaded | 1 fewer | 1 fewer |
+| While one agent runs a heavy build (2 to 4 GB) | that agent alone, with swapping | about 5 to 8 |
+
+**16 GB is recommended.** 8 GB is supported for light use: a few agents, others asleep, builds one at a time. This depends on 3FS fitting its 700 MB target; if the prototype cannot get there, 3FS plus FoundationDB (1.1 GB of the idle target) is what an 8 GB PC cannot afford, and the choice between the `local` backend there and a 16 GB minimum goes to the user. Admission by free memory enforces the counts, so no fixed limit per machine size is needed.
 
 ### What stops
 
