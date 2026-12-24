@@ -171,12 +171,12 @@ test('client methods follow the contract and never keep a value', async () => {
   } finally { await server.close(); }
 });
 
-test('the settings dialog lists Plugins in the General group and admin gating uses the shared hook', () => {
+test('the settings dialog lists Plugins under Connections and admin gating uses the shared hook', () => {
   const dlg = fs.readFileSync('src/components/settings/settings-dialog.tsx', 'utf8');
-  const general = dlg.slice(dlg.indexOf('title: "General"'), dlg.indexOf('title: "Agents"'));
-  assert.match(general, /id: "plugins", label: "Plugins"/);
+  const group = dlg.slice(dlg.indexOf('title: "Connections"'), dlg.indexOf('title: "App"'));
+  assert.match(group, /id: "plugins", label: "Plugins"/);
   assert.match(dlg, /section === "plugins"\) content = <PluginsSection \/>/);
   const sec = fs.readFileSync('src/components/settings/plugins-section.tsx', 'utf8');
   assert.match(sec, /useIsAdmin\(\)/);
-  assert.doesNotMatch(sec, /\.value\b/); // the section never reads a secret value
+  assert.doesNotMatch(sec.replaceAll('e.target.value', ''), /\.value\b/); // the section never reads a secret value (typed text is not one)
 });

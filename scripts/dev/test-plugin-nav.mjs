@@ -12,14 +12,14 @@ const info = (over = {}) => ({
 const Main = () => null;
 const ALL_VIEWS = ['home', 'tasks', 'skills', 'secrets', 'canvas', 'terminal', 'session', 'plugin'];
 
-test('core navigation order is unchanged', () => {
+test('core navigation order is fixed: Inbox, Home, Permissions; projects; tools, then plugin views', () => {
   const src = fs.readFileSync('src/components/app-sidebar.tsx', 'utf8');
-  const nav = [...src.slice(src.indexOf('const NAV'), src.indexOf('export function AppSidebar')).matchAll(/label: "([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(nav, ['Home', 'Tasks', 'Skills & MCP', 'Secrets', 'Terminal']);
-  // plugin views come after the core list, below a separator, only when there are any
+  const labels = (name) => [...src.slice(src.indexOf('const ' + name + ':')).split('];')[0].matchAll(/label: "([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(labels('MAIN'), ['Home', 'Permissions']);
+  assert.deepEqual(labels('TOOLS'), ['Skills & MCP', 'Secrets', 'Terminal']);
   const body = src.slice(src.indexOf('export function AppSidebar'));
-  assert.ok(body.indexOf('NAV.map') < body.indexOf('SidebarSeparator') && body.indexOf('SidebarSeparator') < body.indexOf('pluginViews.map'));
-  assert.match(body, /pluginViews\.length > 0 &&/);
+  const order = ['renderPluginItem(inboxView)', 'MAIN.map', '<ProjectList />', 'TOOLS.map', 'otherPluginViews.map'].map((s) => body.indexOf(s));
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), String(order));
   assert.match(body, /navigate\("plugin", id\)/);
 });
 
