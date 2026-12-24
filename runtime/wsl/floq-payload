@@ -35,6 +35,7 @@ const journalFile = path.join(appRoot, "journal.json");
 const stateFile = path.join(appRoot, "state.json");
 // On the data disk, next to the copies: whatever system runs next must know the database is half replaced.
 const restoreFile = path.join(backupDir, "restore-pending.json");
+const startAuthFile = path.join(runDir, "start-auth.json");
 const staging = path.join(appRoot, ".staging");
 const versionPattern = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
 const backupPattern = /^[0-9A-Za-z._+-]+\.dump$/;
@@ -66,7 +67,11 @@ function pg(tool, args, options) {
   return pgRunAs ? run("runuser", ["-u", pgRunAs, "--", program, ...args], options) : run(program, args, options);
 }
 const sql = (statement) => pg("psql", ["-h", pgHost, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-tAqc", statement]).trim();
-const systemctl = (...args) => run("systemctl", args, { timeout: 120_000 });
+const systemctl = (...args) => {
+  const cleanEnv = { ...env };
+  delete cleanEnv.FLOQ_PAYLOAD_LOCKED;
+  return run("systemctl", args, { timeout: 120_000, env: cleanEnv });
+};
 const runtimeActive = () => {
   const state = spawnSync("systemctl", ["is-active", unit], { encoding: "utf8", timeout: 30_000 }).stdout ?? "";
   return /^(active|activating|reloading|deactivating)/.test(state);
@@ -76,13 +81,15 @@ function syncPath(target) {
   const fd = fs.openSync(target, "r");
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
+const tempFileFor = (file) => path.join(path.dirname(file), "." + path.basename(file) + ".tmp");
 function writeJson(file, value) {
-  const fd = fs.openSync(file + ".tmp", "w", 0o644);
+  const temp = tempFileFor(file);
+  const fd = fs.openSync(temp, "w", 0o644);
   try {
     fs.writeFileSync(fd, JSON.stringify(value) + "\n");
     fs.fsyncSync(fd);
   } finally { fs.closeSync(fd); }
-  fs.renameSync(file + ".tmp", file);
+  fs.renameSync(temp, file);
   syncPath(path.dirname(file));
 }
 function readJson(file) {
@@ -94,7 +101,7 @@ function readJson(file) {
 const remove = (target) => fs.rmSync(target, { recursive: true, force: true });
 
 function pointTo(target) {
-  const temporary = link + ".tmp";
+  const temporary = path.join(appRoot, ".current.tmp");
   remove(temporary);
   fs.symlinkSync(target, temporary);
   fs.renameSync(temporary, link);
@@ -103,6 +110,10 @@ function pointTo(target) {
 function versionOf(target) {
   try { return JSON.parse(fs.readFileSync(path.join(path.resolve(appRoot, target), "package.json"), "utf8")).version ?? null; }
   catch { return null; }
+}
+function realDir(target) {
+  const resolved = path.resolve(appRoot, target);
+  try { return fs.realpathSync(resolved); } catch { return resolved; }
 }
 const currentTarget = () => fs.readlinkSync(link);
 const describe = (target) => (target ? { version: versionOf(target), path: path.resolve(appRoot, target) } : null);
@@ -142,7 +153,7 @@ function takeBackup(kind) {
   requireSpace(backupDir, databaseBytes());
   const name = new Date().toISOString().replace(/[-:.]/g, "") + "-" + kind + ".dump";
   const file = path.join(backupDir, name);
-  const temporary = file + ".tmp";
+  const temporary = path.join(backupDir, "." + name + ".tmp");
   try {
     // Root opens the files and the postgres tools use the descriptors, so the directory stays root-only.
     const out = fs.openSync(temporary, "w", 0o600);
@@ -202,15 +213,21 @@ function restoreBackup(backup, guard) {
 }
 const pendingRestore = () => readJson(restoreFile);
 const databaseExists = () => sql("SELECT 1 FROM pg_database WHERE datname = '" + database + "'") === "1";
-/** Keeps the newest two copies of each kind and those a journal or an unfinished restore refers to. */
+/** Keeps the newest two unpinned-or-recent copies of each kind and pins state.backup, journal backup and pending restore. */
 function pruneBackups() {
   let names;
   try { names = fs.readdirSync(backupDir); } catch { return; }
-  const keep = [readJson(journalFile)?.backup?.name, pendingRestore()?.name];
-  for (const name of names.filter((n) => n.endsWith(".tmp"))) remove(path.join(backupDir, name));
+  const keep = new Set([
+    readJson(stateFile)?.backup?.name,
+    readJson(journalFile)?.backup?.name,
+    pendingRestore()?.name,
+  ].filter(Boolean));
+  for (const name of names.filter((n) => (n.startsWith(".") && n.endsWith(".tmp")) || n.endsWith(".dump.tmp"))) {
+    remove(path.join(backupDir, name));
+  }
   for (const kind of ["-update.dump", "-manual.dump"]) {
     for (const name of names.filter((n) => n.endsWith(kind)).sort().slice(0, -2)) {
-      if (!keep.includes(name)) remove(path.join(backupDir, name));
+      if (!keep.has(name)) remove(path.join(backupDir, name));
     }
   }
 }
@@ -228,16 +245,53 @@ function answers(url) {
     request.on("error", () => resolve(false));
   });
 }
-async function startRuntime(healthSeconds) {
-  spawnSync("systemctl", ["reset-failed", unit], { timeout: 30_000 });
-  systemctl("start", unit);
-  const url = env.FLOQ_HEALTH_URL || "http://127.0.0.1:" + port() + "/healthz";
-  const until = Date.now() + healthSeconds * 1000;
-  while (Date.now() < until) {
-    if (await answers(url)) return;
-    await new Promise((r) => setTimeout(r, 500));
+function issueStartAuth(target) {
+  const token = crypto.randomBytes(16).toString("hex");
+  writeJson(startAuthFile, { pid: process.pid, token, target: realDir(target), issuedAt: Date.now() });
+  return token;
+}
+function consumeStartAuth() {
+  const claimed = path.join(runDir, ".start-auth.claimed-" + process.pid + "-" + crypto.randomBytes(4).toString("hex"));
+  try { fs.renameSync(startAuthFile, claimed); } catch { return null; }
+  try { return readJson(claimed); } catch { return null; }
+  finally { remove(claimed); }
+}
+function runningPayloadDir() {
+  const out = spawnSync("systemctl", ["show", "-p", "ActiveState", "-p", "MainPID", unit], { encoding: "utf8", timeout: 30_000 });
+  if (out.status !== 0 || !out.stdout) return null;
+  const active = /^ActiveState=(.+)$/m.exec(out.stdout)?.[1]?.trim();
+  const pid = Number(/^MainPID=(\d+)$/m.exec(out.stdout)?.[1] ?? "0");
+  if (active !== "active" || !pid) return null;
+  try { return fs.realpathSync("/proc/" + pid + "/cwd"); } catch { return null; }
+}
+async function startRuntime(expectedTarget, healthSeconds) {
+  const expectedReal = realDir(expectedTarget);
+  if (realDir(currentTarget()) !== expectedReal) {
+    throw new Error("current link does not point to expected payload " + expectedTarget);
   }
-  throw new Error("the runtime did not answer within " + healthSeconds + " s");
+  if (runtimeActive()) throw new Error("the runtime is still active before start");
+  spawnSync("systemctl", ["reset-failed", unit], { timeout: 30_000 });
+  issueStartAuth(expectedTarget);
+  try {
+    systemctl("start", unit);
+    // If systemctl start was a no-op, ExecStartPre (recover --boot) never ran and the auth token is still unconsumed.
+    if (fs.existsSync(startAuthFile)) {
+      throw new Error("the runtime did not execute a fresh start");
+    }
+    const url = env.FLOQ_HEALTH_URL || "http://127.0.0.1:" + port() + "/healthz";
+    const until = Date.now() + healthSeconds * 1000;
+    while (Date.now() < until) {
+      if (await answers(url)) {
+        const running = runningPayloadDir();
+        if (running === expectedReal) return;
+        throw new Error("healthy runtime is running " + (running ?? "unknown payload") + ", expected " + expectedReal);
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    throw new Error("the runtime did not answer within " + healthSeconds + " s");
+  } finally {
+    remove(startAuthFile);
+  }
 }
 
 // ---- recovery ----
@@ -246,17 +300,18 @@ async function startRuntime(healthSeconds) {
 function finishCommitted(journal) {
   writeJson(stateFile, { previous: journal.from, backup: journal.backup });
   step("committed-state");
-  fs.unlinkSync(journalFile);
-  syncPath(appRoot);
   sweep([journal.from, journal.to]);
   pruneBackups();
+  fs.unlinkSync(journalFile);
+  syncPath(appRoot);
 }
 /** Removes staging leftovers and versions other than the ones named and the current one. */
 function sweep(keep) {
   const kept = new Set([...keep, currentTarget()].filter(Boolean).map((t) => path.resolve(appRoot, t)));
   for (const name of fs.readdirSync(appRoot)) {
     const full = path.join(appRoot, name);
-    if (name === ".staging" || name.endsWith(".tmp") || (!reserved.has(name) && !kept.has(full) && fs.lstatSync(full).isDirectory())) remove(full);
+    if (reserved.has(name) || kept.has(full)) continue;
+    if (name === ".staging" || (name.startsWith(".") && name.endsWith(".tmp")) || fs.lstatSync(full).isDirectory()) remove(full);
   }
 }
 /** Database and link go back to the version the journal started from. Repeatable from any point. */
@@ -267,14 +322,14 @@ function undo(journal) {
   step("undo-restored");
   pointTo(journal.from);
   step("undo-linked");
-  writeJson(journalFile, { ...journal, phase: "restored" });
+  writeJson(journalFile, { ...journal, phase: "restored", outcome: "rolled-back" });
 }
 function finishUndone(journal) {
-  fs.rmSync(journalFile, { force: true });
-  syncPath(appRoot);
   const state = readJson(stateFile);
   sweep([state?.previous]);
   pruneBackups();
+  fs.rmSync(journalFile, { force: true });
+  syncPath(appRoot);
   note("kept version " + versionOf(journal.from) + "; the database copy " + journal.backup?.name + " is retained");
 }
 /** Brings an interrupted update to an end. `online` stops and restarts the runtime; at boot systemd starts it next. */
@@ -285,8 +340,11 @@ async function settle(journal, online, healthSeconds) {
   }
   if (journal.phase === "prepared") {
     // The runtime may be stopped, but neither the database nor the link changed.
+    if (online && !runtimeActive()) {
+      writeJson(journalFile, { ...journal, phase: "restored", outcome: "unchanged" });
+      await startRuntime(journal.from, healthSeconds);
+    }
     finishUndone(journal);
-    if (online) await startRuntime(healthSeconds);
     return "unchanged";
   }
   if (online) systemctl("stop", unit);
@@ -294,9 +352,9 @@ async function settle(journal, online, healthSeconds) {
     requirePostgres();
     undo(journal);
   }
+  if (online) await startRuntime(journal.from, healthSeconds);
   finishUndone(journal);
-  if (online) await startRuntime(healthSeconds);
-  return "rolled-back";
+  return journal.outcome === "unchanged" ? "unchanged" : "rolled-back";
 }
 
 // ---- commands ----
@@ -382,21 +440,21 @@ async function apply(expected, healthSeconds) {
       remove(staging);
       return { changed: false, current: describe(from) };
     }
-    const to = version;
+    const to = version + "-" + expected.slice(0, 8) + "-" + crypto.randomBytes(4).toString("hex");
     const target = path.join(appRoot, to);
-    if (path.resolve(appRoot, from) === target) throw new Failure(EXIT.rejected, "bad-payload", "version " + to + " is already current");
-    remove(target);
+    if (fs.existsSync(target)) throw new Failure(EXIT.failed, "failed", "staging target already exists: " + to);
     fs.renameSync(tree, target);
     run("sync", ["-f", appRoot]);
     remove(staging);
     step("installed");
     requirePostgres();
-    journal = { from, to, phase: "prepared", backup: null, pid: process.pid };
+    journal = { from, to, toVersion: version, phase: "prepared", backup: null, pid: process.pid };
     writeJson(journalFile, journal);
     step("prepared");
     // Stopped before the copy: nothing may be written that a rollback would lose.
     stopped = true;
     systemctl("stop", unit);
+    if (runtimeActive()) throw new Error("the runtime did not stop");
     step("stopped");
     journal.backup = takeBackup("update");
     writeJson(journalFile, journal);
@@ -406,7 +464,7 @@ async function apply(expected, healthSeconds) {
     step("marked");
     pointTo(to);
     step("switched");
-    await startRuntime(healthSeconds);
+    await startRuntime(to, healthSeconds);
     step("healthy");
     journal.phase = "committed";
     writeJson(journalFile, journal);
@@ -451,7 +509,7 @@ const commands = {
     return {
       current: describe(currentTarget()),
       previous: describe(state?.previous),
-      pending: journal && { phase: journal.phase, from: versionOf(journal.from), to: journal.to },
+      pending: journal && { phase: journal.phase, from: versionOf(journal.from), to: journal.toVersion ?? versionOf(journal.to) },
       restoring: pendingRestore()?.name ?? null,
       backups,
     };
@@ -460,6 +518,7 @@ const commands = {
     const journal = readJson(journalFile);
     if (!journal) {
       sweep([readJson(stateFile)?.previous]);
+      pruneBackups();
       const restore = pendingRestore();
       if (restore) {
         requirePostgres();
@@ -525,14 +584,24 @@ function underLock(command) {
   const result = spawnSync("flock", ["-n", "-E", "75", path.join(runDir, "payload.lock"), process.execPath, process.argv[1], ...process.argv.slice(2)],
     { stdio: "inherit", env: { ...env, FLOQ_PAYLOAD_LOCKED: "1" } });
   if (result.status === 75) {
-    // The runtime unit calls `recover --boot` while apply, holding the lock, starts the new version: let that start.
-    const journal = command.options.boot ? readJson(journalFile) : null;
-    if (command.options.boot && !pendingRestore() && (!journal || (["prepared", "switched", "committed", "restored"].includes(journal.phase) && alive(journal.pid)))) {
-      print({ recovered: "in-progress" });
-    } else {
-      print({ error: { code: "busy", message: "another floq-payload is running" } });
-      process.exitCode = EXIT.busy;
+    // Only the lock holder's own start, after the expected link is durable, may proceed while the lock is held.
+    if (command.options.boot && !pendingRestore()) {
+      const auth = consumeStartAuth();
+      const journal = readJson(journalFile);
+      const currentReal = realDir(currentTarget());
+      const journalOk = !journal || (
+        auth && journal.pid === auth.pid &&
+        ["switched", "restored"].includes(journal.phase) &&
+        realDir(journal.phase === "restored" ? journal.from : journal.to) === auth.target
+      );
+      if (auth && typeof auth.token === "string" && Number.isInteger(auth.pid) && alive(auth.pid)
+        && typeof auth.target === "string" && auth.target === currentReal && journalOk) {
+        print({ recovered: "in-progress" });
+        return false;
+      }
     }
+    print({ error: { code: "busy", message: "another floq-payload is running" } });
+    process.exitCode = EXIT.busy;
   } else {
     if (result.error) throw result.error;
     // A killed child is reported the way a shell would.
