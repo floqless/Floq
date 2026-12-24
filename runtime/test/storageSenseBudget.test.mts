@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DAY_MS, DEFAULT_CONFIG, decideFs, decideSibling, isSiblingWorktreePath, type FsCandidate, type SiblingCandidate } from "../src/storageSense/plan.js";
-import { scanFs, shallowNewest } from "../src/storageSense/scan.js";
+import { scanFs, mayHoldGit, shallowNewest } from "../src/storageSense/scan.js";
 import { StorageSense, type SessionRow, type StorageSenseHost, type WorkspaceRow } from "../src/storageSense/service.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -68,6 +68,33 @@ test("a huge old temp entry is judged by its top-level times (no deep walk) and 
     assert.equal(r.progress!.tmp!.status, "done");
     assert.equal(r.progress!.tmp!.removed, 1);
     assert.equal(r.partial, false);
+  } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test("a .git beyond the reach of the capped walk still keeps a huge old entry", async () => {
+  const f = fixture();
+  try {
+    const big = join(f.home, ".floq/tmp/huge-clone");
+    for (let d = 0; d < 100; d++) { const dir = join(big, "d" + d); mkdirSync(dir, { recursive: true }); for (let i = 0; i < 40; i++) writeFileSync(join(dir, "f" + i), "x"); }
+    // A repository under every folder's last level: the walk visits 3000 entries of more than 4000, whatever its order.
+    for (let d = 0; d < 100; d++) { mkdirSync(join(big, "d" + d, "sub", ".git"), { recursive: true }); old(join(big, "d" + d, "sub", ".git")); old(join(big, "d" + d, "sub")); }
+    for (let d = 0; d < 100; d++) { for (let i = 0; i < 40; i++) old(join(big, "d" + d, "f" + i)); old(join(big, "d" + d)); }
+    old(big);
+    const r = (await run(f))!;
+    assert.equal(find(r, "huge-clone")!.reason, "contains_git_metadata", JSON.stringify(find(r, "huge-clone")));
+    assert.equal(existsSync(big), true);
+  } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test("an unfinished search for .git counts as found", async () => {
+  const f = fixture();
+  try {
+    assert.equal(await mayHoldGit(f.home, Date.now() - 1), true);
+    assert.equal(await mayHoldGit(join(f.home, "gone"), Date.now() + 5_000), true);
+    mkdirSync(join(f.home, "plain/a"), { recursive: true });
+    assert.equal(await mayHoldGit(join(f.home, "plain"), Date.now() + 5_000), false);
+    writeFileSync(join(f.home, "plain/a/.git"), "gitdir: elsewhere");
+    assert.equal(await mayHoldGit(join(f.home, "plain"), Date.now() + 5_000), true);
   } finally { rmSync(f.home, { recursive: true, force: true }); }
 });
 
