@@ -22,7 +22,7 @@ export const audioPositionAt = (a: Pick<IslandAudioState, 'status' | 'position' 
   return Math.max(0, a.duration ? Math.min(a.duration, t) : t);
 };
 /** voice: the "olá floq" request in progress (src/lib/voice/contract.ts); a phase other than 'off' | 'idle' keeps the island shown and expanded. */
-export interface IslandSnapshot { epoch: string; revision: number; connected: boolean; items: AttentionItem[]; busy: string[]; error?: string; audio?: IslandAudioState; voice?: IslandVoiceState }
+export interface IslandSnapshot { epoch: string; revision: number; connected: boolean; items: AttentionItem[]; busy: string[]; error?: string; audio?: IslandAudioState; voice?: IslandVoiceState; /** The queue is empty: `items` is its last content, kept for a moment. Nothing in it can be answered any more. */ gone?: true }
 export type IslandIntent = { type: 'ready' } | { type: 'approval'; id: string; decision: 'allow' | 'deny' } | { type: 'decision'; id: string; answers: DecisionAnswer[] } | { type: 'terminal'; id: string} | { type: 'notification'; id: string; action: 'dismiss' | 'open' | 'hold' } | { type: 'notification-action'; id: string; actionId: string; input?: string } | { type: 'notification-audio'; id: string; op: IslandAudioOp; value?: number } | { type: 'voice'; op: IslandVoiceOp; text?: string };
 export interface DecisionAnswer { questionId: string; optionIds: string[]; text: string }
 const RANK: Record<string, number> = { approval: 0, notification: 2 };
@@ -124,5 +124,5 @@ export const EMPTY_DEFER_AFTER_ANSWER_MS = 3300;
 export function deferEmptySnapshot(previous: IslandSnapshot | null, next: IslandSnapshot, emptySince: number | null, now: number, holdMs = EMPTY_DEFER_MS): { snapshot: IslandSnapshot; emptySince: number | null } {
   if (next.items.length || !previous?.items.length) return { snapshot: next, emptySince: null };
   const since = emptySince ?? now;
-  return { snapshot: now - since < holdMs ? { ...next, items: previous.items } : next, emptySince: since };
+  return { snapshot: now - since < holdMs ? { ...next, items: previous.items, ...(next.connected ? { gone: true as const } : {}) } : next, emptySince: since };
 }
