@@ -3,8 +3,14 @@ import { randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { Config } from "./config.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
-import { badRequest, conflict, notFound, tooMany, unauthorized } from "./errors.js";
+import { badRequest, conflict, HttpError, notFound, tooMany, unauthorized } from "./errors.js";
 import { log } from "./logger.js";
+import { decryptVaultExport, encryptVaultExport, validatePassphrase, validateVaultExportFileSize, type TransferSecret, type VaultExportFile } from "./vaultTransfer.js";
+
+const TRANSFER_ATTEMPTS = 5;
+const TRANSFER_WINDOW_MS = 60_000;
+const transferAttempts = new Map<string, number[]>();
+const transferQueues = new Map<string, Promise<void>>();
 
 const NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const MAX_SECRETS = 100;
@@ -35,6 +41,7 @@ export interface PatchSecret {
   value?: unknown;
   expose?: unknown;
 }
+export type VaultImportItem = { name: string; description: string; expose: "tool" | "env" | null; status: "new" | "exists" | "invalid"; reason?: string };
 
 interface TokenScope {
   userId: string;
@@ -227,6 +234,92 @@ export class Vault {
     const value = decryptSecret(this.config.encryptionKey, row.value_enc, this.aad(userId, name));
     await this.audit(userId, null, name, "view");
     return value;
+  }
+
+  async export(userId: string, passphrase: string, names?: string[]): Promise<{ filename: string; file: VaultExportFile }> {
+    validatePassphrase(passphrase);
+    const info = await this.list(userId);
+    const selected = names === undefined ? info : info.filter((s) => names.includes(s.name));
+    if (names && (new Set(names).size !== names.length || names.some((name) => !info.some((s) => s.name === name)))) throw notFound("One or more secrets were not found");
+    const values = await this.pool.query("SELECT name,value_enc FROM vault_secrets WHERE user_id=$1 AND name=ANY($2)", [userId, selected.map((s) => s.name)]);
+    const byName = new Map(values.rows.map((r: { name: string; value_enc: string }) => [r.name, r.value_enc]));
+    const data: TransferSecret[] = selected.map((s) => ({ name: s.name, description: s.description, expose: s.expose, value: decryptSecret(this.config.encryptionKey, byName.get(s.name) as string, this.aad(userId, s.name)) }));
+    const file = await encryptVaultExport(data, passphrase);
+    await Promise.all(selected.map((s) => this.audit(userId, null, s.name, "export")));
+    return { filename: `floq-vault-${new Date().toISOString().slice(0, 10)}.floqvault`, file };
+  }
+
+  async importPreview(userId: string, file: unknown, passphrase: string): Promise<{ items: VaultImportItem[] }> {
+    const secrets = await this.decryptTransfer(userId, file, passphrase);
+    const existing = new Map((await this.list(userId)).map((s) => [s.name, s.expose]));
+    const currentCount = existing.size;
+    let additions = 0;
+    const items = secrets.map((item): VaultImportItem => {
+      try {
+        this.validateName(item.name);
+        const description = this.validateDescription(item.description);
+        if (item.value.length === 0 || Buffer.byteLength(item.value) > MAX_VALUE_BYTES) return { name: item.name, description, expose: item.expose, status: "invalid", reason: "Value must be non-empty and at most 16 KB." };
+        if (!existing.has(item.name)) additions++;
+        if (currentCount + additions > MAX_SECRETS) return { name: item.name, description, expose: item.expose, status: "invalid", reason: "Secret limit reached (100)." };
+        return { name: item.name, description, expose: item.expose, status: existing.has(item.name) ? "exists" : "new", ...(item.expose === null ? { reason: "Exposure was not recorded; existing secrets keep their exposure and new secrets use tool." } : {}) };
+      } catch (error) { return { name: item.name, description: item.description, expose: item.expose, status: "invalid", reason: error instanceof Error ? error.message : "Invalid secret." }; }
+    });
+    return { items };
+  }
+
+  async import(userId: string, file: unknown, passphrase: string, names: string[], onConflict: "skip" | "overwrite"): Promise<{ imported: string[]; skipped: string[]; secrets: SecretInfo[] }> {
+    const decoded = await this.decryptTransfer(userId, file, passphrase);
+    if (!Array.isArray(names) || new Set(names).size !== names.length || names.some((n) => typeof n !== "string")) throw badRequest("names must be a unique list of secret names", "invalid_import");
+    if (onConflict !== "skip" && onConflict !== "overwrite") throw badRequest("onConflict must be skip or overwrite", "invalid_import");
+    const selected = decoded.filter((s) => names.includes(s.name)).map((item) => ({ ...item, description: this.validateDescription(item.description) }));
+    if (selected.length !== names.length) throw badRequest("Selected names must exist in the export", "invalid_import");
+    for (const item of selected) {
+      this.validateName(item.name); this.validateDescription(item.description);
+      if (!item.value || Buffer.byteLength(item.value) > MAX_VALUE_BYTES) throw badRequest("A selected value is empty or exceeds 16 KB", "invalid_import");
+    }
+    const client = await this.pool.connect();
+    const imported: string[] = []; const skipped: string[] = [];
+    try {
+      await client.query("BEGIN");
+      const rows = await client.query("SELECT name,expose FROM vault_secrets WHERE user_id=$1 FOR UPDATE", [userId]);
+      const existing = new Map(rows.rows.map((r: { name: string; expose: Exposure }) => [r.name, r.expose]));
+      const inserts = selected.filter((item) => !existing.has(item.name));
+      if (existing.size + inserts.length > MAX_SECRETS) throw tooMany("Secret limit reached (100)");
+      for (const item of selected) {
+        if (existing.has(item.name) && onConflict === "skip") { skipped.push(item.name); continue; }
+        const expose = item.expose ?? existing.get(item.name) ?? "tool";
+        await client.query(
+          `INSERT INTO vault_secrets (user_id,name,description,expose,value_enc) VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (user_id,name) DO UPDATE SET description=$3,expose=$4,value_enc=$5,updated_at=now()`,
+          [userId, item.name, item.description, expose, encryptSecret(this.config.encryptionKey, item.value, this.aad(userId, item.name))],
+        );
+        imported.push(item.name);
+      }
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    finally { client.release(); }
+    await Promise.all(imported.map((name) => this.audit(userId, null, name, "import")));
+    return { imported, skipped, secrets: await this.list(userId) };
+  }
+
+  private async decryptTransfer(userId: string, file: unknown, passphrase: string): Promise<TransferSecret[]> {
+    validatePassphrase(passphrase);
+    validateVaultExportFileSize(file);
+    const previous = transferQueues.get(userId) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => { release = resolve; });
+    const queued = previous.then(() => next);
+    transferQueues.set(userId, queued);
+    await previous;
+    const now = Date.now();
+    const recent = (transferAttempts.get(userId) ?? []).filter((at) => now - at < TRANSFER_WINDOW_MS);
+    if (recent.length >= TRANSFER_ATTEMPTS) { release(); if (transferQueues.get(userId) === queued) transferQueues.delete(userId); throw new HttpError(429, "rate_limited", "Too many vault import attempts. Wait a minute and try again."); }
+    transferAttempts.set(userId, [...recent, now]);
+    try {
+      const result = await decryptVaultExport(file, passphrase);
+      transferAttempts.delete(userId);
+      return result;
+    } finally { release(); if (transferQueues.get(userId) === queued) transferQueues.delete(userId); }
   }
 
   /** Every value of the user's vault, only for redacting text before it leaves the server: nothing is used, so nothing is audited. */

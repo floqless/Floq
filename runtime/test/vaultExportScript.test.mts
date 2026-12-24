@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { decryptVaultExport } from "../dist/vaultTransfer.js";
 
 const scriptPath = fileURLToPath(new URL("../../scripts/vault-export.mjs", import.meta.url));
 const passphrase = "test-only transfer passphrase";
@@ -57,11 +58,13 @@ exit 4
   const finished = await terminal(["finish", key, sealed, output], `${passphrase}\n`, dir);
   assert.equal(finished.status, 0, finished.stderr); assert.equal(statSync(output).mode & 0o777, 0o600);
   assert.match(finished.stdout, /(?:^|\r?\n)87 /); assert.ok(names.every((name) => finished.stdout.includes(name)));
-  assert.equal(finished.stdout.includes(bigValue), false); assert.equal(finished.stderr.includes(passphrase), false);
+  assert.equal(finished.stdout.includes(bigValue), false); assert.equal(finished.stdout.includes(passphrase), false); assert.equal(finished.stderr.includes(passphrase), false);
   const verified = await terminal(["--verify", output], `${passphrase}\n`, dir);
   assert.equal(verified.status, 0, verified.stderr); assert.ok(names.every((name) => verified.stdout.includes(name)));
   assert.equal(verified.stdout.includes(bigValue), false); assert.equal(verified.stdout.includes(passphrase), false);
-  assert.equal(JSON.parse(readFileSync(output, "utf8")).format, "floq-vault-export");
+  const scriptFile = JSON.parse(readFileSync(output, "utf8")); assert.equal(scriptFile.format, "floq-vault-export");
+  const runtimeRead = await decryptVaultExport(scriptFile, passphrase);
+  assert.equal(runtimeRead.length, 87); assert.equal(runtimeRead[0].value, bigValue); assert.equal(runtimeRead[0].expose, null);
   assert.equal(readFileSync(output, "utf8").includes(bigValue), false);
   const wrong = await terminal(["finish", key, sealed, join(dir, "wrong.floqvault")], "wrong test passphrase\n", dir);
   assert.notEqual(wrong.status, 0); assert.match(wrong.stdout + wrong.stderr, /wrong passphrase or damaged transfer key/);

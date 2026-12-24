@@ -5,8 +5,9 @@
  *   asleep, and lets git decide about local changes.
  * - session-provider-switch-force: POST .../provider honours {force:true}, which interrupts the agent's current turn.
  * - vault-view: POST /v1/vault/unlock and /v1/vault/:name/view let the owner read a secret after entering their password.
+ * - vault-transfer: passphrase-protected owner vault export and import.
  */
-export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view"];
+export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view", "vault-transfer"];
 
 /** The agent browser in this runtime's image: "available", "disabled" (FLOQ_AGENT_BROWSER=off) or "missing" (image built without it). */
 export type BrowserCapability = "available" | "disabled" | "missing";
