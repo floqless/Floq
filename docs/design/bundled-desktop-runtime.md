@@ -158,7 +158,7 @@ Agents in sandboxes can reach the port (that is how `floq` works) but cannot rea
 
 ### Actions that asked for the password
 
-Today only reading a vault value does (`vaultUnlock.ts`, `/v1/vault/unlock`). **No vault export or import route exists in this code**; if one is added it uses the same gate.
+Today only reading a vault value does (`vaultUnlock.ts`, `/v1/vault/unlock`). Vault export and import routes are being added on branch `floq/2b133357-4c81-4d88-bf35-92cbe66a90f3` and use `VaultUnlock.require`, so the unlock proof below covers them.
 
 In local mode the app asks Windows to verify the person with Windows Hello (PIN, face or fingerprint) through [`IUserConsentVerifierInterop`](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync), the desktop form of [`UserConsentVerifier`](https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.ui.userconsentverifier). It is a Rust command using the `windows` crate Tauri already depends on; reliability inside the Tauri window is **[unverified]**. Only after success does Rust sign `HMAC(secret, "floq-vault-v1" | nonce | session id)`, which `/v1/vault/unlock` accepts instead of a password for the usual 5 minutes. A compromised webview therefore cannot skip the prompt.
 
