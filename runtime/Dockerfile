@@ -18,7 +18,8 @@ COPY scripts/trim-image.sh ./scripts/trim-image.sh
 # --build-arg WITHOUT_LOCAL_EMBEDDINGS=1 leaves out the optional local embedding stack (@huggingface/transformers + onnxruntime, ~hundreds of MB);
 # memory then needs FLOQ_EMBEDDINGS=openai or off (full-text search). Default: keep it.
 ARG WITHOUT_LOCAL_EMBEDDINGS=0
-RUN DATABASE_URL=postgresql://127.0.0.1:5432/floq npm run build && npm prune --omit=dev \
+RUN sed -i 's/\r$//' scripts/trim-image.sh \
+    && DATABASE_URL=postgresql://127.0.0.1:5432/floq npm run build && npm prune --omit=dev \
     && if [ "$WITHOUT_LOCAL_EMBEDDINGS" = "1" ]; then rm -rf node_modules/@huggingface node_modules/onnxruntime-node node_modules/onnxruntime-web node_modules/onnxruntime-common; fi \
     && sh scripts/trim-image.sh node-modules node_modules "$WITHOUT_LOCAL_EMBEDDINGS"
 
@@ -67,7 +68,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-yaml python3-pymysql python3-psycopg2 default-mysql-client postgresql-client \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0 opencode-ai@1.19.5 \
-    && sh /tmp/trim-image.sh opencode /usr/local/lib/node_modules && rm /tmp/trim-image.sh \
+    && sed -i 's/\r$//' /tmp/trim-image.sh && sh /tmp/trim-image.sh opencode /usr/local/lib/node_modules && rm /tmp/trim-image.sh \
     && npm cache clean --force
 # Agent browser, layer 1: only the shared libraries the full chrome binary links against (ldd; adds libcups2, libcairo2, libpango to the shell's set) + fontconfig + fonts.
 # xvfb: floq-browserd runs Chromium HEADFUL on a private virtual display (no HeadlessChrome UA); without it the daemon falls back to --headless=new. No GTK.
