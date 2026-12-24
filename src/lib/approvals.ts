@@ -28,6 +28,8 @@ let state: State = EMPTY;
 let promptOpen = false;
 /** Requests this window is answering: the runtime's own "resolved" frame can arrive before its reply, and is not news. */
 const answering = new Set<string>();
+/** What was heard about them meanwhile. It counts if the answer fails: the request is then over, not open again. */
+const endedMeanwhile = new Map<string, "expired" | "answered">();
 const listeners = new Set<() => void>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const EXPIRED_VISIBLE_MS = 5000;
@@ -71,22 +73,32 @@ export function removeApproval(id: string) {
 
 /** The request ended, and not by an answer from this window. On screen it stays, without Allow, until the user moves on; otherwise it leaves. */
 export function endApproval(id: string, how: "expired" | "answered") {
-  if (answering.has(id) || !state.items.some((item) => item.approval.id === id && item.state === "pending")) return;
+  if (!state.items.some((item) => item.approval.id === id && item.state === "pending")) return;
+  if (answering.has(id)) { endedMeanwhile.set(id, how); return; }
   clearTimer(id);
   const onScreen = promptOpen && state.shownId === id;
   if (how === "answered" && !onScreen) { removeApproval(id); return; }
   set({ ...state, items: state.items.map((item) => (item.approval.id === id ? { ...item, state: how } : item)) });
-  if (!onScreen) timers.set(id, setTimeout(() => removeApproval(id), EXPIRED_VISIBLE_MS));
+  // The user may have opened it by then: what is on screen leaves only when they move on.
+  if (!onScreen) timers.set(id, setTimeout(() => { if (!promptOpen || state.shownId !== id) removeApproval(id); }, EXPIRED_VISIBLE_MS));
 }
 
-/** Around an answer sent from the dialog. */
-export function setAnswering(id: string, on: boolean) { if (on) answering.add(id); else answering.delete(id); }
+/** Before an answer is sent from the dialog. Always followed by settleAnswer. */
+export function beginAnswer(id: string) { answering.add(id); }
+/** The runtime took the answer (`outcome`), or did not. */
+export function settleAnswer(id: string, outcome?: "allowed" | "denied") {
+  const ended = endedMeanwhile.get(id);
+  answering.delete(id); endedMeanwhile.delete(id);
+  if (outcome) markApprovalOutcome(id, outcome);
+  else if (ended) endApproval(id, ended);
+}
+const isOver = (item: ApprovalItem | undefined) => item?.state === "expired" || item?.state === "answered";
 
 /** ApprovalHost reports whether the dialog is on screen. An ended request has been seen once it closes. */
 export function setPromptOpen(open: boolean) {
   promptOpen = open;
   const shown = state.items.find((item) => item.approval.id === state.shownId);
-  if (!open && (shown?.state === "expired" || shown?.state === "answered")) removeApproval(shown.approval.id);
+  if (!open && shown && isOver(shown)) removeApproval(shown.approval.id);
 }
 
 /** The user answered: show the outcome briefly, then drop it. */
@@ -115,9 +127,19 @@ export function reopenApprovals() {
   const shown = state.items.find((item) => item.approval.id === state.shownId);
   set({ ...state, deferred: false, manual: true, shownId: shown?.state === "pending" ? state.shownId : nextId(state.items) });
 }
-/** The user picked this request. */
+/** The user moves to this request. One that has ended was seen by then, and leaves. */
 export function selectApproval(id: string) {
-  if (state.items.some((item) => item.approval.id === id)) set({ ...state, shownId: id });
+  if (id === state.shownId || !state.items.some((item) => item.approval.id === id)) return;
+  const left = state.items.find((item) => item.approval.id === state.shownId);
+  if (left && isOver(left)) clearTimer(left.approval.id);
+  set({ ...state, items: isOver(left) ? state.items.filter((item) => item !== left) : state.items, shownId: id });
+}
+/** Opens the dialog on exactly this request. False when it is gone: another one must not open in its place. */
+export function reviewApproval(id: string): boolean {
+  if (!state.items.some((item) => item.approval.id === id)) return false;
+  selectApproval(id);
+  set({ ...state, deferred: false, manual: true });
+  return true;
 }
 
 // ---- attention: taskbar flash while the window is in the background ----
@@ -193,7 +215,7 @@ export function useApprovalSync(client: RuntimeClient | null) {
       window.removeEventListener("focus", onFocus);
       ws?.close();
       for (const id of [...timers.keys()]) clearTimer(id);
-      answering.clear();
+      answering.clear(); endedMeanwhile.clear();
       set(EMPTY);
     };
   }, [client]);

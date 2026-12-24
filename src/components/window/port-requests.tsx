@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useActiveForwardSession } from "@/components/window/manual-forward-form";
 import { portForwardingSupported, startForward, stopForward, usePortForwarding } from "@/lib/port-forwarding";
 import { createAnswerGuard } from "@/lib/answer-guard";
-import { dismissPortRequest, endPortRequest, removePortRequest, reopenPortRequest, setAnsweringPort, usePortRequestSync, usePortRequests, useShownPortRequest, type PortRequestItem } from "@/lib/port-requests";
+import { dismissPortRequest, endPortRequest, removePortRequest, reopenPortRequest, beginPortAnswer, settlePortAnswer, usePortRequestSync, usePortRequests, useShownPortRequest, type PortRequestItem } from "@/lib/port-requests";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
 
@@ -92,7 +92,7 @@ export function PortRequestCard({ item, client, place = "", autoFocusDeny = fals
     if (!client || busy || ended || !guard.take(guardKey)) return;
     setBusy(decision);
     setError(null);
-    setAnsweringPort(request.id, true);
+    beginPortAnswer(request.id);
     try {
       if (decision === "deny") {
         await client.resolvePortRequest(request.id, { decision: "deny" });
@@ -116,13 +116,13 @@ export function PortRequestCard({ item, client, place = "", autoFocusDeny = fals
         await client.resolvePortRequest(request.id, { decision: "allow" });
       } catch {
         // The runtime already ended the request (timeout, agent gone): undo what we opened.
-        setAnsweringPort(request.id, false);
         try {
           if (opened) await stopForward(request.port);
           setError(alreadyHere ? "This request had already ended." : `This request had already ended, so port ${request.port} was closed again.`);
         } catch (failure) {
           setError(`This request had already ended, but port ${request.port} could not be closed and may still be open. Stop it from Network in the footer. ${errorMessage(failure)}`);
         }
+        settlePortAnswer(request.id);
         endPortRequest(request.id, "answered");
         return;
       }
@@ -132,9 +132,12 @@ export function PortRequestCard({ item, client, place = "", autoFocusDeny = fals
         description: "Open it in a browser on this computer.",
       });
     } catch (failure) {
-      setError(errorMessage(failure));
+      settlePortAnswer(request.id);
+      // Only the runtime's "no such request" means that it is over; after any other failure it can be answered again.
+      if (/not found|no longer pending|404|409/i.test(errorMessage(failure))) endPortRequest(request.id, "answered");
+      else setError(errorMessage(failure));
     } finally {
-      setAnsweringPort(request.id, false);
+      settlePortAnswer(request.id);
       guard.release(guardKey);
       setBusy(null);
     }

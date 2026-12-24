@@ -13,7 +13,7 @@ import {
 } from "@/lib/approval-format";
 import { createAnswerGuard } from "@/lib/answer-guard";
 import {
-  deferApprovals, endApproval, markApprovalOutcome, pendingCount, removeApproval, reopenApprovals, selectApproval, setAnswering, setPromptOpen, sortedItems, useApprovalState, useApprovalSync, type ApprovalItem,
+  deferApprovals, endApproval, pendingCount, removeApproval, reopenApprovals, selectApproval, beginAnswer, settleAnswer, setPromptOpen, sortedItems, useApprovalState, useApprovalSync, type ApprovalItem,
 } from "@/lib/approvals";
 import type { ApprovalAgentRef } from "@/lib/runtime/types";
 import { useRuntime, errorMessage } from "@/lib/runtime/store";
@@ -262,13 +262,12 @@ export function ApprovalHost({ suppressed = false }: { suppressed?: boolean }) {
     if (!guard.take(id)) return;
     setBusy({ id, decision });
     setError(null);
-    setAnswering(id, true);
+    beginAnswer(id);
     try {
       await client.resolveApproval(id, decision);
-      setAnswering(id, false);
-      markApprovalOutcome(id, decision === "allow" ? "allowed" : "denied");
+      settleAnswer(id, decision === "allow" ? "allowed" : "denied");
     } catch (failure) {
-      setAnswering(id, false);
+      settleAnswer(id);
       guard.release(id);
       if (/not found|no longer pending|404|409/i.test(errorMessage(failure))) endApproval(id, "answered");
       else setError({ id, text: errorMessage(failure) });

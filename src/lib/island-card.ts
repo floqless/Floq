@@ -1,5 +1,5 @@
 /** Which card the island shows. Pure and React free: runs under plain node tests. */
-import type { AttentionGroup } from './island-contract';
+import { EMPTY_DEFER_MS, type AttentionGroup } from './island-contract.ts';
 
 /** A request that ended elsewhere stays this long, without its buttons, before the next one takes its place. */
 export const ENDED_CARD_MS = 2500;
@@ -7,6 +7,9 @@ export const ENDED_CARD_MS = 2500;
 interface Card { id: string; kind: string }
 /** Something an agent waits for. A notification that goes away needs no explanation. */
 const isRequest = (card: Card) => card.kind !== 'notification';
+
+/** How long the last content of a queue stays once it is empty. A request needs time to say that it ended. */
+export const emptyHoldMs = (items: readonly { kind: string }[]): number => (items.some(i => i.kind !== 'notification') ? ENDED_CARD_MS + 200 : EMPTY_DEFER_MS);
 
 /** The group on screen. While the island is open it is the group of the card being read, whatever arrives in the other one. */
 export function chooseGroup(groups: Record<AttentionGroup, readonly Card[]>, selected: AttentionGroup, open: boolean, heldId: string | undefined): AttentionGroup {

@@ -150,8 +150,35 @@ test("approvals: a double click answers one request once", async () => {
 
 test("approvals: the runtime's own frame before its reply is not reported as answered elsewhere", async () => {
   const ui = await approvals(ask("a", 1));
-  ui.store.setAnswering("a", true); ui.resolve("a", "granted"); assert.equal(ui.state(), "pending");
-  ui.store.setAnswering("a", false); ui.do(() => ui.store.markApprovalOutcome("a", "allowed")); assert.equal(ui.state(), "allowed");
+  ui.store.beginAnswer("a"); ui.resolve("a", "granted"); assert.equal(ui.state(), "pending");
+  ui.do(() => ui.store.settleAnswer("a", "allowed")); assert.equal(ui.state(), "allowed");
+});
+
+test("approvals: an answer that fails after the request ended leaves it ended", async () => {
+  const remote = await approvals(ask("a", 1));
+  remote.store.beginAnswer("a"); remote.resolve("a", "denied");
+  remote.do(() => remote.store.settleAnswer("a")); assert.equal(remote.state(), "answered");
+  const late = await approvals(ask("a", 1, 3000));
+  late.store.beginAnswer("a"); await late.tick(4000); assert.equal(late.state(), "pending");
+  late.do(() => late.store.settleAnswer("a")); assert.equal(late.state(), "expired");
+  const open = await approvals(ask("a", 1));
+  open.store.beginAnswer("a"); open.do(() => open.store.settleAnswer("a")); assert.equal(open.state(), "pending", "otherwise it can be tried again");
+});
+
+test("approvals: Review of a request that is gone opens nothing else", async () => {
+  const ui = await approvals(ask("a", 1), ask("b", 2));
+  ui.do(() => ui.store.deferApprovals()); ui.resolve("b", "granted");
+  let opened = true; ui.do(() => { opened = ui.store.reviewApproval("b"); });
+  assert.equal(opened, false); assert.equal(ui.id(), undefined);
+  ui.do(() => { opened = ui.store.reviewApproval("a"); }); assert.equal(opened, true); assert.equal(ui.id(), "a");
+});
+
+test("approvals: an ended one the user opened stays until they move on, then leaves", async () => {
+  const ui = await approvals(ask("a", 1, 3000), ask("b", 2));
+  await ui.tick(3500); assert.equal(ui.id(), "b");
+  ui.do(() => ui.store.selectApproval("a")); assert.equal(ui.state(), "expired");
+  await ui.tick(9000); assert.equal(ui.id(), "a");
+  ui.do(() => ui.store.selectApproval("b")); assert.equal(ui.store.useApprovalState().items.length, 1);
 });
 
 const port = (id: string, remainingMs = LONG) => ({ id, sessionId: "s", agentName: id, port: 5173, protocol: "http", purpose: "", privileged: false, remainingMs, timeoutMs: LONG });
@@ -182,6 +209,14 @@ test("ports: arrivals and answers elsewhere never replace the one in the dialog"
   ui.store.removePortRequest("a"); assert.equal(ui.id(), "b");
   ui.store.dismissPortRequest("b"); assert.equal(ui.id(), undefined);
   ui.arrive(port("c")); assert.equal(ui.id(), "c"); assert.equal(ui.store.usePortRequests().length, 2);
+});
+
+test("ports: an answer that fails after the request ended leaves it ended", async () => {
+  const ui = await ports(port("a"), port("b", 3000));
+  ui.store.beginPortAnswer("a"); ui.resolve("a", "denied"); assert.equal(ui.state(), "pending");
+  ui.store.settlePortAnswer("a"); assert.equal(ui.state(), "answered");
+  ui.store.removePortRequest("a"); assert.equal(ui.id(), "b");
+  ui.store.beginPortAnswer("b"); await ui.tick(4000); ui.store.settlePortAnswer("b"); assert.equal(ui.state(), "expired");
 });
 
 test("the guard: a new key re-arms it, a failed answer can be tried again", () => {

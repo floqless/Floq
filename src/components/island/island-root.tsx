@@ -309,7 +309,12 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
     if (!id || !snapshot) return;
     if (snapshot.busy.includes(id)) { sawBusy.current = true; return; }
     if (snapshot.error) { submitting.current = null; sawBusy.current = false; pendingOutcome.current = null; setSubmission(null); return; }
-    if (sawBusy.current || !snapshot.items.some(item => item.id === id)) {
+    if (!sawBusy.current && (snapshot.gone || !snapshot.items.some(item => item.id === id))) {
+      // It ended before the main window took the answer: that is not our result to report. The card says that it ended.
+      submitting.current = null; pendingOutcome.current = null; setSubmission(null);
+      return;
+    }
+    if (sawBusy.current) {
       submitting.current = null; sawBusy.current = false;
       const completed = pendingOutcome.current;
       pendingOutcome.current = null;

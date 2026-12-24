@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { chooseCard, chooseGroup } from '../src/lib/island-card.ts';
+import { chooseCard, chooseGroup, emptyHoldMs, ENDED_CARD_MS } from '../src/lib/island-card.ts';
 import { deferEmptySnapshot, EMPTY_DEFER_MS, orderAttention, type IslandSnapshot } from '../src/lib/island-contract.ts';
 
 type Item = { id: string; kind: string; createdAt: string };
@@ -81,6 +81,19 @@ test('the last request: the content kept on screen after the queue emptied is en
   assert.equal(kept.items.length, 1); assert.equal(kept.gone, true);
   assert.equal(deferEmptySnapshot(snapshot([approval('a')]), snapshot([], false), null, 0).snapshot.gone, undefined, 'a lost connection does not mean it ended');
   assert.equal(deferEmptySnapshot(kept, snapshot([]), 0, EMPTY_DEFER_MS).snapshot.gone, undefined);
+});
+
+test('the last request has its full time to say that it ended', () => {
+  assert.ok(emptyHoldMs([note('n'), approval('a')]) > ENDED_CARD_MS);
+  assert.equal(emptyHoldMs([note('n')]), EMPTY_DEFER_MS);
+});
+
+test('the main window sends nothing for a request that is only kept on screen, and the island does not report it as answered', () => {
+  const read = (name: string) => readFileSync(new URL(`../src/components/island/${name}`, import.meta.url), 'utf8');
+  const bridge = read('main-bridge.tsx');
+  const refused = bridge.indexOf('latest.current.gone) { setError('), sent = bridge.indexOf('client.resolveApproval(');
+  assert.ok(refused > 0 && refused < sent);
+  assert.match(read('island-root.tsx'), /if \(!sawBusy\.current && \(snapshot\.gone \|\| [^\n]+\n[^\n]+\n\s+submitting\.current = null; pendingOutcome\.current = null; setSubmission\(null\);\n\s+return;/);
 });
 
 test('the open group stays, whatever arrives in the other', () => {
