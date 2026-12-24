@@ -1,5 +1,6 @@
 #!/bin/sh
-# Run as root inside the booted root filesystem: hardening.sh. An agent sandbox must not open AF_VSOCK or AF_ALG, and the
+# Run as root inside the booted root filesystem: hardening.sh. An agent sandbox must not open AF_VSOCK or AF_ALG, must
+# have its own network that reaches only the runtime's port of this machine, and the
 # runtime must hold the compose capability set. Every check is repeated with each of the two locks alone.
 # All checks run even after one failed; the exit status says whether any did.
 set -u
@@ -59,6 +60,11 @@ assert r["unix"] == 0, "AF_UNIX must work"
 assert r["alg"] in errnos and r["vsock"] in errnos, "AF_ALG/AF_VSOCK not blocked"
 assert r["uid"] == 29999 and r["capEff"] == 0 and r["noNewPrivs"] == 1, "not an agent sandbox"
 assert r["visible"] == [], "the sandbox sees %s" % r["visible"]
+net = r["net"]
+assert net["namespace"], "the sandbox shares the network of the machine"
+assert net["runtime"], "the sandbox cannot reach the runtime on its gateway"
+assert net["dns"] == "ok" and net["https"] == "ok", "the sandbox is cut off: DNS %s, HTTPS %s" % (net["dns"], net["https"])
+assert net["leaks"] == [], "the sandbox reaches %s" % net["leaks"]
 ' "$errnos"; then pass "$name"; else fail "$name"; fi
 }
 

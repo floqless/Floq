@@ -60,6 +60,8 @@ check "/healthz answers" wait_for inside curl -fsS http://127.0.0.1:8787/healthz
 inside mkdir -p /opt/floq-test || true
 docker cp "$here/." "$name:/opt/floq-test" || true
 check "sandbox hardening" inside sh /opt/floq-test/hardening.sh
+check "floq-storage.target is active" inside systemctl is-active floq-storage.target
+check "update, rollback and recovery" inside sh /opt/floq-test/payload.sh
 # The trimmed native modules still load: a terminal and the CPU embedding backend.
 check "node-pty spawns" docker exec -w /app "$name" timeout 30 node -e 'require("node-pty").spawn("true", [], {}).onExit(e => process.exit(e.exitCode))'
 check "onnxruntime has its CPU backend" docker exec -w /app "$name" node -e 'const o = require("onnxruntime-node"); if (!o.listSupportedBackends().some(b => b.name === "cpu")) process.exit(1)'
