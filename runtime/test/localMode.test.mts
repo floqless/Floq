@@ -428,3 +428,10 @@ test("server mode: no local routes, no capability, any Host, sign-in still serve
   assert.equal(otherAuth.options.emailAndPassword.enabled, true);
   assert.equal(otherAuth.options.session.expiresIn, 60 * 60 * 24 * 7);
 });
+
+test("fixed HMAC vectors shared with the Rust desktop side", () => {
+  const fixed = Buffer.from("0123456789abcdef0123456789abcdef", "utf8");
+  assert.equal(localProof(fixed, PROOF_LABELS.health, "nonce-1"), "13c3547ed399621900a69737abed530242d7890ef31932eaac6866e1dad2eea3");
+  assert.equal(localProof(fixed, PROOF_LABELS.session, "nonce-1"), "4172e7fe3b45626c3e4acb6b9220a17b0328a298b9ad46ca9bb0ae1a4e1be593");
+  assert.equal(localProof(fixed, PROOF_LABELS.vault, "nonce-1", "export"), "4046e86dc15aab605114f8a43b1d9977098ce6bf05b8a97527d941f0d1c2657b");
+});
