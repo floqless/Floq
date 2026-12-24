@@ -264,7 +264,7 @@ export default function SkillsPage() {
 
   return <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-5 p-5 md:gap-6 md:p-8">
     <header className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0"><h1 className="page-heading mt-1 font-semibold tracking-tight">Skills</h1><p className="mt-1 max-w-2xl text-sm text-muted-foreground">Review installed skills and MCP servers, add a skill to one project, or install an MCP server.</p></div>
+      <div className="min-w-0"><h1 className="page-heading mt-1 font-semibold tracking-tight">Skills &amp; MCP</h1><p className="mt-1 max-w-2xl text-sm text-muted-foreground">Review installed skills and MCP servers, add a skill to one project, or install an MCP server.</p></div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">{refreshButton}{tab === "mcps"
         ? <Button shimmer onClick={() => setMcpAddOpen(true)}><IconPlus />Add MCP server</Button>
         : <Button shimmer disabled={projects.length === 0} title={projects.length === 0 ? "Add or import a project first" : undefined} onClick={() => { clearForm(); setAddProjectId(project?.id ?? activeProjectId ?? ""); setAddOpen(true); }}><IconPlus />Add skill</Button>}</div>
