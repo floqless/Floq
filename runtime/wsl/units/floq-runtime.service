@@ -9,7 +9,12 @@ AssertPathExists=/run/floq/env
 WorkingDirectory=/app
 EnvironmentFile=/etc/floq/runtime.env
 EnvironmentFile=/run/floq/env
-ExecStart=/bin/sh -c './node_modules/.bin/prisma migrate deploy && exec node dist/index.js'
+# Same capability set as cap_add in runtime/docker-compose.yml.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SYS_CHROOT
+# vsock is how a WSL guest reaches Windows. floq-seccomp blocks these too; this is the second lock.
+RestrictAddressFamilies=~AF_VSOCK AF_ALG
+# The syscall filter Docker applies to the server's container; agents inherit it.
+ExecStart=/usr/local/bin/floq-seccomp /etc/floq/seccomp.json -- /bin/sh -c './node_modules/.bin/prisma migrate deploy && exec node dist/index.js'
 KillMode=mixed
 TimeoutStopSec=30
 Restart=on-failure

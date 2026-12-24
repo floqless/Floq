@@ -1,0 +1,168 @@
+#!/usr/bin/python3
+"""floq-seccomp PROFILE -- COMMAND...: apply a Docker seccomp profile to this process, then exec COMMAND.
+
+Outside Docker nothing loads runtime/seccomp-floq.json, and systemd's SystemCallFilter= cannot express its argument
+filters (socket families, personality). This loads the same file with libseccomp, with Docker's rules for
+includes/excludes. Capabilities are read from this process, so CapabilityBoundingSet= selects the same rules
+cap_add does in the compose file. Any failure exits without running COMMAND.
+One difference from runc: a syscall newer than the profile returns defaultErrnoRet, not ENOSYS.
+"""
+import ctypes
+import json
+import os
+import platform
+import sys
+
+ALLOW = 0x7FFF0000
+ERRNO = 0x00050000
+CTL_NNP = 3
+NR_SCMP_ERROR = -1
+OPS = {"SCMP_CMP_NE": 1, "SCMP_CMP_LT": 2, "SCMP_CMP_LE": 3, "SCMP_CMP_EQ": 4, "SCMP_CMP_GE": 5, "SCMP_CMP_GT": 6, "SCMP_CMP_MASKED_EQ": 7}
+ARCHES = {
+    "SCMP_ARCH_X86": 0x40000003, "SCMP_ARCH_X86_64": 0xC000003E, "SCMP_ARCH_X32": 0x4000003E,
+    "SCMP_ARCH_ARM": 0x40000028, "SCMP_ARCH_AARCH64": 0xC00000B7,
+}
+NATIVE = {"x86_64": ("SCMP_ARCH_X86_64", "amd64"), "aarch64": ("SCMP_ARCH_AARCH64", "arm64")}
+# Syscalls newer than bookworm's libseccomp 2.5.4. Without a number they would silently stay denied.
+NEWER = {
+    "cachestat": 451, "fchmodat2": 452, "map_shadow_stack": 453, "futex_wake": 454, "futex_wait": 455,
+    "futex_requeue": 456, "statmount": 457, "listmount": 458, "lsm_get_self_attr": 459, "lsm_set_self_attr": 460,
+    "lsm_list_modules": 461, "mseal": 462, "setxattrat": 463, "getxattrat": 464, "listxattrat": 465,
+    "removexattrat": 466,
+}
+NEWER_X86_64 = {"uretprobe": 335}
+UNNUMBERED = {"riscv_hwprobe"}  # listed unconditionally, exists on riscv64 only
+CAP_NAMES = {
+    "CAP_CHOWN": 0, "CAP_DAC_OVERRIDE": 1, "CAP_DAC_READ_SEARCH": 2, "CAP_FOWNER": 3, "CAP_SETGID": 6, "CAP_SETUID": 7,
+    "CAP_SETPCAP": 8, "CAP_NET_ADMIN": 12, "CAP_SYS_MODULE": 16, "CAP_SYS_RAWIO": 17, "CAP_SYS_CHROOT": 18,
+    "CAP_SYS_PTRACE": 19, "CAP_SYS_PACCT": 20, "CAP_SYS_ADMIN": 21, "CAP_SYS_BOOT": 22, "CAP_SYS_NICE": 23,
+    "CAP_SYS_TIME": 25, "CAP_SYS_TTY_CONFIG": 26, "CAP_SYSLOG": 34, "CAP_PERFMON": 38, "CAP_BPF": 39,
+}
+
+
+class Arg(ctypes.Structure):
+    _fields_ = [("arg", ctypes.c_uint), ("op", ctypes.c_int), ("a", ctypes.c_uint64), ("b", ctypes.c_uint64)]
+
+
+def die(message):
+    sys.stderr.write("floq-seccomp: %s\n" % message)
+    sys.exit(70)
+
+
+def effective_caps():
+    with open("/proc/self/status") as status:
+        for line in status:
+            if line.startswith("CapEff:"):
+                mask = int(line.split()[1], 16)
+                return {name for name, bit in CAP_NAMES.items() if mask >> bit & 1}
+    die("cannot read CapEff")
+
+
+def applies(rule, caps, arch, kernel):
+    include, exclude = rule.get("includes") or {}, rule.get("excludes") or {}
+    unknown = (set(include) | set(exclude)) - {"caps", "arches", "minKernel"}
+    if unknown:
+        die("unsupported rule condition: %s" % ", ".join(sorted(unknown)))
+    if any(cap not in caps for cap in include.get("caps", [])) or any(cap in caps for cap in exclude.get("caps", [])):
+        return False
+    if ("arches" in include and arch not in include["arches"]) or arch in exclude.get("arches", []):
+        return False
+    if "minKernel" in include and kernel < tuple(int(part) for part in include["minKernel"].split(".")):
+        return False
+    return "minKernel" not in exclude
+
+
+def load(path):
+    with open(path) as handle:
+        profile = json.load(handle)
+    if platform.machine() not in NATIVE:
+        die("unsupported machine " + platform.machine())
+    native, arch = NATIVE[platform.machine()]
+    kernel = tuple(int(part) for part in platform.release().split("-")[0].split(".")[:2])
+    caps = effective_caps()
+
+    lib = ctypes.CDLL("libseccomp.so.2")
+    lib.seccomp_init.restype = ctypes.c_void_p
+    lib.seccomp_init.argtypes = [ctypes.c_uint32]
+    lib.seccomp_arch_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.seccomp_arch_remove.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.seccomp_merge.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    lib.seccomp_attr_set.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
+    lib.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
+    lib.seccomp_rule_add_array.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint, ctypes.POINTER(Arg)]
+    lib.seccomp_load.argtypes = [ctypes.c_void_p]
+
+    def action(name, errno_ret):
+        if name == "SCMP_ACT_ALLOW":
+            return ALLOW
+        if name == "SCMP_ACT_ERRNO":
+            return ERRNO | (errno_ret if errno_ret is not None else 1)
+        die("unsupported action " + name)
+
+    default = action(profile["defaultAction"], profile.get("defaultErrnoRet"))
+
+    def new_context():
+        context = lib.seccomp_init(default)
+        if not context:
+            die("seccomp_init failed")
+        # Docker does not set no_new_privs on the container. Without CAP_SYS_ADMIN the kernel requires it.
+        if "CAP_SYS_ADMIN" in caps and lib.seccomp_attr_set(context, CTL_NNP, 0) != 0:
+            die("cannot clear no_new_privs attribute")
+        return context
+
+    # libseccomp 2.5.4 cannot translate a bare syscall number to another architecture, so the 32-bit ABIs get their own
+    # context (without the few syscalls in NEWER, which stay denied there) that is merged into the native one.
+    context = new_context()
+    subs = [sub for entry in profile.get("archMap", []) if entry["architecture"] == native
+            for sub in entry.get("subArchitectures") or []]
+    compat = new_context() if subs else None
+    if compat:
+        for sub in subs:
+            if lib.seccomp_arch_add(compat, ARCHES[sub]) != 0:
+                die("cannot add architecture " + sub)
+        if lib.seccomp_arch_remove(compat, ARCHES[native]) != 0:
+            die("cannot remove the native architecture from the 32-bit filter")
+
+    for rule in profile["syscalls"]:
+        if not applies(rule, caps, arch, kernel):
+            continue
+        verdict = action(rule["action"], rule.get("errnoRet"))
+        if verdict == default:
+            continue
+        args = [Arg(a["index"], OPS[a["op"]], a["value"], a.get("valueTwo", 0)) for a in rule.get("args") or []]
+        array = (Arg * len(args))(*args)
+        for name in rule["names"]:
+            number = lib.seccomp_syscall_resolve_name(name.encode())
+            targets = [context, compat] if compat else [context]
+            if number == NR_SCMP_ERROR:
+                if name in UNNUMBERED:
+                    continue
+                number = NEWER.get(name, NEWER_X86_64.get(name) if arch == "amd64" else None)
+                if number is None:
+                    if name in NEWER_X86_64:
+                        continue
+                    die("unknown syscall %s: add its number to NEWER" % name)
+                targets = [context]
+            for target in targets:
+                result = lib.seccomp_rule_add_array(target, verdict, number, len(args), array)
+                if result not in (0, -17):  # -EEXIST: the profile lists a few syscalls twice
+                    die("cannot add rule for %s: error %d" % (name, result))
+    if compat and lib.seccomp_merge(context, compat) != 0:
+        die("cannot merge the 32-bit filter")
+    result = lib.seccomp_load(context)
+    if result != 0:
+        die("seccomp_load failed: error %d" % result)
+
+
+def main():
+    if len(sys.argv) < 4 or sys.argv[2] != "--":
+        die("usage: floq-seccomp PROFILE -- COMMAND [ARG...]")
+    try:
+        load(sys.argv[1])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        die("%s: %s" % (type(error).__name__, error))
+    os.execvp(sys.argv[3], sys.argv[3:])
+
+
+if __name__ == "__main__":
+    main()

@@ -343,15 +343,16 @@ RUN set -eu; \
     cd /; rm -rf /tmp/pg /var/lib/apt/lists/*; \
     rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem
 COPY wsl/etc/runtime.env wsl/etc/data.env wsl/etc/postgresql.conf wsl/etc/pg_hba.conf wsl/etc/pg_ident.conf /etc/floq/
+COPY seccomp-floq.json /etc/floq/seccomp.json
 COPY wsl/etc/wsl.conf wsl/etc/wsl-distribution.conf /etc/
 COPY wsl/etc/journald.conf /etc/systemd/journald.conf.d/floq.conf
 COPY wsl/units/ /etc/systemd/system/
-COPY wsl/floq-secrets /usr/local/bin/
+COPY wsl/floq-seccomp wsl/floq-secrets /usr/local/bin/
 COPY wsl/floq-data wsl/floq-postgres-setup /usr/local/lib/floq/
 RUN set -eu; \
     cd /etc; \
-    sed -i 's/\r$//' floq/*.env floq/*.conf wsl.conf wsl-distribution.conf systemd/system/floq-* /usr/local/bin/floq-secrets /usr/local/lib/floq/*; \
-    chmod 755 /usr/local/bin/floq-secrets /usr/local/lib/floq/*; \
+    sed -i 's/\r$//' floq/*.env floq/*.conf wsl.conf wsl-distribution.conf systemd/system/floq-* /usr/local/bin/floq-seccomp /usr/local/bin/floq-secrets /usr/local/lib/floq/*; \
+    chmod 755 /usr/local/bin/floq-seccomp /usr/local/bin/floq-secrets /usr/local/lib/floq/*; \
     chmod 644 floq/* wsl.conf wsl-distribution.conf; \
     systemctl enable floq-data.service floq-postgres.service; \
     systemctl set-default multi-user.target; \
