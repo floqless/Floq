@@ -6,6 +6,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+/** sleep_reason of an agent that starts when memory frees up. */
+export const WAITING_FOR_MEMORY = "waiting-for-memory";
 export const GiB = 1024 ** 3;
 export const RESERVE_BYTES = GiB / 4;
 export const ESTIMATE_BYTES = { start: GiB / 2, floor: 0.3 * GiB, ceiling: 1.5 * GiB };
@@ -255,6 +257,17 @@ export class MemoryAdmission {
 
   get queuedCount(): number {
     return this.queue.length;
+  }
+
+  /** The user's places in the queue, for the UI. */
+  waiting(userId: string): Array<{ id: string; position: number }> {
+    return this.ordered().flatMap((start, index) => (start.userId === userId ? [{ id: start.id, position: index + 1 }] : []));
+  }
+
+  /** The user's home was locked or the account signed out: nothing of theirs can start. */
+  cancelUser(userId: string): void {
+    this.queue = this.queue.filter((start) => start.userId !== userId);
+    this.disarm();
   }
 
   cancel(id: string): boolean {

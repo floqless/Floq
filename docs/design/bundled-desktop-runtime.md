@@ -273,6 +273,15 @@ Two changes will lower this, and the figure stays at 0.5 GB until they are measu
 - **Admission is by free memory, never by a fixed count.** Start or wake an agent only if `MemAvailable` in the VM covers the per-agent estimate (0.5 GB until measured) plus a 0.25 GB reserve; the estimate should follow the measured size of running agents. Otherwise first put the longest-idle agents to sleep, then queue the start and say why. Pressure (`/proc/pressure/memory`, `CONFIG_PSI=y`) also holds new starts. `FLOQ_MAX_SESSIONS` (default 256) stays only as a runaway guard.
 - The browser keeps its existing idle timer; desktop uses a short one.
 
+#### Wire format (runtime)
+
+- `FLOQ_MEMORY_ADMISSION`: on by default in local mode, off on servers. Off, nothing is read, queued or put to sleep.
+- `GET /v1/capacity` returns `{ "agents": number | "unknown", "waiting": [{ "id": string, "position": number }] }`. `agents` is how many more fit now, capped by `FLOQ_MAX_SESSIONS`; `"unknown"` when memory cannot be read or admission is off. `waiting` lists only the caller's queued sessions, positions counted over the whole queue from 1.
+- A queued create or resume answers with the normal session object: `state: "sleeping"`, `sleepReason: "waiting-for-memory"`. It starts by itself; the client must not retry. `POST /v1/sessions/:id/sleep` or deleting the session takes it out of the queue. A start that fails later gets `sleepReason: "start-failed"` and a notification. An agent put to sleep to make room has `sleepReason: "memory-pressure"`.
+- Recruit and orchestrator spawn answer `state: "queued"` with a `note`.
+- A full queue (64) answers 429.
+- The queue is in memory: a runtime restart drops it, including the first prompt of an agent that had not started yet.
+
 ### Machine size
 
 With the WSL default the VM gets half of Windows RAM. The counts are arithmetic on the targets above (idle stack 0.7 GB, 0.5 GB per agent, 0.25 GB reserve), **not measurements and not limits**: admission reads free memory at run time.

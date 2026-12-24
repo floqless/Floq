@@ -129,6 +129,8 @@ export interface Config {
   allowedOrigins: string[];
   /** FLOQ_LOCAL_MODE (desktop only): no user account, see localMode.ts. Null/absent = server mode. */
   localMode?: LocalModeConfig | null;
+  /** FLOQ_MEMORY_ADMISSION: agents start by free memory and queue when it runs out. On in local mode, off on servers. */
+  memoryAdmission?: boolean;
   /** Where encrypted user homes (ciphertext), mounts and metadata live. */
   shardRoot: string;
   /** Configurable backing-filesystem/host free-space gates for agent starts and resumes. */
@@ -292,6 +294,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     githubClientId: env.GITHUB_CLIENT_ID?.trim() || "178c6fc778ccc68e1d6a",
     allowedOrigins: local.allowedOrigins,
     localMode: local.localMode,
+    memoryAdmission: readBool(env.FLOQ_MEMORY_ADMISSION, Boolean(local.localMode)),
     shardRoot: resolve(env.FLOQ_SHARD_ROOT?.trim() || "/var/lib/floq/shards"),
     tmpMaxBytes: readInt(env.FLOQ_TMP_MAX_BYTES, 5 * 1024 ** 3),
     diskSpace,

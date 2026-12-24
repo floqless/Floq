@@ -237,6 +237,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     // Persisted first (agent_outbox): a target that is asleep or restarting gets the decision on its next ready.
     deliver: (userId, sessionId, text) => orchestrator.deliverApproval(userId, sessionId, text),
   });
+  manager.pendingApprovals = (userId) => approvals.list(userId);
   void approvals.init();
   plugins?.setApprovals(approvals);
   // A pinned memory changed: refresh the wired context of the agents that read it and tell the live ones.
@@ -2209,6 +2210,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     }
     if (url.pathname === "/v1/approvals" && method === "GET") return send(res, 200, { approvals: approvals.list(userId) });
     // Read by the desktop before it closes or stops the runtime: a number, or "unknown".
+    if (url.pathname === "/v1/capacity" && method === "GET") return send(res, 200, manager.memoryCapacity(userId));
     if (url.pathname === "/v1/working-agents" && method === "GET") return send(res, 200, { working: await manager.workingAgentCount(userId, () => approvals.list(userId)) });
     if (url.pathname === "/v1/standing-approvals" && method === "GET") return send(res, 200, await standingApprovals.list(userId));
     if (url.pathname === "/v1/standing-approvals" && method === "POST") {

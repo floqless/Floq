@@ -40,6 +40,7 @@ import { moveProjectsInFolders, pruneProjectFromFolders } from "./projectFolders
 import type { StorageSenseHost } from "./storageSense/service.js";
 import { statfs } from "node:fs/promises";
 import { applyDiskSpaceHysteresis, assessDiskSpace, readHostFreeBytes, type DiskSpaceLevel } from "./diskAdmission.js";
+import { MemoryAdmission, QueueFullError, WAITING_FOR_MEMORY, type Hooks as MemoryHooks, type Ticket } from "./capacity.js";
 import { assertCanDelete, deleteWorktree, inspectWorktree, type WorktreeDeleteResult, type WorktreeStatus } from "./worktreeDelete.js";
 import { CLAUDE_CONVERSATION_SQL, canSwitchTo, endConversation, listConversations, planFreshStart, recordConversation, resolveClaudeConversationId, type ConversationRow } from "./agentConversations.js";
 import { classifyResumeExit, resumeRetryDelay, bootRetryDelay, isTransientBootError, claudeProjectSlug, RESUME_FAILED_REASON, RESUME_FAILED_TITLE, BOOT_PAUSED_TITLE, type ResumeExitKind } from "./resumeRecovery.js";
@@ -518,6 +519,23 @@ export class SessionManager {
   private readonly modelWarned = new Map<string, Set<string>>();
   private readonly specKitTasks = new Map<string, Promise<void>>();
   private readonly capacityReservations = new CapacityReservations();
+  /** Approval requests that are open (server.ts): their requester is waiting for an answer and is never put to sleep. */
+  pendingApprovals?: (userId: string) => Array<{ requester: { id: string } }>;
+  /** Tests replace how memory and process sizes are read. */
+  memoryHooks?: Partial<Pick<MemoryHooks, "read" | "measure" | "now">>;
+  private admission?: MemoryAdmission;
+
+  /** Whether another agent fits in memory, and the queue of those that do not (capacity.ts). */
+  private get memory(): MemoryAdmission {
+    return this.admission ??= new MemoryAdmission(this.config?.memoryAdmission === true, {
+      makeRoom: (userId, enough) => this.sleepIdleAgents("memory-pressure", { enough }),
+      agentPids: () => [...this.live.values()]
+        .filter((s) => s.isAlive && s.provider !== "shell" && !this.memory.settling(s.id))
+        .flatMap((s) => s.toSummary().pid ?? []),
+      onStartFailed: (start, error) => { void this.queuedStartFailed(start.userId, start.id, error); },
+      ...this.memoryHooks,
+    });
+  }
   private readonly lifecycle = new ClosingGate();
   private readonly resumeTasks = new Map<string, Promise<SessionSummary>>();
   private readonly restartTasks = new Map<string, Promise<SessionSummary>>();
@@ -2686,6 +2704,7 @@ export class SessionManager {
     // A delayed exit from an older PTY must not revoke a resumed replacement's token or title state.
     if (current && current !== session) return;
     if (!current && !this.intentionalSleep.has(session.id)) return;
+    this.memory.release(session.id);
     this.stopCodexPoll(session.id);
     this.stopModelWatch(session.id);
     this.vault.revokeSession(session.id);
@@ -2922,18 +2941,32 @@ export class SessionManager {
       [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId, effort, decision ? JSON.stringify(decision) : null, options.invokedBySessionId ?? null],
     );
     if (input.provider === "claude") await recordConversation(this.pool, id, "claude", id).catch(() => undefined);
+    let ticket: Ticket | undefined;
     try {
-      const session = await this.launch(inserted.rows[0] as Row, profile, handle, false, prompt);
-      log.info("session.create", { sessionId: id, userId, provider: input.provider, promptLength: prompt?.length ?? 0 });
+      let summary: SessionSummary | undefined;
+      if (input.provider !== "shell") {
+        // Made by an agent (recruit, orchestrator spawn) when it has a parent: the person's own starts go first.
+        const byUser = !options.parentSessionId && !options.invokedBySessionId;
+        const admission = await this.admitStart(userId, id, byUser, () => this.startQueued(userId, profile, id, { fresh: true, prompt }));
+        if ("queued" in admission) summary = admission.queued;
+        else ticket = admission.ticket;
+      }
+      if (!summary) {
+        summary = (await this.launch(inserted.rows[0] as Row, profile, handle, false, prompt)).toSummary();
+        ticket?.started();
+        log.info("session.create", { sessionId: id, userId, provider: input.provider, promptLength: prompt?.length ?? 0 });
+      }
       if (input.provider !== "shell") {
         await recordRecruit(this.pool, {
           sessionId: id, userId, parentSessionId: options.parentSessionId ?? null, provider: input.provider, model,
           role: role?.id ?? null, tier: decision?.finalTier ?? (role ? tierFromRole(role) : null), task: input.prompt,
         }).catch((error) => log.warn("model.outcome_record_failed", { sessionId: id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
       }
-      return session.toSummary();
+      return summary;
     } catch (error) {
+      ticket?.failed();
       await this.pool.query("DELETE FROM agent_sessions WHERE id = $1", [id]);
+      if (error instanceof HttpError && error.status === 429) throw error;
       throw badRequest(
         "Failed to start " + definition.label + ": " + (error instanceof Error ? error.message : String(error)),
         "spawn_failed",
@@ -2945,7 +2978,7 @@ export class SessionManager {
   }
 
   /** Wake the shard and continue the provider's last conversation in this session's directory. */
-  async resume(userId: string, profile: RuntimeProfile, id: string, options: { strict?: boolean; boot?: boolean } = {}): Promise<SessionSummary> {
+  async resume(userId: string, profile: RuntimeProfile, id: string, options: { strict?: boolean; boot?: boolean; byAgent?: boolean } = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
     const key = userId + ":" + id;
     const restart = this.restartTasks.get(key);
@@ -2954,13 +2987,13 @@ export class SessionManager {
     try {
       const pendingRestart = this.restartTasks.get(key);
       if (pendingRestart) return await pendingRestart;
-      return await coalesce(this.resumeTasks, key, () => this.resumeOnce(userId, profile, id, options.strict === true));
+      return await coalesce(this.resumeTasks, key, () => this.resumeOnce(userId, profile, id, options.strict === true, { admit: { byUser: !options.boot && !options.byAgent } }));
     } finally {
       releaseWake?.();
     }
   }
 
-  private async resumeOnce(userId: string, profile: RuntimeProfile, id: string, strictResume = false, launchOpts: { fresh?: boolean; prompt?: string } = {}): Promise<SessionSummary> {
+  private async resumeOnce(userId: string, profile: RuntimeProfile, id: string, strictResume = false, launchOpts: { fresh?: boolean; prompt?: string; admit?: { byUser: boolean } } = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
     const stopping = this.stoppingSessions.get(id);
     if (stopping && stopping.userId !== userId) throw notFound("Session " + id + " not found");
@@ -2980,12 +3013,22 @@ export class SessionManager {
     if (row.provider !== "shell") await this.assertDiskAdmission(userId);
     const releaseCapacity = this.capacityReservations.reserve(userId, this.activeCountFor(userId), this.config.maxSessions);
     if (!releaseCapacity) throw tooMany("Session limit reached (" + this.config.maxSessions + ")");
+    let ticket: Ticket | undefined;
     try {
+      if (launchOpts.admit && row.provider !== "shell") {
+        const admission = await this.admitStart(userId, id, launchOpts.admit.byUser, () => this.startQueued(userId, profile, id, { strict: strictResume }));
+        if ("queued" in admission) return admission.queued;
+        ticket = admission.ticket;
+      }
       const handle = await this.shards.wake(userId);
       this.assertLifecycleOpen();
       const session = await this.launch(row, profile, handle, launchOpts.fresh !== true, launchOpts.prompt, strictResume);
+      ticket?.started();
       log.info("session.resume", { sessionId: id, userId, count: session.resumeCount });
       return session.toSummary();
+    } catch (error) {
+      ticket?.failed();
+      throw error;
     } finally {
       releaseCapacity();
     }
@@ -3971,7 +4014,11 @@ export class SessionManager {
   async sleepSession(id: string, reason: string, options: { waitForExit?: boolean; resumeOnBoot?: boolean; interruptedTurn?: boolean } = {}): Promise<void> {
     if (this.logins.has(id)) return this.endLogin(id);
     const session = this.live.get(id);
-    if (!session) return;
+    if (!session) {
+      // Sleeping an agent that waits for memory takes it out of the queue.
+      if (this.memory.cancel(id)) await this.pool.query("UPDATE agent_sessions SET sleep_reason = $2 WHERE id = $1 AND state = 'sleeping'", [id, reason]);
+      return;
+    }
     const summary = session.toSummary();
     this.stopCodexPoll(id);
     this.vault.revokeSession(id);
@@ -3995,6 +4042,7 @@ export class SessionManager {
       [id, reason, summary.seq, options.resumeOnBoot === true, options.resumeOnBoot === true && options.interruptedTurn === true],
     );
     session.broadcast({ type: "state", session: { ...summary, state: "sleeping", sleepReason: reason, pid: null } });
+    this.memory.release(id);
     if (options.waitForExit) {
       if (!(await session.disposeAndWait())) {
         this.intentionalSleep.delete(id);
@@ -4024,6 +4072,7 @@ export class SessionManager {
   }
 
   async sleepUser(userId: string, reason: string): Promise<void> {
+    this.memory.cancelUser(userId);
     const mine = [...this.live.values()].filter((s) => s.userId === userId);
     await Promise.all(mine.map((s) => (s.isAlive ? this.sleepSession(s.id, reason) : Promise.resolve())));
     if (this.hasActiveProcess(userId)) {
@@ -4098,6 +4147,8 @@ export class SessionManager {
     if (this.logins.get(id)?.userId === userId) return this.endLogin(id);
     const row = await this.row(id, userId);
     if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
+    this.memory.cancel(id);
+    this.memory.release(id);
     const awake = this.shards.awakeHandle(userId);
     if (awake) { try { removeHomeTree(awake.mountPath, this.secretDir(awake, id)); } catch { /* best effort */ } }
     this.agyMirror?.forget(id);
@@ -4346,6 +4397,7 @@ export class SessionManager {
     this.shuttingDown = true;
     this.lifecycle.close();
     this.agyMirror?.dispose();
+    this.memory.close();
     clearInterval(this.reaper);
     if (this.diskSpaceTimer) clearInterval(this.diskSpaceTimer);
     for (const timer of this.checkpointSweepTimers) { clearTimeout(timer); clearInterval(timer); }
@@ -4418,7 +4470,7 @@ export class SessionManager {
         try { listener(assessment.level, body); } catch (error) { log.warn("disk.space_notice_failed", { error: error instanceof Error ? error.message.slice(0, 120) : String(error) }); }
       }
     }
-    if (periodic && assessment.level === "critical") await this.sleepIdleAgentsForDisk();
+    if (periodic && assessment.level === "critical") await this.sleepIdleAgents("disk-space-critical", { resumeOnBoot: true, onSlept: () => { this.bootResumeDeferred = true; } });
     if ((assessment.level === "ok" || assessment.level === "warning") && this.bootResumeDeferred && this.bootProfileFor && !this.bootResumeTask) {
       this.bootResumeDeferred = false;
       this.bootResumeTask = this.resumeAfterBoot(this.bootProfileFor).finally(() => { this.bootResumeTask = undefined; });
@@ -4427,23 +4479,73 @@ export class SessionManager {
     return assessment;
   }
 
-  private async sleepIdleAgentsForDisk(): Promise<void> {
+  /**
+   * Put idle agents to sleep, the longest idle first, until enough() (never true when absent: all of them). Used for memory
+   * and for critical disk space. Never one that is working, at a prompt, waiting for an approval or a usage limit, or still
+   * starting.
+   */
+  private async sleepIdleAgents(reason: string, options: { enough?: () => boolean; resumeOnBoot?: boolean; onSlept?: () => void } = {}): Promise<void> {
     const candidates: Array<{ session: Session; lastActive: number }> = [];
     for (const session of this.live.values()) {
-      if (!session.isAlive || session.provider === "shell" || this.logins.has(session.id)) continue;
-      const waitingSince = this.fallback?.waitingSince?.(session.id) ?? null;
-      if (waitingSince !== null) continue;
-      const turn = this.readAgentTurn(session.id, session.userId);
-      const terminalText = session.provider === "claude" || session.provider === "acp" ? session.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192) : "";
-      const terminalStatus = session.provider === "claude" ? claudeTerminalStatus(terminalText) : session.provider === "acp" ? acpTerminalStatus(terminalText) : null;
-      const status = agentStatus({ alive: true, sessionState: session.state, turn, outputQuietMs: Date.now() - session.lastActivity, transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
-      if (status === "idle") candidates.push({ session, lastActive: Math.max(session.lastActivity, turn?.mtimeMs ?? 0) });
+      if (!session.isAlive || session.provider === "shell" || this.logins.has(session.id) || this.memory.settling(session.id)) continue;
+      if ((this.fallback?.waitingSince?.(session.id) ?? null) !== null) continue;
+      if (this.pendingApprovals?.(session.userId).some((approval) => approval.requester.id === session.id)) continue;
+      if (this.liveStatus(session) !== "idle") continue;
+      candidates.push({ session, lastActive: Math.max(session.lastActivity, this.readAgentTurn(session.id, session.userId)?.mtimeMs ?? 0) });
     }
     candidates.sort((a, b) => a.lastActive - b.lastActive);
     for (const { session } of candidates) {
-      if (!session.isAlive || this.live.get(session.id) !== session) continue;
-      await this.sleepSession(session.id, "disk-space-critical", { resumeOnBoot: true }).then(() => { this.bootResumeDeferred = true; }).catch((error) => log.warn("disk.space_idle_pause_failed", { sessionId: session.id, error: error instanceof Error ? error.message.slice(0, 160) : String(error) }));
+      if (options.enough?.()) return;
+      // Looked at again: an earlier sleep took time, and this agent may have started working.
+      if (!session.isAlive || this.live.get(session.id) !== session || this.liveStatus(session) !== "idle") continue;
+      // Waiting for the exit: the memory is only free then, and reading it earlier would put more agents to sleep than needed.
+      await this.sleepSession(session.id, reason, { resumeOnBoot: options.resumeOnBoot, waitForExit: true })
+        .then(() => options.onSlept?.())
+        .catch((error) => log.warn("session.idle_sleep_failed", { sessionId: session.id, reason, error: error instanceof Error ? error.message.slice(0, 160) : String(error) }));
     }
+  }
+
+  /** Admit a start now (the ticket), or queue it and return the sleeping agent as the caller sees it. */
+  private async admitStart(userId: string, id: string, byUser: boolean, run: () => Promise<unknown>): Promise<{ ticket: Ticket } | { queued: SessionSummary }> {
+    let admission;
+    try { admission = await this.memory.admit({ id, userId, byUser, run }); }
+    catch (error) {
+      if (error instanceof QueueFullError) throw tooMany(error.message);
+      throw error;
+    }
+    if ("admitted" in admission) return { ticket: admission.admitted };
+    await this.pool.query("UPDATE agent_sessions SET sleep_reason = $3 WHERE id = $1 AND user_id = $2 AND state = 'sleeping'", [id, userId, WAITING_FOR_MEMORY]);
+    log.info("session.start_queued", { sessionId: id, userId, position: admission.queued.position });
+    return { queued: summaryFromRow(await this.row(id, userId)) };
+  }
+
+  /** Start an agent whose turn in the queue came. */
+  private async startQueued(userId: string, profile: RuntimeProfile, id: string, launch: { fresh?: boolean; prompt?: string; strict?: boolean }): Promise<void> {
+    this.assertLifecycleOpen();
+    const releaseWake = await this.subagents?.assertCanWake?.(userId, id);
+    try {
+      await coalesce(this.resumeTasks, userId + ":" + id, () => this.resumeOnce(userId, profile, id, launch.strict === true, { fresh: launch.fresh, prompt: launch.prompt }));
+    } finally {
+      releaseWake?.();
+    }
+  }
+
+  private async queuedStartFailed(userId: string, id: string, error: unknown): Promise<void> {
+    log.warn("session.queued_start_failed", { sessionId: id, userId, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
+    try {
+      await this.pool.query("UPDATE agent_sessions SET sleep_reason = 'start-failed', resume_on_boot = FALSE WHERE id = $1 AND user_id = $2 AND state = 'sleeping'", [id, userId]);
+      const row = await this.row(id, userId);
+      this.notifyUser(userId, { sessionId: id, projectId: row.project_id, title: "An agent could not start", body: "It was waiting for memory and failed to start. Resume it from the canvas." });
+    } catch { /* removed meanwhile */ }
+  }
+
+  /** How many more agents fit, and which of the user's wait. "unknown" when it cannot be told or memory admission is off. */
+  memoryCapacity(userId: string): { agents: number | "unknown"; waiting: Array<{ id: string; position: number }> } {
+    const fits = this.memory.enabled ? this.memory.capacity() : "unknown";
+    return {
+      agents: fits === "unknown" ? fits : Math.min(fits, Math.max(0, this.config.maxSessions - this.activeCountFor(userId))),
+      waiting: this.memory.waiting(userId),
+    };
   }
 
   private async assertDiskAdmission(userId: string): Promise<void> {

@@ -3,6 +3,7 @@ import type { ModelEntry } from "./config.js";
 import { HttpError, badRequest, conflict, notFound } from "./errors.js";
 import { safeRelative } from "./shard.js";
 import type { SessionManager } from "./manager.js";
+import { WAITING_FOR_MEMORY } from "./capacity.js";
 import type { Session } from "./session.js";
 import { agentStatus, DEFAULT_REPLY_CHARS, truncateReply, type AgentStatus, type TranscriptTurn } from "./turn.js";
 import type { SettingsStore } from "./settings.js";
@@ -17,6 +18,13 @@ import { parseRecruitSkills } from "./recruitSkills.js";
 import { descendantsOf, uniqueName } from "./subagents.js";
 import { AgentProgress, WATCH_MAX_WAIT_SEC, cleanPercent, cleanProgressMessage, cleanStatus, pushLine } from "./progress.js";
 import { formatDecision } from "./plugins/modelAdvisor.js";
+
+/** How a recruit or spawn that just ran is reported: "queued" is not a failure and must not be waited for. */
+function startState(created: SessionSummary): { state: string; note?: string } {
+  return created.sleepReason === WAITING_FOR_MEMORY
+    ? { state: "queued", note: "Not started yet: it starts by itself when memory frees up. Do not wait for it or recruit it again; messages sent to it are delivered when it starts." }
+    : { state: created.state };
+}
 
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 const QUIET_MS = 5_000;
@@ -308,7 +316,7 @@ export class Orchestrator {
     const outboxId = await this.outbox.enqueue(userId, sessionId, "message", neutralizeApprovalMarker("[Message from " + from.title + "] " + typedBody));
     if (!live || !live.isAlive) {
       try {
-        await this.manager.resume(userId, await this.settings.profile(userId), sessionId);
+        await this.manager.resume(userId, await this.settings.profile(userId), sessionId, { byAgent: true });
       } catch (error) {
         if (error instanceof HttpError && error.code === "provider_not_connected") throw error;
         log.warn("agent.system_message_queued_wake_failed", { userId, toSessionId: sessionId, error: String(error).slice(0, 120) });
@@ -680,7 +688,7 @@ export class Orchestrator {
     let live = this.manager.findLive(other.id, userId);
     if (!live || !live.isAlive) {
       try {
-        await this.manager.resume(userId, await this.settings.profile(userId), other.id);
+        await this.manager.resume(userId, await this.settings.profile(userId), other.id, { byAgent: true });
       } catch (error) {
         log.warn("agent.message_queued_wake_failed", { userId, toSessionId: other.id, error: String(error).slice(0, 120) });
         return queued();
@@ -905,7 +913,7 @@ export class Orchestrator {
       }, 6_000).unref();
     }
     if (input.wire !== false) await this.links?.record(userId, me.id, created.id, "recruit", "none", "recruit", roleText || "Recruited " + name + (provider === "codex" ? " (codex)" : ""));
-    return { id: created.id, name, provider, model: created.model ?? "default", state: created.state, skills, ...(created.modelDecision ? { decision: formatDecision(created.modelDecision) } : {}) };
+    return { id: created.id, name, provider, model: created.model ?? "default", ...startState(created), skills, ...(created.modelDecision ? { decision: formatDecision(created.modelDecision) } : {}) };
   }
 
   private serialSpawn<T>(userId: string, work: () => Promise<T>): Promise<T> {
@@ -1061,7 +1069,7 @@ export class Orchestrator {
         name,
         provider,
         model: created.model ?? "default",
-        state: created.state,
+        ...startState(created),
         role: ORCHESTRATOR_ROLE_ID,
         lead: true,
         parentId: null,
