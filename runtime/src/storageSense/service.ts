@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { assertCanDelete, defaultBranch, deleteWorktree, inspectWorktree, parseWorktrees, type RunGit } from "../worktreeDelete.js";
 import { safeRelative } from "../shard.js";
 import { DAY_MS, summarizeByCategory, decideBranch, decideFs, decideOrphan, decidePkgCaches, decideSibling, decideWorktree, isFloqBranch, isManagedWorktreePath, isSiblingWorktreePath, trimEntries, type BranchCandidate, type Category, type CategoryProgress, type Decision, type FsCandidate, type PkgCacheCandidate, type ReportEntry, type SiblingCandidate, type StorageSenseConfig, type StorageSenseReport, type WorktreeCandidate } from "./plan.js";
-import { removeFsEntry, scanFs, scanSiblingDirs, topNewest, type ScanContext, type ScanStat } from "./scan.js";
+import { mayHoldGit, removeFsEntry, scanFs, scanSiblingDirs, topNewest, type ScanContext, type ScanStat } from "./scan.js";
 import { duBytes } from "./usage.js";
 import { CATEGORY_KEY } from "./schedule.js";
 import { gatherOrphans } from "./orphans.js";
@@ -295,6 +295,11 @@ export class StorageSense {
         if (Date.now() - useAt > 15_000) { use = await scanProcUse(Math.min(deadline, Date.now() + 5_000)); useAt = Date.now(); }
         const fresh = await this.recheck(userId, home, c, effective, sessionMap, deadline, options.now ?? Date.now(), flags(c.category), use, limits);
         if (!fresh || fresh.action !== "remove") { record(fresh ?? decision, null); continue; }
+        // Package caches hold .git folders of their own and are judged by size, not as someone's work.
+        if (fresh.item.isDirectory && c.category !== "pkgcache" && await mayHoldGit(join(home, c.path), Math.min(deadline, Date.now() + 10_000))) {
+          record({ ...fresh, action: "keep", reason: "contains_git_metadata", detail: "Contains a Git repository, or is too large to rule one out", attention: false }, null);
+          continue;
+        }
         removeFsEntry(home, c.path);
         record(decision, "removed");
       } catch (error) { record(decision, "failed", `Could not remove: ${msg(error)}`); }

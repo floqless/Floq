@@ -180,7 +180,7 @@ async function candidate(ctx: ScanContext, category: FsCandidate["category"], re
 function sessionOf(sessions: ScanContext["sessions"], id: string): NonNullable<FsCandidate["session"]> {
   const known = sessions.get(id.toLowerCase());
   if (!known) return { state: "missing", lastActiveMs: null };
-  return { state: known.live ? "live" : "ended", lastActiveMs: known.lastActiveMs };
+  return { state: known.live || known.sleeping ? "live" : "ended", lastActiveMs: known.lastActiveMs };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -556,6 +556,24 @@ export async function scanSiblingDirs(home: string, deadline: number, isCandidat
 }
 
 /** Remove one verified entry through descriptor-pinned unlinks; a swapped link can only make this unlink the link itself. */
+/**
+ * Whether a folder holds a .git anywhere. The scan's walk is capped, so its "no .git" only covers what it visited; this one
+ * goes to the end, right before a removal. Anything it cannot finish or read counts as "yes": the entry is kept.
+ */
+export async function mayHoldGit(path: string, deadline: number): Promise<boolean> {
+  for (const queue = [path]; queue.length;) {
+    if (Date.now() > deadline) return true;
+    const dir = queue.pop()!;
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return true; }
+    for (const entry of entries) {
+      if (entry.name === ".git") return true;
+      if (entry.isDirectory()) queue.push(join(dir, entry.name));
+    }
+  }
+  return false;
+}
+
 export function removeFsEntry(home: string, rel: string): boolean {
   return removeHomeTree(home, join(home, rel));
 }
