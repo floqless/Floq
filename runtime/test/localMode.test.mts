@@ -55,7 +55,7 @@ async function database(config) {
 
 async function start(config, auth, pool, agentCalls = []) {
   const manager = { activeCount: 0, displays: { subscribe: () => () => {} }, codexModels: async () => [], cliModels: async () => [] };
-  const vault = { list: async () => [], authenticate: (header) => { agentCalls.push(header); return { userId: LOCAL_OWNER.id, sessionId: "s" }; } };
+  const vault = { list: async () => [], view: async () => "value", authenticate: (header) => { agentCalls.push(header); return { userId: LOCAL_OWNER.id, sessionId: "s" }; } };
   const server = createRuntimeServer({ config, manager, auth, settings: { profile: async () => ({ acpAgents: [] }) }, github: {}, vault, orchestrator: {}, links: { hub: { subscribe: () => () => {} } }, pool, credentials: {}, claudeOauth: {}, usage: {}, skills: {}, gitReview: {} });
   await server.listen();
   return server;
@@ -282,6 +282,55 @@ test("without the agent sandbox, local mode starts only under the development op
   assert.match(warned.join(""), /local\.unsandboxed/);
 });
 
+test("the vault unlocks with a proof bound to the calling session, once, for five minutes", async (t) => {
+  const app = await signIn(), other = await signIn();
+  const sign = (nonce, sessionId = app.sessionId, label = PROOF_LABELS.vault) => localProof(secret, label, nonce, sessionId);
+  const unlock = (body, token = app.token) => call("POST", "/v1/vault/unlock", { headers: bearer(token), body });
+  const view = (unlockToken, token = app.token) => call("POST", "/v1/vault/API_KEY/view", { headers: bearer(token), body: { unlockToken } });
+  // Each group stays within the five attempts a minute that unlock allows; a success clears the count.
+  const refused = async (body, token) => { const res = await unlock(body, token); assert.equal(res.status, 403); assert.equal(res.json.error.code, "invalid_proof"); };
+  const succeed = async () => { const nonce = await challenge(); const res = await unlock({ nonce, proof: sign(nonce) }); assert.equal(res.status, 200); return { nonce, ...res.json }; };
+
+  assert.equal((await view("guess")).status, 403);
+  const nonce = await challenge();
+  await refused({ nonce, proof: localProof(Buffer.from("x".repeat(42)), PROOF_LABELS.vault, nonce, app.sessionId) });
+  await refused({ nonce, proof: localProof(secret, PROOF_LABELS.session, nonce) });
+  await refused({ nonce, proof: sign(nonce, app.sessionId, PROOF_LABELS.health) });
+  await refused({ nonce, proof: sign(nonce, other.sessionId) });
+  const first = await succeed();
+  // Another session's proof for this one, and this one's proof sent by another.
+  await refused({ nonce, proof: sign(nonce) }, other.token);
+  await refused({ nonce: first.nonce, proof: sign(first.nonce) });
+  assert.equal((await view(first.unlockToken)).json.value, "value");
+  assert.equal((await view(first.unlockToken, other.token)).status, 403);
+  assert.ok(Math.abs(Date.parse(first.expiresAt) - Date.now() - 300_000) < 5000);
+
+  // One nonce, one use, whichever of the two comes first.
+  await succeed();
+  const spentOnSession = await challenge();
+  assert.equal((await exchange(spentOnSession, localProof(secret, PROOF_LABELS.session, spentOnSession))).status, 200);
+  await refused({ nonce: spentOnSession, proof: sign(spentOnSession) });
+  const spentOnVault = await succeed();
+  assert.equal((await exchange(spentOnVault.nonce, localProof(secret, PROOF_LABELS.session, spentOnVault.nonce))).status, 401);
+
+  const password = await unlock({ password: "a-long-password" });
+  assert.deepEqual([password.status, password.json.error.code], [400, "password_not_accepted"]);
+  const late = await challenge();
+  const { unlockToken } = await succeed();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 30_001 });
+  await refused({ nonce: late, proof: sign(late) });
+  // Expiry of the grant itself is VaultUnlock's, the same as with a password (vaultView.test.mts).
+  assert.equal((await view(unlockToken)).status, 200);
+});
+
+test("an agent token never unlocks the vault", async () => {
+  const app = await signIn();
+  const nonce = await challenge();
+  const body = { nonce, proof: localProof(secret, PROOF_LABELS.vault, nonce, app.sessionId) };
+  for (const path of ["/v1/vault/unlock", "/v1/vault/API_KEY/view"]) assert.equal((await call("POST", path, { headers: bearer("agent-token"), body })).status, 401, path);
+  assert.equal((await call("POST", "/internal/vault/unlock", { headers: bearer("agent-token"), body })).status, 404);
+});
+
 test("local mode refuses every server setting", () => {
   assert.deepEqual(loadConfig(localEnv(port)).allowedOrigins, ["tauri://localhost", "http://tauri.localhost"]);
   assert.equal(loadConfig({ ...localEnv(port), FLOQ_ALLOWED_ORIGINS: "tauri://localhost,http://localhost:1420" }).allowedOrigins.length, 2);
@@ -355,11 +404,15 @@ test("git never gets the owner's placeholder name or .invalid address", async ()
 
 test("server mode: no local routes, no capability, any Host, sign-in still served", async (t) => {
   const at = await freePort();
-  const serverConfig = loadConfig(baseEnv(at));
+  const serverConfig = loadConfig({ ...baseEnv(at), FLOQ_ALLOW_SIGNUP: "1" });
   assert.equal(serverConfig.localMode, null);
   const { db: other, pool: otherPool, auth: otherAuth } = await database(serverConfig);
   const plain = await start(serverConfig, otherAuth, otherPool);
   t.after(async () => { await plain.close(); await other.close(); });
+  // A server takes the account password, never a proof.
+  const { token } = await otherAuth.api.signUpEmail({ body: { email: "s@example.com", password: "a-long-password", name: "S" } });
+  const proofOnServer = await call("POST", "/v1/vault/unlock", { at, headers: bearer(token), body: { nonce: "n", proof: "0".repeat(64) } });
+  assert.deepEqual([proofOnServer.status, proofOnServer.json.error.code], [400, "invalid_password"]);
   const health = await call("GET", "/healthz?nonce=" + "a".repeat(32), { at, headers: { host: "floq.example" } });
   assert.deepEqual([health.status, health.json], [200, { ok: true }]);
   assert.equal((await call("GET", "/v1/local/challenge", { at })).status, 401);

@@ -162,9 +162,18 @@ GET /v1/local/challenge
 
 POST /v1/local/session
 {"nonce":"<runtime nonce>","proof":"<HMAC(secret, "floq-session-v1|<runtime nonce>")>"}
-200 {"token":"<bearer token>","expiresAt":"<ISO 8601>"}
+200 {"token":"<bearer token>","expiresAt":"<ISO 8601>","sessionId":"<id of this session>"}
 401 {"error":{"code":"unauthorized",...}}
+
+POST /v1/vault/unlock                                 (Authorization: Bearer <token>)
+{"nonce":"<fresh runtime nonce>","proof":"<HMAC(secret, "floq-vault-v1|<runtime nonce>|<sessionId>")>"}
+200 {"unlockToken":"...","expiresAt":"<ISO 8601>"}   (5 minutes, this session only)
+403 {"error":{"code":"invalid_proof",...}}
+400 {"error":{"code":"password_not_accepted",...}}   (a body with "password")
+429                                                   (5 attempts a minute)
 ```
+
+**The session id** is returned with the token by `/v1/local/session`. It is not a credential: without the token it opens nothing and without the secret nothing can be signed for it. Rust keeps the id of the session it obtained and signs only that one; it never takes a session id from the webview. So the vault command takes no argument that the webview chooses: Rust fetches the nonce, shows the Windows prompt, signs, and either posts the unlock itself or hands the webview the `nonce` and `proof`, which work once and only for its own session. A nonce serves one session or one unlock, never both.
 
 The app must use a fresh random nonce for each health check and compare the proof before it sends anything else.
 

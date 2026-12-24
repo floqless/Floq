@@ -1585,7 +1585,13 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     if (url.pathname === "/v1/vault" && method === "POST") return send(res, 201, { secrets: await vault.create(userId, null, await readJson(req)) });
     // Seeing a value again needs the account password, then one value per request. App sign-in only: agents have no route to this.
     if (url.pathname === "/v1/vault/unlock" && method === "POST") {
-      const { password } = await readJson<{ password?: unknown }>(req);
+      const body = await readJson<{ password?: unknown; nonce?: unknown; proof?: unknown }>(req);
+      // Local mode has no password: the desktop app proves the person confirmed (localMode.ts).
+      if (local) {
+        const { authSessionId } = await authFor(req.headers);
+        return send(res, 200, await vaultUnlock.unlock(userId, authSessionId, local.vaultCheck(body ?? {}, authSessionId)));
+      }
+      const { password } = body;
       if (typeof password !== "string" || !password || password.length > 128) throw badRequest("Enter your account password.", "invalid_password");
       const { authSessionId } = await authFor(req.headers);
       return send(res, 200, await vaultUnlock.unlock(userId, authSessionId, () => passwordMatches(req.headers, password)));

@@ -137,7 +137,7 @@ export class LocalMode {
   private readonly hosts: Set<string>;
   private readonly origins: Set<string>;
   private readonly nonceKey = randomBytes(32);
-  /** Nonces already exchanged for a session, until they expire. Only a valid proof adds one. */
+  /** Nonces already redeemed (session or vault), until they expire. Only a valid proof adds one. */
   private readonly spent = new Map<string, number>();
 
   constructor(
@@ -213,16 +213,37 @@ export class LocalMode {
     return Number(expires) > this.now() && !this.spent.has(nonce) ? Number(expires) : null;
   }
 
-  private async session(nonce: unknown, proof: unknown): Promise<{ token: string; expiresAt: string }> {
+  /**
+   * True once per nonce: the nonce is ours and in date and the proof signs it under this label. Spending it is synchronous,
+   * so the same proof sent twice at once works once, and a nonce used for a session cannot unlock the vault or the reverse.
+   */
+  private redeem(nonce: unknown, proof: unknown, label: string, ...parts: string[]): boolean {
     const expires = this.usable(nonce);
-    if (expires === null || !proofMatches(this.secret, proof, PROOF_LABELS.session, nonce as string)) throw unauthorized();
-    // Spent before the first await, so the same proof sent twice at once gets one session.
+    if (expires === null || !proofMatches(this.secret, proof, label, nonce as string, ...parts)) return false;
     for (const [old, until] of this.spent) if (until <= this.now()) this.spent.delete(old);
     this.spent.set(nonce as string, expires);
+    return true;
+  }
+
+  /**
+   * The local stand-in for the account password at /v1/vault/unlock: the app signs a nonce and the calling session's id after
+   * the person confirmed in a prompt the webview cannot draw. Passed to VaultUnlock.unlock, which limits the attempts.
+   */
+  vaultCheck(body: { password?: unknown; nonce?: unknown; proof?: unknown }, authSessionId: string): () => Promise<boolean> {
+    if (body.password !== undefined) throw badRequest("This computer has no account password.", "password_not_accepted");
+    return async () => {
+      if (!authSessionId || !this.redeem(body.nonce, body.proof, PROOF_LABELS.vault, authSessionId)) throw new HttpError(403, "invalid_proof", "Confirm that it is you again.");
+      return true;
+    };
+  }
+
+  private async session(nonce: unknown, proof: unknown): Promise<{ token: string; expiresAt: string; sessionId: string }> {
+    if (!this.redeem(nonce, proof, PROOF_LABELS.session)) throw unauthorized();
     const context = await this.auth.$context;
     // The app asks again every hour: drop the rows of sessions that have run out.
     await context.adapter.deleteMany({ model: "session", where: [{ field: "userId", value: LOCAL_OWNER.id }, { field: "expiresAt", value: new Date(this.now()), operator: "lt" }] });
     const session = await context.internalAdapter.createSession(LOCAL_OWNER.id);
-    return { token: session.token, expiresAt: new Date(session.expiresAt).toISOString() };
+    // The id is not a credential: the app keeps it to sign vault proofs for this session only.
+    return { token: session.token, expiresAt: new Date(session.expiresAt).toISOString(), sessionId: session.id };
   }
 }
