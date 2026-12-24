@@ -89,9 +89,14 @@ test("ranking: 'settings' and section names list sections", () => {
     assert.equal(top("").length, 0);
 });
 
-test("visibility: Users is admin only, Desktop needs the Windows desktop app", () => {
+test("visibility: Users is admin only, the tray rows need the Windows desktop app", () => {
     assert.ok(!top("users", { admin: false, desktopWindows: false }).includes("users"));
     assert.ok(top("users", ALL).includes("users"));
-    assert.ok(!top("desktop", { admin: true, desktopWindows: false }).includes("desktop"));
-    assert.ok(top("desktop", ALL).includes("desktop"));
+    assert.ok(!top("tray", { admin: true, desktopWindows: false }).includes("desktop-keep-running"));
+    assert.ok(top("tray", ALL).includes("desktop-keep-running"));
+    assert.ok(top("desktop", { admin: false, desktopWindows: false }).includes("desktop"));
+    // Former section names still find their successors.
+    assert.ok(top("performance").includes("terminal"));
+    assert.ok(top("ag-ui").includes("agui"));
+    assert.equal(top("llm providers")[0], "accounts");
 });

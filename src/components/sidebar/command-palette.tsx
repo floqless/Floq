@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import {
-    IconAdjustmentsAlt, IconBrandGithub, IconBuilding, IconCreditCard, IconFolder, IconGauge, IconHome, IconInfoCircle,
-    IconKey, IconLock, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
+    IconBrandGithub, IconBuilding, IconCreditCard, IconDeviceDesktop, IconFolder, IconHome,
+    IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRefresh, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
     IconWorldWww, IconX,
 } from "@tabler/icons-react";
 import { useIsAdmin } from "@/components/settings/use-admin";
@@ -23,9 +23,9 @@ import { projectLabel } from "@/lib/runtime/projects";
 import { useRuntime } from "@/lib/runtime/store";
 
 const SECTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
-    account: IconUser, organization: IconBuilding, accounts: IconCreditCard, appearance: IconPalette, performance: IconGauge,
-    integrations: IconPlugConnected, agui: IconKey, plugins: IconPlug, agents: IconRobot, browser: IconWorldWww, git: IconBrandGithub, desktop: IconServer, runtime: IconServer,
-    advanced: IconAdjustmentsAlt, about: IconInfoCircle, users: IconUsers,
+    account: IconUser, organization: IconBuilding, accounts: IconCreditCard, appearance: IconPalette, terminal: IconTerminal2, voice: IconMicrophone,
+    integrations: IconPlugConnected, agui: IconKey, plugins: IconPlug, agents: IconRobot, browser: IconWorldWww, git: IconBrandGithub, desktop: IconDeviceDesktop, runtime: IconServer,
+    about: IconRefresh, users: IconUsers,
 };
 
 /** Ctrl/Cmd+K palette to jump to views, sessions and settings. */

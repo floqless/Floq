@@ -109,7 +109,7 @@ export default function ClaudeConnectorsGroup({ enabled, onToggle }: { enabled: 
                 onConnected={() => void load(true)}
                 onUnsupported={() => {
                     setSignIn(false);
-                    toast.error("Sign in from Settings > Accounts instead");
+                    toast.error("Sign in from Settings > Providers instead");
                 }}
             />
         </SettingsGroup>

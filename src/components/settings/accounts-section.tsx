@@ -465,7 +465,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
 
     return (
         <SettingsPage
-            title="LLM Providers"
+            title="Providers"
             description="Connect subscription accounts, configure credentials, and manage usage-limit fallbacks."
         >
             {statusUnsupported && (
@@ -481,7 +481,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
             )}
 
             <Tabs value={tab} onValueChange={(next) => setTab(next as ProviderTabId)} className="gap-5">
-                <TabsList aria-label="LLM Providers" className="h-auto w-full flex-wrap justify-start gap-1 rounded-xl bg-muted/60 p-1">
+                <TabsList aria-label="Providers" className="h-auto w-full flex-wrap justify-start gap-1 rounded-xl bg-muted/60 p-1">
                     {PROVIDER_TABS.map((id) => {
                         const ready = providerReady(id);
                         return (
@@ -622,7 +622,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                             </div>
                         )}
                     </SettingsGroup>
-                    <AcpAgentsGroup settings={settings} onChange={onChange} settingId="accounts-acp-custom" />
+                    <AcpAgentsGroup settings={settings} onChange={onChange} />
                 </TabsContent>
             </Tabs>
 

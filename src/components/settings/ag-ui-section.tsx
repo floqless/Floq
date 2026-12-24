@@ -203,13 +203,13 @@ export default function AgUiSection() {
 
     return (
         <SettingsPage
-            title="AG-UI access"
-            description="Access tokens and agent endpoints for external AG-UI clients such as CopilotKit OpenBot."
+            title="External access"
+            description="Let outside apps talk to your agents over AG-UI, for example CopilotKit OpenBot."
         >
             {unavailable ? (
                 <SettingsGroup>
                     <div className="p-4 text-sm text-muted-foreground" data-slot="agui-unavailable">
-                        AG-UI access is not available on this runtime yet. Update the runtime to use it.
+                        External access is not available on this runtime yet. Update the runtime to use it.
                     </div>
                 </SettingsGroup>
             ) : loadError ? (

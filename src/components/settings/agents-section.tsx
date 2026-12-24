@@ -5,7 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ProviderIcon, PROVIDER_LABEL } from "@/components/agents/provider";
-import { loadComposerPrefs, saveComposerPrefs } from "@/lib/prefs";
+import { loadComposerPrefs, saveComposerPrefs, useAutoResumeOnClick } from "@/lib/prefs";
 import { errorMessage, useClient } from "@/lib/runtime/store";
 import { pendingCount, reopenApprovals, useApprovalState } from "@/lib/approvals";
 import { NewStandingApprovalButton, StandingApprovalsPanel } from "@/components/window/standing-approvals";
@@ -13,7 +13,6 @@ import type { ProviderId, SettingsPatch, SubagentPolicy, UserSettings } from "@/
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import { useSettingsPatch } from "./use-settings-patch";
 import ClaudeConnectorsGroup from "./claude-connectors-group";
-import { AcpAgentsGroup } from "./acp-agents-group";
 
 interface Props {
     settings: UserSettings;
@@ -142,6 +141,7 @@ function LimitInput({ id, value, max, defaultValue, otherError, onSave }: {
 
 export default function AgentsSection({ settings, onChange }: Props) {
     const [defaults, setDefaults] = useState(loadComposerPrefs);
+    const [autoResume, setAutoResume] = useAutoResumeOnClick();
 
     function setDefaultProvider(provider: ProviderId) {
         const next = { ...defaults, provider };
@@ -161,9 +161,9 @@ export default function AgentsSection({ settings, onChange }: Props) {
     const patchLimits = (update: Pick<SettingsPatch, "subagentMaxChildren" | "subagentMaxTotal">) => patch(update);
 
     return (
-        <SettingsPage title="Agents" description="How new agents start. Defaults are stored on this device.">
-            <SettingsGroup title="Defaults">
-                <SettingRow settingId="agents-default" label="Default agent" htmlFor="default-agent-provider" description="Preselected in the Home composer.">
+        <SettingsPage title="Agents" description="How agents start, and how many can run.">
+            <SettingsGroup title="Starting">
+                <SettingRow settingId="agents-default" label="Default agent" htmlFor="default-agent-provider" description="Preselected when you create an agent. Stored on this device only.">
                     <Select value={defaults.provider} onValueChange={(v) => setDefaultProvider(v as ProviderId)}>
                         <SelectTrigger id="default-agent-provider" className="w-40">
                             <SelectValue><ProviderIcon provider={defaults.provider} />{PROVIDER_LABEL[defaults.provider]}</SelectValue>
@@ -176,6 +176,13 @@ export default function AgentsSection({ settings, onChange }: Props) {
                             <SelectItem value="acp"><ProviderIcon provider="acp" />{PROVIDER_LABEL.acp}</SelectItem>
                         </SelectContent>
                     </Select>
+                </SettingRow>
+                <SettingRow settingId="advanced-auto-resume"
+                    label="Resume sleeping agents when opened"
+                    htmlFor="auto-resume-on-click"
+                    description="Clicking a sleeping agent in the sidebar or a tab resumes it right away. Stored on this device only."
+                >
+                    <Switch id="auto-resume-on-click" checked={autoResume} onCheckedChange={setAutoResume} />
                 </SettingRow>
             </SettingsGroup>
 
@@ -249,8 +256,6 @@ export default function AgentsSection({ settings, onChange }: Props) {
             </SettingsGroup>
 
             <ClaudeConnectorsGroup enabled={settings.claudeAiConnectors !== false} onToggle={(v) => void patch({ claudeAiConnectors: v })} />
-
-            <AcpAgentsGroup settings={settings} onChange={onChange} />
 
             <SettingsGroup title="Permissions">
                 <SettingRow settingId="agents-claude-auto-approve"

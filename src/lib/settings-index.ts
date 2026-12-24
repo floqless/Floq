@@ -19,27 +19,26 @@ export type SettingsEntry = {
     windowsDesktop?: boolean;
 };
 
-const SECTIONS: { section: string; label: string; keywords: string; admin?: boolean; windowsDesktop?: boolean }[] = [
+const SECTIONS: { section: string; label: string; keywords: string; admin?: boolean }[] = [
     { section: "account", label: "Account", keywords: "profile name email password sign out logout" },
     { section: "organization", label: "Organization", keywords: "team workspace members role invite owner" },
-    { section: "accounts", label: "LLM Providers", keywords: "claude codex openai anthropic opencode antigravity agy gemini google acp login accounts api key vault connections usage limit fallback" },
-    { section: "appearance", label: "Appearance", keywords: "theme dark light material acrylic avatars cursor font" },
-    { section: "performance", label: "Performance", keywords: "terminal memory scrollback motion animation speed" },
-    { section: "plugins", label: "Plugins", keywords: "extensions install catalog" },
-    { section: "agents", label: "Agents", keywords: "subagents approvals standing auto-approve default agent limits acp" },
-    { section: "browser", label: "Browser", keywords: "chromium cookies proxy egress ip" },
-    { section: "git", label: "Git & GitHub", keywords: "github repositories clone push token" },
-    { section: "integrations", label: "Integrations", keywords: "whatsapp waha messages chat phone server connect built-in" },
-    { section: "agui", label: "AG-UI access", keywords: "ag-ui agui openbot copilotkit bot token bearer endpoint api access" },
-    { section: "desktop", label: "Desktop", keywords: "windows tray startup", windowsDesktop: true },
-    { section: "voice", label: "Voice", keywords: "microphone wake phrase hey olá floq speech whisper push-to-talk shortcut speak tts" },
-    { section: "runtime", label: "Runtime", keywords: "server status version sessions providers" },
-    { section: "advanced", label: "Advanced", keywords: "resume coauthor commits update version upgrade" },
-    { section: "about", label: "About", keywords: "version updates website release" },
     { section: "users", label: "Users", keywords: "administration admin members accounts", admin: true },
+    { section: "agents", label: "Agents", keywords: "subagents approvals standing auto-approve default agent limits advanced resume" },
+    { section: "accounts", label: "Providers", keywords: "llm claude codex openai anthropic opencode antigravity agy gemini google acp login accounts api key vault connections usage limit fallback" },
+    { section: "browser", label: "Browser", keywords: "chromium cookies proxy egress ip" },
+    { section: "git", label: "Git & GitHub", keywords: "github repositories clone push token commits coauthor" },
+    { section: "integrations", label: "Integrations", keywords: "whatsapp waha messages chat phone server connect built-in" },
+    { section: "plugins", label: "Plugins", keywords: "extensions install catalog" },
+    { section: "agui", label: "External access", keywords: "ag-ui agui openbot copilotkit bot token bearer endpoint api access outside apps" },
+    { section: "appearance", label: "Appearance", keywords: "theme dark light material acrylic avatars cursor motion animation" },
+    { section: "terminal", label: "Terminal", keywords: "performance font cursor memory scrollback history speed" },
+    { section: "voice", label: "Voice", keywords: "microphone wake phrase hey olá floq speech whisper push-to-talk shortcut speak tts" },
+    { section: "desktop", label: "Background", keywords: "desktop windows tray startup performance hidden refresh" },
+    { section: "runtime", label: "Runtime", keywords: "server status sessions providers connection" },
+    { section: "about", label: "Updates and about", keywords: "version updates upgrade website release" },
 ];
 
-const ROWS: { section: string; id: string; label: string; description: string; keywords?: string; admin?: boolean }[] = [
+const ROWS: { section: string; id: string; label: string; description: string; keywords?: string; admin?: boolean; windowsDesktop?: boolean }[] = [
     { section: "account", id: "account-name", label: "Name", description: "Shown in the app and greetings.", keywords: "display name profile" },
     { section: "account", id: "account-password", label: "Change password", description: "Use at least 12 characters.", keywords: "security credentials" },
     { section: "account", id: "account-signout", label: "Sign out", description: "Sign out of this device.", keywords: "log out logout" },
@@ -48,16 +47,16 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "appearance", id: "appearance-cursors", label: "Custom cursors", description: "Floq's own pointer set inside this window.", keywords: "mouse pointer system cursors" },
     { section: "appearance", id: "appearance-robot-avatars", label: "Robot avatars", description: "Give each agent its own generated Floq avatar.", keywords: "avatar agent picture icon provider logo badge" },
     { section: "appearance", id: "appearance-canvas-scroll", label: "Canvas scroll", description: "Touchpad scroll pans, pinch zooms; choose Auto, Trackpad or Mouse.", keywords: "touchpad trackpad mouse wheel pinch zoom pan gesture notebook laptop canvas memory graph" },
-    { section: "appearance", id: "appearance-font-size", label: "Font size", description: "Terminal font size.", keywords: "text zoom terminal" },
-    { section: "appearance", id: "appearance-cursor-style", label: "Cursor style", description: "Terminal cursor shape.", keywords: "block bar underline caret terminal" },
-    { section: "appearance", id: "appearance-cursor-blink", label: "Cursor blink", description: "Terminal cursor blinking.", keywords: "caret terminal" },
-    { section: "performance", id: "performance-history", label: "History profile", description: "Lines kept per terminal.", keywords: "memory ram scrollback automatic" },
-    { section: "performance", id: "performance-scrollback", label: "Scrollback lines", description: "Older output is removed as new lines arrive.", keywords: "history buffer terminal" },
-    { section: "performance", id: "performance-background-terminals", label: "Background terminals", description: "Hidden tabs kept loaded.", keywords: "tabs memory reload" },
-    { section: "performance", id: "performance-reduce-motion", label: "Reduce interface motion", description: "Reduces interface transitions and animations.", keywords: "animation accessibility transitions" },
-    { section: "performance", id: "performance-smooth-scroll", label: "Smooth terminal scrolling", description: "Adds a brief animation as new output scrolls.", keywords: "animation scroll" },
-    { section: "performance", id: "performance-reduce-refresh", label: "Reduce background refresh", description: "Checks status every 30 seconds while the app is hidden.", keywords: "battery polling hidden" },
-    { section: "agents", id: "agents-default", label: "Default agent", description: "Preselected in the Home composer.", keywords: "provider claude codex" },
+    { section: "terminal", id: "appearance-font-size", label: "Font size", description: "Terminal font size.", keywords: "text zoom terminal" },
+    { section: "terminal", id: "appearance-cursor-style", label: "Cursor style", description: "Terminal cursor shape.", keywords: "block bar underline caret terminal" },
+    { section: "terminal", id: "appearance-cursor-blink", label: "Cursor blink", description: "Terminal cursor blinking.", keywords: "caret terminal" },
+    { section: "terminal", id: "performance-history", label: "History profile", description: "Lines kept per terminal.", keywords: "memory ram scrollback automatic" },
+    { section: "terminal", id: "performance-scrollback", label: "Scrollback lines", description: "Older output is removed as new lines arrive.", keywords: "history buffer terminal" },
+    { section: "terminal", id: "performance-background-terminals", label: "Background terminals", description: "Hidden tabs kept loaded.", keywords: "tabs memory reload" },
+    { section: "appearance", id: "performance-reduce-motion", label: "Reduce interface motion", description: "Reduces interface transitions and animations.", keywords: "animation accessibility transitions" },
+    { section: "terminal", id: "performance-smooth-scroll", label: "Smooth terminal scrolling", description: "Adds a brief animation as new output scrolls.", keywords: "animation scroll" },
+    { section: "desktop", id: "performance-reduce-refresh", label: "Reduce background refresh", description: "Checks status every 30 seconds while the app is hidden.", keywords: "battery polling hidden" },
+    { section: "agents", id: "agents-default", label: "Default agent", description: "Preselected when you create an agent.", keywords: "provider claude codex" },
     { section: "agents", id: "agents-always-recruit", label: "Always recruit subagents", description: "Agents split independent work across Floq subagents.", keywords: "delegate orchestrate" },
     { section: "agents", id: "agents-cross-project", label: "Allow agents to talk across projects", description: "Agents can find and message agents in other projects.", keywords: "messaging floq ask" },
     { section: "agents", id: "agents-active", label: "Active agents at once", description: "How many direct subagents one agent may have at the same time.", keywords: "limit concurrent parallel children subagents" },
@@ -68,7 +67,6 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "agents", id: "agents-codex-auto-approve", label: "Codex auto-approve", description: "Let Codex agents run without approval prompts.", keywords: "auto approve permissions yolo bypass" },
     { section: "agents", id: "agents-opencode-auto-approve", label: "OpenCode auto-approve", description: "Let OpenCode agents run without approval prompts.", keywords: "auto approve permissions yolo bypass opencode" },
     { section: "agents", id: "agents-antigravity-auto-approve", label: "Antigravity auto-approve", description: "Let Antigravity agents run without approval prompts.", keywords: "auto approve permissions yolo bypass antigravity agy gemini" },
-    { section: "agents", id: "agents-acp-agents", label: "Custom ACP agents", description: "Add, edit or remove custom ACP-compatible agent commands.", keywords: "acp agents custom command args cursor cline" },
     { section: "agents", id: "agents-acp-auto-approve", label: "Auto-approve ACP permission requests", description: "Automatically allow ACP agent permission prompts.", keywords: "auto approve permissions yolo bypass acp" },
     { section: "browser", id: "browser-agent", label: "Agent browser", description: "One shared headless browser for your agents.", keywords: "chromium playwright mcp headless" },
     { section: "browser", id: "browser-egress", label: "Route browser traffic through this computer", description: "Websites see your own internet connection instead of Floq's server.", keywords: "ip proxy egress vpn location network" },
@@ -87,11 +85,11 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "accounts", id: "accounts-acp", label: "ACP agents", description: "Built-in and custom ACP-compatible agent commands.", keywords: "acp agents cursor cline kimi copilot devin vibe hermes" },
     { section: "accounts", id: "accounts-acp-custom", label: "Custom ACP agents", description: "Add, edit or remove custom ACP-compatible agent commands.", keywords: "acp agents custom command args" },
     { section: "git", id: "git-github", label: "GitHub", description: "Connect GitHub so agents can clone private repositories and push.", keywords: "git login oauth device token" },
-    { section: "advanced", id: "advanced-auto-resume", label: "Resume sleeping agents when opened", description: "Clicking a sleeping agent resumes it right away.", keywords: "wake sleep click" },
+    { section: "agents", id: "advanced-auto-resume", label: "Resume sleeping agents when opened", description: "Clicking a sleeping agent resumes it right away.", keywords: "wake sleep click" },
     { section: "about", id: "about-app-update", label: "Check for updates", description: "Current app version, check for updates and restart into a new version.", keywords: "update upgrade version release restart app desktop" },
     { section: "about", id: "about-auto-update", label: "Update automatically", description: "Download new versions in the background.", keywords: "auto update upgrade" },
-    { section: "advanced", id: "advanced-coauthor", label: "Floq co-author on commits", description: "Add a Floq co-author trailer to agent commits.", keywords: "git trailer attribution" },
-    { section: "runtime", id: "about-updates", label: "Check for updates", description: "Compares installed versions with the latest releases.", keywords: "update upgrade version release runtime server cli", admin: true },
+    { section: "git", id: "advanced-coauthor", label: "Floq co-author on commits", description: "Add a Floq co-author trailer to agent commits.", keywords: "git trailer attribution" },
+    { section: "about", id: "about-updates", label: "Check for updates", description: "Compares installed versions with the latest releases.", keywords: "update upgrade version release runtime server cli", admin: true },
     { section: "runtime", id: "runtime-mode-local", label: "Run Floq on this computer", description: "Run a local Floq Runtime in Docker on this computer (http://127.0.0.1:8787).", keywords: "local runtime docker desktop computer" },
     { section: "runtime", id: "runtime-mode-remote", label: "Connect to a server", description: "Connect to a self-hosted Floq Runtime server by URL.", keywords: "remote server url host" },
     { section: "runtime", id: "runtime-time-zone", label: "Time zone", description: "See the runtime server's time zone.", keywords: "timezone server clock schedule" },
@@ -99,8 +97,8 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "runtime", id: "runtime-local-logs", label: "Local runtime logs", description: "View recent redacted output from the local runtime container.", keywords: "logs tail debug docker local" },
     { section: "runtime", id: "runtime-local-update", label: "Local runtime image", description: "Check for and apply updates to the local runtime image.", keywords: "update upgrade docker image local" },
     { section: "runtime", id: "runtime-local-remove", label: "Remove local runtime", description: "Remove the local runtime container and optionally delete its data.", keywords: "remove uninstall delete data docker local" },
-    { section: "runtime", id: "runtime-whatsapp-auto-update", label: "Update the WhatsApp server automatically", description: "Checks once a day and updates when WhatsApp has been quiet.", keywords: "whatsapp waha server update upgrade auto", admin: true },
-    { section: "runtime", id: "runtime-cli-auto-update", label: "Update Claude Code and Codex automatically", description: "Installs new versions in the background; running agents keep theirs.", keywords: "claude codex cli update upgrade auto", admin: true },
+    { section: "about", id: "runtime-whatsapp-auto-update", label: "Update the WhatsApp server automatically", description: "Checks once a day and updates when WhatsApp has been quiet.", keywords: "whatsapp waha server update upgrade auto", admin: true },
+    { section: "about", id: "runtime-cli-auto-update", label: "Update Claude Code and Codex automatically", description: "Installs new versions in the background; running agents keep theirs.", keywords: "claude codex cli update upgrade auto", admin: true },
     { section: "voice", id: "voice-enabled", label: "Voice control", description: "Talk to your agents. Speech is recognised on this computer.", keywords: "microphone speech talk" },
     { section: "voice", id: "voice-wake", label: "Wake phrase", description: "Always listening for your phrase.", keywords: "hey olá floq always listening" },
     { section: "voice", id: "voice-prefixes", label: "Prefixes", description: "Words said before the assistant's name.", keywords: "wake phrase hey olá" },
@@ -113,6 +111,8 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "voice", id: "voice-target", label: "Send requests to", description: "The agent that receives your spoken requests.", keywords: "general orchestrator last agent" },
     { section: "voice", id: "voice-confirm-delay", label: "Confirm delay", description: "Seconds the text waits before it is sent.", keywords: "countdown edit send" },
     { section: "voice", id: "voice-try", label: "Try it", description: "Start listening now.", keywords: "test microphone" },
+    { section: "desktop", id: "desktop-keep-running", label: "Keep Floq running when closed", description: "Floq stays in the tray.", keywords: "tray background close windows", windowsDesktop: true },
+    { section: "desktop", id: "desktop-launch-at-login", label: "Start with Windows", description: "Opens Floq when you sign in to Windows.", keywords: "startup login autostart boot", windowsDesktop: true },
     { section: "agui", id: "agui-tokens", label: "Access tokens", description: "Bearer tokens for external AG-UI clients such as CopilotKit OpenBot.", keywords: "ag-ui agui token bearer revoke new secret" },
     { section: "agui", id: "agui-openbot", label: "OpenBot", description: "Connect Floq agents to OpenBot as custom ACP agents using floq-acp.mjs.", keywords: "ag-ui agui openbot acp bridge floq-acp.mjs command download token" },
     { section: "agui", id: "agui-setup", label: "OpenBot setup", description: "Connect any Floq agent to CopilotKit OpenBot using its AG-UI endpoint.", keywords: "ag-ui agui openbot copilotkit endpoint url authorization header" },
@@ -121,7 +121,7 @@ const ROWS: { section: string; id: string; label: string; description: string; k
 export const SETTINGS_INDEX: SettingsEntry[] = (() => {
     const labelOf = new Map(SECTIONS.map((s) => [s.section, s.label]));
     const sections: SettingsEntry[] = SECTIONS.map((s) => ({
-        section: s.section, sectionLabel: s.label, label: s.label, keywords: s.keywords, admin: s.admin, windowsDesktop: s.windowsDesktop,
+        section: s.section, sectionLabel: s.label, label: s.label, keywords: s.keywords, admin: s.admin,
     }));
     const rows: SettingsEntry[] = ROWS.map((r) => ({ ...r, sectionLabel: labelOf.get(r.section) ?? r.section }));
     return [...sections, ...rows];
@@ -168,8 +168,7 @@ export function scoreEntry(entry: SettingsEntry, query: string): number {
 }
 
 export function visibleEntries(vis: SettingsVisibility): SettingsEntry[] {
-    const hidden = new Set(SECTIONS.filter((s) => (s.admin && !vis.admin) || (s.windowsDesktop && !vis.desktopWindows)).map((s) => s.section));
-    return SETTINGS_INDEX.filter((e) => !hidden.has(e.section) && (vis.admin || !e.admin));
+    return SETTINGS_INDEX.filter((e) => (vis.admin || !e.admin) && (vis.desktopWindows || !e.windowsDesktop));
 }
 
 export function searchSettings(query: string, vis: SettingsVisibility, limit = 8): SettingsEntry[] {

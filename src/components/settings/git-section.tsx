@@ -3,10 +3,12 @@ import { IconBrandGithub } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { UserSettings } from "@/lib/runtime/types";
 import { GithubFlowPanel, useGithubDeviceFlow } from "./github-device-flow";
+import { useSettingsPatch } from "./use-settings-patch";
 import { SavedCheck, SettingRow, SettingsGroup, SettingsPage, useSavedFlash } from "./ui";
 
 interface Props {
@@ -125,12 +127,13 @@ function GithubRow({ settings, reload }: { settings: UserSettings; reload: () =>
 
 export default function GitSection({ settings, onChange, reload }: Props) {
     const { user } = useRuntime();
+    const patch = useSettingsPatch(settings, onChange);
     const login = settings.github?.login;
     const namePlaceholder = login ?? user?.name ?? "Your name";
     const emailPlaceholder = login ? `${login}@users.noreply.github.com` : (user?.email ?? "you@example.com");
     return (
         <SettingsPage title="Git & GitHub" description="Identity used for commits and access to your repositories.">
-            <SettingsGroup title="Git identity">
+            <SettingsGroup title="Commits">
                 <GitField
                     id="git-name"
                     label="Name"
@@ -150,6 +153,29 @@ export default function GitSection({ settings, onChange, reload }: Props) {
                     field="gitEmail"
                     onChange={onChange}
                 />
+                {settings.gitCoauthor !== undefined && (
+                    <SettingRow settingId="advanced-coauthor"
+                        label="Floq co-author on commits"
+                        htmlFor="git-coauthor"
+                        description={
+                            settings.gitCoauthorAvailable === false ? (
+                                "Disabled by the runtime."
+                            ) : (
+                                <>
+                                    Adds <code>Co-authored-by: floqless &lt;floq@flowless.app&gt;</code> to commits made by Claude,
+                                    Codex and terminals, replacing Claude Code&apos;s own co-author line.
+                                </>
+                            )
+                        }
+                    >
+                        <Switch
+                            id="git-coauthor"
+                            checked={settings.gitCoauthor}
+                            disabled={settings.gitCoauthorAvailable === false}
+                            onCheckedChange={(v) => void patch({ gitCoauthor: v })}
+                        />
+                    </SettingRow>
+                )}
             </SettingsGroup>
             <SettingsGroup title="GitHub">
                 <GithubRow settings={settings} reload={reload} />

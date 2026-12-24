@@ -30,8 +30,16 @@ test("a row id opens the section that holds it, at that row", () => {
 
 test("plain names lead to the real place", () => {
     assert.deepEqual(resolveSettings("providers"), { kind: "section", section: "accounts" });
-    assert.deepEqual(resolveSettings("updates"), { kind: "section", section: "runtime", row: "about-updates" });
+    assert.deepEqual(resolveSettings("updates"), { kind: "section", section: "about", row: "about-updates" });
     for (const id of ["approvals", "permissions"]) assert.deepEqual(resolveSettings(id), { kind: "section", section: "agents", row: "agents-approval" });
+});
+
+test("sections and rows that moved keep their old links", () => {
+    assert.deepEqual(resolveSettings("advanced"), { kind: "section", section: "agents" });
+    assert.deepEqual(resolveSettings("performance"), { kind: "section", section: "terminal" });
+    assert.deepEqual(resolveSettings("agents-acp-agents"), { kind: "section", section: "accounts", row: "accounts-acp-custom" });
+    const moved = { "advanced-coauthor": "git", "advanced-auto-resume": "agents", "performance-reduce-motion": "appearance", "performance-reduce-refresh": "desktop", "appearance-font-size": "terminal", "runtime-cli-auto-update": "about", "runtime-whatsapp-auto-update": "about" };
+    for (const [id, section] of Object.entries(moved)) assert.deepEqual(resolveSettings(id), { kind: "section", section, row: id });
 });
 
 test("an unknown id is kept, also when it is a property every object has", () => {

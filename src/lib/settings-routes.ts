@@ -13,6 +13,11 @@ const VIEWS = new Map<string, "skills" | "secrets">([["skills", "skills"], ["sec
 /** Former or plain names of a section or row -> the current id. */
 const ALIASES = new Map([
     ["providers", "accounts"],
+    // Sections removed when their rows moved to the topic they belong to.
+    ["advanced", "agents"],
+    ["performance", "terminal"],
+    // The custom ACP editor used to be in two sections.
+    ["agents-acp-agents", "accounts-acp-custom"],
     ["updates", "about-updates"],
     ["approvals", "agents-approval"],
     ["permissions", "agents-approval"],
