@@ -84,7 +84,7 @@ Every state keeps "Connect to a server" available and shows the raw error in a d
 
 ## 4. Lifecycle
 
-- **Install:** verify hash, `wsl --import floq-data <dir> data.tar.gz --version 2` (tiny rootfs), `wsl --import floq-sys-<base> <dir> floq-base.tar.gz --version 2` ([import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)), apply payload, start, health check, administrator setup. Import failure: unregister the partial `sys`; never touch `data`.
+- **Install:** verify hash, `wsl --import floq-data <dir> data.tar.gz --version 2` (tiny rootfs), `wsl --import floq-sys-<base> <dir> floq-base.tar.gz --version 2` ([import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)), apply payload, start, health check, then the app opens signed in as the local owner (section 6a). Import failure: unregister the partial `sys`; never touch `data`.
 - **Keeping it alive:** systemd services do **not** keep a WSL instance alive ([systemd](https://learn.microsoft.com/en-us/windows/wsl/systemd)); idle distributions stop after 15 s by default ([`instanceIdleTimeout`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config), a global setting we do not change). The app starts one hidden, detached `wsl.exe` holder process per distribution. That a detached holder survives app exit is **[unverified]**.
 - **Closing Floq:** setting "Keep the runtime running after Floq closes", **off** by default (low RAM; this differs from the Docker stack today). Its text says: "Scheduled tasks only run while the runtime is running. With this off, they do not run while Floq is closed." If agents are working at close: "N agents are still working. Keep running until they finish?" Yes keeps the holders until the runtime reports no working agent, then stops; No stops now. With none working, stop the runtime and both distributions. The count comes from a new runtime endpoint, and the holder itself watches it, so no app process is needed. Stopping is the **Stop** step below.
 - **Start with the app:** probe, start holders, health check. After a Windows restart the existing autostart entry brings it back; with "keep running" off it runs only while Floq is open. How the runtime treats schedules missed during long downtime is **[unverified]**.
@@ -95,7 +95,7 @@ Every state keeps "Connect to a server" available and shows the raw error in a d
 - **Base update:** import `floq-sys-<new>` next to the old one, `pg_dump`, stop old, start new on the same data, health check, then unregister old. On failure start the old one again. A storage format change (such as a PostgreSQL major version) is one-way and needs its own release step with a copy.
 - **Uninstall:** `NSIS_HOOK_PREUNINSTALL`, skipped during upgrades (existing marker). Ask "Keep your Floq projects and agent data?" default **keep**; silent uninstall keeps. Keep: unregister `sys` only; `data` and the key file remain and a reinstall finds them. Delete: `wsl --unregister` both, then the folder.
 - **Port:** before start, bind-test `127.0.0.1:8787`. First install picks a free port if busy and persists it. Later conflicts show which process holds it. All WSL distributions share one network namespace (**[unverified]**), so another distribution can also take it.
-- **Identity:** before sending credentials or a setup token, the app challenges `/healthz` with a nonce and expects an HMAC with an instance secret, so another local account squatting the port is rejected.
+- **Identity:** before asking for a session, the app challenges `/healthz` with a nonce and expects an HMAC with an instance secret, so another local account squatting the port is rejected.
 
 ## 5. Storage
 
@@ -118,11 +118,77 @@ floq-storage probe|format|start|stop|status|check   # JSON on stdout, exit 0 = o
 ## 6. Security
 
 - **Loopback only.** `FLOQ_HOST=127.0.0.1`; NAT mode [forwards localhost binds](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) to Windows. Check with `netstat` in NAT and [mirrored](https://learn.microsoft.com/en-us/windows/wsl/networking) modes that nothing listens on a LAN address (**[unverified]**).
-- **Secrets.** The app generates the database password, `BETTER_AUTH_SECRET`, `FLOQ_ENCRYPTION_KEY` and the instance secret with the current CSPRNG code and stores them **DPAPI-protected** in `%LOCALAPPDATA%\\FloqRuntime\\secrets.bin`. At each start they go by **stdin** (never argv or environment) into `/run/floq/env` (tmpfs, root 0600). A copied VHDX is then useless without the Windows login. Because losing the Windows profile loses the data, offer "Export recovery key".
+- **Secrets.** The app generates the database password, `BETTER_AUTH_SECRET`, `FLOQ_ENCRYPTION_KEY` and the per-install secret with the current CSPRNG code and stores them **DPAPI-protected** in `%LOCALAPPDATA%\\FloqRuntime\\secrets.bin`. At each start they go by **stdin** (never argv or environment) into `/run/floq/env` (tmpfs, root 0600). A copied VHDX is then useless without the Windows login. Because losing the Windows profile loses the data, offer "Export recovery key".
 - **Windows files.** `wsl.conf`: `[automount] enabled=false, mountFsTab=false`; `[interop] enabled=false, appendWindowsPath=false` ([wsl-config](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)). These are **not a boundary against root**, which can mount drives again (**[unverified]**). The boundary for agents stays the sandbox: unprivileged uid, no `/mnt`, private `/run`, plus the syscall filter from section 1.
 - **Trust limit, stated to users:** any process of the same Windows user can run `wsl -d floq-sys-<base> -u root`. Floq protects the computer from agents, not the runtime from its owner's account.
 - **Verification before import.** The release workflow builds the base and payload first and compiles their SHA-256 into the app. The app hashes a private copy and imports that copy. Downloads are checked against the same compiled hash, so no second signing key is needed. The slim installer is covered by the existing updater signature.
 - **Licences:** distributing the CLIs and a Debian rootfs inside an installer is redistribution; the public image already does it, but the terms of the proprietary CLIs should be checked (**[unverified]**).
+
+## 6a. Local mode: no account
+
+Decided 2026-12-24: on this computer there is no sign-up, email, password, administrator setup or one-time token. Server mode keeps accounts as today. Read from the code on this branch; nothing below has been run.
+
+### Identity
+
+At first start in local mode the runtime creates one owner: fixed id `00000000-0000-4000-8000-000000000001`, name "You", email `owner@floq.invalid` (the column is required; [`.invalid`](https://www.rfc-editor.org/rfc/rfc2606) can never be delivered to), `emailVerified` true, `admin` in `collaboration.user_roles`, no `credential` account row. The personal organization is created by the existing `ensurePersonal`.
+
+**Smallest change to better-auth:** keep it, and have the runtime create a session for that owner (`(await auth.$context).internalAdapter.createSession`), returned as a bearer token. `userFor`, WebSocket revalidation and every `/v1` route stay as they are. Local mode sets `session.expiresIn` to 1 hour and `updateAge` to 5 minutes, otherwise the 7 day sliding refresh applies. That the `bearer` plugin accepts such a token in the locked version (`better-auth` ^1.7.18) is **[unverified]**: first test of the task.
+
+### Proving the caller is the app
+
+The per-install secret of section 6 reaches the runtime as `/run/floq/local-secret` (root 0600, outside every sandbox). It is never sent over the network, put in a URL, argument or log.
+
+1. `GET /v1/local/challenge` returns a single-use nonce, valid 30 s.
+2. The app's **Rust** side posts `/v1/local/session` with `HMAC(secret, "floq-session-v1" | nonce)` and gets the token. The webview receives only the token, holds it in memory and asks again when it expires.
+3. The `/healthz` challenge (section 4) runs first and uses the label `floq-health-v1`, so its answer cannot be replayed as a session proof.
+
+Request checks in local mode, applied to everything except the agents' `/internal` routes:
+
+- **Origin:** the Tauri origins only. Drop `http://localhost:1420` from the list outside development builds.
+- **Host:** must be `127.0.0.1:<port>` or `localhost:<port>`, against DNS rebinding. **There is no Host check today**; it is new work.
+- `/api/auth/*`, `/v1/setup/*` and `/v1/organization-invitations/register` answer 404.
+
+Agents in sandboxes can reach the port (that is how `floq` works) but cannot read the secret; their per-session token is still all they have. A browser opening `http://127.0.0.1:8787` has no secret and gets nothing but `/healthz`, the public helper script and routes that carry their own token (downloads, `/dav`, plugin webhooks).
+
+**What this does not stop:** a program running as the same Windows user can decrypt the DPAPI file ([it is bound to the logon](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)) or enter the distribution as root. It stops other Windows accounts, web pages and sandboxed agents.
+
+### Impossible to enable on a server
+
+`FLOQ_LOCAL_MODE=1` is set only by the desktop's unit. The runtime **refuses to start** if it is combined with: a `FLOQ_HOST` other than `127.0.0.1` or `::1` (the default is `0.0.0.0`), a `BETTER_AUTH_URL` that is not loopback HTTP, `FLOQ_PUBLIC_URL`, `FLOQ_TRUST_PROXY=true`, `FLOQ_ALLOW_SIGNUP=1`, `FLOQ_BOOTSTRAP_ADMIN_EMAIL`, any user row other than the local owner, or a missing secret file. The reverse is refused too: server mode on a database containing the local owner. Each case has a test, including the server compose file with the flag added.
+
+### Actions that asked for the password
+
+Today only reading a vault value does (`vaultUnlock.ts`, `/v1/vault/unlock`). **No vault export or import route exists in this code**; if one is added it uses the same gate.
+
+In local mode the app asks Windows to verify the person with Windows Hello (PIN, face or fingerprint) through [`IUserConsentVerifierInterop`](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync), the desktop form of [`UserConsentVerifier`](https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.ui.userconsentverifier). It is a Rust command using the `windows` crate Tauri already depends on; reliability inside the Tauri window is **[unverified]**. Only after success does Rust sign `HMAC(secret, "floq-vault-v1" | nonce | session id)`, which `/v1/vault/unlock` accepts instead of a password for the usual 5 minutes. A compromised webview therefore cannot skip the prompt.
+
+When Hello is not set up or not available (`NotConfiguredForUser`, `DeviceNotPresent`, some remote sessions): a native confirmation dialog, not drawn by the webview, saying that setting up a Windows PIN adds protection. **It does not protect against anyone who uses your unlocked Windows session.** Asking for the Windows password instead is rejected: validating it is unreliable for Microsoft and passwordless accounts (**[unverified]**) and would have Floq handle the password.
+
+Approvals still need a click in the app.
+
+### Every place that expects an email, password or admin role
+
+| Place | Local mode |
+|---|---|
+| `auth.ts` (email and password, reserved email hook) | routes off; sessions only from the app |
+| `index.ts`, `setupToken.ts`, `bootstrapRegistration.ts`, `/v1/setup/*` | not used; replaced by owner creation |
+| `invitationRegistration.ts`, invitation routes and accept or decline in `organizations.ts` (verified email) | 404, hidden in the UI |
+| `settings.ts` git email falls back to the account email | **skip `.invalid`**, or commits carry the placeholder; use the GitHub identity or leave unset |
+| `admin.ts` roles, `requireAdmin` (plugins, admin routes) | owner is admin; user management hidden |
+| `server.ts` `passwordMatches`, `/v1/vault/unlock` | HMAC proof as above |
+| `server.ts` task presence name (name or email) | name is "You" |
+| sign out (puts agents to sleep) | removed |
+| `src/lib/runtime/store.tsx` (a connection requires `user.email`, token stored) | a local connection kind; token not persisted |
+| `login-screen.tsx`, `schemas.ts`, `local-runtime-onboarding.tsx` | local path goes straight in; no forms |
+| `account-section.tsx`, `user-card.tsx`, `users-section.tsx`, `members-table.tsx`, `invitations-panel.tsx`, `settings-index.ts` | hide password, sign out, members, invitations |
+| `view-secret-dialog.tsx`, `client.unlockVault` | Windows prompt instead of the password field |
+| `local-runtime.ts`, `local_runtime.rs` (admin email, setup token) | deleted |
+
+The runtime advertises a `local-mode` capability so the UI decides from the server, not from the URL.
+
+### Connecting to a server later
+
+The app keeps the local connection and any server connection side by side and switches between them. A server asks for its own account as today. Nothing is copied or shared: the local secret is only ever used against the verified local runtime, and local data stays in `floq-data`.
 
 ## 7. macOS and Linux desktop
 
@@ -201,16 +267,20 @@ CI note: [nested virtualization on GitHub runners is not officially supported](h
 | 5 | Storage contract, `local` backend | `runtime/wsl/floq-storage` | CI-U: JSON contract tests |
 | 6 | Payload layout, apply and rollback (parallel with 7) | `runtime/wsl/floq-payload` | CI-U: update, forced health failure, rollback with migration |
 | 7 | Healthz challenge, and a working-agent count for close and idle stop | `runtime/src/server.ts`, test | CI-U: right and wrong HMAC; count is right with busy, idle and sleeping agents |
+| 7a | Local owner, app session, Host check, startup refusals (section 6a) | `runtime/src/auth.ts`, `server.ts`, `config.ts`, `index.ts`, `settings.ts`, new `localMode.ts` | CI-U: token works on `/v1` and WebSockets and expires in 1 h; wrong, reused or cross-label proof rejected; bad Host and Origin rejected; each refusal case; auth and setup routes 404; a sandbox cannot read the secret; no `.invalid` in git config; server mode tests unchanged |
+| 7b | Vault unlock by app proof | `runtime/src/vaultUnlock.ts`, `server.ts` | CI-U: proof grants 5 minutes, bound to the session; password path unchanged on servers |
 | 8 | `RuntimeHost` and `WslHost`: detect, import, start/stop, port, holder, logs, token | `src-tauri/src/local_runtime.rs` split into `local_runtime/` | CI-W: unit tests with a fake `wsl.exe` (UTF-16 and localized output, each row of section 3). WIN: fresh install end to end |
 | 9 | DPAPI secrets, hash verification, disk monitor | same folder | CI-W: DPAPI round trip, tampered file rejected, thresholds. WIN: copied VHDX unreadable |
+| 9a | Session proof and Windows Hello prompt in Rust | `src-tauri/src/local_runtime/` | CI-W: unit tests with a fake verifier, secret absent from logs and arguments. WIN: Hello present, absent, cancelled, remote session |
 | 10 | Base and data update and rollback | same folder | CI-W: state machine tests. WIN: base update, kill mid-update, data intact |
 | 11 | UI states and texts | `src/lib/local-runtime.ts`, `local-runtime-onboarding.tsx`, `local-runtime-group.tsx` | CI-U: state tests for every row; WIN: visual check |
+| 11a | No-account UI, local and server connections side by side | the files in the section 6a table | CI-U: local mode shows no sign-in or account controls; switching to a server asks for its account |
 | 12 | Installers: full and slim, hooks, size gate | `tauri.conf.json` plus a full override, `installer-hooks.nsh`, `build-windows.yml` | CI-W: both compile, `check-installer-hooks.mjs` passes, base under 1.9 GB, updater feed points to slim. WIN: install, upgrade, both uninstall choices |
 | 13 | Remove Docker path, rewrite docs | section 8 list | No `docker` reference left in desktop code; server compose tests pass |
 | 14 | Memory limits and settings from section 9 | `runtime/wsl/`, `runtime/src/manager.ts` | CI-U: units carry the limits, admission refuses with a reason. WIN: idle and per-agent figures measured and written into section 9 |
 | 15 | Real-machine matrix | `docs/local-runtime.md` | WIN: standard user, virtualization off, WSL absent, policy block, sleep/resume, forced power-off, low disk, busy port, second distribution present |
 
-Order: 1 and 2 first; 3 then 4 to 7 in parallel; 8, then 9 to 11; 12 and 13; 14 with 8 to 11; 15 last.
+Order: 1 and 2 first; 3 then 4 to 7b in parallel; 9a with 9; 11a with 11; 8, then 9 to 11; 12 and 13; 14 with 8 to 11; 15 last.
 
 ## Decisions (2026-12-24)
 
@@ -219,6 +289,7 @@ Order: 1 and 2 first; 3 then 4 to 7 in parallel; 8, then 9 to 11; 12 and 13; 14 
 - Embeddings load at first use and unload when idle; the browser tool is one MCP server served by the runtime.
 - Two installers: the full one is what users download, the slim one serves the updater.
 - "Keep the runtime running after Floq closes" is off by default.
+- Local mode has no user account (section 6a); server mode keeps accounts.
 
 ## Appendix: why not 3FS
 
