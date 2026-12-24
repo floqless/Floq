@@ -113,7 +113,7 @@ export function NetworkStatus() {
                 {requests.length > 0 && (
                     <div className="flex flex-col gap-3" aria-label="Port requests from agents" role="group">
                         <p className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">Requested by agents</p>
-                        {requests.map((item) => <PortRequestCard key={item.request.id} item={item} client={client} />)}
+                        {requests.map((item) => <PortRequestCard key={item.request.id} item={item} client={client} place={requests.map((r) => `${r.request.id}:${r.state}`).join()} />)}
                         <Separator />
                     </div>
                 )}

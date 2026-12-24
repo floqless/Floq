@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { reopenApprovals, selectApproval, sortedItems, useApprovalState } from "@/lib/approvals";
+import { reopenApprovals, selectApproval, useApprovalState } from "@/lib/approvals";
 import { reopenPortRequest, usePortRequests } from "@/lib/port-requests";
 import { waitingRequests, type WaitingRequest } from "@/lib/waiting-requests";
 
@@ -10,7 +10,7 @@ export function useWaitingRequests(): { requests: WaitingRequest[]; review: (req
   const requests = useMemo(() => waitingRequests(items, ports), [items, ports]);
   function review(request: WaitingRequest) {
     if (request.kind === "port") { reopenPortRequest(request.id); return; }
-    selectApproval(Math.max(0, sortedItems(items).findIndex((item) => item.approval.id === request.id)));
+    selectApproval(request.id);
     reopenApprovals();
   }
   return { requests, review };

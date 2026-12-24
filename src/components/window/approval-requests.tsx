@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { IconAlertTriangle, IconArrowRight, IconCheck, IconChevronLeft, IconChevronRight, IconShieldLock, IconX } from "@tabler/icons-react";
@@ -11,8 +11,9 @@ import { providerThemeProps } from "@/lib/provider-theme";
 import {
   actorLabel, announceBucket, describeAnnouncement, detailIsLong, RISK_LABEL, riskLevel,
 } from "@/lib/approval-format";
+import { createAnswerGuard } from "@/lib/answer-guard";
 import {
-  deferApprovals, markApprovalOutcome, pendingCount, removeApproval, reopenApprovals, selectApproval, sortedItems, useApprovalState, useApprovalSync, type ApprovalItem,
+  deferApprovals, endApproval, markApprovalOutcome, pendingCount, removeApproval, reopenApprovals, selectApproval, setAnswering, setPromptOpen, sortedItems, useApprovalState, useApprovalSync, type ApprovalItem,
 } from "@/lib/approvals";
 import type { ApprovalAgentRef } from "@/lib/runtime/types";
 import { useRuntime, errorMessage } from "@/lib/runtime/store";
@@ -62,6 +63,7 @@ function useAnnouncement(item: ApprovalItem, seconds: number): string {
   const last = useRef({ key: "", text: "" });
   if (last.current.key !== key) {
     const text = item.state === "expired" ? `Approval request expired: ${item.approval.action}.`
+      : item.state === "answered" ? `This approval request is no longer waiting: ${item.approval.action}.`
       : item.state === "allowed" ? "Approved. The agent was notified."
       : item.state === "denied" ? "Denied. The agent was notified."
       : describeAnnouncement(bucket, actorLabel(item.approval.requester), item.approval.action, seconds);
@@ -85,12 +87,14 @@ function focusDenyQuietly(root: HTMLElement | null) {
   root?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
 }
 
-export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy }: {
+export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy, more }: {
   item: ApprovalItem;
   autoFocusDeny: boolean;
   onAnswer: (decision: "allow" | "deny") => void;
   error: string | null;
   busy: "allow" | "deny" | null;
+  /** Another request is waiting behind this one. */
+  more: boolean;
 }) {
   const { approval } = item;
   const { projects } = useRuntime();
@@ -122,7 +126,7 @@ export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy }: {
       <header className="flex items-start gap-3">
         <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground"><IconShieldLock size={18} aria-hidden="true" /></span>
         <div className="min-w-0 flex-1 space-y-1">
-          <DialogPrimitive.Title className="text-base leading-tight font-semibold text-balance">Approval needed</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="text-base leading-tight font-semibold text-balance">{pending ? "Approval needed" : "This request has ended"}</DialogPrimitive.Title>
           <p data-slot="approval-risk" className={cn("inline-flex items-center gap-1 text-xs font-medium", level === "neutral" ? "text-muted-foreground" : "text-destructive")}>
             {level !== "neutral" && <IconAlertTriangle size={13} aria-hidden="true" />}
             {RISK_LABEL[level]}
@@ -152,10 +156,11 @@ export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy }: {
         </div>
       )}
 
+      {!pending && <p data-slot="approval-ended" className="text-xs text-pretty text-muted-foreground">{item.state === "expired" ? "It expired or was cancelled before it was answered." : "It was answered somewhere else, or it expired."} Nothing was approved from this window.</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
       <footer className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[11px] text-muted-foreground"><Kbd>Esc</Kbd> decide later</p>
+        <p className="text-[11px] text-muted-foreground">{pending && <><Kbd>Esc</Kbd> decide later</>}</p>
         <div className="flex items-center gap-2">
           {pending ? (
             <>
@@ -166,7 +171,7 @@ export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy }: {
               </Button>
             </>
           ) : (
-            <Button type="button" variant="outline" onClick={() => removeApproval(approval.id)}>Dismiss</Button>
+            <Button type="button" variant="outline" data-autofocus="" onClick={() => removeApproval(approval.id)}>{more ? "Next request" : "Close"}</Button>
           )}
         </div>
       </footer>
@@ -220,22 +225,29 @@ export function ApprovalChip() {
 export function ApprovalHost({ suppressed = false }: { suppressed?: boolean }) {
   const { client } = useRuntime();
   useApprovalSync(client);
-  const { items, deferred, index, manual } = useApprovalState();
+  const { items, deferred, shownId, manual } = useApprovalState();
   // The island answers approvals while it is up; the footer chip or pill (manual) still opens the dialog on request.
   suppressed = suppressed && !manual;
   const ordered = sortedItems(items);
-  const current = ordered[Math.min(index, ordered.length - 1)];
+  const position = ordered.findIndex((item) => item.approval.id === shownId);
+  const current: ApprovalItem | undefined = ordered[position];
   const pending = pendingCount(items);
-  const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Both carry the request they belong to: a late reply for one must not show on another.
+  const [busy, setBusy] = useState<{ id: string; decision: "allow" | "deny" } | null>(null);
+  const [error, setError] = useState<{ id: string; text: string } | null>(null);
   const body = useRef<HTMLDivElement>(null);
+  const [guard] = useState(() => createAnswerGuard());
   const currentId = current?.approval.id;
-  useEffect(() => { setError(null); setBusy(null); }, [currentId]);
   const currentState = current?.state;
-  const dialogOpen = !deferred && !suppressed;
+  const dialogOpen = !!current && !deferred && !suppressed;
+  useLayoutEffect(() => { guard.show(dialogOpen && currentId ? currentId : null); }, [guard, dialogOpen, currentId]);
+  useLayoutEffect(() => {
+    setPromptOpen(dialogOpen);
+    return () => setPromptOpen(false);
+  }, [dialogOpen]);
   useEffect(() => {
-    // After an answer the next card replaces the old one: keep focus inside the prompt, on Deny (never on Allow).
-    if (!dialogOpen || currentState !== "pending") return;
+    // When another request comes in front, or this one ends: keep focus inside the prompt, on Deny or on the way out (never on Allow).
+    if (!dialogOpen || (currentState !== "pending" && currentState !== "expired" && currentState !== "answered")) return;
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
       if (!active || !active.closest("[data-slot=approval-request], [data-slot=approval-stack]")) focusDenyQuietly(body.current);
@@ -244,18 +256,28 @@ export function ApprovalHost({ suppressed = false }: { suppressed?: boolean }) {
   }, [currentId, currentState, dialogOpen]);
 
   async function answer(decision: "allow" | "deny") {
-    if (!client || !current || current.state !== "pending" || busy) return;
-    setBusy(decision);
+    // `current` is the request this handler was rendered with, so the answer always names the one that was on screen.
+    if (!client || !current || current.state !== "pending") return;
+    const { id } = current.approval;
+    if (!guard.take(id)) return;
+    setBusy({ id, decision });
     setError(null);
+    setAnswering(id, true);
     try {
-      await client.resolveApproval(current.approval.id, decision);
-      markApprovalOutcome(current.approval.id, decision === "allow" ? "allowed" : "denied");
+      await client.resolveApproval(id, decision);
+      setAnswering(id, false);
+      markApprovalOutcome(id, decision === "allow" ? "allowed" : "denied");
     } catch (failure) {
-      setError(/not found|no longer pending|404|409/i.test(errorMessage(failure)) ? "This request already expired or was answered. Nothing was approved." : errorMessage(failure));
+      setAnswering(id, false);
+      guard.release(id);
+      if (/not found|no longer pending|404|409/i.test(errorMessage(failure))) endApproval(id, "answered");
+      else setError({ id, text: errorMessage(failure) });
     } finally {
-      setBusy(null);
+      setBusy((now) => (now?.id === id ? null : now));
     }
   }
+
+  const step = (by: number) => selectApproval(ordered[(position + by + ordered.length) % ordered.length].approval.id);
 
   if (!current || suppressed) return null;
   const open = !deferred;
@@ -277,7 +299,7 @@ export function ApprovalHost({ suppressed = false }: { suppressed?: boolean }) {
             onKeyDown={(event) => {
               // Ctrl/Cmd+Enter is the only keyboard shortcut: it allows. Plain Enter or Space on Deny / Allow (the dialog
               // can pop up mid-typing, with focus on Deny) must never decide anything, so the decision takes a click.
-              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void answer("allow"); return; }
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (!event.repeat) void answer("allow"); return; }
               if (isDecisionKey(event)) event.preventDefault();
             }}
             onKeyUp={(event) => { if (isDecisionKey(event)) event.preventDefault(); }}
@@ -286,15 +308,15 @@ export function ApprovalHost({ suppressed = false }: { suppressed?: boolean }) {
             <>
               {ordered.length > 1 && (
                 <div data-slot="approval-stack" className="mb-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span className="tabular-nums" aria-live="polite">{pending} pending · {Math.min(index, ordered.length - 1) + 1} of {ordered.length}</span>
+                  <span className="tabular-nums" aria-live="polite">{pending} pending · {position + 1} of {ordered.length}</span>
                   <span className="flex items-center gap-1">
-                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Previous approval" onClick={() => selectApproval(index - 1)}><IconChevronLeft /></Button>
-                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Next approval" onClick={() => selectApproval(index + 1)}><IconChevronRight /></Button>
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Previous approval" onClick={() => step(-1)}><IconChevronLeft /></Button>
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Next approval" onClick={() => step(1)}><IconChevronRight /></Button>
                   </span>
                 </div>
               )}
               <div ref={body}>
-                <ApprovalCard key={current.approval.id} item={current} autoFocusDeny onAnswer={(d) => void answer(d)} error={error} busy={busy} />
+                <ApprovalCard key={current.approval.id} item={current} autoFocusDeny onAnswer={(d) => void answer(d)} error={error?.id === currentId ? error.text : null} busy={busy?.id === currentId ? busy.decision : null} more={ordered.some((i) => i !== current && i.state === "pending")} />
               </div>
             </>
           </DialogPrimitive.Content>
