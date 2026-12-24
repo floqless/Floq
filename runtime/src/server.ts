@@ -473,7 +473,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     const method = req.method ?? "GET";
 
     if (method === "GET" && url.pathname === "/healthz") {
-      return send(res, 200, { ok: true });
+      return send(res, 200, local?.health(url.searchParams) ?? { ok: true });
     }
 
     const localAnswer = await local?.answer(method, url.pathname, () => readJson(req, 1024));

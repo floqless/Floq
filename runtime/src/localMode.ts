@@ -8,7 +8,8 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import type { IncomingMessage } from "node:http";
 import type pg from "pg";
 import type { Auth } from "./auth.js";
-import { HttpError, forbidden, notFound, unauthorized } from "./errors.js";
+import { HttpError, badRequest, forbidden, notFound, unauthorized } from "./errors.js";
+import { log } from "./logger.js";
 import { OrganizationsService } from "./organizations.js";
 
 /** The only user of a local runtime. The email column is required; .invalid can never be delivered to (RFC 2606). */
@@ -36,7 +37,11 @@ const TAURI_ORIGINS = ["tauri://localhost", "http://tauri.localhost"];
 const DEV_ORIGIN = "http://localhost:1420";
 const DEFAULT_SECRET_FILE = "/run/floq/local-secret";
 
-export interface LocalModeConfig { secretFile: string }
+export interface LocalModeConfig {
+  secretFile: string;
+  /** No agent sandbox: only under the development opt-in, since agents could then read the secret. */
+  unsandboxed: boolean;
+}
 
 function enabled(value: string | undefined): boolean {
   return ["1", "true", "yes", "on"].includes((value ?? "").trim().toLowerCase());
@@ -45,7 +50,7 @@ function enabled(value: string | undefined): boolean {
 function loopbackHttp(value: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && !url.username && !url.password;
+    return url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname) && !url.username && !url.password;
   } catch {
     return false;
   }
@@ -55,11 +60,15 @@ function loopbackHttp(value: string): boolean {
  * The local-mode part of the configuration. Throws (the runtime does not start) when FLOQ_LOCAL_MODE is combined with
  * anything that only makes sense on a server, so the flag cannot open a server without accounts.
  */
-export function localModeConfig(env: NodeJS.ProcessEnv, at: { host: string; authUrl: string; allowedOrigins: string[] }): { localMode: LocalModeConfig | null; allowedOrigins: string[] } {
+export function localModeConfig(env: NodeJS.ProcessEnv, at: { host: string; authUrl: string; allowedOrigins: string[]; shardDriver: "auto" | "linux" | "local" }): { localMode: LocalModeConfig | null; allowedOrigins: string[] } {
   if (!enabled(env.FLOQ_LOCAL_MODE)) return { localMode: null, allowedOrigins: at.allowedOrigins };
   const allowedOrigins = env.FLOQ_ALLOWED_ORIGINS?.trim() ? at.allowedOrigins : [...TAURI_ORIGINS];
+  // Resolved as createShardDriver does. Only the linux driver sandboxes agents away from the secret.
+  const unsandboxed = (at.shardDriver === "auto" ? process.platform : at.shardDriver) !== "linux";
   const problems = [
-    at.host !== "127.0.0.1" && at.host !== "::1" && "FLOQ_HOST must be 127.0.0.1 or ::1",
+    // Not ::1: agents call 127.0.0.1 and would not reach it.
+    at.host !== "127.0.0.1" && "FLOQ_HOST must be 127.0.0.1",
+    unsandboxed && !enabled(env.FLOQ_LOCAL_ALLOW_UNSANDBOXED) && "FLOQ_SHARD_DRIVER must resolve to linux (agents without the sandbox can read the secret; development only: FLOQ_LOCAL_ALLOW_UNSANDBOXED=1)",
     !loopbackHttp(at.authUrl) && "BETTER_AUTH_URL must be a loopback http URL",
     env.FLOQ_PUBLIC_URL?.trim() && "FLOQ_PUBLIC_URL must not be set",
     enabled(env.FLOQ_TRUST_PROXY) && "FLOQ_TRUST_PROXY must not be on",
@@ -68,7 +77,7 @@ export function localModeConfig(env: NodeJS.ProcessEnv, at: { host: string; auth
     allowedOrigins.some((origin) => origin !== DEV_ORIGIN && !TAURI_ORIGINS.includes(origin)) && "FLOQ_ALLOWED_ORIGINS may only list the desktop app's origins",
   ].filter(Boolean);
   if (problems.length) throw new Error(`FLOQ_LOCAL_MODE is for the desktop app only and cannot start here: ${problems.join("; ")}`);
-  return { localMode: { secretFile: env.FLOQ_LOCAL_SECRET_FILE?.trim() || DEFAULT_SECRET_FILE }, allowedOrigins };
+  return { localMode: { secretFile: env.FLOQ_LOCAL_SECRET_FILE?.trim() || DEFAULT_SECRET_FILE, unsandboxed }, allowedOrigins };
 }
 
 /** The per-install secret. Refused when missing, not a plain file of ours, open to other users, empty or short. */
@@ -132,12 +141,13 @@ export class LocalMode {
   private readonly spent = new Map<string, number>();
 
   constructor(
-    config: { localMode: LocalModeConfig; host: string; port: number; allowedOrigins: string[] },
+    config: { localMode: LocalModeConfig; port: number; allowedOrigins: string[] },
     private readonly auth: Auth,
     private readonly now: () => number = () => Date.now(),
   ) {
     this.secret = readLocalSecret(config.localMode.secretFile);
-    this.hosts = new Set([`127.0.0.1:${config.port}`, `localhost:${config.port}`, ...(config.host === "::1" ? [`[::1]:${config.port}`] : [])]);
+    if (config.localMode.unsandboxed) log.warn("local.unsandboxed", { message: "Local mode without the agent sandbox: agents can read the app secret (development only)" });
+    this.hosts = new Set([`127.0.0.1:${config.port}`, `localhost:${config.port}`]);
     this.origins = new Set(config.allowedOrigins);
   }
 
@@ -159,6 +169,17 @@ export class LocalMode {
     const origin = req.headers.origin;
     if (origin !== undefined && !this.origins.has(origin)) return forbidden();
     return REMOVED.test(path) ? notFound() : null;
+  }
+
+  /**
+   * GET /healthz[?nonce=]: how the app tells this runtime from a squatter on its port before asking for a session.
+   * The nonce's charset has no "|" and no ".", so a health answer can never stand for a session or vault proof.
+   */
+  health(query: URLSearchParams): { ok: true; proof?: string } {
+    const nonce = query.get("nonce");
+    if (nonce === null) return { ok: true };
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) throw badRequest("nonce must be 16-128 base64url characters", "invalid_nonce");
+    return { ok: true, proof: localProof(this.secret, PROOF_LABELS.health, nonce) };
   }
 
   /** GET /v1/local/challenge and POST /v1/local/session; null for any other request. */

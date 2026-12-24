@@ -259,7 +259,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const adminEmail = env.FLOQ_BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
 
   const host = env.FLOQ_HOST?.trim() || DEFAULTS.host;
-  const local = localModeConfig(env, { host, authUrl, allowedOrigins });
+  const shardDriver = (["auto", "linux", "local"].includes(env.FLOQ_SHARD_DRIVER ?? "")
+    ? env.FLOQ_SHARD_DRIVER
+    : "auto") as Config["shardDriver"];
+  const local = localModeConfig(env, { host, authUrl, allowedOrigins, shardDriver });
 
   return {
     version: env.FLOQ_RUNTIME_VERSION?.trim() || packageVersion(),
@@ -279,9 +282,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     localMode: local.localMode,
     shardRoot: resolve(env.FLOQ_SHARD_ROOT?.trim() || "/var/lib/floq/shards"),
     mountRoot: resolve(env.FLOQ_MOUNT_ROOT?.trim() || "/mnt/floq"),
-    shardDriver: (["auto", "linux", "local"].includes(env.FLOQ_SHARD_DRIVER ?? "")
-      ? env.FLOQ_SHARD_DRIVER
-      : "auto") as Config["shardDriver"],
+    shardDriver,
     preinstallSkills: readBool(env.PREINSTALL_SKILLS, false),
     redisUrl: env.FLOQ_REDIS_URL?.trim() || null,
     embeddings: parseEmbeddingsMode(env.FLOQ_EMBEDDINGS),

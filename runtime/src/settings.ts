@@ -315,7 +315,8 @@ export class SettingsStore {
     ]);
     const row = settings.rows[0];
     const gh = github.rows[0];
-    const me = account.rows[0];
+    // A .invalid address marks the local owner's placeholder account (localMode.ts): neither it nor its name "You" signs a commit.
+    const me = account.rows[0]?.email?.endsWith(".invalid") ? null : account.rows[0];
     const key = this.config.encryptionKey;
     const ghIdentity = gh?.gh_id
       ? { name: gh.gh_name || gh.login, email: `${gh.gh_id}+${gh.login}@users.noreply.github.com` }
@@ -328,8 +329,7 @@ export class SettingsStore {
       acpAutoApprove: row?.acp_auto_approve ?? false,
       acpAgents: Array.isArray(row?.acp_agents) ? row.acp_agents : [],
       gitName: row?.git_name ?? ghIdentity?.name ?? me?.name ?? null,
-      // A .invalid address is the local owner's placeholder (localMode.ts): it must never sign a commit.
-      gitEmail: row?.git_email ?? ghIdentity?.email ?? (me?.email?.endsWith(".invalid") ? null : me?.email ?? null),
+      gitEmail: row?.git_email ?? ghIdentity?.email ?? me?.email ?? null,
       gitCoauthor: (row?.git_coauthor ?? true) ? this.config.gitCoauthor : "",
       githubToken: gh ? decryptSecret(key, gh.token_enc, this.aad(userId, "github")) : null,
       agentBrowser: row?.agent_browser !== false,

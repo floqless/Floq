@@ -250,12 +250,43 @@ test("a sandbox cannot see the secret: it lives under /run, which every sandbox 
   assert.ok(args.every((a) => a !== "/run/floq" && !a.startsWith("/run/")));
 });
 
+test("healthz proves the runtime to the app, and that answer buys no session", async () => {
+  assert.deepEqual((await call("GET", "/healthz")).json, { ok: true });
+  const nonce = "A1-_".repeat(8);
+  const health = await call("GET", "/healthz?nonce=" + nonce);
+  assert.deepEqual(health.json, { ok: true, proof: localProof(secret, PROOF_LABELS.health, nonce) });
+  assert.equal((await exchange(await challenge(), health.json.proof)).status, 401);
+  assert.equal((await exchange(nonce, health.json.proof)).status, 401);
+  // A session nonce, a "|" or a wrong length cannot even be asked about.
+  for (const bad of ["", "a".repeat(15), "a".repeat(129), "a".repeat(16) + "%7Cx", await challenge()]) {
+    assert.equal((await call("GET", "/healthz?nonce=" + bad)).status, 400, bad);
+  }
+  assert.equal((await call("GET", "/healthz?nonce=" + nonce, { headers: { host: "evil.example:" + port } })).status, 403);
+});
+
+test("without the agent sandbox, local mode starts only under the development opt-in, with a warning", (t) => {
+  assert.equal(loadConfig(localEnv(port)).localMode.unsandboxed, false);
+  assert.equal(loadConfig({ ...localEnv(port), FLOQ_SHARD_DRIVER: "linux" }).localMode.unsandboxed, false);
+  const env = { ...localEnv(port), FLOQ_SHARD_DRIVER: "local" };
+  assert.throws(() => loadConfig(env), /FLOQ_SHARD_DRIVER must resolve to linux/);
+  for (const off of ["", "0", "false"]) assert.throws(() => loadConfig({ ...env, FLOQ_LOCAL_ALLOW_UNSANDBOXED: off }), /FLOQ_SHARD_DRIVER/);
+  const allowed = loadConfig({ ...env, FLOQ_LOCAL_ALLOW_UNSANDBOXED: "1" });
+  assert.equal(allowed.localMode.unsandboxed, true);
+  const warned = [];
+  for (const stream of [process.stdout, process.stderr]) {
+    const write = stream.write;
+    stream.write = (chunk, ...rest) => { warned.push(String(chunk)); return write.call(stream, chunk, ...rest); };
+    t.after(() => { stream.write = write; });
+  }
+  new LocalMode(allowed, auth);
+  assert.match(warned.join(""), /local\.unsandboxed/);
+});
+
 test("local mode refuses every server setting", () => {
   assert.deepEqual(loadConfig(localEnv(port)).allowedOrigins, ["tauri://localhost", "http://tauri.localhost"]);
-  assert.equal(loadConfig({ ...localEnv(port), FLOQ_HOST: "::1", BETTER_AUTH_URL: "http://[::1]:8787" }).host, "::1");
   assert.equal(loadConfig({ ...localEnv(port), FLOQ_ALLOWED_ORIGINS: "tauri://localhost,http://localhost:1420" }).allowedOrigins.length, 2);
   const cases = [
-    [{ FLOQ_HOST: "0.0.0.0" }, /FLOQ_HOST/], [{ FLOQ_HOST: "" }, /FLOQ_HOST/], [{ FLOQ_HOST: "192.168.0.2" }, /FLOQ_HOST/],
+    [{ FLOQ_HOST: "0.0.0.0" }, /FLOQ_HOST/], [{ FLOQ_HOST: "" }, /FLOQ_HOST/], [{ FLOQ_HOST: "192.168.0.2" }, /FLOQ_HOST/], [{ FLOQ_HOST: "::1" }, /FLOQ_HOST/], [{ BETTER_AUTH_URL: "http://[::1]:8787" }, /BETTER_AUTH_URL/],
     [{ BETTER_AUTH_URL: "https://127.0.0.1" }, /BETTER_AUTH_URL/], [{ BETTER_AUTH_URL: "http://floq.example" }, /BETTER_AUTH_URL/], [{ BETTER_AUTH_URL: "http://127.0.0.1.evil.example" }, /BETTER_AUTH_URL/],
     [{ FLOQ_PUBLIC_URL: "https://floq.example" }, /FLOQ_PUBLIC_URL/], [{ FLOQ_TRUST_PROXY: "true" }, /FLOQ_TRUST_PROXY/],
     [{ FLOQ_ALLOW_SIGNUP: "1" }, /FLOQ_ALLOW_SIGNUP/], [{ FLOQ_BOOTSTRAP_ADMIN_EMAIL: "a@b.co" }, /FLOQ_BOOTSTRAP_ADMIN_EMAIL/],
@@ -309,14 +340,16 @@ test("a database belongs to one mode", async () => {
   await ensureLocalOwner(pool);
 });
 
-test("git never gets the owner's .invalid address", async () => {
+test("git never gets the owner's placeholder name or .invalid address", async () => {
   const settings = new SettingsStore(pool, config);
   const profile = await settings.profile(LOCAL_OWNER.id);
-  assert.equal(profile.gitEmail, null);
+  assert.deepEqual([profile.gitName, profile.gitEmail], [null, null]);
   await settings.saveGithub(LOCAL_OWNER.id, "octo", "token", "repo", 7, "Octo");
-  assert.equal((await settings.profile(LOCAL_OWNER.id)).gitEmail, "7+octo@users.noreply.github.com");
+  const linked = await settings.profile(LOCAL_OWNER.id);
+  assert.deepEqual([linked.gitName, linked.gitEmail], ["Octo", "7+octo@users.noreply.github.com"]);
   await pool.query('INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES (\'u3\', \'Bo\', \'bo@example.com\', true, now(), now())');
-  assert.equal((await settings.profile("u3")).gitEmail, "bo@example.com");
+  const other = await settings.profile("u3");
+  assert.deepEqual([other.gitName, other.gitEmail], ["Bo", "bo@example.com"]);
   await pool.query("DELETE FROM \"user\" WHERE id = 'u3'");
 });
 
@@ -327,7 +360,8 @@ test("server mode: no local routes, no capability, any Host, sign-in still serve
   const { db: other, pool: otherPool, auth: otherAuth } = await database(serverConfig);
   const plain = await start(serverConfig, otherAuth, otherPool);
   t.after(async () => { await plain.close(); await other.close(); });
-  assert.equal((await call("GET", "/healthz", { at, headers: { host: "floq.example" } })).status, 200);
+  const health = await call("GET", "/healthz?nonce=" + "a".repeat(32), { at, headers: { host: "floq.example" } });
+  assert.deepEqual([health.status, health.json], [200, { ok: true }]);
   assert.equal((await call("GET", "/v1/local/challenge", { at })).status, 401);
   assert.equal((await call("GET", "/api/auth/get-session", { at })).status, 200);
   assert.equal(otherAuth.options.emailAndPassword.enabled, true);
