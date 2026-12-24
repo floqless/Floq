@@ -25,7 +25,7 @@ export default function AppUpdatesGroup() {
 
     if (!updaterSupported()) return null;
     return (
-        <SettingsGroup title="Updates">
+        <SettingsGroup title="This app">
             <SettingRow settingId="about-app-update"
                 label={`Floq ${version ?? ""}`.trim()}
                 description={

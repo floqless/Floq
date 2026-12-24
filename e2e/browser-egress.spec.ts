@@ -4,9 +4,9 @@ test.use({ viewport: { width: 1100, height: 900 } });
 
 const calls = (page: Page) => page.evaluate(() => (window as any).__calls as { cmd: string; args: unknown }[]);
 const modes = (page: Page) => page.evaluate(() => (window as any).__modes as string[]);
-const toggle = (page: Page) => page.getByRole('switch', { name: 'Route browser traffic through this computer' });
+const toggle = (page: Page) => page.getByRole('switch', { name: 'Browser uses your internet connection' });
 
-test.describe('Settings > Browser egress', () => {
+test.describe('Permissions: browser uses your internet connection', () => {
   test('web build only says it is available in the desktop app', async ({ page }) => {
     await page.goto('/e2e/harness/egress.html?tauri=0');
     await expect(page.getByTestId('egress-web-note')).toHaveText('Available in the desktop app');
@@ -20,6 +20,9 @@ test.describe('Settings > Browser egress', () => {
     await expect(page.getByText('Websites will see your internet connection and location instead of Floq')).toBeVisible();
     await expect(page.getByText('Agents can then browse as you, from your IP.')).toBeVisible();
     const help = page.getByTestId('egress-help');
+    await expect(help.getByText('What it does not do.')).toBeHidden(); // folded: the summary opens it
+    await help.locator('summary').click();
+    await expect(help.getByText('What it does not do.')).toBeVisible();
     await expect(help).toContainText('does not make the browser look human');
     await expect(help).toContainText('challenges may still appear');
     await expect(help).toContainText('Time zone and language stay the server');
@@ -74,12 +77,12 @@ test.describe('Settings > Browser egress', () => {
     await page.getByTestId('egress-advanced').locator('summary').click();
     const ports = page.getByRole('switch', { name: 'Allow other ports' });
     await expect(ports).toHaveAttribute('aria-checked', 'false');
-    await expect(page.getByText('Your local network stays blocked either way.')).toBeVisible();
+    await expect(page.getByText('Your local network stays blocked either way')).toBeVisible();
     await ports.click();
     await page.getByTestId('egress-cap').click();
     await page.getByRole('option', { name: '50 GB' }).click();
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('floq.browserEgress.policy')!));
-    expect(stored).toEqual({ allowOtherPorts: true, dailyCapBytes: 50 * 1024 ** 3 });
+    expect(stored).toEqual({ allowOtherPorts: true, dailyCapBytes: 50 * 1024 ** 3, allowedNetworks: [] });
     // The relay would restart with this policy: it is what the Rust side receives.
     await page.getByTestId('egress-recent-toggle').click();
     const recent = page.getByTestId('egress-recent');
@@ -133,8 +136,8 @@ test.describe('Browser node egress badge', () => {
     const overlay = page.getByTestId('browser-egress-paused');
     await expect(overlay).toContainText("The browser uses your computer's connection and Floq isn't open there");
     await expect(overlay).toContainText('Open Floq on your computer, or switch to the server connection');
-    await overlay.getByRole('button', { name: 'Settings' }).click();
-    expect(await page.evaluate(() => (window as any).__settings)).toBe(1);
+    await overlay.getByRole('button', { name: 'Open Permissions' }).click();
+    expect(await page.evaluate(() => (window as any).__settingsRow)).toBe('browser-egress');
     await overlay.getByRole('button', { name: 'Use server connection this time' }).click();
     await expect.poll(() => page.evaluate(() => (window as any).__overrides)).toEqual([true]);
     expect(await page.evaluate(() => (window as any).__patches), 'the saved mode is not touched').toEqual([]);

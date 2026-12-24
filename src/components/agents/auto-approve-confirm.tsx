@@ -91,7 +91,7 @@ export function AutoApproveConfirmHost() {
                     <AlertDialogDescription>
                         Auto-approve is on by default. Claude Code, Codex, OpenCode and Antigravity will run shell commands and edit files in your runtime container
                         without a confirmation prompt. The container is not a hardened boundary, so run the runtime on a dedicated host.
-                        You can change this any time in Settings &gt; Agents.
+                        You can change this any time in Permissions.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

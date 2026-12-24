@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 
 const F = await import('../../src/plugins/settings-form.ts');
 const DECLS = [
@@ -35,7 +35,7 @@ test('initial drafts round-trip saved values and track dirtiness', () => {
 });
 
 test('the generic form renders every field type with the shared field primitives', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { PluginSettingsForm } = await server.ssrLoadModule('/src/plugins/kit/plugin-settings-form.tsx');
     const html = renderToStaticMarkup(React.createElement(PluginSettingsForm, { pluginId: 'echo', decls: DECLS.map((d) => ({ ...d, description: d.key === 'greeting' ? 'Used by the hello route.' : undefined })), values: { greeting: 'hi', mode: 'a', verbose: true, limit: 3 }, onSave: async () => {} }));
@@ -52,7 +52,7 @@ test('the generic form renders every field type with the shared field primitives
 });
 
 test('Settings > Plugins rows show version and status, gate admin controls, and never print secret values', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { PluginRow } = await server.ssrLoadModule('/src/components/settings/plugins-section.tsx');
     const plugin = (over = {}) => ({ id: 'echo', name: 'Echo', version: '1.2.3', description: 'Echoes things.', scope: 'user', status: 'enabled', enabled: true, userEnabled: true, icon: 'IconPlug',
@@ -78,7 +78,7 @@ const ROWS = (editable, over = {}) => [
 ];
 
 test('Credentials group: Present/Missing, required marker, Set/Replace/Remove for editors, no Open Secrets anywhere', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { PluginCredentials } = await server.ssrLoadModule('/src/components/settings/plugin-credentials.tsx');
     const html = (props) => renderToStaticMarkup(React.createElement(PluginCredentials, { plugin: CRED_PLUGIN(), isAdmin: true, api: null, ...props }));
@@ -101,7 +101,7 @@ test('Credentials group: Present/Missing, required marker, Set/Replace/Remove fo
 });
 
 test('the value field is a write-only password input that starts empty', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { PluginCredentials } = await server.ssrLoadModule('/src/components/settings/plugin-credentials.tsx');
     const html = renderToStaticMarkup(React.createElement(PluginCredentials, { plugin: CRED_PLUGIN(), isAdmin: true, api: null, initialRows: ROWS(true), initialEditing: 'WAHA_API_KEY' }));
@@ -113,7 +113,7 @@ test('the value field is a write-only password input that starts empty', async (
 });
 
 test('after the response the draft is cleared and no value reaches state, markup or errors', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { submitCredential, PluginCredentials } = await server.ssrLoadModule('/src/components/settings/plugin-credentials.tsx');
     const SECRET = 'sk-live-TOPSECRET-123';
@@ -144,7 +144,7 @@ test('Remove asks for confirmation, notices dismiss, and Open Secrets is gone fr
 });
 
 test('migration notices list names only and carry a Dismiss action', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { MigrationNotice, MovedSecretsNotice } = await server.ssrLoadModule('/src/components/settings/plugin-credentials.tsx');
     const items = [{ pluginName: 'Movidesk', name: 'MOVIDESK_TOKEN', keptInVault: false }, { pluginName: 'WhatsApp', name: 'WAHA_API_KEY', keptInVault: true }];
@@ -158,7 +158,7 @@ test('migration notices list names only and carry a Dismiss action', async () =>
 });
 
 test('client methods follow the contract and never keep a value', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
   const { RuntimeClient } = await server.ssrLoadModule('/src/lib/runtime/client.ts');
   const calls = [];
@@ -171,12 +171,12 @@ test('client methods follow the contract and never keep a value', async () => {
   } finally { await server.close(); }
 });
 
-test('the settings dialog lists Plugins in the General group and admin gating uses the shared hook', () => {
+test('the settings dialog lists Plugins under Connections and admin gating uses the shared hook', () => {
   const dlg = fs.readFileSync('src/components/settings/settings-dialog.tsx', 'utf8');
-  const general = dlg.slice(dlg.indexOf('title: "General"'), dlg.indexOf('title: "Agents"'));
-  assert.match(general, /id: "plugins", label: "Plugins"/);
+  const group = dlg.slice(dlg.indexOf('title: "Connections"'), dlg.indexOf('title: "App"'));
+  assert.match(group, /id: "plugins", label: "Plugins"/);
   assert.match(dlg, /section === "plugins"\) content = <PluginsSection \/>/);
   const sec = fs.readFileSync('src/components/settings/plugins-section.tsx', 'utf8');
   assert.match(sec, /useIsAdmin\(\)/);
-  assert.doesNotMatch(sec, /\.value\b/); // the section never reads a secret value
+  assert.doesNotMatch(sec.replaceAll('e.target.value', ''), /\.value\b/); // the section never reads a secret value (typed text is not one)
 });

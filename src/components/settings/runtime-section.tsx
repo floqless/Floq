@@ -6,7 +6,6 @@ import { LOCAL_RUNTIME_URL, isLocalRuntimeUrl } from "@/lib/local-runtime";
 import { useRuntime } from "@/lib/runtime/store";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import LocalRuntimeGroup from "./local-runtime-group";
-import UpdatesGroup from "./updates-group";
 
 export default function RuntimeSection() {
     const { baseUrl, info, online, requestServerChange } = useRuntime();
@@ -104,8 +103,6 @@ export default function RuntimeSection() {
                     </SettingsGroup>
                 </>
             )}
-
-            <UpdatesGroup />
         </SettingsPage>
     );
 }

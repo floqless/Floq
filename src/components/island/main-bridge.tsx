@@ -9,6 +9,7 @@ import { useNotificationAction } from '@/components/notifications/use-notificati
 import type { AppNotification } from '@/lib/notifications';
 import { NotificationAudio } from './notification-audio';
 import { makeThumbnail, needsThumbnail, thumbFromImage, thumbFromVideo, MEDIA_SOURCE_MAX_BYTES, type MediaThumb } from '@/lib/avatar-thumb';
+import { emptyHoldMs as emptyHoldFor } from '@/lib/island-card';
 import { dismissAfterMs, MAX_REPLY_CHARS, notificationAttention, capAttention, deferEmptySnapshot, EMPTY_DEFER_AFTER_ANSWER_MS, EMPTY_DEFER_MS, orderAttention, sameSnapshotContent, validAnswers, type AttentionItem, type IslandAudioState, type IslandIntent, type IslandSnapshot } from '@/lib/island-contract';
 import { useVoiceHost } from '@/lib/voice/use-voice';
 
@@ -191,7 +192,9 @@ export function useIslandBridge() {
         .finally(() => { inflight.current.delete(item.id); setBusy([...inflight.current]); });
       return;
     }
-    if (!item || (intent.type === 'approval' && item.kind !== 'approval') || (intent.type !== 'approval' && item.kind !== 'decision')) return;
+    // The request ended while the click was on its way: nothing is sent, and the island hears why.
+    if (!item || latest.current.gone) { setError('This request expired or was already answered.'); return; }
+    if ((intent.type === 'approval' && item.kind !== 'approval') || (intent.type !== 'approval' && item.kind !== 'decision')) return;
     if (intent.type === 'decision' && (item.kind !== 'decision' || item.decision.answerMode === 'terminal' || !validAnswers(item.decision.questions, intent.answers))) return;
     if (intent.type === 'terminal' && (item.kind !== 'decision' || item.decision.source !== 'native')) return;
     if (intent.type !== 'terminal') emptyHoldMs.current = EMPTY_DEFER_AFTER_ANSWER_MS;
@@ -226,7 +229,7 @@ export function useIslandBridge() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
-      if (candidate.items.length) emptyHoldMs.current = EMPTY_DEFER_MS;
+      if (candidate.items.length) emptyHoldMs.current = emptyHoldFor(candidate.items);
       const deferred = deferEmptySnapshot(latest.current, candidate, emptySince.current, Date.now(), emptyHoldMs.current);
       emptySince.current = deferred.emptySince;
       if (!latest.current || !sameSnapshotContent(latest.current, deferred.snapshot)) {

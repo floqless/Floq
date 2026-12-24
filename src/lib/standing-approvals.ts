@@ -259,6 +259,17 @@ export function validateStandingApprovalDraft(
   };
 }
 
+/**
+ * How long until the runtime should be asked again; null when no rule is active. It sends no event when the time of a rule runs out, and only
+ * its clock decides that: this computer's clock may be wrong, so it only picks the moment to ask, and never waits more than a minute.
+ */
+export function nextStandingCheck(items: readonly StandingApprovalView[], now: number): number | null {
+  const active = items.filter((item) => item.status === "active");
+  if (!active.length) return null;
+  const left = active.map((item) => Date.parse(item.expiresAt) - now).filter((ms) => ms > 0);
+  return Math.min(60_000, left.length < active.length ? 15_000 : Infinity, ...left.map((ms) => ms + 500));
+}
+
 /** Active grants first, then newest createdAt first (matches runtime GET /v1/standing-approvals ordering). */
 export function sortStandingApprovals(items: readonly StandingApprovalView[]): StandingApprovalView[] {
   return [...items].sort((a, b) => {

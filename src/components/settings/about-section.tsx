@@ -7,13 +7,16 @@ import { Button } from "@/components/ui/button";
 import { useRuntime } from "@/lib/runtime/store";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import AppUpdatesGroup from "./app-updates-group";
+import UpdatesGroup from "./updates-group";
 
 export default function AboutSection() {
     const { info } = useRuntime();
 
     return (
-        <SettingsPage title="About" description="Version information and app updates.">
-            <SettingsGroup>
+        <SettingsPage title="Updates and about" description="Versions and updates of this app and of the server.">
+            <AppUpdatesGroup />
+            <UpdatesGroup />
+            <SettingsGroup title="About">
                 <div className="flex items-center gap-3 p-4">
                     <IconBrandFloq size={36} variant="brand" />
                     <div className="flex flex-col">
@@ -43,7 +46,6 @@ export default function AboutSection() {
                     <span className="text-sm text-muted-foreground">{info?.server.version || "—"}</span>
                 </SettingRow>
             </SettingsGroup>
-            <AppUpdatesGroup />
         </SettingsPage>
     );
 }

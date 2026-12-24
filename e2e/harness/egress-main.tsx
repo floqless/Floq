@@ -1,4 +1,4 @@
-// Test harness: Settings > Browser "Route browser traffic through this computer" with a mocked Tauri bridge.
+// Test harness: the "Browser uses your internet connection" rows of Permissions with a mocked Tauri bridge.
 // Query: tauri=0 (web build, default 1), mode=server|desktop|desktop-fallback (runtime setting), fail=1 (saving the mode fails).
 // window.__calls = Tauri invokes, window.__modes = modes saved. Status/recent come from window.__status (set by the test).
 import React from "react";

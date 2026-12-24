@@ -67,7 +67,7 @@ function startRuntimeUpdateWatch(
                 {
                     id: RUNTIME_UPDATE_TOAST_ID,
                     duration: 10_000,
-                    description: "Check Settings > Runtime in a few minutes to see the result.",
+                    description: "Check Settings > Updates and about in a few minutes to see the result.",
                 },
             );
         }
@@ -266,7 +266,7 @@ export default function UpdatesGroup() {
     }
 
     return (
-        <SettingsGroup title="Updates">
+        <SettingsGroup title="Server">
             <SettingRow settingId="about-updates"
                 label="Check for updates"
                 description={status ? `Last checked ${new Date(status.checkedAt).toLocaleTimeString()}` : "Compares installed versions with the latest releases."}

@@ -108,11 +108,11 @@ test('agent activity pulse and toolbar actions', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Forward' })).toBeDisabled();
 });
 
-test('disabled state links to Settings', async ({ page }) => {
+test('disabled state links to the browser switch in Permissions', async ({ page }) => {
   await open(page, 'disabled');
   await expect(page.getByText('Browser is turned off')).toBeVisible();
-  await page.getByRole('button', { name: 'Open Settings' }).click();
-  expect(await page.evaluate(() => (window as unknown as { __settings: number }).__settings)).toBe(1);
+  await page.getByRole('button', { name: 'Open Permissions' }).click();
+  expect(await page.evaluate(() => (window as unknown as { __settingsRow?: string }).__settingsRow)).toBe('browser-agent');
 });
 
 test('unavailable and stopped states', async ({ page }) => {

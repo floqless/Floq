@@ -146,17 +146,17 @@ export default function VoiceSection() {
                                 <SettingRow label="Name" htmlFor="voice-name" description={nameWarning ? <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400"><IconAlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />{nameWarning}</span> : "What you call the assistant."}>
                                     <Input id="voice-name" value={settings.name} maxLength={24} className="w-44" onChange={(e) => patch({ name: e.target.value })} />
                                 </SettingRow>
-                                <SettingRow stack label="Prefixes" description="Said before the name. Allow the name alone to wake without a prefix.">
+                                <SettingRow stack settingId="voice-prefixes" label="Prefixes" description="Said before the name. Allow the name alone to wake without a prefix.">
                                     <PrefixChips prefixes={settings.prefixes} onChange={(prefixes) => patch({ prefixes })} />
                                 </SettingRow>
-                                <SettingRow stack label="You can say" description={phrases.length ? undefined : "Enter a name to get a wake phrase."}>
+                                <SettingRow stack settingId="voice-phrases" label="You can say" description={phrases.length ? undefined : "Enter a name to get a wake phrase."}>
                                     {phrases.length > 0 && <div className="flex flex-wrap gap-1.5" aria-label="Wake phrases">{phrases.map((p) => <Badge key={p} variant="outline" className="h-7 px-2.5 text-sm">“{p}”</Badge>)}</div>}
                                 </SettingRow>
                             </>
                         )}
                     </SettingsGroup>
                     <SettingsGroup title="Recognition">
-                        <SettingRow label="Language" htmlFor="voice-lang">
+                        <SettingRow settingId="voice-language" label="Language" htmlFor="voice-lang">
                             <Select value={settings.lang} onValueChange={(lang) => patch({ lang: lang as VoiceLang })}>
                                 <SelectTrigger id="voice-lang" className="w-44"><SelectValue /></SelectTrigger>
                                 <SelectContent>
@@ -165,7 +165,7 @@ export default function VoiceSection() {
                                 </SelectContent>
                             </Select>
                         </SettingRow>
-                        <SettingRow label="Speech model" htmlFor="voice-stt" description="Whisper turns your request into text. The larger model is slower on computers without a GPU.">
+                        <SettingRow settingId="voice-speech-model" label="Speech model" htmlFor="voice-stt" description="Whisper turns your request into text. The larger model is slower on computers without a GPU.">
                             <Select value={settings.sttModel} onValueChange={(sttModel) => patch({ sttModel: sttModel as SttModelId })}>
                                 <SelectTrigger id="voice-stt" className="w-72"><SelectValue /></SelectTrigger>
                                 <SelectContent>
@@ -183,11 +183,11 @@ export default function VoiceSection() {
                         </div>
                     </SettingsGroup>
                     <SettingsGroup title="Replies">
-                        <SettingRow label="Speak replies" htmlFor="voice-speak" description="Reads a short summary of the agent’s answer aloud.">
+                        <SettingRow settingId="voice-speak-replies" label="Speak replies" htmlFor="voice-speak" description="Reads a short summary of the agent’s answer aloud.">
                             <Switch id="voice-speak" checked={settings.speakReplies} onCheckedChange={(speakReplies) => patch({ speakReplies })} />
                         </SettingRow>
                         {settings.speakReplies && (
-                            <SettingRow label="Voice engine" htmlFor="voice-tts-engine" description={settings.ttsEngine === "supertonic" ? "Supertonic: a natural on-device voice (about 400 MB, downloaded once). Replies use the Windows voice until the download finishes." : "The voices installed in Windows."}>
+                            <SettingRow settingId="voice-engine" label="Voice engine" htmlFor="voice-tts-engine" description={settings.ttsEngine === "supertonic" ? "Supertonic: a natural on-device voice (about 400 MB, downloaded once). Replies use the Windows voice until the download finishes." : "The voices installed in Windows."}>
                                 <Select value={settings.ttsEngine} onValueChange={(ttsEngine) => patch({ ttsEngine: ttsEngine as TtsEngineId })}>
                                     <SelectTrigger id="voice-tts-engine" className="w-60"><SelectValue /></SelectTrigger>
                                     <SelectContent>
@@ -222,10 +222,10 @@ export default function VoiceSection() {
                         )}
                     </SettingsGroup>
                     <SettingsGroup title="Behavior">
-                        <SettingRow label="Push-to-talk shortcut" htmlFor="voice-ptt" description="Works anywhere, even when Floq is in the background. Needs at least one modifier key.">
+                        <SettingRow settingId="voice-push-to-talk" label="Push-to-talk shortcut" htmlFor="voice-ptt" description="Works anywhere, even when Floq is in the background. Needs at least one modifier key.">
                             <ShortcutRecorder value={settings.pushToTalk} onChange={(pushToTalk) => patch({ pushToTalk })} />
                         </SettingRow>
-                        <SettingRow label="Send requests to" htmlFor="voice-target" description={target === "general" ? `Your General agent "${settings.name.trim() || "Floq"}" knows every project and hands work to the right one. It starts the first time you call it.` : undefined}>
+                        <SettingRow settingId="voice-target" label="Send requests to" htmlFor="voice-target" description={target === "general" ? `Your General agent "${settings.name.trim() || "Floq"}" knows every project and hands work to the right one. It starts the first time you call it.` : undefined}>
                             <Select value={target === "session" ? "orchestrator" : target} onValueChange={(kind) => patch({ target: { kind: kind as "general" | "orchestrator" | "last" } })}>
                                 <SelectTrigger id="voice-target" className="w-60"><SelectValue /></SelectTrigger>
                                 <SelectContent>
@@ -235,11 +235,11 @@ export default function VoiceSection() {
                                 </SelectContent>
                             </Select>
                         </SettingRow>
-                        <SettingRow label="Confirm delay" htmlFor="voice-confirm" description="Seconds the text waits on the island, editable, before it is sent. 0 sends at once.">
+                        <SettingRow settingId="voice-confirm-delay" label="Confirm delay" htmlFor="voice-confirm" description="Seconds the text waits on the island, editable, before it is sent. 0 sends at once.">
                             <Input id="voice-confirm" type="number" min={0} max={10} step={1} value={settings.confirmSeconds} className="w-20" onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) patch({ confirmSeconds: Math.min(10, Math.max(0, Math.round(n))) }); }} />
                             <span className="text-xs text-muted-foreground">s</span>
                         </SettingRow>
-                        <SettingRow label="Try it" description={settings.wakeEnabled && phrases[0] ? `Or say “${phrases[0]}”.` : undefined}>
+                        <SettingRow settingId="voice-try" label="Try it" description={settings.wakeEnabled && phrases[0] ? `Or say “${phrases[0]}”.` : undefined}>
                             <Button type="button" variant="outline" size="sm" onClick={() => voice.startManual()}><IconMicrophone data-icon="inline-start" />Start listening</Button>
                         </SettingRow>
                     </SettingsGroup>

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 
 const KIT = 'src/plugins/kit';
 const files = fs.readdirSync(KIT).filter((f) => /\.(tsx?|css)$/.test(f)).map((f) => path.join(KIT, f));
@@ -20,7 +20,7 @@ test('the kit hard-codes no colors: no hex, rgb(), hsl(), oklch() or named color
 });
 
 test('kit components render every state with semantic token classes only', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const kit = await server.ssrLoadModule('/src/plugins/kit/index.ts');
     const h = React.createElement;

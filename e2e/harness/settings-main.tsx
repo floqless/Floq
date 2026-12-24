@@ -1,8 +1,9 @@
-// Test harness: full SettingsDialog with a stub client. ?section=browser|accounts|agents
-import React, { useState } from "react";
+// Test harness: full SettingsDialog with a stub client. ?section=browser|accounts|agents|permissions
+import React from "react";
 import ReactDOM from "react-dom/client";
 import "@/index.css";
 import "./font-shim";
+import { PermissionsView, permissionsClient, useSettingsNav } from "./settings-nav";
 import { Toaster } from "@/components/ui/sonner";
 import { RuntimeContext } from "@/lib/runtime/store";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -14,6 +15,7 @@ const w = window as unknown as { __calls: Array<{ name: string; args: unknown }>
 w.__calls = [];
 let settings: Record<string, unknown> = { claudeAutoApprove: true, codexAutoApprove: true, gitName: null, gitEmail: null, github: null, agentBrowser: true, agentBrowserEgress: "server" };
 const client = {
+  ...permissionsClient,
   settings: async () => settings,
   updateSettings: async (u: object) => { w.__calls.push({ name: "updateSettings", args: u }); settings = { ...settings, ...u }; return settings; },
   myRole: async () => "member",
@@ -25,10 +27,10 @@ const client = {
 };
 
 function App() {
-  const [section, setSection] = useState(q.get("section") ?? "account");
+  const nav = useSettingsNav({ open: true, section: q.get("section") ?? "account" });
   return (
-    <RuntimeContext.Provider value={{ client, sessions: [], settingsOpen: true, setSettingsOpen: () => {}, settingsSection: section, openSettings: (s?: string) => s && setSection(s) } as never}>
-      <TooltipProvider><SettingsDialog /><Toaster /></TooltipProvider>
+    <RuntimeContext.Provider value={{ client, sessions: [], projects: [], ...nav } as never}>
+      <TooltipProvider><PermissionsView view={nav.view} /><SettingsDialog /><Toaster /></TooltipProvider>
     </RuntimeContext.Provider>
   );
 }

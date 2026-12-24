@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import {
-    IconAdjustmentsAlt, IconBrandGithub, IconBuilding, IconCreditCard, IconFolder, IconGauge, IconHome, IconInfoCircle,
-    IconKey, IconLock, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRobot, IconServer, IconSettings, IconSparkles, IconTerminal2, IconUser, IconUsers,
+    IconBrandGithub, IconBuilding, IconCreditCard, IconDeviceDesktop, IconFolder, IconHome,
+    IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRefresh, IconRobot, IconServer, IconSettings, IconShieldLock, IconShieldPlus, IconSparkles, IconTerminal2, IconUser, IconUsers,
     IconWorldWww, IconX,
 } from "@tabler/icons-react";
 import { useIsAdmin } from "@/components/settings/use-admin";
-import { requestSettingFocus, searchSettings, type SettingsEntry } from "@/lib/settings-index";
+import { searchSettings, type SettingsEntry } from "@/lib/settings-index";
 import { Button } from "@/components/ui/button";
 import {
     Command,
@@ -21,11 +21,14 @@ import {
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { projectLabel } from "@/lib/runtime/projects";
 import { useRuntime } from "@/lib/runtime/store";
+import { openNewStandingApproval, useStandingApprovalsState } from "@/lib/standing-approvals-store";
+import { usePlugins } from "@/plugins/host";
+import { resolvePluginIcon } from "@/plugins/icons";
 
 const SECTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
-    account: IconUser, organization: IconBuilding, accounts: IconCreditCard, appearance: IconPalette, performance: IconGauge,
-    integrations: IconPlugConnected, agui: IconKey, plugins: IconPlug, agents: IconRobot, browser: IconWorldWww, git: IconBrandGithub, desktop: IconServer, runtime: IconServer,
-    advanced: IconAdjustmentsAlt, about: IconInfoCircle, users: IconUsers,
+    account: IconUser, organization: IconBuilding, accounts: IconCreditCard, appearance: IconPalette, terminal: IconTerminal2, voice: IconMicrophone,
+    integrations: IconPlugConnected, agui: IconKey, plugins: IconPlug, agents: IconRobot, permissions: IconShieldLock, browser: IconWorldWww, git: IconBrandGithub, desktop: IconDeviceDesktop, runtime: IconServer,
+    about: IconRefresh, users: IconUsers,
 };
 
 /** Ctrl/Cmd+K palette to jump to views, sessions and settings. */
@@ -39,13 +42,19 @@ export default function CommandPalette() {
 
     const isAdmin = useIsAdmin();
     const settingsHits = useMemo(
-        () => searchSettings(query, { admin: isAdmin, desktopWindows: isTauri() && /Windows/i.test(navigator.userAgent) }),
+        // Permissions is a page: "Go to" has it, and its rows are found here.
+        () => searchSettings(query, { admin: isAdmin, desktopWindows: isTauri() && /Windows/i.test(navigator.userAgent) }).filter((entry) => entry.id || entry.section !== "permissions"),
         [query, isAdmin],
     );
-    const openSetting = (entry: SettingsEntry) => run(() => {
-        requestSettingFocus(entry.id);
-        openSettings(entry.section);
-    });
+    const openSetting = (entry: SettingsEntry) => run(() => openSettings(entry.id ?? entry.section));
+
+    const pluginViews = usePlugins().views;
+    const inboxView = pluginViews.find((item) => item.label === "Inbox");
+    const { supported: standingSupported } = useStandingApprovalsState();
+    const pluginItem = (item: (typeof pluginViews)[number]) => {
+        const id = `${item.pluginId}/${item.viewId}`, Icon = resolvePluginIcon(item.icon);
+        return <CommandItem key={id} value={`${item.label} ${id}`} data-plugin-result={id} onSelect={run(() => navigate("plugin", id))}><Icon />{item.label}</CommandItem>;
+    };
 
     const agents = sessions.filter((s) => s.provider !== "shell");
 
@@ -89,29 +98,16 @@ export default function CommandPalette() {
                 <CommandList className="max-h-[min(60dvh,480px)]">
                     <CommandEmpty>No results found.</CommandEmpty>
                     <CommandGroup heading="Go to">
-                        <CommandItem onSelect={run(() => navigate("home"))}>
-                            <IconHome />
-                            Home
-                        </CommandItem>
-                        <CommandItem onSelect={run(() => navigate("skills"))}>
-                            <IconSparkles />
-                            Skills & MCP
-                        </CommandItem>
-                        <CommandItem onSelect={run(() => navigate("secrets"))}>
-                            <IconLock />Secrets
-                        </CommandItem>
-                        <CommandItem onSelect={run(() => navigate("terminal"))}>
-                            <IconTerminal2 />
-                            Terminal
-                        </CommandItem>
-                        <CommandItem onSelect={run(() => openSettings())}>
-                            <IconSettings />
-                            Settings
-                        </CommandItem>
-                        <CommandItem onSelect={run(() => setNewAgentOpen(true))}>
-                            <IconPlus />
-                            New agent
-                        </CommandItem>
+                        <CommandItem onSelect={run(() => setNewAgentOpen(true))}><IconPlus />New agent</CommandItem>
+                        {inboxView && pluginItem(inboxView)}
+                        <CommandItem onSelect={run(() => navigate("home"))}><IconHome />Home</CommandItem>
+                        <CommandItem keywords={["approvals", "requests", "auto-approve"]} onSelect={run(() => navigate("permissions"))}><IconShieldLock />Permissions</CommandItem>
+                        <CommandItem onSelect={run(() => navigate("skills"))}><IconSparkles />Skills &amp; MCP</CommandItem>
+                        <CommandItem keywords={["vault"]} onSelect={run(() => navigate("secrets"))}><IconLock />Secrets</CommandItem>
+                        <CommandItem onSelect={run(() => navigate("terminal"))}><IconTerminal2 />Terminal</CommandItem>
+                        {pluginViews.filter((item) => item !== inboxView).map(pluginItem)}
+                        {standingSupported !== false && <CommandItem onSelect={run(() => openNewStandingApproval())}><IconShieldPlus />New standing approval</CommandItem>}
+                        <CommandItem onSelect={run(() => openSettings())}><IconSettings />Settings</CommandItem>
                     </CommandGroup>
                     {settingsHits.length > 0 && <CommandGroup heading="Settings">
                         {settingsHits.map((entry) => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 
 const U = await import('../../src/plugins/install-ui.ts');
 const item = (over = {}) => ({ id: 'movidesk', name: 'Movidesk', version: '1.1.0', apiVersion: 1, description: 'Tickets.', icon: 'IconHeadset', scope: 'user', secrets: ['MOVIDESK_TOKEN'], network: ['api.movidesk.com'], contributes: ['taskSources'], builtin: false, installedVersion: null, updateAvailable: false, ...over });
@@ -33,7 +33,7 @@ test('the trust warning is honest and identical in the dialog and the docs', () 
 });
 
 test('catalog rows and the confirmation render with shared components', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try {
     const { CatalogRow, ConfirmBody } = await server.ssrLoadModule('/src/components/settings/plugin-catalog-dialog.tsx');
     const row = (it, busy = false) => renderToStaticMarkup(React.createElement(CatalogRow, { item: it, busy, onAction() {} }));
@@ -64,7 +64,7 @@ test('Browse plugins is for administrators only, and errors use the shared toast
 });
 
 test('client install methods hit the documented admin routes with the typed confirmation', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   const calls = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => { calls.push([init?.method ?? 'GET', String(url), init?.body]); return new Response(JSON.stringify({ plugins: [], plugin: {}, uninstalled: true, purged: true }), { status: 200, headers: { 'X-Floq-Plugin-Sha256': 'abc' } }); };

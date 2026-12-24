@@ -17,12 +17,19 @@ import { publishConnect, publishFrame } from "@/lib/runtime/event-frames";
 export interface ApprovalItem {
   approval: ApprovalRequest;
   deadline: number;
-  /** pending: answerable; expired: shown briefly; allowed/denied: the outcome is shown ~1.2s, then the item leaves. */
-  state: "pending" | "expired" | "allowed" | "denied";
+  /** pending: answerable; expired: ended without an answer; answered: ended by something other than this window; allowed/denied: our own answer, shown ~1.2s. */
+  state: "pending" | "expired" | "answered" | "allowed" | "denied";
 }
 
-interface State { items: ApprovalItem[]; /** The user pressed Esc: the dialog stays closed (pill + footer chip remain) until a new request arrives. */ deferred: boolean; /** Newest-first index of the card in front. */ index: number; /** The user clicked the footer chip or pill: show the dialog even while the island is handling approvals. */ manual: boolean }
-let state: State = { items: [], deferred: false, index: 0, manual: false };
+interface State { items: ApprovalItem[]; /** The user pressed Esc: the dialog stays closed (pill + footer chip remain) until a new request arrives. */ deferred: boolean; /** Id of the request in front. Never a position: a new, removed or reordered request must not change what the user is reading. */ shownId: string | null; /** The user clicked the footer chip or pill: show the dialog even while the island is handling approvals. */ manual: boolean }
+const EMPTY: State = { items: [], deferred: false, shownId: null, manual: false };
+let state: State = EMPTY;
+/** The dialog is on screen (told by ApprovalHost). While it is, only the user moves on from the request it shows. */
+let promptOpen = false;
+/** Requests this window is answering: the runtime's own "resolved" frame can arrive before its reply, and is not news. */
+const answering = new Set<string>();
+/** What was heard about them meanwhile. It counts if the answer fails: the request is then over, not open again. */
+const endedMeanwhile = new Map<string, "expired" | "answered">();
 const listeners = new Set<() => void>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const EXPIRED_VISIBLE_MS = 5000;
@@ -54,18 +61,44 @@ function clearTimer(id: string) {
   timers.delete(id);
 }
 
+/** The newest request that can still be answered. */
+const nextId = (items: ApprovalItem[]) => sortedItems(items).find((item) => item.state === "pending")?.approval.id ?? null;
+
 export function removeApproval(id: string) {
   clearTimer(id);
   if (!state.items.some((item) => item.approval.id === id)) return;
   const items = state.items.filter((item) => item.approval.id !== id);
-  set({ ...state, items, index: Math.min(state.index, Math.max(0, items.length - 1)) });
+  set({ ...state, items, shownId: state.shownId === id ? nextId(items) : state.shownId });
 }
 
-function expireApproval(id: string) {
-  clearTimer(id);
+/** The request ended, and not by an answer from this window. On screen it stays, without Allow, until the user moves on; otherwise it leaves. */
+export function endApproval(id: string, how: "expired" | "answered") {
   if (!state.items.some((item) => item.approval.id === id && item.state === "pending")) return;
-  set({ ...state, items: state.items.map((item) => (item.approval.id === id ? { ...item, state: "expired" } : item)) });
-  timers.set(id, setTimeout(() => removeApproval(id), EXPIRED_VISIBLE_MS));
+  if (answering.has(id)) { endedMeanwhile.set(id, how); return; }
+  clearTimer(id);
+  const onScreen = promptOpen && state.shownId === id;
+  if (how === "answered" && !onScreen) { removeApproval(id); return; }
+  set({ ...state, items: state.items.map((item) => (item.approval.id === id ? { ...item, state: how } : item)) });
+  // The user may have opened it by then: what is on screen leaves only when they move on.
+  if (!onScreen) timers.set(id, setTimeout(() => { if (!promptOpen || state.shownId !== id) removeApproval(id); }, EXPIRED_VISIBLE_MS));
+}
+
+/** Before an answer is sent from the dialog. Always followed by settleAnswer. */
+export function beginAnswer(id: string) { answering.add(id); }
+/** The runtime took the answer (`outcome`), or did not. */
+export function settleAnswer(id: string, outcome?: "allowed" | "denied") {
+  const ended = endedMeanwhile.get(id);
+  answering.delete(id); endedMeanwhile.delete(id);
+  if (outcome) markApprovalOutcome(id, outcome);
+  else if (ended) endApproval(id, ended);
+}
+const isOver = (item: ApprovalItem | undefined) => item?.state === "expired" || item?.state === "answered";
+
+/** ApprovalHost reports whether the dialog is on screen. An ended request has been seen once it closes. */
+export function setPromptOpen(open: boolean) {
+  promptOpen = open;
+  const shown = state.items.find((item) => item.approval.id === state.shownId);
+  if (!open && shown && isOver(shown)) removeApproval(shown.approval.id);
 }
 
 /** The user answered: show the outcome briefly, then drop it. */
@@ -79,19 +112,34 @@ export function upsertApproval(approval: ApprovalRequest) {
   const existing = state.items.find((item) => item.approval.id === approval.id);
   if (existing && existing.state !== "pending") return;
   clearTimer(approval.id);
-  timers.set(approval.id, setTimeout(() => expireApproval(approval.id), Math.max(0, approval.remainingMs)));
+  timers.set(approval.id, setTimeout(() => endApproval(approval.id, "expired"), Math.max(0, approval.remainingMs)));
   const item: ApprovalItem = { approval, deadline: Date.now() + approval.remainingMs, state: "pending" };
   if (existing) { set({ ...state, items: state.items.map((i) => (i.approval.id === approval.id ? item : i)) }); return; }
-  // A new request always shows itself again, even when an earlier one was deferred.
-  set({ items: [...state.items, item], deferred: false, index: 0, manual: false });
+  const items = [...state.items, item];
+  // A new request always shows itself, even when an earlier one was deferred, but never in place of one that is on screen.
+  if (promptOpen && state.shownId) set({ ...state, items });
+  else set({ items, deferred: false, shownId: nextId(items), manual: false });
   attention();
 }
 
 export function deferApprovals() { set({ ...state, deferred: true, manual: false }); }
-export function reopenApprovals() { set({ ...state, deferred: false, manual: true }); }
-export function selectApproval(index: number) {
-  const count = state.items.length;
-  if (count) set({ ...state, index: ((index % count) + count) % count });
+export function reopenApprovals() {
+  const shown = state.items.find((item) => item.approval.id === state.shownId);
+  set({ ...state, deferred: false, manual: true, shownId: shown?.state === "pending" ? state.shownId : nextId(state.items) });
+}
+/** The user moves to this request. One that has ended was seen by then, and leaves. */
+export function selectApproval(id: string) {
+  if (id === state.shownId || !state.items.some((item) => item.approval.id === id)) return;
+  const left = state.items.find((item) => item.approval.id === state.shownId);
+  if (left && isOver(left)) clearTimer(left.approval.id);
+  set({ ...state, items: isOver(left) ? state.items.filter((item) => item !== left) : state.items, shownId: id });
+}
+/** Opens the dialog on exactly this request. False when it is gone: another one must not open in its place. */
+export function reviewApproval(id: string): boolean {
+  if (!state.items.some((item) => item.approval.id === id)) return false;
+  selectApproval(id);
+  set({ ...state, deferred: false, manual: true });
+  return true;
 }
 
 // ---- attention: taskbar flash while the window is in the background ----
@@ -113,10 +161,7 @@ function applyFrame(frame: ApprovalFrame) {
   if (frame.type === "approval-request") upsertApproval(frame.approval);
   else if (frame.type === "approval-resolved") {
     const item = state.items.find((i) => i.approval.id === frame.id);
-    // Our own click already set allowed/denied; anything else (expired, cancelled, answered elsewhere) just goes away.
-    if (!item || item.state === "allowed" || item.state === "denied") return;
-    if (frame.status === "expired" || frame.status === "cancelled") expireApproval(frame.id);
-    else removeApproval(frame.id);
+    if (item) endApproval(frame.id, frame.status === "expired" || frame.status === "cancelled" ? "expired" : "answered");
   }
 }
 
@@ -125,7 +170,7 @@ async function refetch(client: RuntimeClient, active: () => boolean) {
   const approvals = await client.approvals();
   if (!active()) return;
   const live = new Set(approvals.map((a) => a.id));
-  for (const item of state.items) if (item.state === "pending" && !live.has(item.approval.id)) removeApproval(item.approval.id);
+  for (const item of state.items) if (item.state === "pending" && !live.has(item.approval.id)) endApproval(item.approval.id, "answered");
   for (const approval of approvals) upsertApproval(approval);
 }
 
@@ -170,7 +215,8 @@ export function useApprovalSync(client: RuntimeClient | null) {
       window.removeEventListener("focus", onFocus);
       ws?.close();
       for (const id of [...timers.keys()]) clearTimer(id);
-      set({ items: [], deferred: false, index: 0, manual: false });
+      answering.clear(); endedMeanwhile.clear();
+      set(EMPTY);
     };
   }, [client]);
 }

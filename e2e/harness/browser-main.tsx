@@ -15,7 +15,7 @@ const q = new URLSearchParams(location.search);
 const state = q.get("state") ?? "running";
 const navTitle = q.get("title") ?? "Example"; const navUrl = q.get("url") ?? "https://example.com/";
 const linkedCount = Number(q.get("linked") ?? 0);
-const w = window as unknown as { __sent: Record<string, unknown>[]; __push: (m: unknown) => void; __settings: number; __kbd: string[] };
+const w = window as unknown as { __sent: Record<string, unknown>[]; __push: (m: unknown) => void; __settings: number; __settingsRow?: string; __kbd: string[] };
 w.__sent = []; w.__settings = 0; w.__kbd = [];
 const socks: MockSocket[] = [];
 w.__push = (m) => socks.forEach((x) => x.onmessage?.({ data: JSON.stringify(m) } as MessageEvent));
@@ -79,7 +79,7 @@ function App() {
   }, [rf]);
   const linked = React.useMemo(() => Array.from({ length: linkedCount }, (_, i) => ({ sessionId: `00000000-0000-4000-8000-00000000000${i}`, title: `Agent ${i + 1}` })), []);
   const ctx = React.useMemo(() => ({
-    client, openSettings: () => { w.__settings++; }, close: b.close, linkedAgents: () => linked,
+    client, openSettings: (row?: string) => { w.__settings++; w.__settingsRow = row; }, close: b.close, linkedAgents: () => linked,
     newBrowser: (opts?: NewBrowserOptions) => { const id = b.open(); (w as unknown as { __opened: unknown[] }).__opened.push({ id, ...opts }); if (opts?.url) queueBrowserUrl(id, opts.url); },
     unlink: (nodeId: string, sessionId: string) => { (w as unknown as { __unlinks: unknown[] }).__unlinks.push({ nodeId, sessionId }); },
   }), [b.close, b.open, linked]);
