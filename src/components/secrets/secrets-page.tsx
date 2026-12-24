@@ -76,9 +76,9 @@ export default function SecretsPage() {
         setFormOpen(true);
     }
 
+    // `editing` stays until the next open, so the title does not change while the dialog fades out.
     function closeForm() {
         setFormOpen(false);
-        setEditing(null);
     }
 
     function takeReturnFocus() {
