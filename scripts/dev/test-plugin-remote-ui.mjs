@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createServer } from 'vite';
+import { createTestServer } from './vite-test-server.mjs';
 
 const R = await import('../../src/plugins/remote-ui.ts');
 const sha = (text) => R.sha256Text(text);
@@ -22,7 +22,7 @@ export default rt.sdk.defineUiPlugin({ views: { main: View } });
 `;
 
 async function withRuntime(fn) {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createTestServer();
   try { await server.ssrLoadModule('/src/plugins/shared-runtime.ts'); return await fn(server); }
   finally { await server.close(); delete globalThis.__FLOQ_PLUGIN_RT__; }
 }
