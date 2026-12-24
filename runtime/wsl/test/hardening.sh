@@ -45,11 +45,12 @@ for name, family, kind in (("alg", 38, socket.SOCK_SEQPACKET), ("vsock", 40, soc
 probe() {
   name=$1 errnos=$2
   shift 2
-  if ! out=$(timeout 120 systemd-run --wait --pipe --quiet --collect -p "CapabilityBoundingSet=$caps" "$@" node "$here/sandbox-probe.mjs"); then
+  if ! out=$(timeout 120 systemd-run --wait --pipe --quiet --collect -p "CapabilityBoundingSet=$caps" --setenv=FLOQ_PROBE_CANARY=1 "$@" node "$here/sandbox-probe.mjs"); then
     fail "$name: the probe did not run: $out"
     return
   fi
-  line=$(printf '%s\n' "$out" | grep '^{' | tail -1)
+  # The driver logs JSON lines on stdout too; the probe's own line is the one that starts with "unix".
+  line=$(printf '%s\n' "$out" | grep '^{"unix": ' | tail -1)
   echo "$name: $line"
   if printf '%s' "$line" | python3 -I -c '
 import json, sys
