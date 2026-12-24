@@ -119,12 +119,13 @@ Keep focus rings clearly visible against both themes. Shared loading placeholder
 
 ## Home
 
-Home is a calm start screen with the composer as its hero (research: `docs/research/home-redesign.md`). Order: a short greeting (`page-heading`, the user's first name) with one muted line, the composer (max 720 px), a keyboard hint row, quick-start chips, then "Recent agents" and "Projects" as card lists (two columns from an 860 px content width, one below). There is no page header bar and no dividers; section captions are 13 px muted labels.
+Home answers "what needs me?" first. The title and New agent (the only orange element) are on top, then two tabs: Now and Usage. It opens on Now.
 
-- **Composer:** one raised card (22 px radius, near-opaque `--card`, elevation-3 shadow that strengthens on focus-within). Attachment chips sit above the prompt; one toolbar row holds Attach and the project/workspace picker on the left, provider, model and Start agent on the right. Start agent is the only orange (provider accent) element on the page. Below 480 px content width Start agent is icon-only; below 560 px the provider shows its mark only. Files can be attached by the button, drop or paste.
-- **Starters:** pill chips insert editable text into the composer and move focus there; they never submit and stay inert while a typed draft exists.
-- **Recent agents / Projects:** 16 px-radius cards with the agent avatar (or project mark), a title, and one muted meta line (state label + project, or branch). Up to six of each. Agent cards open the agent on its canvas; project cards open the project canvas. Empty states explain the next step (Add project; or point back at the composer).
-- **Backdrop:** a static 22 px dot grid in the canvas dot colour, faded out from the top with a mask, plus one soft static primary-tinted glow behind the composer. No motion, no canvas element. Solid material and OS reduced transparency keep the dots but drop the glow and use opaque `--card` fills; forced colours hide the backdrop. Styles live in `src/components/home/home.css`.
+- **Now:** "Needs you", then Agents and Usage limits (two columns from an 860 px content width, one below). Needs you lists requests (approvals and ports), then questions, then failed agents. Each kind has its own number in words; the number of requests is the one in the sidebar, the footer and Permissions. Review opens the existing dialog on that request: Home never has an Allow button. Agents are listed running first, then sleeping, then ended, with their state in words, six at a time. The heading row of Agents is the place for the room for more agents.
+- **Unknown is not zero:** "Nothing is waiting for you" shows only after the runtime's lists were read. Before that, and after a failure, Home says so. A limit nobody reported reads "Unknown".
+- **Usage:** the range and project filters, totals, token or cost chart, limits, top agents, operations, and usage by model, project and tool. The tab is loaded on first use and unmounted when closed: no polling and no charts in memory while Now is open. A failure to load statistics stays in this tab.
+- **Empty states** give the next step: Add project, or start the first agent.
+- **Backdrop:** a static 22 px dot grid in the canvas dot colour, faded out from the top with a mask, plus one soft static primary-tinted glow behind the title. No motion, no canvas element. Solid material and OS reduced transparency keep the dots but drop the glow and use opaque `--card` fills; forced colours hide the backdrop. Styles live in `src/components/home/home.css`.
 
 ## Project navigation
 

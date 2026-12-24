@@ -32,7 +32,7 @@ function load(path: string) {
     "@tauri-apps/api/core": { isTauri: () => false },
     "@tauri-apps/api/window": {},
     "@/lib/approval-format": format,
-    "@/lib/attention": { applyDecisionFrame: noop, clearAttention: noop, replaceDecisions: noop, setAttentionConnected: noop },
+    "@/lib/attention": { applyDecisionFrame: noop, clearAttention: noop, decisionsUnavailable: noop, replaceDecisions: noop, setAttentionConnected: noop },
     "@/plugins/events": { dispatchPluginFrame: noop },
     "@/lib/runtime/event-frames": { publishConnect: noop, publishFrame: noop },
   };
@@ -217,6 +217,19 @@ test("ports: an answer that fails after the request ended leaves it ended", asyn
   ui.store.settlePortAnswer("a"); assert.equal(ui.state(), "answered");
   ui.store.removePortRequest("a"); assert.equal(ui.id(), "b");
   ui.store.beginPortAnswer("b"); await ui.tick(4000); ui.store.settlePortAnswer("b"); assert.equal(ui.state(), "expired");
+});
+
+test("an empty list means nothing until the runtime was asked, and again when asking fails", async () => {
+  for (const [path, sync, list, known] of [["lib/approvals.ts", "useApprovalSync", "approvals", (s: any) => s.useApprovalState().known], ["lib/port-requests.ts", "usePortRequestSync", "portRequests", (s: any) => s.usePortRequestsKnown()]] as const) {
+    let error: unknown = Object.assign(new Error("offline"), { status: 0 });
+    const env = load(path);
+    assert.equal(known(env.store), null, path);
+    env.store[sync]({ eventsUrl: () => "ws://test", decisions: async () => [], [list]: async () => { if (error) throw error; return []; } });
+    await new Promise(setImmediate); assert.equal(known(env.store), false, path);
+    error = null; await env.tick(10_001); assert.equal(known(env.store), true, path);
+    error = new Error("offline"); await env.tick(10_001); assert.equal(known(env.store), false, path);
+    error = Object.assign(new Error("no such route"), { status: 404 }); await env.tick(10_001); assert.equal(known(env.store), true, "an older runtime has no such list");
+  }
 });
 
 test("the guard: a new key re-arms it, a failed answer can be tried again", () => {
