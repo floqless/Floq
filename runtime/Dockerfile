@@ -153,6 +153,7 @@ COPY --from=build /app/dist/image/floq-browserd-core.mjs /usr/local/bin/floq-bro
 COPY --from=build /app/dist/image/floq-egress.mjs /usr/local/bin/floq-egress.mjs
 COPY --from=build /app/dist/image/floq-egress-codec.mjs /usr/local/bin/floq-egress-codec.mjs
 COPY --from=build /app/dist/image/floq-browser-mcp.mjs /usr/local/bin/floq-browser-mcp
+COPY --from=build /app/dist/image/floq-browser-mcp-worker.mjs /usr/local/bin/floq-browser-mcp-worker
 COPY --from=build /app/dist/image/floq-block-native-subagent.mjs /usr/local/bin/floq-block-native-subagent.mjs
 COPY --from=build /app/dist/image/floq-artifact-redirect.mjs /usr/local/bin/floq-artifact-redirect.mjs
 COPY --from=build /app/dist/image/floq-native-question.mjs /usr/local/bin/floq-native-question.mjs
@@ -162,8 +163,8 @@ COPY --from=build /app/dist/image/floq-acp-bridge.mjs /usr/local/bin/floq-acp-br
 # Managed (policy) settings outrank user, project and local settings and are read-only to agents: native subagents stay denied.
 COPY image/claude-managed-settings.json /etc/claude-code/managed-settings.json
 # Strip CR from the installed scripts: a CRLF shebang makes the kernel look for an interpreter named "node" plus CR.
-RUN sed -i 's/\r$//' /usr/local/bin/floq /usr/local/bin/floq-args.mjs /usr/local/bin/floq-setup.mjs /usr/local/bin/floq-vault /usr/local/bin/floq-browserd /usr/local/bin/floq-browserd-core.mjs /usr/local/bin/floq-egress.mjs /usr/local/bin/floq-egress-codec.mjs /usr/local/bin/floq-browser-mcp \
-    && chmod 755 /usr/local/bin/floq /usr/local/bin/floq-vault /usr/local/bin/floq-browserd /usr/local/bin/floq-browser-mcp && chmod 644 /usr/local/bin/floq-browserd-core.mjs /usr/local/bin/floq-egress.mjs /usr/local/bin/floq-egress-codec.mjs && chmod 644 /usr/local/bin/floq-block-native-subagent.mjs /usr/local/bin/floq-artifact-redirect.mjs /usr/local/bin/floq-native-question.mjs /usr/local/bin/floq-permission-request.mjs /etc/claude-code/managed-settings.json
+RUN sed -i 's/\r$//' /usr/local/bin/floq /usr/local/bin/floq-args.mjs /usr/local/bin/floq-setup.mjs /usr/local/bin/floq-vault /usr/local/bin/floq-browserd /usr/local/bin/floq-browserd-core.mjs /usr/local/bin/floq-egress.mjs /usr/local/bin/floq-egress-codec.mjs /usr/local/bin/floq-browser-mcp /usr/local/bin/floq-browser-mcp-worker \
+    && chmod 755 /usr/local/bin/floq /usr/local/bin/floq-vault /usr/local/bin/floq-browserd /usr/local/bin/floq-browser-mcp /usr/local/bin/floq-browser-mcp-worker && chmod 644 /usr/local/bin/floq-browserd-core.mjs /usr/local/bin/floq-egress.mjs /usr/local/bin/floq-egress-codec.mjs && chmod 644 /usr/local/bin/floq-block-native-subagent.mjs /usr/local/bin/floq-artifact-redirect.mjs /usr/local/bin/floq-native-question.mjs /usr/local/bin/floq-permission-request.mjs /etc/claude-code/managed-settings.json
 # mkcert for HTTPS dev servers (`next dev --experimental-https` etc.): pinned release binary, sha256 verified (the build fails on a mismatch).
 # certutil comes from libnss3-tools above. Agents run it with CAROOT=~/.local/share/mkcert and TRUST_STORES=nss (set by the runtime), so
 # `mkcert -install` only touches the user's own ~/.pki/nssdb (never /etc, never another user). See SECURITY.md.

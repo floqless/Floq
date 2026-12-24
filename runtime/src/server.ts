@@ -49,6 +49,8 @@ import { WebDav } from "./webdav.js";
 import type { ShardService } from "./shards.js";
 import { runtimeCapabilities } from "./capabilities.js";
 import type { BrowserService, ViewerHandle } from "./browser.js";
+import type { BrowserMcpService } from "./browserMcp.js";
+import { validateBrowserMcpHostOrigin } from "./browserMcp.js";
 import type { BrowserLinks } from "./browserLinks.js";
 import { BrowserImportService } from "./browserImport.js";
 import type { ClientFrame, CreateSessionInput, ProviderId, ServerFrame, ServerInfo } from "./types.js";
@@ -136,6 +138,7 @@ interface Deps {
   /** The built-in WhatsApp server (compose service `waha`): status routes and the "whatsapp" update target. */
   whatsapp?: import("./whatsappServer.js").BuiltinWhatsapp;
   browser?: BrowserService;
+  browserMcp?: BrowserMcpService;
   /** Agent <-> Browser node wires. */
   browserLinks?: BrowserLinks;
 }
@@ -146,7 +149,7 @@ function toolkitProvider(provider: string): "claude" | "codex" {
   throw badRequest("Skills and MCP servers are only managed for Claude and Codex; pass --provider claude or --provider codex");
 }
 
-export function createRuntimeServer({ config, setupToken: setupTokenDep, manager, auth, settings, github, vault, orchestrator, links, notes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, projectTasks: sharedProjectTasks, automations: sharedAutomations, channels: sharedChannels, channelThreads: sharedChannelThreads, channelRoutines: sharedChannelRoutines, shards, plugins, whatsapp, browser, browserLinks, notifications: sharedNotifications }: Deps) {
+export function createRuntimeServer({ config, setupToken: setupTokenDep, manager, auth, settings, github, vault, orchestrator, links, notes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, projectTasks: sharedProjectTasks, automations: sharedAutomations, channels: sharedChannels, channelThreads: sharedChannelThreads, channelRoutines: sharedChannelRoutines, shards, plugins, whatsapp, browser, browserMcp, browserLinks, notifications: sharedNotifications }: Deps) {
   const channels = sharedChannels ?? new Channels(pool, manager, orchestrator);
   const channelThreads = sharedChannelThreads ?? new ChannelThreads(pool, channels);
   const channelRoutines = sharedChannelRoutines ?? new ChannelRoutines(pool, channelThreads);
@@ -472,6 +475,15 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
 
     if (method === "GET" && url.pathname === "/healthz") {
       return send(res, 200, { ok: true });
+    }
+
+    // Check routing headers before looking up a session token. Agents use only the runtime's loopback or netns gateway.
+    if (url.pathname === "/internal/browser/mcp") {
+      if (!validateBrowserMcpHostOrigin(req, config.port, config.host)) throw forbidden("Browser MCP accepts only local runtime requests");
+      if (!browserMcp) throw unavailable("This Floq server has no shared browser MCP service", "unavailable");
+      const scope = vault.authenticate(req.headers.authorization);
+      const body = method === "POST" ? await readJson<unknown>(req, config.maxBodyBytes) : undefined;
+      return browserMcp.handleRequest(req, res, body, scope.userId, scope.sessionId);
     }
 
     if (method === "GET" && url.pathname === "/v1/ag-ui/floq-acp.mjs") {

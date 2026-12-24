@@ -37,6 +37,7 @@
     "test:whatsapp": "node --test --test-concurrency=2 --test-timeout=300000 test/whatsapp/*.test.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@prisma/adapter-pg": "^7.0.0",
     "@prisma/client": "^7.0.0",
     "better-auth": "^1.7.18",

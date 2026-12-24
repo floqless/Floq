@@ -1,6 +1,8 @@
 # Shared browser MCP and project Playwright design
 
-Status: proposal only. No runtime or provider configuration changes are included in this task.
+Status: shared browser MCP endpoint implemented in the runtime. Project Playwright integration remains a proposal.
+
+The runtime now exposes one authenticated Streamable HTTP MCP endpoint and starts one pinned Playwright MCP worker per user on the first browser tool call. The endpoint serves the generated tool list without starting a browser or worker. Each MCP session gets its own Playwright server and project file root while using the user's persistent browser context, so login state stays shared. The two-session real-browser gate passed with cached Chromium headless shell r1254; the image-pinned r1252 binary was not tested.
 
 ## Goals and constraints
 
@@ -38,6 +40,8 @@ Options:
 The server must not share project contexts with the interactive browser. The project can inspect its own sandbox files by design, but cannot read another user's paths: bind all upload/download paths to the invoking sandbox root, reject traversal and symlink escape, and write generated artifacts inside that root. Limit concurrent contexts and browser memory per user. Keep separate ephemeral user-data directories and remove them on normal exit; ensure the sandbox supervisor reaps server and browser processes after killed runs.
 
 ## Measurement plan and current evidence
+
+The shared worker measured 84.8 MiB PSS with 1 MCP session, 100.8–100.9 MiB with 5, and 117.1 MiB with 10 (three samples at each count, real browser sessions). The prior per-agent MCP helper sample was 75.5 MiB PSS for one process; the corresponding 5- and 10-process totals have not been measured. Importing the runtime MCP SDK's low-level server, Streamable HTTP transport and type modules increased a standalone Node process from 8.7–8.8 MiB to 37.8 MiB PSS (three samples); these imports are lazy, so this is not startup cost. This probe is not a full runtime PSS measurement.
 
 Use PSS from `/proc/<pid>/smaps_rollup` (plus private dirty and swap) for each process and descendants, with the same script and host conditions. Capture cold start, loaded modules, and synthetic sessions with terminal output. Report each provider's idle/working/sleeping state and browser helper counts at 1, 3 and 6 agents. Record process command lines only after redacting credentials. Separate runtime, provider CLI, MCP helpers, browser/daemon, gocryptfs and database groups.
 

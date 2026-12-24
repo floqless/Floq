@@ -23,11 +23,18 @@ export const FLOQ_RULES_GUIDANCE = [
  * - permission.task = deny: OpenCode's native subagent tool; `--auto` approves everything that is not explicitly denied.
  * - autoupdate off: the image pins the version.
  */
-export function opencodeConfigContent(instructionsPath: string | null): string {
+export function opencodeConfigContent(instructionsPath: string | null, browserMcp = false): string {
   return JSON.stringify({
     autoupdate: false,
     permission: { task: "deny" },
     ...(instructionsPath ? { instructions: [instructionsPath] } : {}),
+    ...(browserMcp ? { mcp: { servers: { "floq-browser": {
+      type: "remote",
+      url: "{env:FLOQ_API_URL}/internal/browser/mcp",
+      oauth: false,
+      codemode: false,
+      headers: { Authorization: "Bearer {env:FLOQ_AGENT_TOKEN}" },
+    } } } } : {}),
   });
 }
 
@@ -50,10 +57,15 @@ export function agyTokenValid(text: string): boolean {
  * Session-only Antigravity settings (`--settings`, never saved). `gemini` model provider is what makes GEMINI_API_KEY effective,
  * so it is set only when the API key is the chosen route: a Google login (`oauth`) wins and must not get modelProvider.
  */
-export function antigravitySettings(opts: { hasApiKey: boolean; oauth?: boolean; trustedWorkspaces: string[] }): string | null {
+export function antigravitySettings(opts: { hasApiKey: boolean; oauth?: boolean; trustedWorkspaces: string[]; browserMcp?: boolean }): string | null {
   const settings: Record<string, unknown> = {};
   if (opts.hasApiKey && !opts.oauth) settings.modelProvider = "gemini";
   if (opts.trustedWorkspaces.length) settings.trustedWorkspaces = opts.trustedWorkspaces;
+  if (opts.browserMcp) settings.mcpServers = { "floq-browser": {
+    command: "/usr/local/bin/floq-browser-mcp",
+    env: { FLOQ_API_URL: "$FLOQ_API_URL", FLOQ_AGENT_TOKEN: "$FLOQ_AGENT_TOKEN" },
+    timeout: 60_000,
+  } };
   return Object.keys(settings).length ? JSON.stringify(settings) : null;
 }
 
