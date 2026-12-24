@@ -255,14 +255,16 @@ export class Vault {
     const currentCount = existing.size;
     let additions = 0;
     const items = secrets.map((item): VaultImportItem => {
+      const exposureNote = item.expose === null ? "Exposure was not recorded; existing secrets keep their exposure and new secrets use tool." : undefined;
+      const invalid = (reason: string, description = item.description): VaultImportItem => ({ name: item.name, description, expose: item.expose, status: "invalid", reason: [reason, exposureNote].filter(Boolean).join(" ") });
       try {
         this.validateName(item.name);
         const description = this.validateDescription(item.description);
-        if (item.value.length === 0 || Buffer.byteLength(item.value) > MAX_VALUE_BYTES) return { name: item.name, description, expose: item.expose, status: "invalid", reason: "Value must be non-empty and at most 16 KB." };
+        if (item.value.length === 0 || Buffer.byteLength(item.value) > MAX_VALUE_BYTES) return invalid("Value must be non-empty and at most 16 KB.", description);
         if (!existing.has(item.name)) additions++;
-        if (currentCount + additions > MAX_SECRETS) return { name: item.name, description, expose: item.expose, status: "invalid", reason: "Secret limit reached (100)." };
-        return { name: item.name, description, expose: item.expose, status: existing.has(item.name) ? "exists" : "new", ...(item.expose === null ? { reason: "Exposure was not recorded; existing secrets keep their exposure and new secrets use tool." } : {}) };
-      } catch (error) { return { name: item.name, description: item.description, expose: item.expose, status: "invalid", reason: error instanceof Error ? error.message : "Invalid secret." }; }
+        if (currentCount + additions > MAX_SECRETS) return invalid("Secret limit reached (100).", description);
+        return { name: item.name, description, expose: item.expose, status: existing.has(item.name) ? "exists" : "new", ...(exposureNote ? { reason: exposureNote } : {}) };
+      } catch (error) { return invalid(error instanceof Error ? error.message : "Invalid secret."); }
     });
     return { items };
   }
