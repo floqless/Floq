@@ -110,7 +110,7 @@ test("worktrees: local refs retain unmerged commits; dirty and live-agent worktr
     assert.equal(find(r, C)!.action, "removed"); assert.equal(existsSync(unmerged), false, "the shared local branch retains its unmerged commit");
     assert.equal(find(r, D)!.reason, "agent_live"); assert.equal(existsSync(live), true);
     assert.equal(find(r, E)!.action, "removed", "cherry-picked content is merged"); assert.equal(existsSync(picked), false);
-    assert.equal(r.counts.attention, 1);
+    assert.equal(r.counts.attention, 2, "dirty files and the retained unmerged branch both need attention");
     assert.deepEqual(f.unavailable.sort(), ["ws-" + A, "ws-" + C, "ws-" + E].sort());
     // Idempotent: a second run has nothing left to remove.
     const again = (await run(f))!;

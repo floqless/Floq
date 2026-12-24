@@ -201,7 +201,8 @@ test("sibling worktrees: clean + merged or pushed and idle are removed with git 
     assert.equal(find(r, ".floq/projects/markets")?.label === ".floq/projects/markets", false, "a primary checkout is not even a candidate");
     assert.equal(r.progress!.sibling!.status, "done");
     assert.equal(r.progress!.sibling!.removed, 4);
-    assert.ok(git(s.repo, "worktree", "list").includes("markets-unpushed"));
+    assert.equal(git(s.repo, "worktree", "list").includes("markets-unpushed"), false, "the linked worktree is removed");
+    assert.ok(git(s.repo, "branch", "--list", "b-unpushed").includes("b-unpushed"), "its local branch continues to retain the commit");
   } finally { rmSync(s.f.home, { recursive: true, force: true }); }
 });
 
