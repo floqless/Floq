@@ -174,6 +174,9 @@ function dataQuery(target: RuntimeDataTarget, path: string): string {
   return `${dataRoute(target, "files")}?${params.toString()}`;
 }
 
+/** What waits for the user is asked for one request at a time: one that hangs may not hold back the next for long. */
+const LIST_TIMEOUT_MS = 20_000;
+
 export class RuntimeClient {
   private readonly createSessionKeys = new Map<string, string>();
   private readonly settingsGate = createSettingsGate<UserSettings>();
@@ -1292,14 +1295,14 @@ export class RuntimeClient {
   }
 
   /** Port requests agents are waiting on (re-fetched after a reconnect). */
-  portRequests = async () => (await this.call<{ requests: PortRequest[] }>("GET", "/v1/port-requests")).requests;
+  portRequests = async () => (await this.call<{ requests: PortRequest[] }>("GET", "/v1/port-requests", undefined, { timeoutMs: LIST_TIMEOUT_MS })).requests;
 
   /** Answer a port request. Rejects (404) once the runtime has expired or cancelled it. */
   resolvePortRequest = (id: string, body: { decision: "allow" | "deny" } | { decision: "error"; message: string }) =>
     this.call<{ status: string }>("POST", `/v1/port-requests/${encodeURIComponent(id)}/resolve`, body);
 
   /** Approvals agents are waiting on (re-fetched after a reconnect). */
-  approvals = async () => (await this.call<{ approvals: ApprovalRequest[] }>("GET", "/v1/approvals")).approvals;
+  approvals = async () => (await this.call<{ approvals: ApprovalRequest[] }>("GET", "/v1/approvals", undefined, { timeoutMs: LIST_TIMEOUT_MS })).approvals;
 
   /** The user's decision on an approval. Only the signed-in user can do this; rejects once it expired. */
   resolveApproval = (id: string, decision: "allow" | "deny") =>
@@ -1318,7 +1321,7 @@ export class RuntimeClient {
   standingApprovalUses = async (id: string): Promise<StandingApprovalUse[]> =>
     (await this.call<{ uses: StandingApprovalUse[] }>("GET", `/v1/standing-approvals/${encodeURIComponent(id)}/uses`)).uses;
 
-  decisions = async () => (await this.call<{ decisions: DecisionView[] }>("GET", "/v1/decisions")).decisions;
+  decisions = async () => (await this.call<{ decisions: DecisionView[] }>("GET", "/v1/decisions", undefined, { timeoutMs: LIST_TIMEOUT_MS })).decisions;
   inbox = async (query: { limit?: number; before?: string } = {}) => {
     const params = new URLSearchParams(); if (query.limit) params.set('limit', String(query.limit)); if (query.before) params.set('before', query.before);
     return (await this.call<{ items: import('@/lib/runtime/types').InboxItem[] }>('GET', `/v1/inbox${params.size ? `?${params}` : ''}`)).items;

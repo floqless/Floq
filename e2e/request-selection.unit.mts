@@ -7,6 +7,7 @@ import { stripTypeScriptTypes } from "node:module";
 import vm from "node:vm";
 import { ANSWER_GUARD_MS, createAnswerGuard } from "../src/lib/answer-guard.ts";
 import * as format from "../src/lib/approval-format.ts";
+import * as latestPoll from "../src/lib/latest-poll.ts";
 
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
@@ -14,13 +15,13 @@ const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.met
 function script(path: string): string {
   const names: string[] = [];
   const js = stripTypeScriptTypes(read(path))
-    .replace(/^import\s*\{([^}]*)\}\s*from\s*("[^"]+");/gm, (_, what: string, from: string) => `const {${what.replace(/\s+as\s+/g, ": ")}} = require(${from});`)
+    .replace(/^import\s*\{([^}]*)\}\s*from\s*(["'][^"']+["']);/gm, (_, what: string, from: string) => `const {${what.replace(/\s+as\s+/g, ": ")}} = require(${from});`)
     .replace(/^export (async function|function|const) (\w+)/gm, (_, kind: string, name: string) => { names.push(name); return `${kind} ${name}`; });
   assert.doesNotMatch(js, /^(import|export) /m);
   return `${js}\nObject.assign(exports, { ${names.join(", ")} });`;
 }
 
-function load(path: string) {
+function load(path: string, stubs: Record<string, unknown> = {}) {
   let now = 1_000_000, ids = 0;
   const timers = new Map<number, { at: number; fn: () => void; every: number }>();
   const add = (fn: () => void, ms = 0, every = 0) => { timers.set(++ids, { at: now + ms, fn, every }); return ids; };
@@ -32,9 +33,11 @@ function load(path: string) {
     "@tauri-apps/api/core": { isTauri: () => false },
     "@tauri-apps/api/window": {},
     "@/lib/approval-format": format,
-    "@/lib/attention": { applyDecisionFrame: noop, clearAttention: noop, decisionsUnavailable: noop, replaceDecisions: noop, setAttentionConnected: noop },
+    "@/lib/latest-poll": latestPoll,
+    "@/lib/attention": { applyDecisionFrame: noop, clearAttention: noop, decisionsUnavailable: noop, onDecisionChange: noop, replaceDecisions: noop, setAttentionConnected: noop },
     "@/plugins/events": { dispatchPluginFrame: noop },
     "@/lib/runtime/event-frames": { publishConnect: noop, publishFrame: noop },
+    ...stubs,
   };
   vm.runInNewContext(script(path), {
     exports, require: (name: string) => { assert.ok(name in modules, `unexpected import ${name}`); return modules[name]; },
@@ -228,8 +231,59 @@ test("an empty list means nothing until the runtime was asked, and again when as
     await new Promise(setImmediate); assert.equal(known(env.store), false, path);
     error = null; await env.tick(10_001); assert.equal(known(env.store), true, path);
     error = new Error("offline"); await env.tick(10_001); assert.equal(known(env.store), false, path);
-    error = Object.assign(new Error("no such route"), { status: 404 }); await env.tick(10_001); assert.equal(known(env.store), true, "an older runtime has no such list");
+    error = Object.assign(new Error("no such route"), { status: 404, code: "http_404" }); await env.tick(10_001); assert.equal(known(env.store), false, "a bare 404 can be a proxy");
+    error = Object.assign(new Error("Not found"), { status: 404, code: "not_found" }); await env.tick(10_001); assert.equal(known(env.store), true, "the runtime says it has no such list");
   }
+});
+
+/** One of the three lists, with answers given by hand. */
+function held(kind: "approvals" | "portRequests" | "decisions") {
+  const settle = () => new Promise(setImmediate), answers: ((v: unknown[]) => void)[] = [];
+  const attention = load("lib/attention.ts").store;
+  const env = kind === "portRequests" ? load("lib/port-requests.ts") : load("lib/approvals.ts", { "@/lib/attention": attention });
+  const client = { eventsUrl: () => "ws://test", approvals: async () => [], decisions: async () => [], [kind]: () => new Promise((r) => answers.push(r as never)) };
+  env.store[kind === "portRequests" ? "usePortRequestSync" : "useApprovalSync"](client);
+  const word = { approvals: "approval", portRequests: "port-request", decisions: "decision" }[kind];
+  const item = kind === "approvals" ? ask("r", 1) : kind === "portRequests" ? port("r") : { id: "r", status: "pending" };
+  return {
+    env, attention, answers, item, settle,
+    asked: () => env.frame({ type: kind === "portRequests" ? word : `${word}-request`, [{ approvals: "approval", portRequests: "request", decisions: "decision" }[kind]]: item }),
+    ended: () => env.frame({ type: `${word}-resolved`, id: "r", status: "allowed" }),
+    pending: (): string => (kind === "approvals" ? env.store.useApprovalState().items.filter((i: any) => i.state === "pending").map((i: any) => i.approval.id)
+      : kind === "portRequests" ? env.store.usePortRequests().filter((i: any) => i.state === "pending").map((i: any) => i.request.id)
+      : attention.useAttentionState().decisions.map((d: any) => d.id)).join(),
+    async answer(list: unknown[]) { answers.shift()!(list); await settle(); },
+  };
+}
+
+for (const kind of ["approvals", "portRequests", "decisions"] as const) {
+  test(`${kind}: an older empty list does not drop a request that was pushed since`, async () => {
+    const h = held(kind);
+    await h.env.tick(25_000); assert.equal(h.answers.length, 1, "one read at a time");
+    h.asked(); await h.answer([]);
+    assert.equal(h.pending(), "r");
+    assert.equal(h.answers.length, 1, "asked again");
+    await h.answer([h.item]); assert.equal(h.pending(), "r");
+    await h.env.tick(10_001); await h.answer([]);
+    assert.equal(h.pending(), "", "a newer list does end it");
+  });
+  test(`${kind}: an older list does not bring back a request that ended since`, async () => {
+    const h = held(kind);
+    await h.settle(); await h.answer([h.item]); assert.equal(h.pending(), "r");
+    await h.env.tick(10_001); assert.equal(h.answers.length, 1);
+    h.ended(); await h.env.tick(6_000); assert.equal(h.pending(), "");
+    await h.answer([h.item]); assert.equal(h.pending(), "");
+    await h.answer([]); assert.equal(h.pending(), "");
+  });
+}
+
+test("an answer given here, without a frame, also counts as newer than the list", async () => {
+  const a = held("approvals"); await a.settle(); await a.answer([a.item]); await a.env.tick(10_001);
+  a.env.store.markApprovalOutcome("r", "allowed"); await a.env.tick(2_000); await a.answer([a.item]); assert.equal(a.pending(), "");
+  const p = held("portRequests"); await p.settle(); await p.answer([p.item]); await p.env.tick(10_001);
+  p.env.store.removePortRequest("r"); await p.answer([p.item]); assert.equal(p.pending(), "");
+  const d = held("decisions"); await d.settle(); await d.answer([d.item]); await d.env.tick(10_001);
+  d.attention.applyDecisionFrame({ type: "decision-resolved", id: "r" }); await d.answer([d.item]); assert.equal(d.pending(), "");
 });
 
 test("the guard: a new key re-arms it, a failed answer can be tried again", () => {

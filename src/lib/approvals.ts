@@ -2,10 +2,11 @@ import { useEffect, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import type { RuntimeClient } from "@/lib/runtime/client";
-import { applyDecisionFrame, clearAttention as clearDecisionAttention, decisionsUnavailable, replaceDecisions, setAttentionConnected } from "@/lib/attention";
+import { applyDecisionFrame, clearAttention as clearDecisionAttention, decisionsUnavailable, onDecisionChange, replaceDecisions, setAttentionConnected } from "@/lib/attention";
 import type { DecisionFrame } from "@/lib/runtime/types";
 import type { ApprovalFrame, ApprovalRequest } from "@/lib/runtime/types";
 import { newestFirst } from "@/lib/approval-format";
+import { createLatestPoll, unsupportedList } from "@/lib/latest-poll";
 import { dispatchPluginFrame } from "@/plugins/events";
 import { publishConnect, publishFrame } from "@/lib/runtime/event-frames";
 
@@ -64,7 +65,11 @@ function clearTimer(id: string) {
 /** The newest request that can still be answered. */
 const nextId = (items: ApprovalItem[]) => sortedItems(items).find((item) => item.state === "pending")?.approval.id ?? null;
 
-export function removeApproval(id: string) {
+/** Something was heard or done about a request: a list asked for before it is out of date. Set while the store is in sync. */
+let outdateList: () => void = () => undefined;
+
+export function removeApproval(id: string) { outdateList(); drop(id); }
+function drop(id: string) {
   clearTimer(id);
   if (!state.items.some((item) => item.approval.id === id)) return;
   const items = state.items.filter((item) => item.approval.id !== id);
@@ -77,16 +82,17 @@ export function endApproval(id: string, how: "expired" | "answered") {
   if (answering.has(id)) { endedMeanwhile.set(id, how); return; }
   clearTimer(id);
   const onScreen = promptOpen && state.shownId === id;
-  if (how === "answered" && !onScreen) { removeApproval(id); return; }
+  if (how === "answered" && !onScreen) { drop(id); return; }
   set({ ...state, items: state.items.map((item) => (item.approval.id === id ? { ...item, state: how } : item)) });
   // The user may have opened it by then: what is on screen leaves only when they move on.
-  if (!onScreen) timers.set(id, setTimeout(() => { if (!promptOpen || state.shownId !== id) removeApproval(id); }, EXPIRED_VISIBLE_MS));
+  if (!onScreen) timers.set(id, setTimeout(() => { if (!promptOpen || state.shownId !== id) drop(id); }, EXPIRED_VISIBLE_MS));
 }
 
 /** Before an answer is sent from the dialog. Always followed by settleAnswer. */
 export function beginAnswer(id: string) { answering.add(id); }
 /** The runtime took the answer (`outcome`), or did not. */
 export function settleAnswer(id: string, outcome?: "allowed" | "denied") {
+  outdateList();
   const ended = endedMeanwhile.get(id);
   answering.delete(id); endedMeanwhile.delete(id);
   if (outcome) markApprovalOutcome(id, outcome);
@@ -103,6 +109,7 @@ export function setPromptOpen(open: boolean) {
 
 /** The user answered: show the outcome briefly, then drop it. */
 export function markApprovalOutcome(id: string, outcome: "allowed" | "denied") {
+  outdateList();
   clearTimer(id);
   set({ ...state, items: state.items.map((item) => (item.approval.id === id ? { ...item, state: outcome } : item)) });
   timers.set(id, setTimeout(() => removeApproval(id), OUTCOME_VISIBLE_MS));
@@ -112,7 +119,7 @@ export function upsertApproval(approval: ApprovalRequest) {
   const existing = state.items.find((item) => item.approval.id === approval.id);
   if (existing && existing.state !== "pending") return;
   clearTimer(approval.id);
-  timers.set(approval.id, setTimeout(() => endApproval(approval.id, "expired"), Math.max(0, approval.remainingMs)));
+  timers.set(approval.id, setTimeout(() => { outdateList(); endApproval(approval.id, "expired"); }, Math.max(0, approval.remainingMs)));
   const item: ApprovalItem = { approval, deadline: Date.now() + approval.remainingMs, state: "pending" };
   if (existing) { set({ ...state, items: state.items.map((i) => (i.approval.id === approval.id ? item : i)) }); return; }
   const items = [...state.items, item];
@@ -158,6 +165,7 @@ function clearAttention() {
 }
 
 function applyFrame(frame: ApprovalFrame) {
+  outdateList();
   if (frame.type === "approval-request") upsertApproval(frame.approval);
   else if (frame.type === "approval-resolved") {
     const item = state.items.find((i) => i.approval.id === frame.id);
@@ -165,15 +173,8 @@ function applyFrame(frame: ApprovalFrame) {
   }
 }
 
-/** A runtime without this list (404) has nothing in it. Any other failure means nobody knows. */
-const missingList = (error: unknown) => (error as { status?: number } | null)?.status === 404;
-
 /** Reconcile with the runtime's list: add what is new and drop what is gone (e.g. answered while disconnected). */
-async function refetch(client: RuntimeClient, active: () => boolean) {
-  let approvals: ApprovalRequest[];
-  try { approvals = await client.approvals(); }
-  catch (error) { const known = missingList(error); if (active() && state.known !== known) set({ ...state, known }); return; }
-  if (!active()) return;
+function reconcile(approvals: ApprovalRequest[]) {
   if (!state.known) set({ ...state, known: true });
   const live = new Set(approvals.map((a) => a.id));
   for (const item of state.items) if (item.state === "pending" && !live.has(item.approval.id)) endApproval(item.approval.id, "answered");
@@ -188,11 +189,16 @@ export function useApprovalSync(client: RuntimeClient | null) {
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
-    const sync = () => { void refetch(client, () => !stopped); void client.decisions().then(items => { if (!stopped) replaceDecisions(items); }).catch((error) => { if (stopped) return; if (missingList(error)) replaceDecisions([]); else decisionsUnavailable(); }); };
+    // One read of each list at a time, and none that was asked for before a pushed frame: it would drop what the frame brought.
+    const approvals = createLatestPoll(() => client.approvals(), reconcile, (error) => { const known = unsupportedList(error); if (state.known !== known) set({ ...state, known }); });
+    const decisions = createLatestPoll(() => client.decisions(), replaceDecisions, (error) => { if (unsupportedList(error)) replaceDecisions([]); else decisionsUnavailable(); });
+    outdateList = approvals.outdate;
+    onDecisionChange(decisions.outdate);
+    const sync = () => { approvals.poll(); decisions.poll(); };
     const connect = () => {
       if (stopped) return;
       try { ws = new WebSocket(client.eventsUrl()); } catch { return; }
-      ws.onopen = () => { attempt = 0; setAttentionConnected(true); sync(); publishConnect(); };
+      ws.onopen = () => { attempt = 0; setAttentionConnected(true); approvals.refresh(); decisions.refresh(); publishConnect(); };
       ws.onmessage = (message) => {
         try {
           const frame = JSON.parse(String(message.data)) as ApprovalFrame;
@@ -215,6 +221,7 @@ export function useApprovalSync(client: RuntimeClient | null) {
     window.addEventListener("focus", onFocus);
     return () => {
       stopped = true;
+      approvals.stop(); decisions.stop();
       clearDecisionAttention();
       clearTimeout(timer);
       clearInterval(poll);

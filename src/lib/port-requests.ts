@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { createLatestPoll, unsupportedList } from "@/lib/latest-poll";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import type { PortRequest, PortRequestFrame } from "@/lib/runtime/types";
 
@@ -48,7 +49,11 @@ const nextId = (items: PortRequestItem[]) => items.find((item) => item.state ===
 /** Keeps the request in the dialog; when it is gone or was put off, the next one takes its place. */
 const settle = (items: PortRequestItem[]): State => ({ ...state, items, shownId: items.some((item) => item.request.id === state.shownId && !item.dismissed) ? state.shownId : nextId(items) });
 
-export function removePortRequest(id: string) {
+/** Something was heard or done about a request: a list asked for before it is out of date. Set while the store is in sync. */
+let outdateList: () => void = () => undefined;
+
+export function removePortRequest(id: string) { outdateList(); drop(id); }
+function drop(id: string) {
   clearTimer(id);
   if (state.items.some((item) => item.request.id === id)) set(settle(state.items.filter((item) => item.request.id !== id)));
 }
@@ -59,16 +64,17 @@ export function endPortRequest(id: string, how: "expired" | "answered") {
   if (answering.has(id)) { endedMeanwhile.set(id, how); return; }
   clearTimer(id);
   const onScreen = state.shownId === id;
-  if (how === "answered" && !onScreen) { removePortRequest(id); return; }
+  if (how === "answered" && !onScreen) { drop(id); return; }
   set({ ...state, items: state.items.map((item) => (item.request.id === id ? { ...item, state: how } : item)) });
   // The user may have opened it by then: what is on screen leaves only when they move on.
-  if (!onScreen) timers.set(id, setTimeout(() => { if (state.shownId !== id) removePortRequest(id); }, EXPIRED_VISIBLE_MS));
+  if (!onScreen) timers.set(id, setTimeout(() => { if (state.shownId !== id) drop(id); }, EXPIRED_VISIBLE_MS));
 }
 
 /** Before an answer is sent from this window. Always followed by settlePortAnswer. */
 export function beginPortAnswer(id: string) { answering.add(id); }
 /** The answer is through, and the request removed, or it failed: then what was heard meanwhile applies. */
 export function settlePortAnswer(id: string) {
+  outdateList();
   const ended = endedMeanwhile.get(id);
   answering.delete(id); endedMeanwhile.delete(id);
   if (ended) endPortRequest(id, ended);
@@ -80,7 +86,7 @@ export function upsertPortRequest(request: PortRequest) {
   if (existing && existing.state !== "pending") return;
   const deadline = Date.now() + request.remainingMs;
   clearTimer(request.id);
-  timers.set(request.id, setTimeout(() => endPortRequest(request.id, "expired"), Math.max(0, request.remainingMs)));
+  timers.set(request.id, setTimeout(() => { outdateList(); endPortRequest(request.id, "expired"); }, Math.max(0, request.remainingMs)));
   const item: PortRequestItem = { request, deadline, state: "pending", dismissed: existing?.dismissed ?? false };
   set(settle(existing ? state.items.map((i) => (i.request.id === request.id ? item : i)) : [...state.items, item]));
 }
@@ -98,6 +104,7 @@ export function reopenPortRequest(id: string): boolean {
 }
 
 function applyFrame(frame: PortRequestFrame) {
+  outdateList();
   if (frame.type === "port-request") upsertPortRequest(frame.request);
   else if (frame.type === "port-request-resolved") {
     endPortRequest(frame.id, frame.status === "timeout" || frame.status === "cancelled" ? "expired" : "answered");
@@ -105,11 +112,7 @@ function applyFrame(frame: PortRequestFrame) {
 }
 
 /** Reconcile with the runtime's list: add what is new and drop what is gone (e.g. resolved while disconnected). */
-async function refetch(client: RuntimeClient, active: () => boolean) {
-  let requests: PortRequest[];
-  try { requests = await client.portRequests(); }
-  catch (error) { const known = (error as { status?: number } | null)?.status === 404; if (active() && state.known !== known) set({ ...state, known }); return; } // 404: a runtime without port requests has none
-  if (!active()) return;
+function reconcile(requests: PortRequest[]) {
   if (!state.known) set({ ...state, known: true });
   const live = new Set(requests.map((request) => request.id));
   for (const item of state.items) if (item.state === "pending" && !live.has(item.request.id)) endPortRequest(item.request.id, "answered");
@@ -124,11 +127,15 @@ export function usePortRequestSync(client: RuntimeClient | null) {
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
-    const sync = () => { void refetch(client, () => !stopped); };
+    // One read at a time, and none that was asked for before a pushed frame: it would drop what the frame brought.
+    const list = createLatestPoll(() => client.portRequests(), reconcile, (error) => {
+      const known = unsupportedList(error);
+      if (state.known !== known) set({ ...state, known });
+    });
     const connect = () => {
       if (stopped) return;
       try { ws = new WebSocket(client.eventsUrl()); } catch { return; }
-      ws.onopen = () => { attempt = 0; sync(); };
+      ws.onopen = () => { attempt = 0; list.refresh(); };
       ws.onmessage = (message) => {
         try {
           const frame = JSON.parse(String(message.data)) as PortRequestFrame;
@@ -140,11 +147,13 @@ export function usePortRequestSync(client: RuntimeClient | null) {
         if (!stopped) timer = setTimeout(connect, Math.min(15_000, 500 * 2 ** attempt++));
       };
     };
-    sync();
+    outdateList = list.outdate;
+    list.poll();
     connect();
-    const poll = setInterval(() => { if (document.visibilityState !== "hidden") sync(); }, 10_000);
+    const poll = setInterval(() => { if (document.visibilityState !== "hidden") list.poll(); }, 10_000);
     return () => {
       stopped = true;
+      list.stop();
       clearTimeout(timer);
       clearInterval(poll);
       ws?.close();

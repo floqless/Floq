@@ -14,7 +14,11 @@ export function setAttentionConnected(value: boolean) { connected = value; emit(
 export function clearAttention() { decisions = []; connected = false; known = null; emit(); }
 export function replaceDecisions(items: DecisionView[]) { decisions = items.filter(d => d.status === 'pending'); known = true; emit(); }
 export function decisionsUnavailable() { known = false; emit(); }
+/** Called when a question was asked, changed or answered, also from this window: a list asked for before it is out of date. */
+let changed: () => void = () => undefined;
+export function onDecisionChange(f: () => void) { changed = f; }
 export function applyDecisionFrame(frame: DecisionFrame) {
+  changed();
   if (frame.type === 'decision-resolved') decisions = decisions.filter(d => d.id !== frame.id);
   else { decisions = decisions.filter(d => d.id !== frame.decision.id); if (frame.decision.status === 'pending') decisions.push(frame.decision); }
   emit();
