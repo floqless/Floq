@@ -2705,7 +2705,10 @@ export class SessionManager {
     try {
       row = await this.row(session.id, session.userId);
       const handle = await this.shards.wake(session.userId); // includes the mount liveness check; launch() refreshes credentials
-      const fresh = await this.launch({ ...row, resume_count: session.resumeCount - 1 }, profile, handle, true);
+      const held = this.memory.hold(row.id, session.userId);
+      const fresh = await this.launch({ ...row, resume_count: session.resumeCount - 1 }, profile, handle, true)
+        .catch((error) => { held.failed(); throw error; });
+      held.started();
       fresh.broadcast({ type: "state", session: fresh.toSummary() });
     } catch (error) {
       log.warn("session.resume_retry_failed", { sessionId: session.id, attempt, error: error instanceof Error ? error.message.slice(0, 160) : String(error) });
