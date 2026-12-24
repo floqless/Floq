@@ -8,7 +8,7 @@ Status: design only, nothing implemented. Written 2026-12-24. Claims marked **[u
 2. Split it in two: a `floq-data` distribution (database, shards, keys' ciphertext) and a replaceable `floq-sys` distribution (base rootfs). Ship the Floq application as a small **payload** on top of the base.
 3. Ship the base rootfs **inside** a full installer. The updater uses a slim installer that carries only the payload.
 4. Supervise with systemd. Elevate only to install WSL itself.
-5. Storage is a plain directory on ext4 (`local`), behind a narrow interface. 3FS is paused (appendix). No custom kernel.
+5. Storage is a plain directory on ext4 (`local`), behind a narrow interface. 3FS is dropped (appendix). No custom kernel.
 6. Do the spikes in task 1 before anything else: two assumptions can change the design.
 
 Why WSL2 holds up: the runtime needs FUSE, TUN, user and network namespaces and nftables, and the stock WSL kernel config enables them ([config-wsl](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.58.1/arch/x86/configs/config-wsl)). The alternatives are worse: a Hyper-V VM needs Pro editions and admin for every start, and a QEMU VM adds a hypervisor we would have to ship and update.
@@ -132,7 +132,7 @@ Not built now. The design leaves: a Rust trait `RuntimeHost { probe, install, st
 
 Removed: the Docker and Podman engine code and embedded compose/seccomp in `local_runtime.rs`, `runtime/docker-compose.local.yml`, `runtime/test/localRuntimeCompose.test.mts`, `DOCKER_INSTALL_URL`, the `missing_docker` phase and its texts. `docs/local-runtime.md` is rewritten.
 
-Kept: `runtime/Dockerfile` `runtime` target, `runtime/docker-compose.yml`, the GHCR publish job, Docker self-update. Servers keep the same application and `local` storage. Nothing depends on the current VPS. No migration of old volumes. No tag, push or publish until the storage and bundled-runtime work are both complete (the user's rule; with 3FS paused, only the user can restate it).
+Kept: `runtime/Dockerfile` `runtime` target, `runtime/docker-compose.yml`, the GHCR publish job, Docker self-update. Servers keep the same application and `local` storage. Nothing depends on the current VPS. No migration of old volumes. No tag, push or publish until the storage and bundled-runtime work are both complete (the user's rule; with 3FS dropped, only the user can restate it).
 
 ## 9. Memory budget
 
@@ -214,30 +214,15 @@ Order: 1 and 2 first; 3 then 4 to 7 in parallel; 8, then 9 to 11; 12 and 13; 14 
 
 ## Decisions (2026-12-24)
 
-- 3FS is paused and the user is asked to confirm dropping it; `local` is the only storage backend for now.
+- 3FS is dropped (confirmed by the user); `local` is the only storage backend.
 - Low RAM and many agents come before 3FS.
 - Embeddings load at first use and unload when idle; the browser tool is one MCP server served by the runtime.
 - Two installers: the full one is what users download, the slim one serves the updater.
 - "Keep the runtime running after Floq closes" is off by default.
 
-## Appendix: 3FS, paused
+## Appendix: why not 3FS
 
-Kept so the research is not repeated. Nothing here is in the rootfs, the size estimate, the budget or the tasks.
-
-- It would plug in as a second `floq-storage` backend, adding FoundationDB (on ext4) and the mgmtd, meta, storage and FUSE services; ClickHouse and the monitor are not needed.
-- Memory: default configs at [`e23f2af`](https://github.com/deepseek-ai/3FS/tree/e23f2af4a0c39a4270888737a35a7327a5e59a5d/configs) are sized for servers (about 8 GB of storage buffers, 8 GB block caches), and FoundationDB defaults to an 8 GiB limit per process ([configuration](https://apple.github.io/foundationdb/configuration.html)).
-- Desktop transport would be inline over TCP with one replica. Software RDMA is a later option behind a kernel check, because no released WSL can run it today:
-
-| Kernel tag | InfiniBand | Userspace verbs | RXE | In a WSL release |
-|---|---|---|---|---|
-| [6.6.114.1](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.6.114.1/arch/x86/configs/config-wsl) | m | m | no | 2.7.0 pre-release |
-| [6.18.58.1](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.58.1/arch/x86/configs/config-wsl) | no | no | no | [3.0.5](https://github.com/microsoft/WSL/releases/tag/3.0.5), latest stable |
-| [6.18.64.2](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.64.2/arch/x86/configs/config-wsl) | m | **no** | m | [3.1.0](https://github.com/microsoft/WSL/releases/tag/3.1.0) pre-release |
-| [6.18.68.2](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.68.2/arch/x86/configs/config-wsl) ([release](https://github.com/microsoft/WSL2-Linux-Kernel/releases/tag/linux-msft-wsl-6.18.68.2), 2026-12-18) | m | m | m | none found |
-
-So the RDMA path requires kernel **6.18.68.2 or newer**; the WSL version that will carry it is unknown. Gate: `uname -r` >= 6.18.68.2, then `modprobe rdma_rxe` and `/dev/infiniband/uverbs*` present. The probe decides, not the number: that releases ship the module is **[unverified]**.
-
-**A custom kernel** would mean `kernel=` and `kernelModules=` in [`.wslconfig`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config): it replaces the kernel of **every** distribution of the user, needs `wsl --shutdown`, can be [blocked by policy](https://learn.microsoft.com/en-us/windows/wsl/intune), and makes Floq responsible for kernel security updates. Not done unless the user decides it.
+3FS was dropped on 2026-12-24 (user decision): low RAM and many agents come first, and 3FS adds FoundationDB and several storage services sized for servers (its [default configs](https://github.com/deepseek-ai/3FS/tree/e23f2af4a0c39a4270888737a35a7327a5e59a5d/configs) alone reserve gigabytes of buffers and caches). The prototype work, and the local storage design that replaces it, are on branch `floq/f04d52f1-aa22-4a23-96ec-5e37abc100d6`.
 
 ## Handoff
 
