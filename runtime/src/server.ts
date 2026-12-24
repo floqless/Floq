@@ -58,6 +58,7 @@ import { OrganizationsService, organizationLimitsFromEnv, routeOrganizations } f
 import { expireStaleCursors } from "./taskPresence.js";
 import { AgUiTokens, agUiText } from "./agUi.js";
 import { registerWithInvitation } from "./invitationRegistration.js";
+import { LOCAL_CAPABILITY, LocalMode } from "./localMode.js";
 import { WEBHOOK_MAX_BYTES, type PluginHost } from "./plugins/host.js";
 import { getRole, listUsers, requireAdmin, requireRoleValue, setUserRole } from "./admin.js";
 import { PortRequests } from "./portRequests.js";
@@ -168,6 +169,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     },
   });
   const authHandler = toNodeHandler(auth);
+  const local = config.localMode ? new LocalMode({ ...config, localMode: config.localMode }, auth) : null;
   const organizations = new OrganizationsService(pool, { limits: organizationLimitsFromEnv(), inboxRequiresVerifiedEmail: config.allowSignup, reservedEmail: config.bootstrapAdminEmail });
   const setupHits = new Map<string, { count: number; resetAt: number }>();
   const antigravityUsageCache = new Map<string, { at: number; value: import("./providerUsageAccounts.js").AntigravityQuota }>();
@@ -313,7 +315,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     providers: listProviders(config).filter((p) => p.available).map((p) => p.id),
     maxSessions: config.maxSessions,
     activeSessions: manager.activeCount,
-    capabilities: runtimeCapabilities(browser?.capability() ?? "missing"),
+    capabilities: [...runtimeCapabilities(browser?.capability() ?? "missing"), ...(local ? [LOCAL_CAPABILITY] : [])],
     browser: browser?.capability() ?? "missing",
     timeZone: resolveTimeZone(),
   });
@@ -473,6 +475,9 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     if (method === "GET" && url.pathname === "/healthz") {
       return send(res, 200, { ok: true });
     }
+
+    const localAnswer = await local?.answer(method, url.pathname, () => readJson(req, 1024));
+    if (localAnswer) return send(res, 200, localAnswer);
 
     if (method === "GET" && url.pathname === "/v1/ag-ui/floq-acp.mjs") {
       const script = readFileSync(new URL("./image/floq-acp.mjs", import.meta.url));
@@ -2401,6 +2406,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
 
   const server = createServer((req, res) => {
     cors(req, res);
+    const refused = local?.refusal(req);
+    if (refused) return send(res, refused.status, { error: { code: refused.code, message: refused.message } });
     // WebDAV first: the OPTIONS short-circuit below would otherwise answer the Explorer probes with a bare 204.
     if (webdav?.handles(req)) {
       void webdav.handle(req, res);
@@ -2497,6 +2504,8 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
       socket.destroy();
     };
     try {
+      const refused = local?.refusal(req);
+      if (refused) return reject(refused.status, "Forbidden");
       const url = new URL(req.url ?? "/", "http://runtime");
       if (url.pathname === "/v1/tasks/realtime") {
         if (!originAllowed(req.headers.origin)) return reject(403, "Forbidden");

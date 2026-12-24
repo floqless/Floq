@@ -7,6 +7,7 @@ import type { Config } from "./config.js";
 import { log } from "./logger.js";
 import type { SetupToken } from "./setupToken.js";
 import { registerBootstrapAdmin } from "./bootstrapRegistration.js";
+import { LOCAL_SESSION } from "./localMode.js";
 
 /** x-forwarded-for is the only header better-auth reads for the client IP (see the comment in createAuth). */
 export const AUTH_IP_ADDRESS = { ipAddressHeaders: ["x-forwarded-for"] };
@@ -19,14 +20,15 @@ export function createAuth(config: Config, pool: pg.Pool) {
     database: pool,
     trustedOrigins: config.allowedOrigins,
     emailAndPassword: {
-      enabled: true,
+      // Local mode has no accounts: sessions come only from the desktop app (localMode.ts).
+      enabled: !config.localMode,
       disableSignUp: !config.allowSignup,
       minPasswordLength: 12,
       maxPasswordLength: 128,
       autoSignIn: true,
       revokeSessionsOnPasswordReset: true,
     },
-    session: {
+    session: config.localMode ? LOCAL_SESSION : {
       expiresIn: 60 * 60 * 24 * 7,
       updateAge: 60 * 60 * 24,
     },

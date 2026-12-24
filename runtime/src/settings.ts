@@ -328,7 +328,8 @@ export class SettingsStore {
       acpAutoApprove: row?.acp_auto_approve ?? false,
       acpAgents: Array.isArray(row?.acp_agents) ? row.acp_agents : [],
       gitName: row?.git_name ?? ghIdentity?.name ?? me?.name ?? null,
-      gitEmail: row?.git_email ?? ghIdentity?.email ?? me?.email ?? null,
+      // A .invalid address is the local owner's placeholder (localMode.ts): it must never sign a commit.
+      gitEmail: row?.git_email ?? ghIdentity?.email ?? (me?.email?.endsWith(".invalid") ? null : me?.email ?? null),
       gitCoauthor: (row?.git_coauthor ?? true) ? this.config.gitCoauthor : "",
       githubToken: gh ? decryptSecret(key, gh.token_enc, this.aad(userId, "github")) : null,
       agentBrowser: row?.agent_browser !== false,
