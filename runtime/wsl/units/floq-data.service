@@ -1,0 +1,12 @@
+[Unit]
+Description=Floq data directory
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/floq/data.env
+ExecStart=/usr/local/lib/floq/floq-data start
+ExecStop=/usr/local/lib/floq/floq-data stop
+
+[Install]
+WantedBy=multi-user.target

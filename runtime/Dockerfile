@@ -3,7 +3,8 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json* ./
-RUN npm ci --include=dev
+# onnxruntime-node's postinstall otherwise downloads the CUDA provider (~270 MB, unpinned) on linux/x64; embeddings run on the CPU.
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci --include=dev
 COPY tsconfig.json ./
 COPY tsconfig.image.json ./
 COPY prisma.config.ts ./
@@ -12,12 +13,15 @@ COPY src ./src
 COPY image ./image
 # `npm run build` ends with scripts/copy-plugin-assets.mjs (copies plugin skill folders next to the compiled plugins).
 COPY scripts/copy-plugin-assets.mjs ./scripts/copy-plugin-assets.mjs
+COPY scripts/trim-image.sh ./scripts/trim-image.sh
 # Prisma generation reads the config's datasource URL but does not connect, so the build URL carries no credentials.
 # --build-arg WITHOUT_LOCAL_EMBEDDINGS=1 leaves out the optional local embedding stack (@huggingface/transformers + onnxruntime, ~hundreds of MB);
 # memory then needs FLOQ_EMBEDDINGS=openai or off (full-text search). Default: keep it.
 ARG WITHOUT_LOCAL_EMBEDDINGS=0
-RUN DATABASE_URL=postgresql://127.0.0.1:5432/floq npm run build && npm prune --omit=dev \
-    && if [ "$WITHOUT_LOCAL_EMBEDDINGS" = "1" ]; then rm -rf node_modules/@huggingface node_modules/onnxruntime-node node_modules/onnxruntime-web node_modules/onnxruntime-common; fi
+RUN sed -i 's/\r$//' scripts/trim-image.sh \
+    && DATABASE_URL=postgresql://127.0.0.1:5432/floq npm run build && npm prune --omit=dev \
+    && if [ "$WITHOUT_LOCAL_EMBEDDINGS" = "1" ]; then rm -rf node_modules/@huggingface node_modules/onnxruntime-node node_modules/onnxruntime-web node_modules/onnxruntime-common; fi \
+    && sh scripts/trim-image.sh node-modules node_modules "$WITHOUT_LOCAL_EMBEDDINGS"
 
 # passt/pasta built from a pinned upstream release. Debian bookworm ships passt 0.0~git20230309, which predates
 # --map-host-loopback (the runtime API is reached through it); bookworm-backports has no passt and the trixie package
@@ -54,6 +58,8 @@ ENV NODE_ENV=production \
     FLOQ_SHARD_ROOT=/var/lib/floq/shards \
     FLOQ_SHARD_DRIVER=linux \
     FLOQ_PORT=8787
+# The same RUN must delete the duplicate opencode binary: a later layer would not give the space back.
+COPY scripts/trim-image.sh /tmp/trim-image.sh
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git openssh-client ca-certificates curl ripgrep tini bash procps \
         bubblewrap fuse3 util-linux strace \
@@ -62,6 +68,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-yaml python3-pymysql python3-psycopg2 default-mysql-client postgresql-client \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0 opencode-ai@1.19.5 \
+    && sed -i 's/\r$//' /tmp/trim-image.sh && sh /tmp/trim-image.sh opencode /usr/local/lib/node_modules && rm /tmp/trim-image.sh \
     && npm cache clean --force
 # Agent browser, layer 1: only the shared libraries the full chrome binary links against (ldd; adds libcups2, libcairo2, libpango to the shell's set) + fontconfig + fonts.
 # xvfb: floq-browserd runs Chromium HEADFUL on a private virtual display (no HeadlessChrome UA); without it the daemon falls back to --headless=new. No GTK.
@@ -305,6 +312,55 @@ RUN set -eu; \
 # Note: the legacy builder (DOCKER_BUILDKIT=0) builds every stage, this one included, even for the default target;
 # BuildKit builds app-debug only with --target app-debug.
 # --- END GUI ---
+
+# --- WSL root filesystem for the desktop app (docker build --target wsl; amd64 only). Never run as a container in production:
+# wsl/export-rootfs.sh turns it into the archive `wsl --import` takes. See docs/design/bundled-desktop-runtime.md.
+FROM runtime AS wsl
+ARG SYSTEMD_VERSION=252.39-1~deb12u2
+ARG DBUS_VERSION=1.14.10-1~deb12u2
+# PostgreSQL 17 (same major as the server compose) from PGDG's archive, which keeps every version; each file is checksummed.
+ARG PGDG_POOL=https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p
+ARG PG_VERSION=17.12-1.pgdg12+1
+ARG PG_SHA256=40b74e0b676bab321b3d41acf7d5bed9a34ade59ac640b3e24c2fa87905e2ffd
+ARG PG_CLIENT_SHA256=6c572106b1caedd8e8357ac932f52860f8f6dcec186579a56431ea964437ae32
+ARG PG_COMMON_VERSION=297.pgdg12+1
+ARG PG_COMMON_SHA256=5e1be2be6a26f5eb08819d832e0332fe8fe68a8a0a20e6586db63c4074d03e70
+ARG PG_CLIENT_COMMON_SHA256=607ffb8bf72ad7c762477de6c8f42d228dc9cac06da619e03f8596c4e5a695f5
+ARG LIBPQ_VERSION=19.0-2.pgdg12+1
+ARG LIBPQ_SHA256=2cdde71d22599be7a0a37821018b61fd38d4782a5109a0aa5c567087ff1971cf
+RUN set -eu; \
+    [ "$(dpkg --print-architecture)" = amd64 ] || { echo "wsl: amd64 only" >&2; exit 1; }; \
+    mkdir /tmp/pg; cd /tmp/pg; \
+    fetch() { curl -fsSL -o "${1##*/}" "$PGDG_POOL/$1"; echo "$2  ${1##*/}" | sha256sum -c -; }; \
+    fetch "postgresql-17/postgresql-17_${PG_VERSION}_amd64.deb" "$PG_SHA256"; \
+    fetch "postgresql-17/postgresql-client-17_${PG_VERSION}_amd64.deb" "$PG_CLIENT_SHA256"; \
+    fetch "postgresql-common/postgresql-common_${PG_COMMON_VERSION}_all.deb" "$PG_COMMON_SHA256"; \
+    fetch "postgresql-common/postgresql-client-common_${PG_COMMON_VERSION}_all.deb" "$PG_CLIENT_COMMON_SHA256"; \
+    fetch "postgresql-19/libpq5_${LIBPQ_VERSION}_amd64.deb" "$LIBPQ_SHA256"; \
+    mkdir -p /etc/postgresql-common/createcluster.d; \
+    echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.d/floq.conf; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "systemd=$SYSTEMD_VERSION" "systemd-sysv=$SYSTEMD_VERSION" "dbus=$DBUS_VERSION" ./*.deb; \
+    cd /; rm -rf /tmp/pg /var/lib/apt/lists/*; \
+    rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem
+COPY wsl/etc/runtime.env wsl/etc/data.env wsl/etc/postgresql.conf wsl/etc/pg_hba.conf wsl/etc/pg_ident.conf /etc/floq/
+COPY seccomp-floq.json /etc/floq/seccomp.json
+COPY wsl/etc/wsl.conf wsl/etc/wsl-distribution.conf /etc/
+COPY wsl/etc/journald.conf /etc/systemd/journald.conf.d/floq.conf
+COPY wsl/units/ /etc/systemd/system/
+COPY wsl/floq-seccomp wsl/floq-secrets /usr/local/bin/
+COPY wsl/floq-data wsl/floq-postgres-setup /usr/local/lib/floq/
+RUN set -eu; \
+    cd /etc; \
+    sed -i 's/\r$//' floq/*.env floq/*.conf wsl.conf wsl-distribution.conf systemd/system/floq-* /usr/local/bin/floq-seccomp /usr/local/bin/floq-secrets /usr/local/lib/floq/*; \
+    chmod 755 /usr/local/bin/floq-seccomp /usr/local/bin/floq-secrets /usr/local/lib/floq/*; \
+    chmod 644 floq/* wsl.conf wsl-distribution.conf; \
+    systemctl enable floq-data.service floq-postgres.service; \
+    systemctl set-default multi-user.target; \
+    systemctl mask postgresql.service systemd-resolved.service systemd-networkd.service systemd-networkd-wait-online.service \
+      systemd-tmpfiles-setup.service systemd-tmpfiles-clean.service systemd-tmpfiles-clean.timer systemd-tmpfiles-setup-dev.service \
+      tmp.mount console-getty.service apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer e2scrub_all.timer fstrim.timer; \
+    : > /etc/machine-id
 
 # Default target stays the slim runtime image.
 FROM runtime

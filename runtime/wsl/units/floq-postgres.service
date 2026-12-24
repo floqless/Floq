@@ -1,0 +1,19 @@
+[Unit]
+Description=Floq PostgreSQL
+Requires=floq-data.service
+After=floq-data.service
+
+[Service]
+Type=notify
+User=postgres
+RuntimeDirectory=postgresql
+ExecStartPre=/usr/local/lib/floq/floq-postgres-setup init
+ExecStart=/usr/lib/postgresql/17/bin/postgres -D /var/lib/floq/postgres -c config_file=/etc/floq/postgresql.conf
+ExecStartPost=/usr/local/lib/floq/floq-postgres-setup role
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutSec=120
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
