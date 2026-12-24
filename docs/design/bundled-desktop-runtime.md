@@ -115,6 +115,14 @@ floq-storage probe|format|start|stop|status|check   # JSON on stdout, exit 0 = o
 
 `probe` returns `{backend, supported, reason}`; `status` returns `{mounted, totalBytes, freeBytes}`. Nothing else in the desktop code knows which backend runs. `local` is the only backend: a directory in `floq-data`, with gocryptfs on top as today. PostgreSQL uses ext4 too.
 
+**Limits and cleanup**, agreed with the local storage design (`docs/design/local-storage.md`, commit `dad5f0a5`); all values are first proposals, not measured:
+
+- Disk thresholds are the Windows host ones above. The data VHDX stays non-sparse, capped at the smaller of 100 GB and 60% of free space, separate from the system disk.
+- Project budget: warn at 4 GiB, refuse new sessions at 5 GiB. It is a runtime admission check, because gocryptfs backing names do not map project boundaries.
+- Per-user quota (ext4: warn 16 GiB, refuse new sessions 20 GiB, hard 24 GiB) is for **servers**. The desktop has one owner, so it would cap the whole installation below the VHDX limit; on the desktop the VHDX cap is the per-user limit.
+- Cleanup reuses Storage Sense's bounded scans and active-session guards: expired runtime temporaries and regenerable per-user build and package caches. Package caches stay private per user; tool and browser binaries ship once, read-only, in the base. Artifacts, uploads, browser profiles, project data and uncommitted or unpushed work are never removed; **worktree cleanup needs a new unpushed-commit guard first**.
+- gocryptfs runs without `-sharedstorage` (it disables stat caching and hard links). Its memory per home is not measured; section 9 gets the figure from `smaps_rollup`.
+
 ## 6. Security
 
 - **Loopback only.** `FLOQ_HOST=127.0.0.1`; NAT mode [forwards localhost binds](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) to Windows. Check with `netstat` in NAT and [mirrored](https://learn.microsoft.com/en-us/windows/wsl/networking) modes that nothing listens on a LAN address (**[unverified]**).
