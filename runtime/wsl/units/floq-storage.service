@@ -1,0 +1,13 @@
+[Unit]
+Description=Floq storage setup (local backend)
+Requires=floq-data.service
+After=floq-data.service
+Before=floq-storage.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/floq/runtime.env
+ExecStart=/usr/local/bin/floq-storage format
+ExecStart=/usr/local/bin/floq-storage start
+ExecStop=/usr/local/bin/floq-storage stop

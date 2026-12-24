@@ -1,0 +1,325 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
+import { after, before, test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+// floq-payload against a real PostgreSQL: a stub systemctl "starts" the version the link points to, which applies that
+// version's migration and then answers the health check (or not).
+const script = fileURLToPath(new URL("../wsl/floq-payload", import.meta.url));
+// FLOQ_TEST_PG_BIN points at an unpacked server where none is installed.
+const pgBin = [process.env.FLOQ_TEST_PG_BIN ?? "", ...["17", "16", "15"].map((v) => "/usr/lib/postgresql/" + v + "/bin")].find((dir) => dir && existsSync(join(dir, "initdb")));
+const skip = process.platform !== "linux" || !pgBin ? "needs Linux and a local PostgreSQL installation" : false;
+
+let server = "";
+let health = "";
+let healthy = () => false;
+const web = createServer((_req, res) => { res.statusCode = healthy() ? 200 : 503; res.end(); });
+
+before(async () => {
+  if (skip) return;
+  server = mkdtempSync(join(tmpdir(), "fp-pg-"));
+  const run = (tool: string, ...args: string[]) => {
+    const result = spawnSync(join(pgBin!, tool), args, { stdio: "ignore" });
+    assert.equal(result.status, 0, tool);
+  };
+  run("initdb", "-D", join(server, "data"), "--auth=trust", "-U", userInfo().username);
+  run("pg_ctl", "-D", join(server, "data"), "-w", "-l", join(server, "log"), "-o", "-k " + server + " -c listen_addresses= -c fsync=off", "start");
+  await new Promise<void>((resolve) => web.listen(0, "127.0.0.1", resolve));
+  health = "http://127.0.0.1:" + (web.address() as { port: number }).port + "/healthz";
+});
+after(() => {
+  web.close();
+  if (!server) return;
+  spawnSync(join(pgBin!, "pg_ctl"), ["-D", join(server, "data"), "-m", "immediate", "stop"], { stdio: "ignore" });
+  rmSync(server, { recursive: true, force: true });
+});
+
+const stub = `#!/bin/sh
+case $1 in
+  is-active) cat "$STUB/state" 2>/dev/null || echo inactive ;;
+  stop) echo inactive >"$STUB/state"; rm -f "$STUB/healthy" ;;
+  start)
+    echo active >"$STUB/state"
+    echo "start $(readlink "$FLOQ_APP_ROOT/current")" >>"$STUB/log"
+    cd "$FLOQ_APP_ROOT/current" || exit 1
+    if [ -f migration.sql ]; then psql -h "$FLOQ_PG_HOST" -d "$FLOQ_DB_NAME" -v ON_ERROR_STOP=1 -qf migration.sql >/dev/null 2>&1; fi
+    if [ -f broken ]; then rm -f "$STUB/healthy"; else : >"$STUB/healthy"; fi ;;
+  *) : ;;
+esac
+`;
+
+let databases = 0;
+function setup(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "fp-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const db = "floq_" + ++databases;
+  const dirs = { app: join(root, "app"), base: join(root, "base"), run: join(root, "run"), backups: join(root, "backups"), stub: join(root, "stub") };
+  for (const dir of Object.values(dirs)) if (dir !== dirs.backups) mkdirSync(dir);
+  mkdirSync(join(dirs.base, "node_modules"));
+  writeFileSync(join(dirs.base, "package.json"), JSON.stringify({ version: "1.0.0", dependencies: { a: "1" } }));
+  symlinkSync(dirs.base, join(dirs.app, "current"));
+  writeFileSync(join(dirs.run, "env"), "BETTER_AUTH_SECRET=x\n");
+  writeFileSync(join(dirs.stub, "systemctl"), stub, { mode: 0o755 });
+  writeFileSync(join(dirs.stub, "state"), "active\n");
+  healthy = () => existsSync(join(dirs.stub, "healthy"));
+  const env = {
+    ...process.env, PATH: dirs.stub + ":" + pgBin + ":" + process.env.PATH, STUB: dirs.stub,
+    FLOQ_APP_ROOT: dirs.app, FLOQ_BASE_APP: dirs.base, FLOQ_RUN_DIR: dirs.run, FLOQ_BACKUP_DIR: dirs.backups,
+    FLOQ_DB_NAME: db, FLOQ_DB_OWNER: userInfo().username, FLOQ_PG_HOST: server, FLOQ_PG_BIN: pgBin!, FLOQ_PG_RUNAS: "", FLOQ_HEALTH_URL: health,
+  };
+  const psql = (database: string, statement: string) => {
+    const result = spawnSync(join(pgBin!, "psql"), ["-h", server, "-d", database, "-v", "ON_ERROR_STOP=1", "-tAqc", statement], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  psql("postgres", "CREATE DATABASE " + db);
+  psql(db, "CREATE TABLE notes (id int primary key, body text); INSERT INTO notes SELECT i, md5(i::text) FROM generate_series(1, 500) i");
+
+  /** Schema and contents: what a rollback must give back unchanged. */
+  const snapshot = () => psql(db, "SELECT string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.columns WHERE table_name = 'notes'")
+    + " " + psql(db, "SELECT count(*) || ':' || md5(string_agg(id || body, '' ORDER BY id)) FROM notes");
+
+  function payload(version: string, options: { broken?: boolean; migration?: string; dependencies?: object; extra?: (tree: string) => void; random?: number } = {}) {
+    const tree = mkdtempSync(join(root, "tree-"));
+    mkdirSync(join(tree, "dist"));
+    mkdirSync(join(tree, "prisma"));
+    writeFileSync(join(tree, "manifest.json"), JSON.stringify({ format: 1, version }));
+    writeFileSync(join(tree, "package.json"), JSON.stringify({ version, dependencies: options.dependencies ?? { a: "1" } }));
+    for (const file of ["dist/index.js", "prisma.config.ts", "prisma/schema.prisma"]) writeFileSync(join(tree, file), "");
+    // The migration a new version would run: it changes the schema and destroys data the old one needs.
+    writeFileSync(join(tree, "migration.sql"), options.migration ?? "ALTER TABLE notes ADD COLUMN added_" + version.replace(/\W/g, "_") + " int; DELETE FROM notes WHERE id > 10;");
+    if (options.broken) writeFileSync(join(tree, "broken"), "");
+    if (options.random) writeFileSync(join(tree, "dist/blob"), Buffer.from(Array.from({ length: options.random }, () => Math.random() * 256)));
+    options.extra?.(tree);
+    const file = tree + ".tar.gz";
+    assert.equal(spawnSync("tar", ["-czf", file, "-C", tree, "."]).status, 0);
+    const bytes = readFileSync(file);
+    return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+  }
+
+  function call(args: string[], options: { input?: Buffer; env?: Record<string, string>; shell?: string } = {}) {
+    const command = options.shell ? ["sh", "-c", options.shell + "; exec \"$0\" \"$@\"", process.execPath, script, ...args] : [process.execPath, script, ...args];
+    return new Promise<{ status: number | null; body: any; stderr: string }>((resolve) => {
+      const child = spawn(command[0], command.slice(1), { env: { ...env, ...options.env } });
+      let out = "", err = "";
+      child.stdout.on("data", (d) => { out += d; });
+      child.stderr.on("data", (d) => { err += d; });
+      child.stdin.on("error", () => {});
+      child.stdin.end(options.input ?? "");
+      child.on("close", (status) => resolve({ status, body: out.trim() ? JSON.parse(out.trim().split("\n").at(-1)!) : null, stderr: err }));
+    });
+  }
+  const apply = (p: { bytes: Buffer; sha256: string }, options: { env?: Record<string, string>; shell?: string } = {}) =>
+    call(["apply", "--sha256", p.sha256, "--health-timeout", "3"], { input: p.bytes, ...options });
+  const current = () => readlinkSync(join(dirs.app, "current"));
+  const journal = () => existsSync(join(dirs.app, "journal.json"));
+  const backups = () => (existsSync(dirs.backups) ? readdirSync(dirs.backups).sort() : []);
+  const running = () => readFileSync(join(dirs.stub, "state"), "utf8").trim() === "active";
+  return { root, dirs, env, db, psql, snapshot, payload, call, apply, current, journal, backups, running };
+}
+
+test("payload: a healthy update migrates, switches and keeps the previous version and copy", { skip }, async (t) => {
+  const s = setup(t);
+  const first = await s.apply(s.payload("1.1.0"));
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.body.current.version, "1.1.0");
+  assert.equal(first.body.previous.version, "1.0.0");
+  assert.equal(s.current(), "1.1.0");
+  assert.match(s.snapshot(), /^added_1_1_0,body,id 10:/);
+  assert.equal(readlinkSync(join(s.dirs.app, "1.1.0", "node_modules")), join(s.dirs.base, "node_modules"));
+  assert.deepEqual(s.backups(), [first.body.backup]);
+  assert.ok(s.running() && !s.journal());
+
+  const again = await s.apply(s.payload("1.1.0"));
+  assert.deepEqual([again.status, again.body.changed], [0, false]);
+
+  for (const version of ["1.2.0", "1.3.0"]) assert.equal((await s.apply(s.payload(version))).status, 0);
+  assert.deepEqual(readdirSync(s.dirs.app).sort(), ["1.2.0", "1.3.0", "current", "state.json"], "only the current and previous version stay");
+  assert.equal(s.backups().length, 2);
+  const status = await s.call(["status"]);
+  assert.deepEqual([status.body.current.version, status.body.previous.version, status.body.pending], ["1.3.0", "1.2.0", null]);
+});
+
+test("payload: a version that does not become healthy is rolled back with its database", { skip }, async (t) => {
+  const s = setup(t);
+  const before = s.snapshot();
+  const result = await s.apply(s.payload("2.0.0", { broken: true }));
+  assert.equal(result.status, 3, result.stderr);
+  assert.equal(result.body.error.code, "rolled-back");
+  assert.equal(s.current(), s.dirs.base);
+  assert.equal(s.snapshot(), before);
+  assert.ok(s.running() && healthy() && !s.journal());
+  assert.equal(existsSync(join(s.dirs.app, "2.0.0")), false);
+  assert.equal(s.backups().length, 1, "the copy is kept");
+});
+
+test("payload: a payload that is not the expected, safe, compatible one changes nothing", { skip }, async (t) => {
+  const s = setup(t);
+  const before = s.snapshot();
+  const good = s.payload("1.1.0");
+  const cases: [string, { bytes: Buffer; sha256: string }][] = [
+    ["hash-mismatch", { bytes: good.bytes, sha256: "0".repeat(64) }],
+    ["hash-mismatch", { bytes: good.bytes.subarray(0, 100), sha256: good.sha256 }],
+    ["needs-base", s.payload("1.1.0", { dependencies: { a: "2" } })],
+    ["bad-payload", s.payload("../x")],
+    ["bad-payload", s.payload("current")],
+    ["unsafe-archive", s.payload("1.1.0", { extra: (tree) => symlinkSync("/etc", join(tree, "dist/link")) })],
+  ];
+  for (const [code, payload] of cases) {
+    const result = await s.apply(payload);
+    assert.deepEqual([result.status, result.body.error.code], [5, code], result.stderr);
+  }
+  assert.equal(s.current(), s.dirs.base);
+  assert.equal(s.snapshot(), before);
+  assert.deepEqual([readdirSync(s.dirs.app), s.backups(), s.running()], [["current"], [], true]);
+});
+
+// Every named step of an update, in order, and what recovery owes the user after dying there.
+const updateSteps: [string, "old" | "new"][] = [
+  ["payload-write", "old"], ["verified", "old"], ["extract", "old"], ["installed", "old"], ["prepared", "old"], ["stopped", "old"],
+  ["backup-write", "old"], ["backed-up", "old"], ["marked", "old"], ["switched", "old"], ["healthy", "old"],
+  ["committed", "new"], ["committed-state", "new"],
+];
+
+test("payload: killed at every step, recovery ends in one whole version", { skip }, async (t) => {
+  for (const [point, outcome] of updateSteps) {
+    for (const boot of [false, true]) {
+      const s = setup(t);
+      const before = s.snapshot();
+      const killed = await s.apply(s.payload("1.1.0"), { env: { FLOQ_PAYLOAD_DIE_AT: point } });
+      const label = point + (boot ? " (boot)" : "");
+      assert.equal(killed.status, 137, label + " " + killed.stderr);
+      const recovered = await s.call(["recover", ...(boot ? ["--boot"] : ["--health-timeout", "3"])]);
+      assert.equal(recovered.status, 0, label + " " + recovered.stderr);
+      if (outcome === "old") {
+        assert.equal(s.current(), s.dirs.base, label);
+        assert.equal(s.snapshot(), before, label);
+      } else {
+        assert.equal(s.current(), "1.1.0", label);
+        assert.match(s.snapshot(), /^added_1_1_0,body,id 10:/, label);
+      }
+      assert.equal(s.journal(), false, label);
+      assert.equal(existsSync(join(s.dirs.app, ".staging")), false, label);
+      // The interrupted update can simply be tried again.
+      const retry = await s.apply(s.payload("1.2.0"));
+      assert.equal(retry.status, 0, label + " " + retry.stderr);
+    }
+  }
+});
+
+test("payload: killed at every step of a rollback, recovery finishes it", { skip }, async (t) => {
+  for (const point of ["undo-start", "restore-dropped", "restore-load", "undo-restored", "undo-linked"]) {
+    const s = setup(t);
+    const before = s.snapshot();
+    const killed = await s.apply(s.payload("2.0.0", { broken: true }), { env: { FLOQ_PAYLOAD_DIE_AT: point } });
+    assert.equal(killed.status, 137, point + " " + killed.stderr);
+    const recovered = await s.call(["recover", "--health-timeout", "3"]);
+    assert.equal(recovered.status, 0, point + " " + recovered.stderr);
+    assert.equal(recovered.body.recovered, "rolled-back", point);
+    assert.equal(s.current(), s.dirs.base, point);
+    assert.equal(s.snapshot(), before, point);
+    assert.ok(!s.journal() && healthy(), point);
+  }
+});
+
+test("payload: a full disk at any step leaves the previous version running", { skip }, async (t) => {
+  for (const [point, outcome] of updateSteps) {
+    const s = setup(t);
+    const before = s.snapshot();
+    const result = await s.apply(s.payload("1.1.0"), { env: { FLOQ_PAYLOAD_FAIL_AT: point } });
+    if (outcome === "new") {
+      // Already committed: the update stands, and what was not tidied up is finished later.
+      assert.equal(result.status, point === "committed" ? 0 : 0, point + " " + result.stderr);
+      assert.equal(s.current(), "1.1.0", point);
+      assert.equal((await s.call(["recover"])).status, 0, point);
+    } else {
+      assert.ok(result.status === 1 || result.status === 3, point + " " + result.status + " " + result.stderr);
+      assert.equal(s.current(), s.dirs.base, point);
+      assert.equal(s.snapshot(), before, point);
+      assert.ok(s.running(), point);
+    }
+    assert.equal(s.journal(), false, point);
+  }
+});
+
+test("payload: a real write failure (file size limit) changes nothing", { skip }, async (t) => {
+  // 8 blocks of 512 or 1024 bytes: the archive copy fails; 24: the archive fits and the database copy fails.
+  for (const [blocks, random] of [[8, 60_000], [24, 0]]) {
+    const s = setup(t);
+    const before = s.snapshot();
+    const result = await s.apply(s.payload("1.1.0", { random }), { shell: "trap '' XFSZ; ulimit -f " + blocks });
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(s.current(), s.dirs.base);
+    assert.equal(s.snapshot(), before);
+    assert.ok(s.running() && !s.journal(), result.stderr);
+    assert.deepEqual(s.backups(), []);
+  }
+});
+
+test("payload: a failed rollback keeps the journal and the copy, and stops the runtime", { skip }, async (t) => {
+  const s = setup(t);
+  const before = s.snapshot();
+  const result = await s.apply(s.payload("2.0.0", { broken: true }), { env: { FLOQ_PAYLOAD_FAIL_AT: "restore-load" } });
+  assert.deepEqual([result.status, result.body.error.code], [4, "rollback-incomplete"], result.stderr);
+  assert.ok(s.journal() && !s.running());
+  assert.equal(s.backups().length, 1);
+  assert.equal((await s.call(["backup"])).body.error.code, "pending");
+  assert.equal((await s.call(["recover", "--boot"])).status, 0);
+  assert.equal(s.snapshot(), before);
+  assert.equal(s.current(), s.dirs.base);
+});
+
+test("payload: a damaged copy is never used to replace the database", { skip }, async (t) => {
+  const s = setup(t);
+  assert.equal((await s.apply(s.payload("2.0.0"), { env: { FLOQ_PAYLOAD_DIE_AT: "healthy" } })).status, 137);
+  const migrated = s.snapshot();
+  writeFileSync(join(s.dirs.backups, s.backups()[0]), "garbage");
+  const result = await s.call(["recover", "--boot"]);
+  assert.deepEqual([result.status, result.body.error.code], [4, "backup-damaged"], result.stderr);
+  assert.equal(s.snapshot(), migrated);
+  assert.ok(s.journal());
+});
+
+test("payload: backup and restore for a base change, only with the runtime stopped", { skip }, async (t) => {
+  const s = setup(t);
+  assert.equal((await s.call(["backup"])).body.error.code, "runtime-running");
+  writeFileSync(join(s.dirs.stub, "state"), "inactive\n");
+  const before = s.snapshot();
+  const taken = await s.call(["backup"]);
+  assert.equal(taken.status, 0, taken.stderr);
+  s.psql(s.db, "DELETE FROM notes");
+  const restored = await s.call(["restore", taken.body.backup.name]);
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.equal(s.snapshot(), before);
+  assert.equal((await s.call(["restore", "../x.dump"])).status, 2);
+  assert.equal((await s.call(["restore", "none.dump"])).body.error.code, "no-backup");
+});
+
+test("payload: one update at a time, and the runtime may start while apply holds the lock", { skip }, async (t) => {
+  const s = setup(t);
+  const holder = spawn("flock", [join(s.dirs.run, "payload.lock"), "sh", "-c", "echo held; sleep 30"], { detached: true });
+  t.after(() => process.kill(-holder.pid!, "SIGKILL"));
+  await new Promise((resolve) => holder.stdout.once("data", resolve));
+  assert.equal((await s.apply(s.payload("1.1.0"))).status, 6);
+  assert.equal((await s.call(["recover", "--boot"])).body.recovered, "in-progress");
+  const journal = (phase: string, pid: number) => writeFileSync(join(s.dirs.app, "journal.json"), JSON.stringify({ from: s.dirs.base, to: "9", phase, pid }));
+  journal("switched", process.pid);
+  assert.equal((await s.call(["recover", "--boot"])).status, 0);
+  // A database being put back, or an orphaned tool still holding the lock of a dead apply: the runtime must wait.
+  journal("restoring", process.pid);
+  assert.equal((await s.call(["recover", "--boot"])).status, 6);
+  journal("switched", 2 ** 22 + 1);
+  assert.equal((await s.call(["recover", "--boot"])).status, 6);
+});
+
+test("payload: usage errors", { skip }, async (t) => {
+  const s = setup(t);
+  for (const args of [[], ["apply"], ["apply", "--sha256", "abc"], ["recover", "--sha256", "0".repeat(64)], ["restore"], ["x"]]) {
+    assert.equal((await s.call(args)).status, 2, args.join(" "));
+  }
+});

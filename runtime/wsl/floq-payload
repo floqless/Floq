@@ -1,0 +1,526 @@
+#!/usr/bin/env node
+// floq-payload status|apply --sha256 HEX|recover [--boot]|backup|restore NAME
+// Installs the Floq application payload over the base root filesystem and takes it back when it fails.
+// One JSON object on stdout, progress on stderr. No daemon. Interface and crash rules:
+// docs/design/bundled-desktop-runtime.md section 5b.
+//
+// A journal records how far an update got. Whatever kills the process, `recover` reads it and either finishes a
+// committed update or puts the previous version and its database copy back. The runtime unit runs `recover --boot`
+// before every start, so a half-done update never runs.
+"use strict";
+const { spawnSync } = process.getBuiltinModule("node:child_process");
+const crypto = process.getBuiltinModule("node:crypto");
+const fs = process.getBuiltinModule("node:fs");
+const http = process.getBuiltinModule("node:http");
+const path = process.getBuiltinModule("node:path");
+
+const env = process.env;
+const appRoot = env.FLOQ_APP_ROOT || "/opt/floq/app";
+const backupDir = env.FLOQ_BACKUP_DIR || "/var/lib/floq/backups";
+const runDir = env.FLOQ_RUN_DIR || "/run/floq";
+const database = env.FLOQ_DB_NAME || "floq";
+const owner = env.FLOQ_DB_OWNER || "floq";
+const pgHost = env.FLOQ_PG_HOST || "/run/postgresql";
+const pgBin = env.FLOQ_PG_BIN || "/usr/lib/postgresql/17/bin";
+// The postgres user reads and replaces the database; an empty value runs the tools as the current user.
+const pgRunAs = env.FLOQ_PG_RUNAS ?? "postgres";
+const unit = "floq-runtime.service";
+const MiB = 1024 * 1024;
+const maxPayload = 512 * MiB;
+const spaceReserve = 256 * MiB;
+const toolTimeout = 10 * 60_000;
+
+const link = path.join(appRoot, "current");
+const journalFile = path.join(appRoot, "journal.json");
+const stateFile = path.join(appRoot, "state.json");
+const staging = path.join(appRoot, ".staging");
+const versionPattern = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
+const backupPattern = /^[0-9A-Za-z._+-]+\.dump$/;
+const reserved = new Set(["current", "journal.json", "state.json"]);
+
+const EXIT = { ok: 0, failed: 1, usage: 2, rolledBack: 3, incomplete: 4, rejected: 5, busy: 6 };
+class Failure extends Error {
+  constructor(exit, code, message) { super(message); this.exit = exit; this.code = code; }
+}
+const note = (message) => process.stderr.write("floq-payload: " + message + "\n");
+
+// Test hooks: die (as a kill would) or fail (as a full disk would) at a named step.
+function step(name) {
+  if (env.FLOQ_PAYLOAD_DIE_AT === name) process.kill(process.pid, "SIGKILL");
+  if (env.FLOQ_PAYLOAD_FAIL_AT === name) throw Object.assign(new Error("no space left on device (" + name + ")"), { code: "ENOSPC" });
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, { encoding: "utf8", timeout: toolTimeout, maxBuffer: 16 * MiB, ...options });
+  if (result.error) throw Object.assign(new Error(command + ": " + result.error.message), { code: result.error.code });
+  if (result.status !== 0) {
+    throw new Error(path.basename(command) + " " + (args.find((a) => !a.startsWith("-")) ?? "") + " failed: "
+      + String(result.stderr || result.signal || result.status).trim().slice(-600));
+  }
+  return result.stdout ?? "";
+}
+function pg(tool, args, options) {
+  const program = path.join(pgBin, tool);
+  return pgRunAs ? run("runuser", ["-u", pgRunAs, "--", program, ...args], options) : run(program, args, options);
+}
+const sql = (statement) => pg("psql", ["-h", pgHost, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-tAqc", statement]).trim();
+const systemctl = (...args) => run("systemctl", args, { timeout: 120_000 });
+const runtimeActive = () => {
+  const state = spawnSync("systemctl", ["is-active", unit], { encoding: "utf8", timeout: 30_000 }).stdout ?? "";
+  return /^(active|activating|reloading|deactivating)/.test(state);
+};
+
+function syncPath(target) {
+  const fd = fs.openSync(target, "r");
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+function writeJson(file, value) {
+  const fd = fs.openSync(file + ".tmp", "w", 0o644);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(value) + "\n");
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+  fs.renameSync(file + ".tmp", file);
+  syncPath(path.dirname(file));
+}
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw new Failure(EXIT.incomplete, "corrupt-state", file + " cannot be read: " + e.message);
+  }
+}
+const remove = (target) => fs.rmSync(target, { recursive: true, force: true });
+
+function pointTo(target) {
+  const temporary = link + ".tmp";
+  remove(temporary);
+  fs.symlinkSync(target, temporary);
+  fs.renameSync(temporary, link);
+  syncPath(appRoot);
+}
+function versionOf(target) {
+  try { return JSON.parse(fs.readFileSync(path.join(path.resolve(appRoot, target), "package.json"), "utf8")).version ?? null; }
+  catch { return null; }
+}
+const currentTarget = () => fs.readlinkSync(link);
+const describe = (target) => (target ? { version: versionOf(target), path: path.resolve(appRoot, target) } : null);
+
+function hashFile(file) {
+  const hash = crypto.createHash("sha256");
+  const buffer = Buffer.alloc(MiB);
+  const fd = fs.openSync(file, "r");
+  try {
+    for (let n; (n = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0;) hash.update(buffer.subarray(0, n));
+  } finally { fs.closeSync(fd); }
+  return hash.digest("hex");
+}
+
+// ---- database copy ----
+
+function requirePostgres() {
+  try { sql("SELECT 1"); } catch (e) { throw new Failure(EXIT.failed, "postgres", "PostgreSQL does not answer: " + e.message); }
+}
+function databaseBytes() {
+  return Number(sql("SELECT coalesce((SELECT pg_database_size(oid) FROM pg_database WHERE datname = '" + database + "'), 0)"));
+}
+function freeBytes(dir) {
+  const s = fs.statfsSync(dir);
+  return s.bavail * s.bsize;
+}
+function requireSpace(dir, needed) {
+  const free = freeBytes(dir);
+  if (free < needed + spaceReserve) {
+    throw new Failure(EXIT.failed, "disk-full", "not enough space in " + dir + ": " + Math.ceil((needed + spaceReserve) / MiB) + " MiB needed, " + Math.floor(free / MiB) + " MiB free");
+  }
+}
+
+/** A consistent copy of the database, read back in full before it gets its name. */
+function takeBackup(kind) {
+  fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+  requireSpace(backupDir, databaseBytes());
+  const name = new Date().toISOString().replace(/[-:.]/g, "") + "-" + kind + ".dump";
+  const file = path.join(backupDir, name);
+  const temporary = file + ".tmp";
+  try {
+    // Root opens the files and the postgres tools use the descriptors, so the directory stays root-only.
+    const out = fs.openSync(temporary, "w", 0o600);
+    try {
+      step("backup-write");
+      pg("pg_dump", ["-h", pgHost, "-Fc", database], { stdio: ["ignore", out, "pipe"] });
+      fs.fsyncSync(out);
+    } finally { fs.closeSync(out); }
+    verifyArchive(temporary);
+    const backup = { name, sha256: hashFile(temporary), bytes: fs.statSync(temporary).size };
+    fs.renameSync(temporary, file);
+    syncPath(backupDir);
+    return backup;
+  } catch (e) {
+    remove(temporary);
+    throw e;
+  }
+}
+function verifyArchive(file) {
+  const fd = fs.openSync(file, "r");
+  try { pg("pg_restore", ["-f", "/dev/null"], { stdio: [fd, "ignore", "pipe"] }); } finally { fs.closeSync(fd); }
+}
+/** Replaces the database with the copy. Safe to repeat: the copy is checked first and is never touched. */
+function restoreBackup(backup) {
+  const file = path.join(backupDir, backup.name);
+  if (!fs.existsSync(file) || (backup.sha256 && hashFile(file) !== backup.sha256)) {
+    throw new Failure(EXIT.incomplete, "backup-damaged", "the database copy " + file + " is missing or changed; the database was left as it is");
+  }
+  verifyArchive(file);
+  // Dropping first frees the space the restore needs.
+  sql('DROP DATABASE IF EXISTS "' + database + '" WITH (FORCE)');
+  step("restore-dropped");
+  sql('CREATE DATABASE "' + database + '" OWNER "' + owner + '"');
+  const fd = fs.openSync(file, "r");
+  try {
+    step("restore-load");
+    pg("pg_restore", ["-h", pgHost, "-d", database, "--exit-on-error", "--single-transaction"], { stdio: [fd, "ignore", "pipe"] });
+  } finally { fs.closeSync(fd); }
+}
+/** Keeps the newest two copies of each kind and the one a journal refers to. */
+function pruneBackups() {
+  let names;
+  try { names = fs.readdirSync(backupDir); } catch { return; }
+  const keep = readJson(journalFile)?.backup?.name;
+  for (const name of names.filter((n) => n.endsWith(".tmp"))) remove(path.join(backupDir, name));
+  for (const kind of ["-update.dump", "-manual.dump"]) {
+    for (const name of names.filter((n) => n.endsWith(kind)).sort().slice(0, -2)) {
+      if (name !== keep) remove(path.join(backupDir, name));
+    }
+  }
+}
+
+// ---- runtime ----
+
+function port() {
+  try { return /^FLOQ_PORT=(\d+)$/m.exec(fs.readFileSync(path.join(runDir, "env"), "utf8"))?.[1] ?? "8787"; }
+  catch { return "8787"; }
+}
+function answers(url) {
+  return new Promise((resolve) => {
+    const request = http.get(url, { timeout: 3000 }, (response) => { response.resume(); resolve(response.statusCode === 200); });
+    request.on("timeout", () => request.destroy());
+    request.on("error", () => resolve(false));
+  });
+}
+async function startRuntime(healthSeconds) {
+  spawnSync("systemctl", ["reset-failed", unit], { timeout: 30_000 });
+  systemctl("start", unit);
+  const url = env.FLOQ_HEALTH_URL || "http://127.0.0.1:" + port() + "/healthz";
+  const until = Date.now() + healthSeconds * 1000;
+  while (Date.now() < until) {
+    if (await answers(url)) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error("the runtime did not answer within " + healthSeconds + " s");
+}
+
+// ---- recovery ----
+
+/** Ends a committed update: the state file is rewritten from the journal and what nobody needs is removed. */
+function finishCommitted(journal) {
+  writeJson(stateFile, { previous: journal.from, backup: journal.backup });
+  step("committed-state");
+  fs.unlinkSync(journalFile);
+  syncPath(appRoot);
+  sweep([journal.from, journal.to]);
+  pruneBackups();
+}
+/** Removes staging leftovers and versions other than the ones named and the current one. */
+function sweep(keep) {
+  const kept = new Set([...keep, currentTarget()].filter(Boolean).map((t) => path.resolve(appRoot, t)));
+  for (const name of fs.readdirSync(appRoot)) {
+    const full = path.join(appRoot, name);
+    if (name === ".staging" || name.endsWith(".tmp") || (!reserved.has(name) && !kept.has(full) && fs.lstatSync(full).isDirectory())) remove(full);
+  }
+}
+/** Database and link go back to the version the journal started from. Repeatable from any point. */
+function undo(journal) {
+  writeJson(journalFile, { ...journal, phase: "restoring" });
+  step("undo-start");
+  restoreBackup(journal.backup);
+  step("undo-restored");
+  pointTo(journal.from);
+  step("undo-linked");
+  writeJson(journalFile, { ...journal, phase: "restored" });
+}
+function finishUndone(journal) {
+  fs.rmSync(journalFile, { force: true });
+  syncPath(appRoot);
+  const state = readJson(stateFile);
+  sweep([state?.previous]);
+  pruneBackups();
+  note("kept version " + versionOf(journal.from) + "; the database copy " + journal.backup?.name + " is retained");
+}
+/** Brings an interrupted update to an end. `online` stops and restarts the runtime; at boot systemd starts it next. */
+async function settle(journal, online, healthSeconds) {
+  if (journal.phase === "committed") {
+    finishCommitted(journal);
+    return "committed";
+  }
+  if (journal.phase === "prepared") {
+    // The runtime may be stopped, but neither the database nor the link changed.
+    finishUndone(journal);
+    if (online) await startRuntime(healthSeconds);
+    return "unchanged";
+  }
+  if (online) systemctl("stop", unit);
+  if (journal.phase !== "restored") {
+    requirePostgres();
+    undo(journal);
+  }
+  finishUndone(journal);
+  if (online) await startRuntime(healthSeconds);
+  return "rolled-back";
+}
+
+// ---- commands ----
+
+function readPayload(file, expected) {
+  const hash = crypto.createHash("sha256");
+  const buffer = Buffer.alloc(MiB);
+  const out = fs.openSync(file, "w", 0o600);
+  let total = 0;
+  try {
+    for (;;) {
+      let n;
+      try { n = fs.readSync(0, buffer, 0, buffer.length, null); } catch (e) {
+        if (e.code === "EAGAIN") { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); continue; }
+        if (e.code === "EOF") break;
+        throw e;
+      }
+      if (n === 0) break;
+      total += n;
+      if (total > maxPayload) throw new Failure(EXIT.rejected, "too-large", "the payload is larger than " + maxPayload / MiB + " MiB");
+      step("payload-write");
+      hash.update(buffer.subarray(0, n));
+      for (let done = 0; done < n;) done += fs.writeSync(out, buffer, done, n - done);
+    }
+  } finally { fs.closeSync(out); }
+  const actual = hash.digest("hex");
+  if (actual !== expected) throw new Failure(EXIT.rejected, "hash-mismatch", "the payload's SHA-256 is " + actual + ", not the expected one");
+}
+
+/** The verified archive, unpacked next to the versions. Returns its version and directory. */
+function unpack(archive) {
+  const listing = run("tar", ["-tzvf", archive]).split("\n").filter(Boolean);
+  let bytes = 0;
+  for (const line of listing) {
+    const match = /^([-d])\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(.*)$/.exec(line);
+    if (!match || match[3].startsWith("/") || match[3].split("/").includes("..")) {
+      throw new Failure(EXIT.rejected, "unsafe-archive", "only plain files and directories with relative paths are allowed");
+    }
+    bytes += Number(match[2]);
+  }
+  requireSpace(appRoot, bytes);
+  const tree = path.join(staging, "tree");
+  fs.mkdirSync(tree, { mode: 0o755 });
+  step("extract");
+  run("tar", ["-xzf", archive, "-C", tree, "--no-same-owner", "--no-same-permissions"]);
+  let manifest, pkg, base;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(tree, "manifest.json"), "utf8"));
+    pkg = JSON.parse(fs.readFileSync(path.join(tree, "package.json"), "utf8"));
+  } catch (e) {
+    throw new Failure(EXIT.rejected, "bad-payload", "manifest.json or package.json is missing or unreadable: " + e.message);
+  }
+  const version = manifest.version;
+  if (manifest.format !== 1 || typeof version !== "string" || !versionPattern.test(version) || reserved.has(version) || pkg.version !== version
+    || !["dist/index.js", "prisma.config.ts", "prisma/schema.prisma"].every((f) => fs.existsSync(path.join(tree, f)))) {
+    throw new Failure(EXIT.rejected, "bad-payload", "not a format 1 Floq payload");
+  }
+  // The payload has no node_modules of its own: it must want exactly the dependencies this base ships.
+  const baseApp = env.FLOQ_BASE_APP || "/app";
+  base = JSON.parse(fs.readFileSync(path.join(baseApp, "package.json"), "utf8"));
+  const wanted = (p) => JSON.stringify(Object.entries(p.dependencies ?? {}).sort());
+  if (wanted(pkg) !== wanted(base)) throw new Failure(EXIT.rejected, "needs-base", "this payload needs a newer base system");
+  fs.symlinkSync(path.join(baseApp, "node_modules"), path.join(tree, "node_modules"));
+  return { version, tree };
+}
+
+async function apply(expected, healthSeconds) {
+  if (!fs.existsSync(path.join(runDir, "env"))) throw new Failure(EXIT.failed, "no-secrets", "run floq-secrets first: the new version cannot be started without them");
+  const pending = readJson(journalFile);
+  if (pending) await settle(pending, true, healthSeconds);
+  remove(staging);
+  const from = currentTarget();
+  let journal = null;
+  let stopped = false;
+  try {
+    fs.mkdirSync(staging, { mode: 0o700 });
+    const archive = path.join(staging, "payload.tar.gz");
+    readPayload(archive, expected);
+    step("verified");
+    const { version, tree } = unpack(archive);
+    if (versionOf(from) === version) {
+      remove(staging);
+      return { changed: false, current: describe(from) };
+    }
+    const to = version;
+    const target = path.join(appRoot, to);
+    if (path.resolve(appRoot, from) === target) throw new Failure(EXIT.rejected, "bad-payload", "version " + to + " is already current");
+    remove(target);
+    fs.renameSync(tree, target);
+    run("sync", ["-f", appRoot]);
+    remove(staging);
+    step("installed");
+    requirePostgres();
+    journal = { from, to, phase: "prepared", backup: null, pid: process.pid };
+    writeJson(journalFile, journal);
+    step("prepared");
+    // Stopped before the copy: nothing may be written that a rollback would lose.
+    stopped = true;
+    systemctl("stop", unit);
+    step("stopped");
+    journal.backup = takeBackup("update");
+    writeJson(journalFile, journal);
+    step("backed-up");
+    journal.phase = "switched";
+    writeJson(journalFile, journal);
+    step("marked");
+    pointTo(to);
+    step("switched");
+    await startRuntime(healthSeconds);
+    step("healthy");
+    journal.phase = "committed";
+    writeJson(journalFile, journal);
+    step("committed");
+  } catch (error) {
+    await giveUp(error, readJson(journalFile), stopped, healthSeconds);
+  }
+  // Past the commit point a failure to tidy up must not undo a healthy update; the next run finishes it.
+  try { finishCommitted(journal); } catch (e) { note("cleanup left for later: " + e.message); }
+  return { changed: true, current: describe(currentTarget()), previous: describe(from), backup: journal.backup.name };
+}
+
+/** Always throws: the previous version is put back (and started) as far as the journal requires. */
+async function giveUp(error, journal, stopped, healthSeconds) {
+  const cause = error.message;
+  note(cause);
+  if (journal?.phase === "committed") return;
+  try {
+    if (journal) await settle(journal, stopped, healthSeconds);
+    else {
+      remove(staging);
+      sweep([readJson(stateFile)?.previous]);
+    }
+  } catch (e) {
+    throw new Failure(EXIT.incomplete, "rollback-incomplete", cause + "; putting the previous version back failed: " + e.message);
+  }
+  if (journal?.phase === "switched") throw new Failure(EXIT.rolledBack, "rolled-back", cause);
+  if (error instanceof Failure) throw error;
+  throw new Failure(EXIT.failed, error.code === "ENOSPC" || /No space left/i.test(cause) ? "disk-full" : "failed", cause);
+}
+
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+const commands = {
+  status() {
+    const journal = readJson(journalFile);
+    const state = readJson(stateFile);
+    let backups = [];
+    try { backups = fs.readdirSync(backupDir).filter((n) => n.endsWith(".dump")).sort(); } catch {}
+    return {
+      current: describe(currentTarget()),
+      previous: describe(state?.previous),
+      pending: journal && { phase: journal.phase, from: versionOf(journal.from), to: journal.to },
+      backups,
+    };
+  },
+  async recover(options) {
+    const journal = readJson(journalFile);
+    if (!journal) {
+      sweep([readJson(stateFile)?.previous]);
+      return { recovered: "nothing", current: describe(currentTarget()) };
+    }
+    return { recovered: await settle(journal, !options.boot, options.health), current: describe(currentTarget()) };
+  },
+  async apply(options) { return apply(options.sha256, options.health); },
+  // For a base system change (task 10): a copy before it, and the way back.
+  backup() {
+    if (readJson(journalFile)) throw new Failure(EXIT.failed, "pending", "an update is unfinished: run recover");
+    if (runtimeActive()) throw new Failure(EXIT.failed, "runtime-running", "stop the runtime first");
+    requirePostgres();
+    const backup = takeBackup("manual");
+    pruneBackups();
+    return { backup };
+  },
+  restore(options) {
+    if (readJson(journalFile)) throw new Failure(EXIT.failed, "pending", "an update is unfinished: run recover");
+    if (runtimeActive()) throw new Failure(EXIT.failed, "runtime-running", "stop the runtime first");
+    if (!fs.existsSync(path.join(backupDir, options.name))) throw new Failure(EXIT.failed, "no-backup", "no such database copy");
+    requirePostgres();
+    try { restoreBackup({ name: options.name }); } catch (e) {
+      throw e instanceof Failure ? e : new Failure(EXIT.incomplete, "restore-incomplete", e.message);
+    }
+    return { restored: options.name };
+  },
+};
+
+function parse(argv) {
+  const [name, ...rest] = argv;
+  const options = { health: 120, boot: false };
+  if (!Object.hasOwn(commands, name ?? "")) return null;
+  if (name === "restore") {
+    if (rest.length !== 1 || !backupPattern.test(rest[0])) return null;
+    return { name, options: { ...options, name: rest[0] } };
+  }
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === "--sha256" && name === "apply" && /^[0-9a-f]{64}$/.test(rest[i + 1] ?? "")) options.sha256 = rest[++i];
+    else if (rest[i] === "--health-timeout" && (name === "apply" || name === "recover") && /^[1-9]\d{0,2}$/.test(rest[i + 1] ?? "")) options.health = Number(rest[++i]);
+    else if (rest[i] === "--boot" && name === "recover") options.boot = true;
+    else return null;
+  }
+  if (name === "apply" && !options.sha256) return null;
+  return { name, options };
+}
+
+/** One writer at a time. The kernel drops an flock when its holder dies, so a killed update never leaves it locked. */
+function underLock(command) {
+  if (command.name === "status" || env.FLOQ_PAYLOAD_LOCKED) return true;
+  fs.mkdirSync(runDir, { recursive: true, mode: 0o755 });
+  const result = spawnSync("flock", ["-n", "-E", "75", path.join(runDir, "payload.lock"), process.execPath, process.argv[1], ...process.argv.slice(2)],
+    { stdio: "inherit", env: { ...env, FLOQ_PAYLOAD_LOCKED: "1" } });
+  if (result.status === 75) {
+    // The runtime unit calls `recover --boot` while apply, holding the lock, starts the new version: let that start.
+    const journal = command.options.boot ? readJson(journalFile) : null;
+    if (command.options.boot && (!journal || (["prepared", "switched", "committed", "restored"].includes(journal.phase) && alive(journal.pid)))) {
+      print({ recovered: "in-progress" });
+    } else {
+      print({ error: { code: "busy", message: "another floq-payload is running" } });
+      process.exitCode = EXIT.busy;
+    }
+  } else {
+    if (result.error) throw result.error;
+    // A killed child is reported the way a shell would.
+    process.exitCode = result.status ?? 128 + 9;
+  }
+  return false;
+}
+function print(body) {
+  process.stdout.write(JSON.stringify(body) + "\n");
+}
+
+async function main() {
+  // Closing the Windows window that started an update must not stop it halfway.
+  process.on("SIGHUP", () => {});
+  const command = parse(process.argv.slice(2));
+  if (!command) {
+    print({ error: { code: "usage", message: "floq-payload status|apply --sha256 HEX|recover [--boot]|backup|restore NAME" } });
+    process.exitCode = EXIT.usage;
+    return;
+  }
+  try {
+    if (!underLock(command)) return;
+    print(await commands[command.name](command.options));
+  } catch (e) {
+    print({ error: { code: e.code ?? "error", message: e.message } });
+    process.exitCode = e.exit ?? EXIT.failed;
+  }
+}
+main();

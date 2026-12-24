@@ -6,7 +6,8 @@ After=floq-data.service floq-postgres.service floq-storage.target
 AssertPathExists=/run/floq/env
 
 [Service]
-WorkingDirectory=/app
+# The installed application: the base's own copy until floq-payload installs another one.
+WorkingDirectory=/opt/floq/app/current
 EnvironmentFile=/etc/floq/runtime.env
 EnvironmentFile=/run/floq/env
 # Same capability set as cap_add in runtime/docker-compose.yml.
@@ -14,6 +15,9 @@ CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_SETUID CAP_SETGID CAP_SETP
 # vsock is how a WSL guest reaches Windows. floq-seccomp blocks these too; this is the second lock.
 RestrictAddressFamilies=~AF_VSOCK AF_ALG
 # The syscall filter Docker applies to the server's container; agents inherit it.
+# A half-done update is finished or rolled back before anything runs on the database.
+ExecStartPre=/usr/local/bin/floq-payload recover --boot
+TimeoutStartSec=20min
 ExecStart=/usr/local/bin/floq-seccomp /etc/floq/seccomp.json -- /bin/sh -c './node_modules/.bin/prisma migrate deploy && exec node dist/index.js'
 KillMode=mixed
 TimeoutStopSec=30

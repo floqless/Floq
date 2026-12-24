@@ -123,6 +123,54 @@ floq-storage probe|format|start|stop|status|check   # JSON on stdout, exit 0 = o
 - Cleanup reuses Storage Sense's bounded scans and active-session guards: expired runtime temporaries and regenerable per-user build and package caches. Package caches stay private per user; tool and browser binaries ship once, read-only, in the base. Artifacts, uploads, browser profiles, project data and uncommitted or unpushed work are never removed; **worktree cleanup needs a new unpushed-commit guard first**.
 - gocryptfs runs without `-sharedstorage` (it disables stat caching and hard links). Its memory per home is not measured; section 9 gets the figure from `smaps_rollup`.
 
+## 5a. Interface: `floq-storage`
+
+For the Rust side (tasks 8 and 9). Call it as root inside `floq-sys`: `wsl -d floq-sys-<base> -u root --exec floq-storage <command>`. It prints **one JSON object on stdout**, always with `backend`. Exit 0 = ok, 1 = not ok, 2 = usage. Errors are `{"backend","error":{"code","message"}}`. No stdin, no daemon. Allow 30 s.
+
+| Command | Success | Notes |
+|---|---|---|
+| `probe` | `{supported, reason}` | exit 1 when unsupported, with the reason |
+| `format` | `{formatted:true, changed}` | creates the directory; never removes anything |
+| `start` | `{started:true}` | `error.code` `not-formatted` when the directory is missing |
+| `stop` | `{stopped:true}` | nothing to tear down |
+| `status` | `{mounted, totalBytes, freeBytes}` | bytes are `null` when not mounted |
+| `check` | `{ok, level, freeBytes, hostFreeBytes, quota:"off", problems}` | `level`: `ok`, `warning` (under 10 GiB), `refuse` (under 5 GiB), `critical` (under 2 GiB), `unknown`. Exit 1 for `refuse`, `critical` or a missing directory |
+| `host-space <bytes>` | `{recorded:true}` | writes `/run/floq/host-disk-space.json` |
+
+The system runs `format` and `start` itself (`floq-storage.service`). The app's part is **`host-space` with the Windows drive's free bytes, at start and at least every 4 minutes**: readings older than 5 minutes are ignored. The guest stamps the time, so clock drift after sleep does not discard readings. There is no per-user quota and no project limit on the desktop (`local-storage.md`).
+
+## 5b. Interface: `floq-payload`
+
+Same calling rules: root, one JSON object on stdout, progress text on stderr. Errors are `{"error":{"code","message"}}`. The automount is off, so **the payload travels on stdin**.
+
+| Command | stdin | Success | Time limit |
+|---|---|---|---|
+| `status` | | `{current, previous, pending, backups}`; `current` and `previous` are `{version, path}` or `null`; `pending` is `{phase, from, to}` or `null` | 30 s |
+| `apply --sha256 <64 hex> [--health-timeout <s>]` | the `.tar.gz`, at most 512 MiB | `{changed:true, current, previous, backup}`, or `{changed:false, current}` for the version already installed | 45 min |
+| `recover [--health-timeout <s>]` | | `{recovered:"nothing"\|"committed"\|"unchanged"\|"rolled-back", current}` | 30 min |
+| `backup` | | `{backup:{name, sha256, bytes}}` | 15 min |
+| `restore <name>` | | `{restored:name}` | 30 min |
+
+`recover --boot` is for the runtime unit only. The time limits are upper bounds for a large database (each dump or load is cut off at 10 minutes; the health check waits 120 s by default), not measurements.
+
+| Exit | Meaning | What the app does |
+|---|---|---|
+| 0 | done | continue |
+| 1 | failed, the previous version and database are as before. Codes: `no-secrets`, `postgres`, `disk-full`, `pending`, `runtime-running`, `no-backup`, `failed` | show the message; retry later |
+| 2 | usage | a bug in the caller |
+| 3 | `rolled-back`: the new version ran and failed; the previous one is back | keep the old version; do not retry this payload on its own |
+| 4 | `rollback-incomplete`, `backup-damaged`, `restore-incomplete` or `corrupt-state` | call `recover`; if it fails again show the message and the log. Never delete `data` or the backups |
+| 5 | payload refused, nothing changed: `hash-mismatch`, `too-large`, `unsafe-archive`, `bad-payload`, `needs-base` | download again, or for `needs-base` update the base |
+| 6 | `busy`: another one is running | wait and ask `status` |
+
+Order for `apply`: `floq-secrets` first (it starts the runtime), then `apply`. **If `apply` is killed or its exit code is lost, call `recover`** before using the runtime. For a base update (task 10): stop the runtime in the old system, `backup`, stop the old system, start the new one; on failure stop the new one and, in the old one, `restore <name>` before `floq-secrets`.
+
+**Payload format 1.** A gzip tar with only plain files and directories, relative paths: `manifest.json` (`{"format":1,"version":"x.y.z"}`), `package.json` (same version), `dist/`, `prisma/`, `prisma.config.ts`. No `node_modules`: its `dependencies` must equal the base's, else `needs-base`.
+
+**How an update stays safe.** Versions live in `/opt/floq/app/<version>`; `current` is a symlink (at first to the base's `/app`). In order: read stdin into a private copy and check its hash; unpack and validate; stop the runtime; `pg_dump` into `/var/lib/floq/backups` (on the data disk) and read it back; record "switched"; flip the link; start; health check; commit. The journal (`journal.json`) makes each step recoverable: before the commit, recovery **restores the database copy and the previous version**; after it, recovery only tidies up. The runtime unit runs `recover --boot` before every start, so a half-done update never runs. A copy whose hash changed is never used to replace the database. Kept after a success: the current and previous versions and the two newest copies of each kind.
+
+Limits: only the database is rolled back, not other files a new version might rewrite under `/var/lib/floq`. Anything written to a new version that never passed its health check, or before an interrupted update was committed, is lost in the rollback. The scripts themselves and the helper scripts in `/usr/local/bin` belong to the base, not the payload (different from section 2), so an update cannot break the updater.
+
 ## 6. Security
 
 - **Loopback only.** `FLOQ_HOST=127.0.0.1`; NAT mode [forwards localhost binds](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) to Windows. Check with `netstat` in NAT and [mirrored](https://learn.microsoft.com/en-us/windows/wsl/networking) modes that nothing listens on a LAN address (**[unverified]**).
