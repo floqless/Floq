@@ -119,12 +119,13 @@ export async function pruneOldEntriesAsync(dir: string, maxAgeMs: number, now = 
  * entries are listed and aged through that descriptor, and each stale entry is removed with removeHomeTree, which pins every
  * directory it descends into. A swapped link can only make root unlink the link itself.
  */
-export async function pruneHomeEntriesAsync(home: string, dir: string, maxAgeMs: number, now = Date.now(), maxBytes = TMP_MAX_BYTES, onRemove?: (entry: string, reason: "age" | "size", bytes: number) => void): Promise<number> {
+export async function pruneHomeEntriesAsync(home: string, dir: string, maxAgeMs: number, now = Date.now(), maxBytes = TMP_MAX_BYTES, onRemove?: (entry: string, reason: "age" | "size", bytes: number) => void, onUnknown?: (entry: string | null, count: number) => void): Promise<number> {
   const held = openHomeDir(home, dir);
   if (!held) return 0;
   let removed = 0;
   try {
-    const names = readdirSync(held.path).slice(0, PRUNE_MAX_CHILDREN);
+    const allNames = readdirSync(held.path);
+    const names = allNames.slice(0, PRUNE_MAX_CHILDREN);
     for (const name of names) {
       if (/^claude-\d+$/.test(name)) continue; // Scratchpad trees can belong to sleeping, resumable sessions.
       try {
@@ -133,21 +134,19 @@ export async function pruneHomeEntriesAsync(home: string, dir: string, maxAgeMs:
       } catch { /* raced with a running process; keep it */ }
       await new Promise<void>((done) => setImmediate(done));
     }
-    if (Number.isFinite(maxBytes) && maxBytes > 0 && names.length <= PRUNE_MAX_CHILDREN) {
+    if (Number.isFinite(maxBytes) && maxBytes > 0) {
       const entries: Array<{ name: string; newest: number; bytes: number }> = [];
       let total = 0;
-      let complete = true;
-      const remaining = readdirSync(held.path);
-      if (remaining.length > PRUNE_MAX_CHILDREN) complete = false;
-      const sizeBudget = { left: PRUNE_MAX_ENTRIES * 2 };
-      for (const name of complete ? remaining : []) {
+      if (allNames.length > names.length) onUnknown?.(null, allNames.length - names.length);
+      for (const name of names) {
         if (/^claude-\d+$/.test(name)) continue; // These trees are retained for session-owned scratchpads.
-        const info = tmpTreeInfo(join(held.path, name), sizeBudget);
-        if (!info) { complete = false; break; }
+        // Each top-level entry gets its own bounded walk. One huge tree must not prevent measuring and pruning siblings.
+        const info = tmpTreeInfo(join(held.path, name), { left: PRUNE_MAX_ENTRIES * 2 });
+        if (!info) { onUnknown?.(name, 1); continue; }
         total += info.bytes;
         if (!info.hasGit && now - info.newest >= TMP_CAP_MIN_AGE_MS) entries.push({ name, newest: info.newest, bytes: info.bytes });
       }
-      if (complete && total > maxBytes) {
+      if (total > maxBytes) {
         entries.sort((a, b) => a.newest - b.newest);
         for (const entry of entries) {
           if (total <= maxBytes) break;
@@ -970,7 +969,7 @@ export class LinuxShardDriver implements ShardDriver {
     try {
       mkdirOwned(handle.mountPath, dir, handle.uid);
       chmodHomeDir(handle.mountPath, dir, 0o1777);
-      return pruneHomeEntriesAsync(handle.mountPath, dir, TMP_MAX_AGE_MS, Date.now(), this.tmpMaxBytes ?? TMP_MAX_BYTES, (entry, reason, bytes) => log.info("shard.tmp_entry_removed", { uid: handle.uid, entry, reason, bytes })).catch((error) => log.warn("shard.tmp_prune_failed", { uid: handle.uid, error: error instanceof Error ? error.message.slice(0, 160) : String(error) }));
+      return pruneHomeEntriesAsync(handle.mountPath, dir, TMP_MAX_AGE_MS, Date.now(), this.tmpMaxBytes ?? TMP_MAX_BYTES, (entry, reason, bytes) => log.info("shard.tmp_entry_removed", { uid: handle.uid, entry, reason, bytes }), (entry, count) => log.info("shard.tmp_entry_size_unknown", { uid: handle.uid, entry, count })).catch((error) => log.warn("shard.tmp_prune_failed", { uid: handle.uid, error: error instanceof Error ? error.message.slice(0, 160) : String(error) }));
     } catch (error) {
       log.warn("shard.tmp_prepare_failed", { uid: handle.uid, error: error instanceof Error ? error.message.slice(0, 160) : String(error) });
       return Promise.resolve();

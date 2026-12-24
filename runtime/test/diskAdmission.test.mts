@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assessDiskSpace, applyDiskSpaceHysteresis, DEFAULT_DISK_SPACE_LIMITS, readHostFreeBytes } from "../dist/diskAdmission.js";
+import { assessDiskSpace, applyDiskSpaceHysteresis, DEFAULT_DISK_SPACE_LIMITS, readHostFreeBytes, type DiskSpaceLevel } from "../dist/diskAdmission.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,4 +75,18 @@ test("recovery waits until free space is one GiB above the previous level thresh
   assert.equal(applyDiskSpaceHysteresis("critical", assessDiskSpace(criticalBytes + 1024 ** 3), DEFAULT_DISK_SPACE_LIMITS).level, "refuse");
   assert.equal(applyDiskSpaceHysteresis("refuse", assessDiskSpace(refuseBytes + 1), DEFAULT_DISK_SPACE_LIMITS).level, "refuse");
   assert.equal(applyDiskSpaceHysteresis("refuse", assessDiskSpace(refuseBytes + 1024 ** 3), DEFAULT_DISK_SPACE_LIMITS).level, "warning");
+});
+
+test("disk hysteresis escalates immediately and recovers one threshold at a time", () => {
+  const GiB = 1024 ** 3;
+  const sequence: Array<[number, string]> = [
+    [30, "ok"], [9, "warning"], [4, "refuse"], [1.5, "critical"], [0.5, "critical"],
+    [2.5, "critical"], [3.5, "refuse"], [5.5, "refuse"], [6.5, "warning"], [10.5, "warning"], [11.5, "ok"],
+  ];
+  let previous: DiskSpaceLevel = "unknown";
+  for (const [freeGiB, expected] of sequence) {
+    const result = applyDiskSpaceHysteresis(previous, assessDiskSpace(freeGiB * GiB), DEFAULT_DISK_SPACE_LIMITS);
+    assert.equal(result.level, expected, `${freeGiB} GiB after ${previous}`);
+    previous = result.level;
+  }
 });

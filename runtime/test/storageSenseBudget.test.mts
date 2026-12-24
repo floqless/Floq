@@ -232,7 +232,10 @@ test("sibling worktrees: one a Floq workspace uses is kept; the path rules", () 
   assert.equal(decideSibling({ ...base, git: { ...base.git!, unpushed: 2, unmerged: 2 } }, DEFAULT_CONFIG, FUTURE).reason, "unpushed");
   assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, hasRemote: false } }, DEFAULT_CONFIG, FUTURE).reason, "no_remote");
   assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, stashes: 1 } }, DEFAULT_CONFIG, FUTURE).reason, "stashed_work");
-  assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, unpushed: 5, hasRemote: false, branchRetained: true } }, DEFAULT_CONFIG, FUTURE).action, "remove", "the shared local branch retains commits and stashes belong to the repository");
+  const retained = decideSibling({ ...base, git: { ...base.git!, unmerged: 5, unpushed: 5, hasRemote: true, branchRetained: true } }, DEFAULT_CONFIG, FUTURE);
+  assert.equal(retained.action, "remove", "the shared local branch retains commits and stashes belong to the repository");
+  assert.match(retained.detail, /local branch retains commits/);
+  assert.doesNotMatch(retained.detail, /every commit is on a remote/);
   assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, unpushed: 0, hasRemote: false, branchRetained: false } }, DEFAULT_CONFIG, FUTURE).reason, "unpushed", "detached commits remain protected even if remote counts look safe");
   assert.equal(decideSibling({ ...base, git: { ...base.git!, unpushed: null, unmerged: null } }, DEFAULT_CONFIG, FUTURE).reason, "unknown_state");
   assert.equal(decideSibling(base, { ...DEFAULT_CONFIG, siblingDays: 0 }, FUTURE).reason, "disabled");
