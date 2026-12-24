@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { IconEye, IconPencil, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { IconDownload, IconEye, IconPencil, IconPlus, IconRefresh, IconTrash, IconUpload } from "@tabler/icons-react";
 import { toast } from "sonner";
 import {
     AlertDialog,
@@ -25,6 +25,8 @@ import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { Exposure, PluginSecretMigration, SecretInfo } from "@/lib/runtime/types";
 import { MovedSecretsNotice } from "../settings/plugin-credentials";
 import { SettingsGroup } from "../settings/ui";
+import { ExportSecretsDialog } from "./export-secrets-dialog";
+import { ImportSecretsDialog } from "./import-secrets-dialog";
 import { ViewSecretDialog } from "./view-secret-dialog";
 
 const NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -33,6 +35,7 @@ export default function SecretsPage() {
     const client = useClient();
     const { info } = useRuntime();
     const canView = Boolean(info?.server.capabilities?.includes("vault-view"));
+    const canTransfer = Boolean(info?.server.capabilities?.includes("vault-transfer"));
     const [secrets, setSecrets] = useState<SecretInfo[] | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [name, setName] = useState("");
@@ -45,6 +48,8 @@ export default function SecretsPage() {
     const [busy, setBusy] = useState(false);
     const [deleting, setDeleting] = useState<string | null>(null);
     const [viewing, setViewing] = useState<string | null>(null);
+    const [exportOpen, setExportOpen] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
     const [moved, setMoved] = useState<PluginSecretMigration[]>([]);
     const nameInputRef = useRef<HTMLInputElement>(null);
     const addButtonRef = useRef<HTMLButtonElement>(null);
@@ -153,7 +158,31 @@ export default function SecretsPage() {
         <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-5 p-5 md:gap-6 md:p-8">
             <header className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0"><h1 className="page-heading font-semibold tracking-tight">Secrets</h1><p className="mt-1 text-sm text-muted-foreground">Manage values agents can use without exposing them in terminal output.</p></div>
-                <Button ref={addButtonRef} shimmer onClick={beginAdd} disabled={busy || formOpen}><IconPlus />Add secret</Button>
+                <div className="flex flex-wrap items-center gap-2">
+                    {canTransfer && (
+                        <>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={busy || !secrets?.length}
+                                onClick={() => setExportOpen(true)}
+                            >
+                                <IconDownload />
+                                Export
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() => setImportOpen(true)}
+                            >
+                                <IconUpload />
+                                Import
+                            </Button>
+                        </>
+                    )}
+                    <Button ref={addButtonRef} shimmer onClick={beginAdd} disabled={busy || formOpen}><IconPlus />Add secret</Button>
+                </div>
             </header>
             <MovedSecretsNotice items={moved} onDismiss={() => { setMoved([]); void client.dismissPluginSecretMigrations().catch(() => undefined); }} />
             <SettingsGroup className="overflow-hidden">
@@ -305,6 +334,15 @@ export default function SecretsPage() {
             </SettingsGroup>}
 
             <ViewSecretDialog name={viewing} onClose={() => setViewing(null)} />
+            <ExportSecretsDialog open={exportOpen} secrets={secrets ?? []} onClose={() => setExportOpen(false)} />
+            <ImportSecretsDialog
+                open={importOpen}
+                onClose={() => setImportOpen(false)}
+                onImported={(next) => {
+                    setSecrets(next);
+                    window.dispatchEvent(new Event("floq:vault-changed"));
+                }}
+            />
 
             <AlertDialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
                 <AlertDialogContent>
