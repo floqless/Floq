@@ -85,8 +85,9 @@ Every state keeps "Connect to a server" available and shows the raw error in a d
 ## 4. Lifecycle
 
 - **Install:** verify hash, `wsl --import floq-data <dir> data.tar.gz --version 2` (tiny rootfs), `wsl --import floq-sys-<base> <dir> floq-base.tar.gz --version 2` ([import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)), apply payload, start, health check, administrator setup. Import failure: unregister the partial `sys`; never touch `data`.
-- **Keeping it alive:** systemd services do **not** keep a WSL instance alive ([systemd](https://learn.microsoft.com/en-us/windows/wsl/systemd)); idle distributions stop after 15 s by default ([`instanceIdleTimeout`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config), a global setting we do not change). The app starts one hidden, detached `wsl.exe` holder process per distribution. Setting "Keep the runtime running after Floq closes", default on (matches Docker today). That a detached holder survives app exit is **[unverified]**.
-- **Start with the app:** probe, start holders, health check. After a Windows restart the existing autostart entry brings it back.
+- **Keeping it alive:** systemd services do **not** keep a WSL instance alive ([systemd](https://learn.microsoft.com/en-us/windows/wsl/systemd)); idle distributions stop after 15 s by default ([`instanceIdleTimeout`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config), a global setting we do not change). The app starts one hidden, detached `wsl.exe` holder process per distribution. That a detached holder survives app exit is **[unverified]**.
+- **Closing Floq:** setting "Keep the runtime running after Floq closes", **off** by default (low RAM; this differs from the Docker stack today). Its text says: "Scheduled tasks only run while the runtime is running. With this off, they do not run while Floq is closed." If agents are working at close: "N agents are still working. Keep running until they finish?" Yes keeps the holders until the runtime reports no working agent, then stops; No stops now. With none working, stop the runtime and both distributions. The count comes from a new runtime endpoint, and the holder itself watches it, so no app process is needed. Stopping is the **Stop** step below.
+- **Start with the app:** probe, start holders, health check. After a Windows restart the existing autostart entry brings it back; with "keep running" off it runs only while Floq is open. How the runtime treats schedules missed during long downtime is **[unverified]**.
 - **Stop:** `systemctl stop`, kill holders, `wsl --terminate` both. Never `wsl --shutdown` automatically: it stops the user's other distributions.
 - **Sleep and resume:** on a wall-clock jump, probe; restart our units, then terminate and restart our distributions if still unhealthy. FoundationDB behaviour after a clock jump is **[unverified]**.
 - **Crash:** systemd restarts units; the app restarts holders with backoff and stops after 5 tries with the log. A distribution mounted read-only gets the documented [`e2fsck` repair](https://learn.microsoft.com/en-us/windows/wsl/disk-space), which needs admin and `--shutdown`, so show instructions.
@@ -112,7 +113,7 @@ Every state keeps "Connect to a server" available and shows the raw error in a d
 floq-storage probe|format|start|stop|status|check   # JSON on stdout, exit 0 = ok
 ```
 
-`probe` returns `{backend, supported, reason, transport}`; `status` returns `{mounted, totalBytes, freeBytes}`. Nothing else in the desktop code knows which backend runs. PostgreSQL and FoundationDB stay on ext4.
+`probe` returns `{backend, supported, reason, transport}`; `status` returns `{mounted, totalBytes, freeBytes}`. Nothing else in the desktop code knows which backend runs. PostgreSQL and FoundationDB stay on ext4 in `floq-data`; 3FS holds the runtime's shard storage (decided 2026-12-24).
 
 **3FS transport.** Desktop uses inline over TCP with one replica, as the prototype validates it. Software RDMA is a later option behind a kernel check, because no released WSL can run it today:
 
@@ -148,7 +149,54 @@ Removed: the Docker and Podman engine code and embedded compose/seccomp in `loca
 
 Kept: `runtime/Dockerfile` `runtime` target, `runtime/docker-compose.yml`, the GHCR publish job, Docker self-update. Servers keep the same application and `local` storage until 3FS is ready, then run 3FS services as compose services using the same `floq-storage` contract. Nothing depends on the current VPS. No migration of old volumes. No tag, push or publish until 3FS and the bundled runtime are both complete.
 
-## 9. Tasks
+## 9. Memory budget
+
+Low RAM is the priority. Only two numbers below are measurements; the rest are **targets** that spike and prototype runs must confirm.
+
+### The WSL virtual machine
+
+- Defaults: the VM may use **50% of Windows RAM**, swap 25%, and `autoMemoryReclaim` is `dropCache` ([wsl-config](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)).
+- `memory`, `swap` and `autoMemoryReclaim` in `.wslconfig` apply to **all of the user's distributions**. Floq never writes them. Settings may explain how, and say that the limit also affects Docker Desktop and any other distribution.
+- Floq limits only itself, with cgroup v2 limits on its own units (`CONFIG_MEMCG=y` in the [kernel config](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.58.1/arch/x86/configs/config-wsl); that the WSL boot setup delegates the memory controller to systemd is **[unverified]**): `MemoryHigh` on the services and on an `agents` slice, so a build is throttled and reclaimed before it pushes the VM into swap. Agents also keep the existing higher OOM score.
+- Memory returns to Windows when pages are freed and the VM reclaims cache, and fully only when the VM stops (`vmIdleTimeout`, 60 s by default, after the last distribution idles). With another distribution running, the VM stays. How much returns is **[unverified]**: the spike records it.
+
+### Budget
+
+| Component | Idle target | Setting | Basis |
+|---|---|---|---|
+| Guest kernel, systemd, journald | 250 MB | `journald RuntimeMaxUse=32M`, masked units | target |
+| PostgreSQL | 120 MB | `shared_buffers=64MB`, `max_connections=30` (runtime pool is 10), `work_mem=4MB`, `maintenance_work_mem=32MB`, `jit=off`, `max_parallel_workers_per_gather=0`, `autovacuum_max_workers=1` ([defaults](https://www.postgresql.org/docs/17/runtime-config-resource.html): 128MB, 100) | target |
+| FoundationDB, one process | 400 MB | `cache-memory=256MiB`, `memory=2GiB`. `memory` kills the process when exceeded; defaults are 2 GiB and 8 GiB ([configuration](https://apple.github.io/foundationdb/configuration.html)) | target |
+| 3FS mgmtd, meta, storage, FUSE | 700 MB | see below | target |
+| Runtime (Node) | 300 MB | | target |
+| Local embeddings | 0 | `FLOQ_EMBEDDINGS=off` by default on desktop (memory search stays full text); opt-in | about +620 MB RSS, from the measurement noted in `runtime/src/embeddings.ts` |
+| **Idle total** | **about 1.8 GB** | | |
+
+**3FS must be configured down.** The default configs at commit [`e23f2af`](https://github.com/deepseek-ai/3FS/tree/e23f2af4a0c39a4270888737a35a7327a5e59a5d/configs) are sized for servers: the storage service has 1024 buffers of 4 MB and 64 of 64 MB (about 8 GB), 8 GB RocksDB and LevelDB block caches and 32-thread pools; the FUSE client has a pool of 1024 buffers with a 1 MB maximum. Starting point: `rdmabuf_count=32`, `big_rdmabuf_count=2`, block caches 128 MB, pools of 4 threads, `rdma_buf_pool_size=128`. Whether the buffers are allocated over TCP, and whether 3FS runs correctly this small, is **[unverified]**: the prototype's RAM tests decide, and their numbers replace the targets.
+
+### Per agent
+
+One sample from a running Claude Code session inside today's runtime (2026-12-24, proportional set size): **CLI 160 MB, its three MCP servers about 155 MB, total about 320 MB**. Budget **0.5 GB per awake agent**, plus about 0.5 GB while the shared browser runs (**[unverified]**), plus whatever builds use (often gigabytes).
+
+- Desktop sets `FLOQ_SESSION_IDLE_TIMEOUT_MS=300000` (the server compose value), so idle agents sleep and free their processes. The default is 0, never.
+- Admission: start or wake an agent only while free memory in the VM covers 0.5 GB; otherwise say why. `FLOQ_MAX_SESSIONS` alone (default 256) protects nothing.
+- The browser keeps its existing idle timer; desktop uses a short one.
+
+### Machine size
+
+With the WSL default, a 16 GB PC gives an 8 GB VM: idle stack plus roughly 8 to 10 awake agents without builds. An 8 GB PC gives 4 GB, which leaves little after Windows' own needs and may not fit 3FS. Proposal: **16 GB recommended; 8 GB shows a warning and allows 2 agents**, pending measurement.
+
+### What stops
+
+| Situation | Stops | Stays |
+|---|---|---|
+| Agent idle 5 min | that agent's processes | session, resumable |
+| Browser idle | Chromium, display, MCP relay | runtime |
+| Floq open, no agents awake | all agents | idle stack, about 1.8 GB |
+| Floq closed (default) | runtime, 3FS, FoundationDB, PostgreSQL, both distributions | files on disk; the VM stops if no other distribution runs |
+| Floq closed, "keep running" | nothing but idle agents | as with Floq open |
+
+## 10. Tasks
 
 CI note: [nested virtualization on GitHub runners is not officially supported](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners), so `windows-latest` is **not** assumed to run WSL2. **CI-U** = ubuntu runner with Docker, **CI-W** = windows-latest, **WIN** = a real Windows 11 and a Windows 10 machine. Runners have 14 GB of SSD, so the base is built on CI-U and passed on as an artifact.
 
@@ -160,25 +208,27 @@ CI note: [nested virtualization on GitHub runners is not officially supported](h
 | 4 | Sandbox hardening parity | `runtime/wsl/floq-runtime.service` | CI-U: agent sandbox cannot open `AF_VSOCK` or `AF_ALG`; capabilities equal the compose list |
 | 5 | Storage contract, `local` backend (3fs plugs in later) | `runtime/wsl/floq-storage` | CI-U: JSON contract tests |
 | 6 | Payload layout, apply and rollback (parallel with 7) | `runtime/wsl/floq-payload` | CI-U: update, forced health failure, rollback with migration |
-| 7 | Healthz challenge | `runtime/src/server.ts`, test | CI-U: right and wrong HMAC |
+| 7 | Healthz challenge, and a working-agent count for close and idle stop | `runtime/src/server.ts`, test | CI-U: right and wrong HMAC; count is right with busy, idle and sleeping agents |
 | 8 | `RuntimeHost` and `WslHost`: detect, import, start/stop, port, holder, logs, token | `src-tauri/src/local_runtime.rs` split into `local_runtime/` | CI-W: unit tests with a fake `wsl.exe` (UTF-16 and localized output, each row of section 3). WIN: fresh install end to end |
 | 9 | DPAPI secrets, hash verification, disk monitor | same folder | CI-W: DPAPI round trip, tampered file rejected, thresholds. WIN: copied VHDX unreadable |
 | 10 | Base and data update and rollback | same folder | CI-W: state machine tests. WIN: base update, kill mid-update, data intact |
 | 11 | UI states and texts | `src/lib/local-runtime.ts`, `local-runtime-onboarding.tsx`, `local-runtime-group.tsx` | CI-U: state tests for every row; WIN: visual check |
 | 12 | Installers: full and slim, hooks, size gate | `tauri.conf.json` plus a full override, `installer-hooks.nsh`, `build-windows.yml` | CI-W: both compile, `check-installer-hooks.mjs` passes, base under 1.9 GB, updater feed points to slim. WIN: install, upgrade, both uninstall choices |
 | 13 | Remove Docker path, rewrite docs | section 8 list | No `docker` reference left in desktop code; server compose tests pass |
-| 14 | Real-machine matrix | `docs/local-runtime.md` | WIN: standard user, virtualization off, WSL absent, policy block, sleep/resume, forced power-off, low disk, busy port, second distribution present |
+| 14 | Memory limits and settings from section 9 | `runtime/wsl/`, `runtime/src/manager.ts` | CI-U: units carry the limits, admission refuses with a reason. WIN: idle and per-agent figures measured and written into section 9 |
+| 15 | Real-machine matrix | `docs/local-runtime.md` | WIN: standard user, virtualization off, WSL absent, policy block, sleep/resume, forced power-off, low disk, busy port, second distribution present |
 
-Order: 1 and 2 first; 3 then 4 to 7 in parallel; 8, then 9 to 11; 12 and 13; 14 last.
+Order: 1 and 2 first; 3 then 4 to 7 in parallel; 8, then 9 to 11; 12 and 13; 14 with 8 to 11; 15 last.
 
-## Open questions
+## Decisions (2026-12-24)
 
-- Does PostgreSQL stay on ext4? This design says yes; "runtime storage will use 3FS" could be read otherwise.
-- Is a second, slim installer acceptable, given that the request was for the runtime to ship inside the desktop version?
+- PostgreSQL and FoundationDB stay on ext4; 3FS holds shard storage.
+- Two installers: the full one is what users download, the slim one serves the updater.
+- "Keep the runtime running after Floq closes" is off by default.
 
 ## Handoff
 
-- Status: design written; no code changed; spikes S1 to S5 not run.
+- Status: design accepted and updated; no product code changed; the spike script is being written and spikes S1 to S5 have not been run.
 - Artifact: `docs/design/bundled-desktop-runtime.md`.
 - Decisions asked: none.
 - Next role: implementer for tasks 2 to 4, plus someone with a real Windows machine for task 1.
