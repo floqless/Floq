@@ -159,10 +159,11 @@ export function StandingApprovalsPanel() {
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (client && !loaded && !loading) {
+    // After a failure the person decides (Retry): asking again here would repeat without pause.
+    if (client && !loaded && !loading && !error) {
       void refreshStandingApprovals(client);
     }
-  }, [client, loaded, loading]);
+  }, [client, loaded, loading, error]);
 
   const sessionMap = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
   const projectMap = useMemo(

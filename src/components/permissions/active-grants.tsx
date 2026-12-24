@@ -3,9 +3,9 @@ import { IconPlugConnected, IconPlugConnectedX, IconWorldUpload } from "@tabler/
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { NewStandingApprovalButton, StandingApprovalsPanel } from "@/components/window/standing-approvals";
+import { stopPort } from "@/components/window/stop-port";
 import { SettingRow } from "@/components/settings/ui";
 import { describeEgress, stopUsingMyConnection, useBrowserEgress } from "@/lib/browser-egress";
-import { stopForward } from "@/lib/port-forwarding";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import { PermissionsGroup } from "./permissions-group";
@@ -40,7 +40,7 @@ export default function ActiveGrants({ headingId, mode }: { headingId: string; m
             {ports.map(({ port, sessionId }) => (
                 <SettingRow key={port} label={<span className="flex items-center gap-2 tabular-nums"><IconPlugConnected size={16} aria-hidden="true" className="text-muted-foreground" />Port {port} is open</span>}
                     description={`This computer, from ${sessions.find((s) => s.id === sessionId)?.title ?? "a session that is gone"}. Reachable at localhost:${port}.`}>
-                    <Button type="button" size="sm" variant="outline" onClick={() => void stopForward(port).then(() => toast.success(`Stopped forwarding localhost:${port}`, { icon: <IconPlugConnectedX className="size-4" aria-hidden="true" />, description: "The port is no longer reachable from this computer." }))}>Stop<span className="sr-only"> forwarding port {port}</span></Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => void stopPort(port)}>Stop<span className="sr-only"> forwarding port {port}</span></Button>
                 </SettingRow>
             ))}
             <SettingRow settingId="agents-standing-approvals"

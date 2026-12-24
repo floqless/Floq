@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconAppWindow, IconBug, IconCopy, IconExternalLink, IconNetwork, IconX, IconChevronRight, IconPlugConnected, IconPlugConnectedX } from "@tabler/icons-react";
+import { IconAppWindow, IconBug, IconCopy, IconExternalLink, IconNetwork, IconX, IconChevronRight, IconPlugConnected } from "@tabler/icons-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { cn } from "cn";
 import { toast } from "sonner";
@@ -9,8 +9,9 @@ import { Separator } from "@/components/ui/separator";
 import { ManualForwardForm, useActiveForwardSession } from "@/components/window/manual-forward-form";
 import { errorMessage } from "@/lib/runtime/store";
 import { usePortRequests } from "@/lib/port-requests";
+import { stopPort } from "@/components/window/stop-port";
 import { PortRequestCard } from "@/components/window/port-requests";
-import { openDebugLink, portForwardingSupported, startForward, stopForward, usePortForwarding } from "@/lib/port-forwarding";
+import { openDebugLink, portForwardingSupported, startForward, usePortForwarding } from "@/lib/port-forwarding";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import type { SessionDebugLink } from "@/lib/runtime/types";
 import { EgressDot, EgressSection, useEgressIndicator } from "@/components/window/network-egress";
@@ -133,7 +134,7 @@ export function NetworkStatus() {
                                         <Button type="button" variant="ghost" size="icon-xs" title="Copy URL" aria-label={`Copy URL for port ${port}`} onClick={() => copyUrl(port)}>
                                             <IconCopy />
                                         </Button>
-                                        <Button type="button" variant="ghost" size="icon-xs" title="Stop forwarding" aria-label={`Stop forwarding port ${port}`} onClick={() => void stopForward(port).then(() => toast.success(`Stopped forwarding localhost:${port}`, { icon: <IconPlugConnectedX className="size-4" aria-hidden="true" />, description: "The port is no longer reachable from this computer." }))}>
+                                        <Button type="button" variant="ghost" size="icon-xs" title="Stop forwarding" aria-label={`Stop forwarding port ${port}`} onClick={() => void stopPort(port)}>
                                             <IconX />
                                         </Button>
                                     </div>
