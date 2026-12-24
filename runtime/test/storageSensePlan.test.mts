@@ -8,7 +8,7 @@ const old = NOW - 90 * DAY_MS;
 
 const wt = (over: Partial<WorktreeCandidate> = {}): WorktreeCandidate => ({
   category: "worktree", workspaceId: "w", projectId: "p", path: `.floq/worktrees/${ID}`, activeSessions: 0, lastActivityMs: old,
-  git: { uncommittedFiles: 0, unmergedPatches: 0, unpushedCommits: 0, stashes: 0, hasRemote: true, missing: false }, ...over,
+  git: { uncommittedFiles: 0, unmergedPatches: 0, unpushedCommits: 0, branchRetained: true, hasRemote: true, missing: false }, ...over,
 });
 const br = (over: Partial<BranchCandidate> = {}): BranchCandidate => ({
   category: "branch", projectId: "p", branch: `floq/${ID}`, agentId: ID, sessionExists: false, checkedOutSomewhere: false, lastCommitMs: old, unmergedPatches: 0, ...over,
@@ -33,22 +33,20 @@ test("worktree: uncommitted work is kept and flagged", () => {
   const d = decideWorktree(wt({ git: { ...wt().git!, uncommittedFiles: 2 } }), DEFAULT_CONFIG, NOW);
   assert.deepEqual([d.action, d.reason, d.attention], ["keep", "unsaved_work", true]);
 });
-test("worktree: unmerged commits are kept and flagged", () => {
+test("worktree: a remaining local branch retains unmerged commits", () => {
   const d = decideWorktree(wt({ git: { ...wt().git!, unmergedPatches: 3 } }), DEFAULT_CONFIG, NOW);
-  assert.deepEqual([d.action, d.reason, d.attention], ["keep", "not_merged", true]);
+  assert.equal(d.action, "remove");
 });
 test("worktree: a cherry-picked branch (no unmerged patches) counts as merged", () => {
   // `git cherry` reports a cherry-picked commit with '-', so unmergedPatches is 0 even though ancestry differs.
   assert.equal(decideWorktree(wt({ git: { ...wt().git!, unmergedPatches: 0 } }), DEFAULT_CONFIG, NOW).action, "remove");
 });
-test("worktree: unpushed commits, stashes, no remote and unreadable git status are always kept", () => {
-  const base = { uncommittedFiles: 0, unmergedPatches: 0, unpushedCommits: 0, stashes: 0, hasRemote: true, missing: false };
-  assert.equal(decideWorktree(wt({ git: { ...base, unpushedCommits: 1 } }), DEFAULT_CONFIG, NOW).reason, "unpushed");
-  assert.equal(decideWorktree(wt({ git: { ...base, stashes: 1 } }), DEFAULT_CONFIG, NOW).reason, "stashed_work");
-  assert.equal(decideWorktree(wt({ git: { ...base, hasRemote: false } }), DEFAULT_CONFIG, NOW).reason, "no_remote");
+test("worktree: only commits that lose their last local ref block cleanup", () => {
+  const base = { uncommittedFiles: 0, unmergedPatches: 0, unpushedCommits: 0, branchRetained: true, hasRemote: true, missing: false };
+  assert.equal(decideWorktree(wt({ git: { ...base, branchRetained: false, unpushedCommits: 0 } }), DEFAULT_CONFIG, NOW).reason, "unpushed");
+  assert.equal(decideWorktree(wt({ git: { ...base, hasRemote: false } }), DEFAULT_CONFIG, NOW).action, "remove");
   assert.equal(decideWorktree(wt({ git: { ...base, uncommittedFiles: null } }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
-  assert.equal(decideWorktree(wt({ git: { ...base, unpushedCommits: null } }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
-  assert.equal(decideWorktree(wt({ git: { ...base, stashes: null } }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
+  assert.equal(decideWorktree(wt({ git: { ...base, branchRetained: null } }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
 });
 test("worktree: live or sleeping agent keeps it, even when old and clean", () => {
   assert.equal(decideWorktree(wt({ activeSessions: 1 }), DEFAULT_CONFIG, NOW).reason, "agent_live");
@@ -56,7 +54,7 @@ test("worktree: live or sleeping agent keeps it, even when old and clean", () =>
 test("worktree: recent activity, unknown git state and unknown base are kept", () => {
   assert.equal(decideWorktree(wt({ lastActivityMs: NOW - DAY_MS }), DEFAULT_CONFIG, NOW).reason, "too_recent");
   assert.equal(decideWorktree(wt({ git: null }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
-  assert.equal(decideWorktree(wt({ git: { ...wt().git!, unmergedPatches: null } }), DEFAULT_CONFIG, NOW).reason, "unknown_state");
+  assert.equal(decideWorktree(wt({ git: { ...wt().git!, branchRetained: false, unmergedPatches: null } }), DEFAULT_CONFIG, NOW).reason, "unpushed");
 });
 test("worktree: only Floq-managed paths, and 0 days switches the category off", () => {
   assert.equal(decideWorktree(wt({ path: "projects/mine" }), DEFAULT_CONFIG, NOW).reason, "protected_path");

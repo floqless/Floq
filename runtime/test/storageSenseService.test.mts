@@ -86,7 +86,7 @@ test("Storage Sense cleans the shared CLI cache only when no agent session is ac
   } finally { rmSync(f.home, { recursive: true, force: true }); }
 });
 
-test("worktrees: clean+merged removed; dirty, unmerged and live-agent kept; cherry-picked counts as merged", async () => {
+test("worktrees: local refs retain unmerged commits; dirty and live-agent worktrees stay; cherry-picked counts as merged", async () => {
   const f = fixture();
   try {
     const clean = f.addWt(A);
@@ -107,39 +107,49 @@ test("worktrees: clean+merged removed; dirty, unmerged and live-agent kept; cher
     assert.equal(existsSync(clean), false);
     assert.equal(git(f.repo, "branch", "--list", `floq/${A}`), "", "its branch is deleted too");
     assert.equal(find(r, B)!.reason, "unsaved_work"); assert.equal(existsSync(join(dirty, "new.txt")), true);
-    assert.equal(find(r, C)!.reason, "unpushed"); assert.equal(existsSync(unmerged), true);
+    assert.equal(find(r, C)!.action, "removed"); assert.equal(existsSync(unmerged), false, "the shared local branch retains its unmerged commit");
     assert.equal(find(r, D)!.reason, "agent_live"); assert.equal(existsSync(live), true);
     assert.equal(find(r, E)!.action, "removed", "cherry-picked content is merged"); assert.equal(existsSync(picked), false);
-    assert.equal(r.counts.attention, 2);
-    assert.deepEqual(f.unavailable.sort(), ["ws-" + A, "ws-" + E].sort());
+    assert.equal(r.counts.attention, 1);
+    assert.deepEqual(f.unavailable.sort(), ["ws-" + A, "ws-" + C, "ws-" + E].sort());
     // Idempotent: a second run has nothing left to remove.
     const again = (await run(f))!;
     assert.equal(again.counts.removed, 0);
   } finally { rmSync(f.home, { recursive: true, force: true }); }
 });
 
-test("worktrees: unpushed commits, stashes, missing remotes and unreadable git status are kept", async () => {
+test("worktrees: retained local branches and shared stashes do not block cleanup; detached commits stay protected", async () => {
   const f = fixture();
   try {
     const unpushed = f.addWt(A);
     writeFileSync(join(unpushed, "new.txt"), "local commit\n"); git(unpushed, "add", "."); git(unpushed, "commit", "-qm", "unpublished");
     const r = (await run(f))!;
-    assert.equal(find(r, A)!.reason, "unpushed"); assert.equal(existsSync(unpushed), true);
+    assert.equal(find(r, A)!.action, "removed"); assert.equal(existsSync(unpushed), false, "the shared local branch retains the commit");
   } finally { rmSync(f.home, { recursive: true, force: true }); }
+
+  const detached = fixture();
+  try {
+    const worktree = detached.addWt(B);
+    writeFileSync(join(worktree, "local.txt"), "detached commit\n"); git(worktree, "add", "."); git(worktree, "commit", "-qm", "detached");
+    git(worktree, "checkout", "--detach", "-q"); git(detached.repo, "branch", "-D", `floq/${B}`);
+    const r = (await run(detached))!;
+    assert.equal(find(r, B)!.reason, "unpushed"); assert.equal(existsSync(worktree), true);
+  } finally { rmSync(detached.home, { recursive: true, force: true }); }
 
   const stashed = fixture();
   try {
     const worktree = stashed.addWt(B);
     writeFileSync(join(worktree, "a.txt"), "stash me\n"); git(worktree, "stash", "push", "-qm", "keep me");
     const r = (await run(stashed))!;
-    assert.equal(find(r, B)!.reason, "stashed_work"); assert.equal(existsSync(worktree), true);
+    assert.equal(find(r, B)!.action, "removed"); assert.equal(existsSync(worktree), false);
+    assert.match(git(stashed.repo, "stash", "list"), /keep me/, "the stash remains in the shared repository");
   } finally { rmSync(stashed.home, { recursive: true, force: true }); }
 
   const noRemote = fixture(false);
   try {
     const worktree = noRemote.addWt(C);
     const r = (await run(noRemote))!;
-    assert.equal(find(r, C)!.reason, "no_remote"); assert.equal(existsSync(worktree), true);
+    assert.equal(find(r, C)!.action, "removed", "the linked worktree's local branch keeps the commits"); assert.equal(existsSync(worktree), false);
   } finally { rmSync(noRemote.home, { recursive: true, force: true }); }
 
   const unreadable = fixture();

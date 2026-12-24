@@ -39,7 +39,7 @@ import { countPlainFiles, countPorcelain, planCheckouts, removeManagedCheckout, 
 import { moveProjectsInFolders, pruneProjectFromFolders } from "./projectFolders.js";
 import type { StorageSenseHost } from "./storageSense/service.js";
 import { statfs } from "node:fs/promises";
-import { assessDiskSpace } from "./diskAdmission.js";
+import { applyDiskSpaceHysteresis, assessDiskSpace, readHostFreeBytes, type DiskSpaceLevel } from "./diskAdmission.js";
 import { assertCanDelete, deleteWorktree, inspectWorktree, type WorktreeDeleteResult, type WorktreeStatus } from "./worktreeDelete.js";
 import { CLAUDE_CONVERSATION_SQL, canSwitchTo, endConversation, listConversations, planFreshStart, recordConversation, resolveClaudeConversationId, type ConversationRow } from "./agentConversations.js";
 import { classifyResumeExit, resumeRetryDelay, bootRetryDelay, isTransientBootError, claudeProjectSlug, RESUME_FAILED_REASON, RESUME_FAILED_TITLE, BOOT_PAUSED_TITLE, type ResumeExitKind } from "./resumeRecovery.js";
@@ -446,6 +446,7 @@ export async function pickCodexAccountIdForNewSession(
 const READY_QUIET_MS = 1_500;
 const READY_TIMEOUT_MS = 30_000;
 const BOOT_RESUME_CONCURRENCY = 3;
+const DISK_SPACE_CHECK_INTERVAL_MS = 60_000;
 /** Typed (trusted) into agents that were mid-turn when the runtime stopped. */
 export const BOOT_RESUME_NOTICE = "[Floq] The runtime restarted while you were working. Your last tool call may not have finished and background tasks/native subagents were stopped. Check what actually happened (files, git status, processes), then continue your task.";
 
@@ -471,6 +472,13 @@ export class SessionManager {
   /** Users whose agy hit the login picker / expiry notice: the token file is not trusted until they sign in again. */
   private readonly agyExpired = new Set<string>();
   private readonly live = new Map<string, Session>();
+  private diskSpaceLevel: DiskSpaceLevel = "unknown";
+  private diskSpaceTimer: NodeJS.Timeout | undefined;
+  private diskSpaceCheck: Promise<void> | undefined;
+  private readonly diskSpaceListeners: Array<(level: DiskSpaceLevel, body: string) => void> = [];
+  private bootProfileFor: ((userId: string) => Promise<RuntimeProfile>) | undefined;
+  private bootResumeDeferred = false;
+  private bootResumeTask: Promise<unknown> | undefined;
   /** Runtime-wide X display / Xpra port slots, one per live session (display.ts). */
   readonly displays = new DisplayAllocator();
   /** Mirrors Antigravity swarm workers / subagents as virtual agents (agySwarmMirror.ts); one watcher per live agy session. */
@@ -1946,7 +1954,6 @@ export class SessionManager {
 
   /** Start (or restart) the PTY for a session row inside the user's shard. */
   private async launch(row: Row, profile: RuntimeProfile, handle: ShardHandle, resume: boolean, prompt?: string, strictResume = false): Promise<Session> {
-    await this.assertDiskAdmission(row.user_id);
     // Usage-limit fallback, proactive: a full plan window is handled BEFORE the process starts (model or account step), so no turn is wasted.
     if (row.provider === "claude" && !this.manualProviderSwitches.has(row.user_id + ":" + row.id) && this.fallback?.beforeLaunch) {
       const pre = await this.fallback.beforeLaunch(row).catch(() => null);
@@ -2711,7 +2718,7 @@ export class SessionManager {
 
   async create(userId: string, profile: RuntimeProfile, input: CreateSessionInput, options: CreateSessionOptions = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
-    await this.assertDiskAdmission(userId);
+    if (input.provider !== "shell") await this.assertDiskAdmission(userId);
     if (!PROVIDER_IDS.includes(input.provider)) {
       throw badRequest("provider must be one of: " + PROVIDER_IDS.join(", "), "invalid_provider");
     }
@@ -2942,7 +2949,7 @@ export class SessionManager {
     // Validate resume-specific state before storage admission; the disk check still runs before any shard wake or launch.
     // A session whose provider was logged out since it slept must fail clearly instead of running unauthenticated.
     await this.assertProviderConnected(userId, row.provider, row.codex_account_id ?? null);
-    await this.assertDiskAdmission(userId);
+    if (row.provider !== "shell") await this.assertDiskAdmission(userId);
     const releaseCapacity = this.capacityReservations.reserve(userId, this.activeCountFor(userId), this.config.maxSessions);
     if (!releaseCapacity) throw tooMany("Session limit reached (" + this.config.maxSessions + ")");
     try {
@@ -4234,6 +4241,7 @@ export class SessionManager {
    * a few at a time. Sessions the user slept (or that exited) never carry the flag. Mid-turn agents also get a trusted notice.
    */
   async resumeAfterBoot(profileFor: (userId: string) => Promise<RuntimeProfile>, concurrency = BOOT_RESUME_CONCURRENCY): Promise<{ resumed: number; skipped: number }> {
+    this.bootProfileFor = profileFor;
     const result = { resumed: 0, skipped: 0 };
     const found = await this.pool.query(
       `SELECT s.id, s.user_id, s.provider, s.project_id, s.interrupted_turn, (s.project_id IS NOT NULL AND p.id IS NULL) AS project_gone
@@ -4265,6 +4273,15 @@ export class SessionManager {
         log.info("session.boot_resumed", { sessionId: row.id, userId: row.user_id, interrupted: row.interrupted_turn });
         return true;
       } catch (error) {
+        const code = (error as { code?: string } | null)?.code;
+        if (code === "disk_space_low" || code === "disk_space_critical") {
+          this.bootResumeDeferred = true;
+          const sleepReason = code === "disk_space_critical" ? "disk-space-critical" : "disk-space-low";
+          await this.pool.query("UPDATE agent_sessions SET state='sleeping', sleep_reason=$2, slept_at=COALESCE(slept_at, now()), resume_on_boot=TRUE WHERE id=$1", [row.id, sleepReason]).catch(() => undefined);
+          result.skipped++;
+          log.warn("session.boot_resume_held_for_disk", { sessionId: row.id, userId: row.user_id, code });
+          return false;
+        }
         bootNotices.delete(row.id);
         const n = attempts.get(row.id) ?? 0;
         const delay = isTransientBootError(error) ? bootRetryDelay(n) : null;
@@ -4282,7 +4299,6 @@ export class SessionManager {
           return false;
         }
         result.skipped++;
-        const code = (error as { code?: string } | null)?.code;
         await settle(row, code === "worktree_deleted" ? "worktree_deleted" : "resume_failed", error);
         if (code !== "worktree_deleted") this.notifyUser(row.user_id, { sessionId: row.id, projectId: row.project_id, title: BOOT_PAUSED_TITLE, body: "The agent could not be restarted automatically after the runtime restarted. Resume it from the canvas." });
         return false;
@@ -4303,6 +4319,7 @@ export class SessionManager {
     this.lifecycle.close();
     this.agyMirror?.dispose();
     clearInterval(this.reaper);
+    if (this.diskSpaceTimer) clearInterval(this.diskSpaceTimer);
     for (const timer of this.checkpointSweepTimers) { clearTimeout(timer); clearInterval(timer); }
     for (const timer of this.bootRetryTimers) clearTimeout(timer);
     for (const timer of this.lockTimers.values()) clearTimeout(timer);
@@ -4326,36 +4343,89 @@ export class SessionManager {
     await this.shards.sleepAll();
   }
 
-  private async assertDiskAdmission(userId: string): Promise<void> {
-    // Lightweight manager fixtures (and partially initialized shutdown paths) may not carry runtime config.
-    // Disk telemetry is fail-open, so skip the admission check when its configuration is unavailable.
+  onDiskSpaceChange(cb: (level: DiskSpaceLevel, body: string) => void): void {
+    this.diskSpaceListeners.push(cb);
+  }
+
+  startDiskSpaceMonitor(): void {
+    if (this.diskSpaceTimer) return;
+    const check = () => {
+      if (this.diskSpaceCheck) return;
+      this.diskSpaceCheck = this.observeDiskSpace(true).then(() => undefined).catch((error) => log.warn("disk.space_check_failed", { error: error instanceof Error ? error.message.slice(0, 160) : String(error) })).finally(() => { this.diskSpaceCheck = undefined; });
+    };
+    check();
+    this.diskSpaceTimer = setInterval(check, DISK_SPACE_CHECK_INTERVAL_MS);
+    this.diskSpaceTimer.unref();
+  }
+
+  private async diskSpaceAssessment() {
     const limits = this.config?.diskSpace;
     const shardRoot = this.config?.shardRoot;
-    if (!limits || !shardRoot) return;
+    if (!limits || !shardRoot) return assessDiskSpace(null, null);
     let filesystemFreeBytes: number | null = null;
     try {
       const st = await statfs(shardRoot);
       if (st.blocks > 0) filesystemFreeBytes = st.bavail * st.bsize;
     } catch { /* unknown storage is fail-open; never lock users out on a missing telemetry source */ }
-    const assessment = assessDiskSpace(filesystemFreeBytes, limits.hostFreeBytes, limits);
-    if (assessment.level === "unknown") {
-      log.warn("disk.space_unknown", { userId, message: "Disk free-space reading is unknown; allowing agent start/resume without a disk-space gate." });
-      return;
+    return assessDiskSpace(filesystemFreeBytes, readHostFreeBytes(), limits);
+  }
+
+  private diskSpaceBody(level: DiskSpaceLevel, freeBytes: number | null): string {
+    const free = freeBytes === null ? "unknown" : `${(freeBytes / 1024 ** 3).toFixed(1)} GiB`;
+    const state = level === "critical" ? "critical" : level === "refuse" ? "low" : level === "warning" ? "running low" : level === "unknown" ? "unknown" : "recovered";
+    const telemetry = level === "unknown" ? " Disk telemetry is unavailable, so new agent starts are temporarily allowed." : "";
+    return `Floq disk space is ${state}: ${free} free.${telemetry} At low or critical space, AI agent starts and resumes are paused; plain terminals, sign-in, file views, and Storage Sense remain available. Open Storage Sense > Usage to review the largest categories when measurements are available, then remove eligible stale caches or temporary files. Keep active and uncommitted work.`;
+  }
+
+  private async observeDiskSpace(periodic: boolean): Promise<ReturnType<typeof assessDiskSpace>> {
+    const limits = this.config?.diskSpace;
+    const sampled = await this.diskSpaceAssessment();
+    const assessment = limits ? applyDiskSpaceHysteresis(this.diskSpaceLevel, sampled, limits) : sampled;
+    const previous = this.diskSpaceLevel ?? "unknown";
+    this.diskSpaceLevel = assessment.level;
+    if (assessment.level !== previous && (previous !== "unknown" || assessment.level !== "unknown")) {
+      const body = this.diskSpaceBody(assessment.level, assessment.freeBytes);
+      log[assessment.level === "critical" ? "error" : assessment.level === "refuse" || assessment.level === "warning" || assessment.level === "unknown" ? "warn" : "info"]("disk.space_level_changed", { previous, level: assessment.level, freeBytes: assessment.freeBytes, body });
+      for (const listener of this.diskSpaceListeners ?? []) {
+        try { listener(assessment.level, body); } catch (error) { log.warn("disk.space_notice_failed", { error: error instanceof Error ? error.message.slice(0, 120) : String(error) }); }
+      }
     }
-    if (assessment.level === "ok") return;
+    if (periodic && assessment.level === "critical") await this.sleepIdleAgentsForDisk();
+    if ((assessment.level === "ok" || assessment.level === "warning") && this.bootResumeDeferred && this.bootProfileFor && !this.bootResumeTask) {
+      this.bootResumeDeferred = false;
+      this.bootResumeTask = this.resumeAfterBoot(this.bootProfileFor).finally(() => { this.bootResumeTask = undefined; });
+      void this.bootResumeTask.catch((error) => log.warn("session.boot_resume_after_disk_recovery_failed", { error: error instanceof Error ? error.message.slice(0, 160) : String(error) }));
+    }
+    return assessment;
+  }
+
+  private async sleepIdleAgentsForDisk(): Promise<void> {
+    const candidates: Array<{ session: Session; lastActive: number }> = [];
+    for (const session of this.live.values()) {
+      if (!session.isAlive || session.provider === "shell" || this.logins.has(session.id)) continue;
+      const waitingSince = this.fallback?.waitingSince?.(session.id) ?? null;
+      if (waitingSince !== null) continue;
+      const turn = this.readAgentTurn(session.id, session.userId);
+      const terminalText = session.provider === "claude" || session.provider === "acp" ? session.replaySince(0).chunks.map((chunk) => chunk.data).join("").slice(-8192) : "";
+      const terminalStatus = session.provider === "claude" ? claudeTerminalStatus(terminalText) : session.provider === "acp" ? acpTerminalStatus(terminalText) : null;
+      const status = agentStatus({ alive: true, sessionState: session.state, turn, outputQuietMs: Date.now() - session.lastActivity, transcriptQuietMs: turn ? Date.now() - turn.mtimeMs : Infinity, terminalStatus });
+      if (status === "idle") candidates.push({ session, lastActive: Math.max(session.lastActivity, turn?.mtimeMs ?? 0) });
+    }
+    candidates.sort((a, b) => a.lastActive - b.lastActive);
+    for (const { session } of candidates) {
+      if (!session.isAlive || this.live.get(session.id) !== session) continue;
+      await this.sleepSession(session.id, "disk-space-critical", { resumeOnBoot: true }).then(() => { this.bootResumeDeferred = true; }).catch((error) => log.warn("disk.space_idle_pause_failed", { sessionId: session.id, error: error instanceof Error ? error.message.slice(0, 160) : String(error) }));
+    }
+  }
+
+  private async assertDiskAdmission(userId: string): Promise<void> {
+    const assessment = await this.observeDiskSpace(false);
+    if (assessment.level === "unknown" || assessment.level === "ok" || assessment.level === "warning") return;
     const free = assessment.freeBytes === null ? "unknown" : `${(assessment.freeBytes / 1024 ** 3).toFixed(1)} GiB`;
-    const message = `Only ${free} of disk space remains. Agent homes, project checkouts, build outputs, package caches, and temporary files can fill the shard disk. Review Storage Sense and remove eligible stale temporary or build/package caches; keep active and uncommitted work. Floq reserves ${(limits.reserveBytes / 1024 ** 3).toFixed(1)} GiB for the runtime and database.`;
-    if (assessment.level === "warning") {
-      log.warn("disk.space_warning", { userId, freeBytes: assessment.freeBytes, warnBytes: limits.warnBytes, message });
-      return;
-    }
-    if (assessment.level === "critical") {
-      log.error("disk.space_critical", { userId, freeBytes: assessment.freeBytes, criticalBytes: limits.criticalBytes, reserveBytes: limits.reserveBytes, message });
-      await this.shutdown();
-      throw unavailable(message + " Floq stopped agents cleanly because disk space reached the critical threshold.", "disk_space_critical");
-    }
-    log.warn("disk.space_refused", { userId, freeBytes: assessment.freeBytes, refuseBytes: limits.refuseBytes, message });
-    throw unavailable(message + ` New agents and resumes are refused below ${(limits.refuseBytes / 1024 ** 3).toFixed(1)} GiB free.`, "disk_space_low");
+    const level = assessment.level === "critical" ? "critical" : "low";
+    const code = assessment.level === "critical" ? "disk_space_critical" : "disk_space_low";
+    log.warn("disk.space_agent_start_refused", { userId, level, freeBytes: assessment.freeBytes });
+    throw unavailable(`Only ${free} of disk space remains (${level}). New AI agents and resumes are paused; plain terminals and Storage Sense remain available. Review Storage Sense > Usage, remove eligible stale temporary or build/package caches, and keep active and uncommitted work.`, code);
   }
 
   private assertLifecycleOpen(): void {

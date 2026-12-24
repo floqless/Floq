@@ -129,7 +129,9 @@ export interface Config {
   /** Where encrypted user homes (ciphertext), mounts and metadata live. */
   shardRoot: string;
   /** Configurable backing-filesystem/host free-space gates for agent starts and resumes. */
-  diskSpace: DiskSpaceLimits & { hostFreeBytes: number | null };
+  diskSpace: DiskSpaceLimits;
+  /** Byte cap for stale entries under persistent per-user /tmp. Zero disables size cleanup. */
+  tmpMaxBytes: number;
   /** Where decrypted homes are mounted. Must be under /mnt (see LinuxShardDriver). */
   mountRoot: string;
   shardDriver: "auto" | "linux" | "local";
@@ -203,12 +205,6 @@ function readInt(raw: string | undefined, fallback: number, min = 0, max = Numbe
   return parsed;
 }
 
-function optionalBytes(raw: string | undefined): number | null {
-  if (raw === undefined || raw.trim() === "") return null;
-  const value = Number(raw);
-  return Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
 function readBool(raw: string | undefined, fallback = false): boolean {
   if (raw === undefined) return fallback;
   return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
@@ -268,7 +264,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     refuseBytes: readInt(env.FLOQ_DISK_REFUSE_BYTES, DEFAULT_DISK_SPACE_LIMITS.refuseBytes),
     criticalBytes: readInt(env.FLOQ_DISK_CRITICAL_BYTES, DEFAULT_DISK_SPACE_LIMITS.criticalBytes),
     reserveBytes: readInt(env.FLOQ_DISK_RESERVE_BYTES, DEFAULT_DISK_SPACE_LIMITS.reserveBytes),
-    hostFreeBytes: optionalBytes(env.FLOQ_HOST_FREE_BYTES),
   };
   validateDiskSpaceLimits(diskSpace);
 
@@ -288,6 +283,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     githubClientId: env.GITHUB_CLIENT_ID?.trim() || "178c6fc778ccc68e1d6a",
     allowedOrigins,
     shardRoot: resolve(env.FLOQ_SHARD_ROOT?.trim() || "/var/lib/floq/shards"),
+    tmpMaxBytes: readInt(env.FLOQ_TMP_MAX_BYTES, 5 * 1024 ** 3),
     diskSpace,
     mountRoot: resolve(env.FLOQ_MOUNT_ROOT?.trim() || "/mnt/floq"),
     shardDriver: (["auto", "linux", "local"].includes(env.FLOQ_SHARD_DRIVER ?? "")

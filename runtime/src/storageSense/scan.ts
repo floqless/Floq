@@ -10,7 +10,7 @@ const MAX_ENTRIES = 20_000;
 const MAX_DEPTH = 10;
 const LOCK_NAME = /(^|\.)(lock|pid)$|^\.?lock$|^lockfile$/i;
 
-export interface WalkResult { newestMs: number | null; hasLock: boolean; bytes: number; sameDevice: boolean; isSymlink: boolean; isDirectory: boolean }
+export interface WalkResult { newestMs: number | null; hasLock: boolean; hasGit: boolean; bytes: number; sameDevice: boolean; isSymlink: boolean; isDirectory: boolean }
 
 const yieldLoop = () => new Promise<void>((done) => setImmediate(done));
 
@@ -21,8 +21,8 @@ const yieldLoop = () => new Promise<void>((done) => setImmediate(done));
  */
 export async function inspectEntry(path: string, device: number, deadline: number, maxEntries = MAX_ENTRIES): Promise<WalkResult> {
   let top;
-  try { top = await lstat(path); } catch { return { newestMs: null, hasLock: false, bytes: 0, sameDevice: true, isSymlink: false, isDirectory: false }; }
-  const result: WalkResult = { newestMs: Math.max(top.mtimeMs, top.ctimeMs), hasLock: false, bytes: 0, sameDevice: top.dev === device, isSymlink: top.isSymbolicLink(), isDirectory: top.isDirectory() };
+  try { top = await lstat(path); } catch { return { newestMs: null, hasLock: false, hasGit: false, bytes: 0, sameDevice: true, isSymlink: false, isDirectory: false }; }
+  const result: WalkResult = { newestMs: Math.max(top.mtimeMs, top.ctimeMs), hasLock: false, hasGit: path.split("/").pop() === ".git", bytes: 0, sameDevice: top.dev === device, isSymlink: top.isSymbolicLink(), isDirectory: top.isDirectory() };
   if (result.isSymlink || !result.sameDevice || !result.isDirectory) { result.bytes = result.isDirectory ? 0 : top.size; if (!result.isDirectory && !result.isSymlink && LOCK_NAME.test(path.split("/").pop() ?? "")) result.hasLock = true; return result; }
   let left = maxEntries;
   const visit = async (dir: string, depth: number): Promise<boolean> => {
@@ -38,6 +38,7 @@ export async function inspectEntry(path: string, device: number, deadline: numbe
       if (st.dev !== device) { result.sameDevice = false; return false; }
       result.newestMs = Math.max(result.newestMs ?? 0, st.mtimeMs, st.ctimeMs);
       if (LOCK_NAME.test(name)) result.hasLock = true;
+      if (name === ".git") result.hasGit = true;
       if (st.isDirectory()) { if (!(await visit(child, depth + 1))) return false; }
       else result.bytes += st.size;
     }
@@ -51,8 +52,8 @@ export interface ScanStat { found: number; partial: boolean; ms: number }
 
 export interface ScanContext {
   home: string;
-  /** session id -> state, for scratchpads. */
-  sessions: Map<string, { live: boolean; lastActiveMs: number; dismissedAtMs?: number | null; /** Sleeping (resumable, nothing running): live for history, but its scratch data may go once idle long enough. */ sleeping?: boolean }>;
+  /** session id -> state, for scratchpads; any existing session owns its scratchpad even while sleeping. */
+  sessions: Map<string, { live: boolean; lastActiveMs: number; dismissedAtMs?: number | null; sleeping?: boolean }>;
   /** When the whole scan must be over. Each category gets its own slice of what is left, so a slow one cannot starve the rest. */
   deadline: number;
   attachmentsEnabled: boolean;
@@ -164,7 +165,7 @@ async function candidate(ctx: ScanContext, category: FsCandidate["category"], re
   let approx = false;
   if (top && limit > 0 && top.isDirectory() && !top.isSymbolicLink() && now - Math.max(top.mtimeMs, top.ctimeMs) < limit) {
     // Younger than the limit by its own times: it cannot be old, whatever is inside. No walk.
-    w = { newestMs: Math.max(top.mtimeMs, top.ctimeMs), hasLock: false, bytes: 0, sameDevice: top.dev === device, isSymlink: false, isDirectory: true };
+    w = { newestMs: Math.max(top.mtimeMs, top.ctimeMs), hasLock: false, hasGit: false, bytes: 0, sameDevice: top.dev === device, isSymlink: false, isDirectory: true };
     approx = true;
   } else {
     w = await inspectEntry(abs, device, Math.min(ctx.deadline, Date.now() + ENTRY_WALK_MS), ENTRY_WALK_MAX);
@@ -173,13 +174,13 @@ async function candidate(ctx: ScanContext, category: FsCandidate["category"], re
       approx = true;
     } else if (w.isDirectory && w.newestMs === null) approx = true;
   }
-  return { category, path: rel, isSymlink: w.isSymlink, isDirectory: w.isDirectory, sameDevice: w.sameDevice, newestMs: w.newestMs, hasLock: w.hasLock, bytes: w.bytes, session, topMs, inUse: ctx.use ? isHeld(ctx.use, ctx.home, rel) : undefined, approx: approx || undefined };
+  return { category, path: rel, isSymlink: w.isSymlink, isDirectory: w.isDirectory, sameDevice: w.sameDevice, newestMs: w.newestMs, hasLock: w.hasLock, hasGit: w.hasGit, bytes: w.bytes, session, topMs, inUse: ctx.use ? isHeld(ctx.use, ctx.home, rel) : undefined, approx: approx || undefined };
 }
 
-function sessionOf(sessions: ScanContext["sessions"], id: string, scratch = false): NonNullable<FsCandidate["session"]> {
+function sessionOf(sessions: ScanContext["sessions"], id: string): NonNullable<FsCandidate["session"]> {
   const known = sessions.get(id.toLowerCase());
   if (!known) return { state: "missing", lastActiveMs: null };
-  return { state: known.live && !(scratch && known.sleeping) ? "live" : "ended", lastActiveMs: known.lastActiveMs };
+  return { state: "live", lastActiveMs: known.lastActiveMs };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -308,7 +309,7 @@ async function scanTmp(ctx: ScanContext, out: FsCandidate[]): Promise<void> {
         if (Date.now() > ctx.deadline) return;
         if (!UUID.test(id)) continue;
         const rel = `.floq/tmp/${name}/${project}/${id}`;
-        if (wants(ctx, rel)) out.push(await candidate(ctx, "scratchpad", rel, tmp.device, sessionOf(ctx.sessions, id, true)));
+        if (wants(ctx, rel)) out.push(await candidate(ctx, "scratchpad", rel, tmp.device, sessionOf(ctx.sessions, id)));
       }
     }
   }
