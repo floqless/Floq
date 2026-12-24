@@ -3,7 +3,8 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json* ./
-RUN npm ci --include=dev
+# onnxruntime-node's postinstall otherwise downloads the CUDA provider (~270 MB, unpinned) on linux/x64; embeddings run on the CPU.
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci --include=dev
 COPY tsconfig.json ./
 COPY tsconfig.image.json ./
 COPY prisma.config.ts ./
@@ -12,12 +13,14 @@ COPY src ./src
 COPY image ./image
 # `npm run build` ends with scripts/copy-plugin-assets.mjs (copies plugin skill folders next to the compiled plugins).
 COPY scripts/copy-plugin-assets.mjs ./scripts/copy-plugin-assets.mjs
+COPY scripts/trim-image.sh ./scripts/trim-image.sh
 # Prisma generation reads the config's datasource URL but does not connect, so the build URL carries no credentials.
 # --build-arg WITHOUT_LOCAL_EMBEDDINGS=1 leaves out the optional local embedding stack (@huggingface/transformers + onnxruntime, ~hundreds of MB);
 # memory then needs FLOQ_EMBEDDINGS=openai or off (full-text search). Default: keep it.
 ARG WITHOUT_LOCAL_EMBEDDINGS=0
 RUN DATABASE_URL=postgresql://127.0.0.1:5432/floq npm run build && npm prune --omit=dev \
-    && if [ "$WITHOUT_LOCAL_EMBEDDINGS" = "1" ]; then rm -rf node_modules/@huggingface node_modules/onnxruntime-node node_modules/onnxruntime-web node_modules/onnxruntime-common; fi
+    && if [ "$WITHOUT_LOCAL_EMBEDDINGS" = "1" ]; then rm -rf node_modules/@huggingface node_modules/onnxruntime-node node_modules/onnxruntime-web node_modules/onnxruntime-common; fi \
+    && sh scripts/trim-image.sh node-modules node_modules "$WITHOUT_LOCAL_EMBEDDINGS"
 
 # passt/pasta built from a pinned upstream release. Debian bookworm ships passt 0.0~git20230309, which predates
 # --map-host-loopback (the runtime API is reached through it); bookworm-backports has no passt and the trixie package
@@ -54,6 +57,8 @@ ENV NODE_ENV=production \
     FLOQ_SHARD_ROOT=/var/lib/floq/shards \
     FLOQ_SHARD_DRIVER=linux \
     FLOQ_PORT=8787
+# The same RUN must delete the duplicate opencode binary: a later layer would not give the space back.
+COPY scripts/trim-image.sh /tmp/trim-image.sh
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git openssh-client ca-certificates curl ripgrep tini bash procps \
         bubblewrap fuse3 util-linux strace \
@@ -62,6 +67,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-yaml python3-pymysql python3-psycopg2 default-mysql-client postgresql-client \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0 opencode-ai@1.19.5 \
+    && sh /tmp/trim-image.sh opencode /usr/local/lib/node_modules && rm /tmp/trim-image.sh \
     && npm cache clean --force
 # Agent browser, layer 1: only the shared libraries the full chrome binary links against (ldd; adds libcups2, libcairo2, libpango to the shell's set) + fontconfig + fonts.
 # xvfb: floq-browserd runs Chromium HEADFUL on a private virtual display (no HeadlessChrome UA); without it the daemon falls back to --headless=new. No GTK.
