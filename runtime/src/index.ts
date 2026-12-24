@@ -108,6 +108,7 @@ const browserMcp = new BrowserMcpService(shards, browser, undefined, async (user
   if (typeof root !== "string") return null;
   try { return join(shards.driver.homePath(handle), safeRelative(root)); } catch { return null; }
 });
+manager.browserMcp = browserMcp;
 browser.egress = new EgressHub({ onChange: (userId, rttOnly) => browser.onEgressChange(userId, rttOnly) });
 manager.settings = settings;
 manager.attachBrowser(browser);

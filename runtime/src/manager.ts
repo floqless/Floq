@@ -543,6 +543,7 @@ export class SessionManager {
   readyTiming?: { quietMs: number; timeoutMs: number };
   /** Agent browser (set by index.ts): its daemon holds the shard awake and is stopped before the home locks. */
   browser?: { stop(userId: string, reason?: string): Promise<void>; capability?(): "available" | "disabled" | "missing"; onActivity?: (userId: string, running: boolean) => void };
+  browserMcp?: { endAgent(userId: string, agentSessionId: string): Promise<void> };
   /** Per-user toggles the manager reads at launch (set by index.ts); absent = defaults. */
   settings?: { claudeAiConnectors(userId: string): Promise<boolean>; agentBrowser?(userId: string): Promise<boolean>; profile?(userId: string): Promise<RuntimeProfile> };
   private readonly browserRunning = new Set<string>();
@@ -2218,6 +2219,7 @@ export class SessionManager {
     session.modelDecision = row.model_decision ?? null;
     if (codexStamp) this.codexCredentialStamps.set(session, codexStamp);
     this.live.set(row.id, session);
+    void session.whenExited().then(() => this.browserMcp?.endAgent(row.user_id, row.id)).catch(() => undefined);
     try {
       session.organizationId = await this.sessionOrg(row.user_id, row.project_id);
     } catch (error) {
@@ -3958,6 +3960,7 @@ export class SessionManager {
       [id, reason, summary.seq, options.resumeOnBoot === true, options.resumeOnBoot === true && options.interruptedTurn === true],
     );
     session.broadcast({ type: "state", session: { ...summary, state: "sleeping", sleepReason: reason, pid: null } });
+    await this.browserMcp?.endAgent(session.userId, id).catch(() => undefined);
     if (options.waitForExit) {
       if (!(await session.disposeAndWait())) {
         this.intentionalSleep.delete(id);
@@ -4060,6 +4063,7 @@ export class SessionManager {
   async remove(id: string, userId: string): Promise<void> {
     if (this.logins.get(id)?.userId === userId) return this.endLogin(id);
     const row = await this.row(id, userId);
+    await this.browserMcp?.endAgent(userId, id).catch(() => undefined);
     if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
     const awake = this.shards.awakeHandle(userId);
     if (awake) { try { removeHomeTree(awake.mountPath, this.secretDir(awake, id)); } catch { /* best effort */ } }

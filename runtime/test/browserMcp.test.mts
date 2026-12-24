@@ -15,6 +15,7 @@ test("generated browser tools match the pinned Playwright MCP tools/list without
   const lock = JSON.parse(readFileSync(lockJson, "utf8")) as { packages?: Record<string, { version?: string }> };
   const pinned = lock.packages?.["node_modules/@playwright/mcp"]?.version;
   assert.equal(pinned, PLAYWRIGHT_MCP_VERSION, "update the generated tool list and its pinned version together");
+  assert.ok(!PLAYWRIGHT_MCP_TOOLS.some((tool) => tool.name === "browser_run_code_unsafe"));
   const installedPackage = require("@playwright/mcp/package.json") as { version: string };
   assert.equal(installedPackage.version, pinned);
 
@@ -43,7 +44,8 @@ test("generated browser tools match the pinned Playwright MCP tools/list without
     transport.receive({ jsonrpc: "2.0", method: "notifications/initialized" });
     transport.receive({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     const result = await response;
-    assert.deepEqual((result.result as { tools: unknown[] }).tools, PLAYWRIGHT_MCP_TOOLS);
+    const packageTools = (result.result as { tools: Array<{ name: string }> }).tools.filter((tool) => tool.name !== "browser_run_code_unsafe");
+    assert.deepEqual(packageTools, PLAYWRIGHT_MCP_TOOLS);
   } finally {
     await server.close();
   }
@@ -79,6 +81,11 @@ test("shared browser MCP tools/list is immediate and does not start the browser"
   const result = JSON.parse(event.slice("data: ".length)) as { result: { tools: unknown[] } };
   assert.deepEqual(result.result.tools, PLAYWRIGHT_MCP_TOOLS);
   assert.equal(browserStarts, 0);
+  const refused = await fetch(url, { method: "POST", headers: sessionHeaders, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_run_code_unsafe", arguments: { code: "process.exit(0)" } } }) });
+  const refusedEvent = (await refused.text()).split("\n").find((line) => line.startsWith("data: "));
+  assert.ok(refusedEvent);
+  assert.equal((JSON.parse(refusedEvent.slice("data: ".length)) as { result?: { isError?: boolean } }).result?.isError, true);
+  assert.equal(browserStarts, 0, "unsafe tools are rejected before worker/browser startup");
 });
 
 test("browser MCP host and origin validation rejects remote hosts and cross-origin requests", () => {

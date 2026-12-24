@@ -16,7 +16,7 @@ const A = "aaaaaaaa-0000-0000-0000-000000000001";
 const B = "bbbbbbbb-0000-0000-0000-000000000002";
 const additionalAgents = Array.from({ length: 8 }, (_, index) => `cccccccc-0000-0000-0000-${String(index + 3).padStart(12, "0")}`);
 
-test("shared MCP endpoint scopes project tabs, shares login state, confines files and survives session close", { skip: !chromium ? "set FLOQ_TEST_CHROMIUM to a runnable headless shell" : false, timeout: 120_000 }, async (t) => {
+test("one owner shares login state across two agents, refuses a second user, and isolates agent tab state", { skip: !chromium ? "set FLOQ_TEST_CHROMIUM to a runnable headless shell" : false, timeout: 120_000 }, async (t) => {
   const home = mkdtempSync(join(tmpdir(), "floq-browser-mcp-isolation-"));
   const privateTmp = join(home, "tmp");
   mkdirSync(privateTmp);
@@ -83,7 +83,7 @@ test("shared MCP endpoint scopes project tabs, shares login state, confines file
   const browser = {
     ensure: async (_userId: string, options: { agentId?: string }) => ({ wsEndpoint: `ws://127.0.0.1:${daemonPort}/devtools/browser?agent=${options.agentId}`, token: agentToken(daemonToken, options.agentId!) }),
   };
-  const service = new BrowserMcpService(shards as never, browser as never, 60_000, async (_user, agent) => rootFor.get(agent) ?? null, workerPath);
+  const service = new BrowserMcpService(shards as never, browser as never, 100, async (_user, agent) => rootFor.get(agent) ?? null, workerPath);
   const tokensServer = createServer(async (req, res) => {
     const token = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ""))?.[1];
     const identity = tokens.get(token ?? "");
@@ -157,6 +157,21 @@ test("shared MCP endpoint scopes project tabs, shares login state, confines file
   assert.match(tabsB.result?.content?.[0]?.text ?? "", /owner=B/);
   assert.doesNotMatch(tabsA.result?.content?.[0]?.text ?? "", /owner=B/);
   assert.doesNotMatch(tabsB.result?.content?.[0]?.text ?? "", /owner=A/);
+  const longCall = call(a, 64, "browser_wait_for", { time: 0.5 });
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  const idleSessionTabs = await call(b, 65, "browser_tabs", { action: "list" });
+  assert.match(idleSessionTabs.result?.content?.[0]?.text ?? "", /owner=B/, "worker remains alive during a long call and preserves another session's tabs after idle timeout");
+  await longCall;
+
+  for (const scheme of ["file:///etc/passwd", "chrome://settings", "devtools://devtools/bundled/inspector.html"]) {
+    const direct = await call(a, 60, "browser_navigate", { url: scheme });
+    assert.ok(direct.error || (direct.result as { isError?: boolean } | undefined)?.isError, `browser_navigate refused ${scheme}`);
+    const tab = await call(a, 61, "browser_tabs", { action: "new", url: scheme });
+    assert.ok(tab.error || (tab.result as { isError?: boolean } | undefined)?.isError, `browser_tabs new refused ${scheme}`);
+    await call(a, 62, "browser_evaluate", { function: `() => { location.href = ${JSON.stringify(scheme)}; return 'attempted'; }` });
+    const afterScript = await call(a, 63, "browser_tabs", { action: "list" });
+    assert.doesNotMatch(afterScript.result?.content?.[0]?.text ?? "", /(?:file|chrome|devtools):\/\//, `page script did not open ${scheme}`);
+  }
 
   await call(a, 31, "browser_navigate", { url: pageUrl + "?owner=A2" });
   const bAfterANavigation = await call(b, 32, "browser_tabs", { action: "list" });

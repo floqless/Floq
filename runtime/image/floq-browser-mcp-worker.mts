@@ -9,12 +9,13 @@ import { pathToFileURL } from "node:url";
 
 const require = createRequire("/opt/floq/playwright-mcp/package.json");
 const playwrightMcp = require("@playwright/mcp") as { createConnection(config: unknown, contextGetter: () => Promise<unknown>): Promise<{ connect(transport: unknown): Promise<void>; close(): Promise<void> }> };
-const playwright = require("playwright-core") as { chromium: { connectOverCDP(endpoint: string, options: { headers: Record<string, string> }): Promise<{ contexts(): Array<unknown>; close(): Promise<void> }> } };
+const playwright = require("playwright-core") as { chromium: { connectOverCDP(endpoint: string, options: { headers: Record<string, string> }): Promise<{ contexts(): Array<unknown>; isConnected(): boolean; close(): Promise<void> }> } };
 
 interface Request {
   id: string;
-  op: "call" | "close";
+  op: "call" | "close" | "cancel";
   mcpSessionId: string;
+  requestId?: string;
   agentSessionId?: string;
   endpoint?: string;
   token?: string;
@@ -37,15 +38,24 @@ interface McpSession {
   transport: InternalTransport;
   nextRpcId: number;
   pending: Map<string, { resolve(message: Rpc): void; reject(error: Error): void }>;
+  inflight: Map<string, string>;
   endpoint: string;
   token: string;
   workspaceRoot: string;
-  browser?: { contexts(): Array<unknown>; close(): Promise<void> };
+  browser?: { contexts(): Array<unknown>; isConnected(): boolean; close(): Promise<void> };
   context?: unknown;
   initialize?: Promise<void>;
 }
 
 const sessions = new Map<string, McpSession>();
+const creating = new Map<string, Promise<McpSession>>();
+const ALLOWED_TOOL_NAMES = new Set([
+  "browser_close", "browser_resize", "browser_console_messages", "browser_handle_dialog", "browser_emulate_media",
+  "browser_evaluate", "browser_file_upload", "browser_drop", "browser_find", "browser_fill_form", "browser_press_key",
+  "browser_type", "browser_navigate", "browser_navigate_back", "browser_network_requests", "browser_network_request",
+  "browser_take_screenshot", "browser_snapshot", "browser_click", "browser_drag", "browser_hover", "browser_select_option",
+  "browser_tabs", "browser_wait_for",
+]);
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const reply = (id: string, value: Omit<{ id: string; message?: Rpc; error?: string }, "id">) => process.stdout.write(JSON.stringify({ id, ...value }) + "\n");
 
@@ -68,11 +78,12 @@ function localTransport(session: McpSession): InternalTransport {
   };
 }
 
-function rpc(session: McpSession, method: string, params?: unknown): Promise<Rpc> {
+function rpc(session: McpSession, method: string, params?: unknown, callerId?: string): Promise<Rpc> {
   const id = String(++session.nextRpcId);
+  if (callerId) session.inflight.set(callerId, id);
   const response = new Promise<Rpc>((resolve, reject) => session.pending.set(id, { resolve, reject }));
   session.transport.receive({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
-  return response;
+  return callerId ? response.finally(() => session.inflight.delete(callerId)) : response;
 }
 
 async function makeSession(request: Request): Promise<McpSession> {
@@ -84,6 +95,7 @@ async function makeSession(request: Request): Promise<McpSession> {
     transport: undefined as unknown as InternalTransport,
     nextRpcId: 0,
     pending: new Map<string, { resolve(message: Rpc): void; reject(error: Error): void }>(),
+    inflight: new Map<string, string>(),
     endpoint: request.endpoint!,
     token: request.token!,
     workspaceRoot: request.workspaceRoot!,
@@ -94,7 +106,8 @@ async function makeSession(request: Request): Promise<McpSession> {
   state.server = await playwrightMcp.createConnection({ browser: { browserName: "chromium", cdpEndpoint: state.endpoint, cdpHeaders: { Authorization: "Bearer " + state.token } }, outputDir, imageResponses: "omit" }, async () => {
     if (!state.context) {
       state.browser = await playwright.chromium.connectOverCDP(state.endpoint, { headers: { Authorization: "Bearer " + state.token } });
-      state.context = state.browser.contexts()[0];
+      const browser = state.browser;
+      state.context = browser.contexts()[0];
       if (!state.context) throw new Error("Persistent browser context is unavailable");
     }
     return state.context;
@@ -108,11 +121,14 @@ async function makeSession(request: Request): Promise<McpSession> {
   return state;
 }
 
-async function closeSession(id: string): Promise<void> {
+async function closeSession(id: string, closePages = true): Promise<void> {
+  await creating.get(id)?.catch(() => undefined);
   const session = sessions.get(id);
   if (!session) return;
   sessions.delete(id);
-  await Promise.all((session.browser?.contexts()[0] as { pages?(): Array<{ close(): Promise<void> }> } | undefined)?.pages?.().map((page) => page.close().catch(() => undefined)) ?? []);
+  if (closePages && session.browser?.isConnected()) {
+    await Promise.all((session.browser.contexts()[0] as { pages?(): Array<{ close(): Promise<void> }> } | undefined)?.pages?.().map((page) => page.close().catch(() => undefined)) ?? []);
+  }
   await session.server.close().catch(() => undefined);
   // Browser.close disconnects a connectOverCDP client; the daemon and persistent context remain running.
   await session.browser?.close().catch(() => undefined);
@@ -127,16 +143,31 @@ input.on("line", (line) => {
       reply(request.id, {});
       return;
     }
+    if (request.op === "cancel") {
+      const session = sessions.get(request.mcpSessionId);
+      const requestId = request.requestId ? session?.inflight.get(request.requestId) : undefined;
+      if (session && requestId) session.transport.receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId, reason: "caller cancelled" } });
+      return;
+    }
     try {
+      if (!ALLOWED_TOOL_NAMES.has(request.name ?? "")) throw new Error("Browser tool is not allowed");
       let session = sessions.get(request.mcpSessionId);
+      if (session && ((request.endpoint && session.endpoint !== request.endpoint) || (request.token && session.token !== request.token) || (request.workspaceRoot && session.workspaceRoot !== request.workspaceRoot) || !session.browser?.isConnected())) {
+        await closeSession(request.mcpSessionId, false);
+        session = undefined;
+      }
       if (!session) {
-        if (!request.endpoint || !request.token) throw new Error("Browser connection is unavailable");
-        session = await makeSession(request);
+        if (!request.endpoint || !request.token || !request.workspaceRoot) throw new Error("Browser connection is unavailable");
+        let create = creating.get(request.mcpSessionId);
+        if (!create) {
+          create = makeSession(request);
+          creating.set(request.mcpSessionId, create);
+          void create.finally(() => { if (creating.get(request.mcpSessionId) === create) creating.delete(request.mcpSessionId); }).catch(() => undefined);
+        }
+        session = await create;
         sessions.set(request.mcpSessionId, session);
       }
-      if (request.endpoint) session.endpoint = request.endpoint;
-      if (request.token) session.token = request.token;
-      const message = await rpc(session, "tools/call", { name: request.name, arguments: request.arguments ?? {} });
+      const message = await rpc(session, "tools/call", { name: request.name, arguments: request.arguments ?? {} }, request.id);
       reply(request.id, { message });
     } catch (error) {
       reply(request.id, { error: error instanceof Error ? error.message.slice(0, 300) : "Browser worker failed" });

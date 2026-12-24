@@ -589,31 +589,6 @@ export const PLAYWRIGHT_MCP_TOOLS: Array<Record<string, unknown>> = [
     }
   },
   {
-    "name": "browser_run_code_unsafe",
-    "description": "Run a Playwright code snippet. Unsafe: executes arbitrary JavaScript in the Playwright server process and is RCE-equivalent.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "code": {
-          "description": "A JavaScript function containing Playwright code to execute. It will be invoked with a single argument, page, which you can use for any page interaction. For example: `async (page) => { await page.getByRole('button', { name: 'Submit' }).click(); return await page.title(); }`",
-          "type": "string"
-        },
-        "filename": {
-          "description": "Load code from the specified file. Relative file names are resolved against the workspace root. If both code and filename are provided, code will be ignored.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "title": "Run Playwright code (unsafe)",
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "openWorldHint": true
-    }
-  },
-  {
     "name": "browser_take_screenshot",
     "description": "Take a screenshot of the current page. You can't perform actions based on the screenshot, use browser_snapshot for actions.",
     "inputSchema": {
