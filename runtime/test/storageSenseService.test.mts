@@ -62,10 +62,27 @@ test("Storage Sense preview lists only stale removed CLI homes and cache entries
     const config = restrictConfig(DEFAULT_CONFIG, ["agentCache", "removedHomes"]);
     const r = (await f.svc.run("u", config, { dryRun: true, trigger: "manual", now: FUTURE }))!;
     assert.ok(r.entries.some((e) => e.category === "agentCache" && e.label.includes(A) && e.action === "would-remove"));
+    assert.ok(r.entries.some((e) => e.category === "agentCache" && e.label.includes(B) && e.reason === "agent_live"));
     assert.ok(r.entries.some((e) => e.category === "removedHomes" && e.label.includes(A) && e.action === "would-remove"));
     assert.ok(r.entries.some((e) => e.category === "removedHomes" && e.label.includes(B) && e.reason === "agent_live"));
     assert.equal(existsSync(stale), true, "planning does not remove files");
     assert.equal(existsSync(join(f.home, "Artifacts")), false, "Artifacts are not scanned");
+  } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test("Storage Sense cleans the shared CLI cache only when no agent session is active", async () => {
+  const f = fixture();
+  try {
+    const stale = join(f.home, ".floq/codex-shared/cache/remote_plugin_catalog");
+    mkdirSync(stale, { recursive: true }); writeFileSync(join(stale, "catalog"), "shared");
+    utimesSync(stale, new Date(1), new Date(1));
+    const config = restrictConfig(DEFAULT_CONFIG, ["agentCache"]);
+    f.sessions.push({ id: A, workspaceId: null, state: "running", lastActiveMs: Date.now() });
+    const active = (await f.svc.run("u", config, { dryRun: true, trigger: "manual", now: FUTURE }))!;
+    assert.equal(find(active, "remote_plugin_catalog")!.reason, "agent_live");
+    f.sessions.length = 0;
+    const inactive = (await f.svc.run("u", config, { dryRun: true, trigger: "manual", now: FUTURE }))!;
+    assert.equal(find(inactive, "remote_plugin_catalog")!.action, "would-remove");
   } finally { rmSync(f.home, { recursive: true, force: true }); }
 });
 

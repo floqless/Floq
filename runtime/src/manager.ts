@@ -2025,7 +2025,7 @@ export class SessionManager {
       const codexHome = this.shards.driver.hostPath(handle, codexHomeRel(row.id));
       mkdirOwned(handle.mountPath, codexHome, handle.uid);
       mkdirOwned(handle.mountPath, this.shards.driver.hostPath(handle, ".floq/codex-shared/cache"), handle.uid, 0o700);
-      linkSharedCliCache(handle.mountPath, codexHomeRel(row.id), ".floq/codex-shared");
+      linkSharedCliCache(handle.mountPath, codexHomeRel(row.id), ".floq/codex-shared", { migrateExisting: !this.live.get(row.id)?.isAlive });
       this.shards.seed(codexHome, ".codex", handle.uid, await loadRemovedSkills(this.pool, row.user_id).catch(() => null), handle.mountPath);
       this.syncGlobalCodexMcp(handle, codexHome);
       try {
@@ -2060,7 +2060,7 @@ export class SessionManager {
       const dir = this.shards.driver.hostPath(handle, rel);
       mkdirOwned(handle.mountPath, dir, handle.uid);
       mkdirOwned(handle.mountPath, this.shards.driver.hostPath(handle, ".floq/opencode-shared/cache"), handle.uid, 0o700);
-      linkSharedCliCache(handle.mountPath, rel, ".floq/opencode-shared");
+      linkSharedCliCache(handle.mountPath, rel, ".floq/opencode-shared", { migrateExisting: !this.live.get(row.id)?.isAlive });
       env.OPENCODE_DB = home + "/opencode.db";
       env.OPENCODE_CONFIG_DIR = home + "/config";
       let instructions: string | null = null;

@@ -127,6 +127,7 @@ test("orphan comparison: files not in the branch tree or with another size are u
 test("config: new categories have defaults, clamp, and restrictConfig switches the others off", () => {
   const { config } = effectiveConfig({});
   assert.deepEqual([config.historyDays, config.checkpointDays, config.cacheMaxMB, config.orphanDays, config.tmpDays], [60, 30, 2048, 14, 3]);
+  assert.deepEqual([config.removedHomesDays, config.removedHomesLargeDays, config.removedHomesMaxMB], [30, 7, 512]);
   assert.equal(effectiveConfig({ historyDays: -5, cacheMaxMB: "x" }).config.historyDays, 0);
   assert.equal(effectiveConfig({ cacheMaxMB: 512 }).config.cacheMaxMB, 512);
   const only = restrictConfig(config, ["history"]);

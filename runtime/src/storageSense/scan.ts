@@ -392,6 +392,17 @@ async function scanAgentCaches(ctx: ScanContext, out: FsCandidate[]): Promise<vo
         out.push(await candidate(ctx, "agentCache", path, dir!.device, sessionOf(ctx.sessions, id)));
       }
     }
+    const sharedRel = `.floq/${provider}-shared/cache`;
+    const shared = await children(ctx.home, sharedRel);
+    const anySessionLive = [...ctx.sessions.values()].some((session) => session.live);
+    const session: NonNullable<FsCandidate["session"]> = anySessionLive
+      ? { state: "live", lastActiveMs: Math.max(0, ...[...ctx.sessions.values()].filter((s) => s.live).map((s) => s.lastActiveMs)) }
+      : { state: "missing", lastActiveMs: null };
+    for (const name of shared?.names ?? []) {
+      const path = `${sharedRel}/${name}`;
+      if (!isCliCacheName(name) || !wants(ctx, path)) continue;
+      out.push(await candidate(ctx, "agentCache", path, shared!.device, session));
+    }
   }
 }
 

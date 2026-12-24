@@ -85,6 +85,16 @@ test("agent CLI cache and removed home paths are narrowly allowed and only remov
   assert.equal(decideFs(home, DEFAULT_CONFIG, NOW).action, "remove");
   assert.equal(decideFs({ ...home, session: { state: "ended", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_exists");
 });
+test("large homes of removed agents use a shorter age limit; small and still-existing homes keep the longer grace", () => {
+  const now = 200 * DAY_MS;
+  const home: FsCandidate = {
+    category: "removedHomes", path: `.floq/opencode/${ID}`, isSymlink: false, isDirectory: true, sameDevice: true,
+    newestMs: now - 10 * DAY_MS, hasLock: false, bytes: 600 * 1024 ** 2, session: { state: "missing", lastActiveMs: now - 10 * DAY_MS },
+  };
+  assert.equal(decideFs(home, DEFAULT_CONFIG, now).action, "remove");
+  assert.equal(decideFs({ ...home, bytes: 400 * 1024 ** 2 }, DEFAULT_CONFIG, now).reason, "too_recent");
+  assert.equal(decideFs({ ...home, session: { state: "ended", lastActiveMs: now - 100 * DAY_MS } }, DEFAULT_CONFIG, now).reason, "agent_exists");
+});
 test("fs: other device, incomplete walk, lock file and recent use are kept", () => {
   assert.equal(decideFs(fsc({ sameDevice: false }), DEFAULT_CONFIG, NOW).reason, "other_device");
   assert.equal(decideFs(fsc({ newestMs: null }), DEFAULT_CONFIG, NOW).reason, "walk_incomplete");

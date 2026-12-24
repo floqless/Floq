@@ -40,11 +40,15 @@ export interface StorageSenseConfig {
   idleCheckoutDays: number;
   agentCacheDays: number;
   removedHomesDays: number;
+  /** Large homes of removed agents use this shorter age before cleanup. */
+  removedHomesLargeDays: number;
+  /** Per-home size threshold (MiB) for the shorter removed-home age. 0 disables the size trigger. */
+  removedHomesMaxMB: number;
   /** Run an extra cleanup when the home's free space drops below this percentage (0 = never). */
   lowSpacePercent: number;
 }
 
-export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 60, tmpDays: 3, historyDays: 60, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, idleCheckoutDays: 0, agentCacheDays: 3, removedHomesDays: 30, lowSpacePercent: 15 };
+export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 60, tmpDays: 3, historyDays: 60, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, idleCheckoutDays: 0, agentCacheDays: 3, removedHomesDays: 30, removedHomesLargeDays: 7, removedHomesMaxMB: 512, lowSpacePercent: 15 };
 
 export type ReasonCode =
   | "eligible"
@@ -163,7 +167,7 @@ const ALLOWED_FS: Record<FsCandidate["category"], RegExp> = {
   // Generated, re-downloadable Gradle folders: versioned/generation folders under caches/, old daemon folders and old wrapper distributions.
   gradle: /^\.gradle\/(caches\/(transforms-\d+|jars-\d+|build-cache-\d+|\d+\.\d+(\.\d+)?(-[A-Za-z0-9.]+)?)|daemon\/\d+\.\d+(\.\d+)?(-[A-Za-z0-9.]+)?|wrapper\/dists\/gradle-[A-Za-z0-9.-]+)$/,
   idleCheckout: /^(\.floq\/projects|\.floq\/worktrees|workspace)\/[^/]+(?:\/[^/]+)*\/(?:node_modules|\.next|\.turbo|dist|target)$/,
-  agentCache: new RegExp(`^\\.floq/(?:codex|opencode)/${UUID}/cache(?:/(?:remote_plugin_catalog|codex_apps_tools|models_cache\\.json|[^/]+))?$`, "i"),
+  agentCache: new RegExp(`^\\.floq/(?:(?:codex|opencode)/${UUID}|(?:codex|opencode)-shared)/cache(?:/(?:remote_plugin_catalog|codex_apps_tools|models_cache\\.json|[^/]+))?$`, "i"),
   removedHomes: new RegExp(`^\\.floq/(?:codex|opencode)/${UUID}$`, "i"),
 };
 
@@ -233,7 +237,10 @@ export function decideBranch(c: BranchCandidate, config: StorageSenseConfig, now
 }
 
 export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number): Decision<FsCandidate> {
-  const limit = threshold(config, c.category);
+  const regularLimit = threshold(config, c.category);
+  if (!regularLimit) return keep(c, c.path, "disabled", "This category is off", false, c.bytes);
+  const largeRemovedHome = c.category === "removedHomes" && config.removedHomesLargeDays > 0 && config.removedHomesMaxMB > 0 && c.bytes > config.removedHomesMaxMB * 1024 * 1024;
+  const limit = largeRemovedHome ? config.removedHomesLargeDays * DAY_MS : regularLimit;
   if (!limit) return keep(c, c.path, "disabled", "This category is off", false, c.bytes);
   if (!isAllowedFsPath(c.category, c.path)) return keep(c, c.path, "protected_path", "Outside the locations Storage Sense may clean", false, c.bytes);
   if (c.isSymlink) return keep(c, c.path, "symlink", "Symbolic links are never followed or removed");
@@ -257,7 +264,7 @@ export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number
   if (now - idleSince < limit) return keep(c, c.path, "too_recent", `Used ${days(now - idleSince)} days ago (threshold ${days(limit)})`, false, c.bytes);
   if (c.category === "gradle") return remove(c, c.path, "Generated Gradle data, not the newest of its kind (re-created on demand)", c.bytes);
   if (c.category === "idleCheckout") return remove(c, c.path, "Dependencies or build output in an idle checkout (re-created on demand)", c.bytes);
-  return remove(c, c.path, c.category === "build" ? "Build output (rebuilt on the next build)" : c.category === "history" ? (c.session?.state === "ended" ? "Saved history of an ended session" : "Saved history of a session that no longer exists") : c.category === "checkpoint" ? (c.staleGeneration ? "Superseded checkpoint generation (the newest is kept)" : "Checkpoint of a session that no longer exists") : c.session ? "Scratch data of an ended session" : "Unused", c.bytes);
+  return remove(c, c.path, c.category === "removedHomes" && largeRemovedHome ? `Removed agent home exceeds ${config.removedHomesMaxMB} MiB; past the ${config.removedHomesLargeDays}-day inactive grace` : c.category === "build" ? "Build output (rebuilt on the next build)" : c.category === "history" ? (c.session?.state === "ended" ? "Saved history of an ended session" : "Saved history of a session that no longer exists") : c.category === "checkpoint" ? (c.staleGeneration ? "Superseded checkpoint generation (the newest is kept)" : "Checkpoint of a session that no longer exists") : c.session ? "Scratch data of an ended session" : "Unused", c.bytes);
 }
 
 /** Where one package cache stands against the shared cap. Pure: the executor removes only what is "remove". */

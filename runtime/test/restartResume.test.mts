@@ -246,6 +246,26 @@ test("prepareTmp creates <home>/.floq/tmp as sticky 1777 and prunes unused entri
   }
 });
 
+test("persistent tmp enforces a byte cap by pruning oldest entries while the shard is inactive", async () => {
+  const { pruneHomeEntriesAsync } = await import("../dist/shard.js");
+  const home = mkdtempSync(join(tmpdir(), "floq-tmp-cap-"));
+  const dir = join(home, ".floq/tmp");
+  try {
+    mkdirSync(join(dir, "older"), { recursive: true });
+    mkdirSync(join(dir, "newer"), { recursive: true });
+    writeFileSync(join(dir, "older/data"), "12");
+    writeFileSync(join(dir, "newer/data"), "34");
+    const now = Date.now();
+    const older = new Date(now - 20_000), newer = new Date(now - 10_000);
+    utimesSync(join(dir, "older/data"), older, older); utimesSync(join(dir, "older"), older, older);
+    utimesSync(join(dir, "newer/data"), newer, newer); utimesSync(join(dir, "newer"), newer, newer);
+    const removed = await pruneHomeEntriesAsync(home, dir, Number.MAX_SAFE_INTEGER, now, 3);
+    assert.equal(removed, 1);
+    assert.equal(existsSync(join(dir, "older")), false);
+    assert.equal(existsSync(join(dir, "newer")), true);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("reconcile marks rows left 'running' by a killed process as resume-on-boot AND interrupted", async () => {
   const { ShardService } = await import("../dist/shards.js");
   const queries: string[] = [];
