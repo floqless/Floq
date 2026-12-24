@@ -32,8 +32,9 @@ jobs:
         run: docker image inspect --format '{{json .Config}}' floq-wsl | node runtime/wsl/check-env-parity.mjs runtime/wsl/etc/runtime.env
 
       - name: Export, boot and check
+        shell: bash
         run: |
           set -o pipefail
           docker image inspect --format 'image bytes unpacked: {{.Size}}' floq-wsl | tee -a "$GITHUB_STEP_SUMMARY"
           sh runtime/wsl/test/boot.sh floq-wsl 2>&1 | tee boot.log
-          { echo '```'; sed -n '/^rootfs bytes/p; /^## Root filesystem/,$p' boot.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; sed -n '/^PASS\|^FAIL/p; /^rootfs /p; /^## Root filesystem/,$p' boot.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
