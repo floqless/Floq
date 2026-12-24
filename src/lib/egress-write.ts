@@ -7,34 +7,56 @@ export interface RouteSettings { agentBrowserEgress?: Mode; /** Raised by every 
 const uncertain = (error: unknown) => { const status = (error as { status?: number } | null)?.status; return !status || status === 408 || status >= 500; };
 
 /**
- * Turning the connection on names the revision the user saw when they chose it; the runtime refuses it when a stop was saved since, however
- * late it arrives. A stop needs none. `read` asks the runtime again after a failure, because a request without an answer may still have landed.
+ * Turning the connection on names the revision the user saw when they clicked; the runtime refuses it when a stop was saved since, however
+ * late it arrives. A stop needs none. While a stop of this window is unanswered, a start is refused. If settings have not answered yet, a
+ * start is refused (unknown is not legacy). After an uncertain error (timeout, network), never claim this command landed: refresh and report
+ * what the runtime shows now.
  */
+export interface RouteWriterState { known: boolean; revision: number | undefined; stopping: boolean }
+
 export function createRouteWriter<S extends RouteSettings, P extends RouteSettings>(send: (patch: P) => Promise<S>, read: () => Promise<S>) {
+  let known = false;
   let seen: number | undefined;
-  /** A stop from this window that has no answer yet: a choice made after it follows the revision it will bring. */
-  let stopping: Promise<number | undefined> | null = null;
-  const note = (settings: S): S => { seen = settings.agentBrowserEgressRevision; return settings; };
+  let inFlightStops = 0;
+  const note = (settings: S): S => {
+    known = true;
+    const rev = settings.agentBrowserEgressRevision;
+    if (typeof rev === "number") seen = seen === undefined ? rev : Math.max(seen, rev);
+    else if (seen === undefined) seen = undefined;
+    return settings;
+  };
   return {
     note,
+    state: (): RouteWriterState => ({ known, revision: seen, stopping: inFlightStops > 0 }),
     /** Call at the click. `queue` runs the save when it is its turn. */
     write(patch: P, queue: (task: () => Promise<S>) => Promise<S>): Promise<S> {
-      const before = seen, after = stopping, stop = patch.agentBrowserEgress === "server";
+      const stop = patch.agentBrowserEgress === "server";
+      const hasExplicit = Object.prototype.hasOwnProperty.call(patch, "agentBrowserEgressRevision");
+      let captured: number | undefined;
+      if (!stop) {
+        if (inFlightStops > 0) return Promise.reject(new Error("Still stopping. Try again in a moment."));
+        if (hasExplicit) captured = patch.agentBrowserEgressRevision;
+        else if (!known) {
+          void read().then(note, () => undefined);
+          return Promise.reject(new Error("Could not check the current setting. Try again."));
+        } else captured = seen;
+      }
+      if (stop) inFlightStops++;
       const saved = queue(async () => {
-        const revision = (await after) ?? before;
-        try { return note(await send(stop || revision === undefined ? patch : { ...patch, agentBrowserEgressRevision: revision })); }
+        const outgoing: P = { ...patch };
+        if (stop || captured === undefined) delete outgoing.agentBrowserEgressRevision;
+        else outgoing.agentBrowserEgressRevision = captured;
+        try { return note(await send(outgoing)); }
         catch (error) {
           const now = await read().then(note, () => null);
-          if (!now || !uncertain(error) || now.agentBrowserEgress !== patch.agentBrowserEgress) throw error;
-          const got = now.agentBrowserEgressRevision;
-          // A runtime without revisions can only say what is set now.
-          if (got !== undefined && (revision === undefined || (stop ? got <= revision : got !== revision))) throw error;
-          return now;
+          if (!uncertain(error)) throw error;
+          if (now?.agentBrowserEgress === "server") throw new Error("The server's connection is in use");
+          throw new Error("Not confirmed");
         }
       });
       if (stop) {
-        const mine = stopping = saved.then((s) => s.agentBrowserEgressRevision, () => undefined);
-        void mine.then(() => { if (stopping === mine) stopping = null; });
+        const done = () => { inFlightStops = Math.max(0, inFlightStops - 1); };
+        void saved.then(done, done);
       }
       return saved;
     },

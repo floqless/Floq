@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { createLatestPoll } from "../src/lib/latest-poll.ts";
+import { createRouteWriter } from "../src/lib/egress-write.ts";
 import { createSettingsGate, createSettingsSaver } from "../src/lib/settings-save.ts";
 import { nextStandingCheck } from "../src/lib/standing-approvals.ts";
 import { describeWhatsappGrant } from "../src/lib/whatsapp-grant.ts";
@@ -68,6 +69,41 @@ test("a stop wins over a start that has not saved yet", async () => {
   const stopped = stopUsingMyConnection(r.client);
   await r.answer(); await Promise.all([started, stopped]);
   assert.equal(r.mode(), "server");
+});
+
+test("start captures the revision at the click, before reading settings, so a concurrent stop wins", async () => {
+  relayFails = false;
+  let row = { agentBrowserEgress: "desktop" as "server" | "desktop" | "desktop-fallback", agentBrowserEgressRevision: 0 };
+  const gate = createSettingsGate<any>();
+  const writer = createRouteWriter<any, any>(async (patch) => {
+    if (patch.agentBrowserEgress === "server") row = { agentBrowserEgress: "server", agentBrowserEgressRevision: row.agentBrowserEgressRevision + 1 };
+    else if (patch.agentBrowserEgressRevision !== undefined && patch.agentBrowserEgressRevision !== row.agentBrowserEgressRevision) throw Object.assign(new Error("stopped since"), { status: 409 });
+    else row = { ...row, agentBrowserEgress: patch.agentBrowserEgress };
+    return { ...row };
+  }, async () => ({ ...row }));
+  const client = {
+    routeState: () => writer.state(),
+    settings: () => gate.read(async () => writer.note({ ...row })),
+    updateSettings: (patch: any) => writer.write(patch, (task) => gate.write(task)),
+  } as never as Parameters<typeof startUsingMyConnection>[0];
+
+  // Before any settings answer: unknown is not legacy -> refused.
+  await assert.rejects(startUsingMyConnection(client), /Could not check the current setting\. Try again\./);
+  await new Promise(setImmediate);
+
+  // Now A has seen rev 0. Hold A's Start settings GET while B commits Stop (rev 1).
+  let unblockGet!: () => void;
+  const heldGet = new Promise<void>((r) => { unblockGet = r; });
+  const aClient = {
+    ...client,
+    settings: () => gate.read(async () => { await heldGet; return writer.note({ ...row }); }),
+  } as never as Parameters<typeof startUsingMyConnection>[0];
+  const start = assert.rejects(startUsingMyConnection(aClient), /stopped since/);
+  // B's Stop commits at rev 1 while A's settings GET is in flight.
+  row = { agentBrowserEgress: "server", agentBrowserEgressRevision: 1 };
+  unblockGet();
+  await start;
+  assert.equal(row.agentBrowserEgress, "server", "A must send rev 0 captured at click, not rev 1 from held GET");
 });
 
 test("a stop whose route could not be read stays in the list", () => {

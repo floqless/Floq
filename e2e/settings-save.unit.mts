@@ -112,25 +112,40 @@ test("a start that arrives after a stop from another window is refused", async (
 test("a start that timed out cannot land after the stop that followed it", async () => {
   const { a, mode } = windows();
   a.net.timeout = true;
-  await assert.rejects(a.set("desktop"), /too slow/);
+  await assert.rejects(a.set("desktop"), /The server's connection is in use/);
   await a.set("server"); a.net.late!();
   assert.equal(mode(), "server");
 });
 
-test("a start chosen after a stop of the same window is taken, also while that stop is on its way", async () => {
-  const { a, mode } = windows();
-  await Promise.all([a.set("server"), a.set("desktop")]);
-  assert.equal(mode(), "desktop");
+test("a start chosen while a stop of the same window is unanswered is refused", async () => {
+  const { a, b, mode } = windows(); let go = () => undefined as void;
+  a.net.hold = new Promise<void>((r) => { go = r; });
+  const stop = a.set("server");
+  await assert.rejects(a.set("desktop"), /Still stopping\. Try again in a moment\./);
+  await b.set("server");
+  go(); await stop;
+  assert.equal(mode(), "server");
 });
 
-test("a save without an answer is judged by what the runtime has", async () => {
+test("unknown revision is not legacy: refuse start before settings have answered", async () => {
+  let reads = 0;
+  const writer = createRouteWriter<any, any>(async () => { throw new Error("should not send"); }, async () => { reads++; return { agentBrowserEgress: "server", agentBrowserEgressRevision: 0 }; });
+  await assert.rejects(writer.write({ agentBrowserEgress: "desktop" }, (t) => t()), /Could not check the current setting\. Try again\./);
+  await new Promise(setImmediate);
+  assert.equal(reads, 1, "refreshes in the background");
+});
+
+test("a save without an answer never claims this command landed, and reports what the runtime shows now", async () => {
   const { a, b, mode } = windows();
-  a.net.timeout = true; await assert.rejects(a.set("server"), /too slow/, "off before, but this stop was not saved");
+  a.net.timeout = true; await assert.rejects(a.set("server"), /The server's connection is in use/);
   await b.set("desktop"); assert.equal(mode(), "desktop");
   const row = { agentBrowserEgress: "desktop" as string, agentBrowserEgressRevision: 4 };
-  const writer = createRouteWriter<any, any>(async () => { Object.assign(row, { agentBrowserEgress: "server", agentBrowserEgressRevision: 5 }); throw Object.assign(new Error("answer lost"), { status: 0 }); }, async () => row);
-  writer.note({ ...row });
-  assert.equal((await writer.write({ agentBrowserEgress: "server" }, (task) => task())).agentBrowserEgress, "server", "it was saved, only the answer was lost");
+  const serverNow = createRouteWriter<any, any>(async () => { Object.assign(row, { agentBrowserEgress: "server", agentBrowserEgressRevision: 5 }); throw Object.assign(new Error("answer lost"), { status: 0 }); }, async () => row);
+  serverNow.note({ ...row });
+  await assert.rejects(serverNow.write({ agentBrowserEgress: "server" }, (task) => task()), /The server's connection is in use/);
+  const stillDesktop = createRouteWriter<any, any>(async () => { throw Object.assign(new Error("answer lost"), { status: 0 }); }, async () => ({ agentBrowserEgress: "desktop", agentBrowserEgressRevision: 4 }));
+  stillDesktop.note({ agentBrowserEgress: "desktop", agentBrowserEgressRevision: 4 });
+  await assert.rejects(stillDesktop.write({ agentBrowserEgress: "server" }, (task) => task()), /Not confirmed/);
 });
 
 test("a failed save does not block reads", async () => {

@@ -203,13 +203,21 @@ export async function stopUsingMyConnection(client: RuntimeClient): Promise<void
 export async function startUsingMyConnection(client: RuntimeClient): Promise<void> {
   if (!egressSupported()) throw new Error("Available in the desktop app");
   const mine = ++choices;
+  // Capture the last seen revision synchronously at the click, before any await.
+  const routeState = typeof client.routeState === "function" ? client.routeState() : undefined;
+  if (routeState?.stopping) throw new Error("Still stopping. Try again in a moment.");
+  if (routeState && !routeState.known) {
+    void client.settings().catch(() => undefined);
+    throw new Error("Could not check the current setting. Try again.");
+  }
   const current = await client.settings().then((s) => s.agentBrowserEgress, () => undefined);
   if (mine !== choices) throw new Error("It was stopped in the meantime.");
   const mode: BrowserEgressMode = current === "desktop-fallback" ? "desktop-fallback" : "desktop";
   set({ ...state, stopAsked: false });
   setEgressHere(true);
+  const patch = routeState ? { agentBrowserEgress: mode, agentBrowserEgressRevision: routeState.revision } : { agentBrowserEgress: mode };
   try {
-    await client.updateSettings({ agentBrowserEgress: mode });
+    await client.updateSettings(patch);
   } catch (error) { setEgressHere(false); showSavedRoute(client); throw error; }
   if (mine !== choices) throw new Error("It was stopped in the meantime.");
   window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode }));

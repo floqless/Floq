@@ -190,15 +190,44 @@ function egressStore() {
     async query(sql: string, values: unknown[] = []) {
       if (sql.startsWith("SELECT * FROM user_settings")) return { rows: [{ ...row }] };
       if (sql.startsWith("SELECT login") || sql.startsWith("INSERT INTO user_settings")) return { rows: [] };
-      const where = /AND agent_browser_egress_revision = \$(\d+)$/.exec(sql);
+      const where = /AND agent_browser_egress_revision = \$(\d+)(?:\s|$)/.exec(sql);
       if (where && row.agent_browser_egress_revision !== values[Number(where[1]) - 1]) return { rows: [], rowCount: 0 };
       for (const [, column, n] of sql.matchAll(/(\w+) = \$(\d+)(?=,| WHERE)/g)) row[column!] = values[Number(n) - 1];
       if (sql.includes("agent_browser_egress_revision = agent_browser_egress_revision + 1")) row.agent_browser_egress_revision++;
-      return { rows: [], rowCount: 1 };
+      return { rows: [{ agent_browser_egress_revision: row.agent_browser_egress_revision }], rowCount: 1 };
     },
   } as never as pg.Pool;
   return new SettingsStore(pool, { gitCoauthor: "", encryptionKey: Buffer.alloc(32) } as never);
 }
+
+test("settings: a stop returns the revision from UPDATE RETURNING even if another stop lands before get()", async () => {
+  const row: Record<string, any> = { user_id: "u1", agent_browser_egress: "desktop", agent_browser_egress_revision: 0 };
+  let firstSelectAfterUpdate = true;
+  const pool = {
+    async query(sql: string, values: unknown[] = []) {
+      if (sql.startsWith("SELECT * FROM user_settings")) {
+        if (firstSelectAfterUpdate && row.agent_browser_egress_revision === 1) {
+          firstSelectAfterUpdate = false;
+          // Simulate another window's Stop committing between UPDATE RETURNING and get().
+          row.agent_browser_egress_revision = 2;
+        }
+        return { rows: [{ ...row }] };
+      }
+      if (sql.startsWith("SELECT login")) return { rows: [] };
+      if (sql.startsWith("INSERT INTO user_settings")) return { rows: [] };
+      if (sql.startsWith("UPDATE user_settings")) {
+        row.agent_browser_egress = values[1];
+        row.agent_browser_egress_revision = 1;
+        return { rows: [{ agent_browser_egress_revision: 1 }], rowCount: 1 };
+      }
+      throw new Error("unexpected query " + sql);
+    },
+  } as never as pg.Pool;
+  const store = new SettingsStore(pool, { gitCoauthor: "", encryptionKey: Buffer.alloc(32) } as never);
+  const res = await store.update("u1", { agentBrowserEgress: "server" });
+  assert.equal(res.agentBrowserEgressRevision, 1, "must return rev 1 from RETURNING, not rev 2 from later get()");
+  assert.equal((await store.get("u1")).agentBrowserEgressRevision, 2);
+});
 
 test("settings: a choice made before a stop cannot be saved after it", async () => {
   const store = egressStore();

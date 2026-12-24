@@ -1083,6 +1083,9 @@ export class RuntimeClient {
     return this.settingsGate.write(() => this.patchSettings(patch));
   }
 
+  /** Last known egress revision and whether a stop from this window is still unanswered. */
+  routeState() { return this.route.state(); }
+
   async skills(): Promise<{ skills: Array<{ name: string; description: string; source: "home" | "bundled"; provider: "claude" | "codex"; location: string }>; homeScanned: boolean }> {
     return this.call("GET", "/v1/skills");
   }

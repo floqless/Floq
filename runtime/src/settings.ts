@@ -287,6 +287,7 @@ export class SettingsStore {
       push("git_email", email);
     }
 
+    let updatedEgressRevision: number | undefined;
     if (sets.length > 0) {
       sets.push("updated_at = now()");
       await this.pool.query(
@@ -296,10 +297,15 @@ export class SettingsStore {
       // Compared in the same statement, so no stop can come in between.
       let where = "user_id = $1";
       if (egressSeen !== undefined) { values.push(egressSeen); where += ` AND agent_browser_egress_revision = $${values.length}`; }
-      const { rowCount } = await this.pool.query(`UPDATE user_settings SET ${sets.join(", ")} WHERE ${where}`, values);
+      const { rowCount, rows } = await this.pool.query(
+        `UPDATE user_settings SET ${sets.join(", ")} WHERE ${where} RETURNING agent_browser_egress_revision`,
+        values,
+      );
       if (egressSeen !== undefined && rowCount === 0) throw new HttpError(409, "egress_changed", "Your connection was stopped since. Turn it on again if you still want agents to use it.");
+      if (typeof rows[0]?.agent_browser_egress_revision === "number") updatedEgressRevision = rows[0].agent_browser_egress_revision;
     }
-    return this.get(userId);
+    const result = await this.get(userId);
+    return updatedEgressRevision !== undefined ? { ...result, agentBrowserEgressRevision: updatedEgressRevision } : result;
   }
 
   /** Whether the user's Claude sessions load claude.ai connectors (default true). For manager.launch's promoteUserPlugins({ claudeAiConnectors }). */
