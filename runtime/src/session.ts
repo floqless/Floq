@@ -311,7 +311,35 @@ export class Session {
     };
   }
 
+  private _inputs = 0;
+  private held: string | undefined;
+
+  /** How many times something was typed: unchanged means nothing arrived in between. */
+  get inputCount(): number {
+    return this._inputs;
+  }
+
+  /** The process is about to be stopped by the runtime: keep what is typed from now on for the next one. */
+  holdInput(): void {
+    this.held ??= "";
+  }
+
+  takeHeld(): string {
+    const held = this.held ?? "";
+    if (this.held !== undefined) this.held = "";
+    return held;
+  }
+
+  get hasHeldInput(): boolean {
+    return Boolean(this.held);
+  }
+
   write(data: string): void {
+    if (this.held !== undefined) {
+      if (!isTerminalReport(data) && this.held.length < 65_536) this.held += data;
+      return;
+    }
+    if (!isTerminalReport(data)) this._inputs++;
     if (!this.isAlive || this.disposed) return;
     this._lastActivity = Date.now();
     if (!isTerminalReport(data)) this._lastInputAt = this._lastActivity;

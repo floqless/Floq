@@ -237,7 +237,6 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     // Persisted first (agent_outbox): a target that is asleep or restarting gets the decision on its next ready.
     deliver: (userId, sessionId, text) => orchestrator.deliverApproval(userId, sessionId, text),
   });
-  manager.pendingApprovals = (userId) => approvals.list(userId);
   void approvals.init();
   plugins?.setApprovals(approvals);
   // A pinned memory changed: refresh the wired context of the agents that read it and tell the live ones.
@@ -256,6 +255,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   const memoryOff = () => new HttpError(503, "memory_disabled", "Memory is disabled on this Floq server (set FLOQ_REDIS_URL)");
   const decisions = new Decisions({ pool, deliver: (userId, sessionId, text) => orchestrator.deliverApproval(userId, sessionId, text) });
   const decisionsReady = decisions.init();
+  // Approvals, and questions waiting for the user: the agent that asked is never put to sleep.
+  manager.pendingApprovals = (userId) => [...approvals.list(userId), ...decisions.list(userId).map((decision) => ({ requester: { id: decision.sessionId } }))];
   const notifications = sharedNotifications ?? new Notifications({ pool });
   plugins?.setAttention({ approvals, decisions });
   plugins?.setNotifications(notifications);
@@ -2406,8 +2407,11 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         return send(res, 200, { session });
       }
       if (action === "sleep" && method === "POST") {
-        manager.getLive(match[1], userId);
-        await manager.sleepSession(match[1], "manual");
+        // An agent waiting for memory is not live: sleeping it takes it out of the queue.
+        if (!(await manager.cancelQueued?.(userId, match[1]))) {
+          manager.getLive(match[1], userId);
+          await manager.sleepSession(match[1], "manual");
+        }
         return send(res, 200, { session: await manager.get(match[1], userId) });
       }
       if (action === "ready" && method === "POST") {

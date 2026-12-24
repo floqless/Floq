@@ -110,6 +110,13 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS resume_on_boot BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS interrupted_turn BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS effort TEXT;
+    -- A start waiting for memory (capacity.ts), so it survives a restart. queued_prompt is user content: never logged,
+    -- cleared when the agent starts or the start is cancelled.
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS queued_at TIMESTAMPTZ;
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS queued_by_user BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS queued_fresh BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS queued_prompt TEXT;
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS queued_strict BOOLEAN NOT NULL DEFAULT FALSE;
     -- How an automatic model was chosen (tier, confidence, reason): never task text.
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS model_decision JSONB;
     -- Pointer history: every provider conversation an agent has had; only deleted together with the agent.

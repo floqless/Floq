@@ -23,6 +23,7 @@ function fixture(options: { enabled?: boolean; freeGiB?: number; live?: Array<{ 
     } },
     row: async (id: string) => rows.get(id),
     liveStatus: (s: { id: string }) => statuses.get(s.id),
+    screenStatus: () => "idle",
     readAgentTurn: () => null,
     sleepSession: async (id: string) => { state.slept.push(id); live.delete(id); state.free += GiB; },
   });
@@ -86,12 +87,11 @@ test("resume queues an agent without waking its home, and starts it once when me
   manager.memory.close();
 });
 
-test("sleeping a queued agent takes it out of the queue, and locking the home drops the user's queue", async () => {
+test("cancelling removes a queued start, and locking the home drops the user's queue", async () => {
   const { manager, state, rows } = fixture({ freeGiB: 0.5 });
-  delete manager.sleepSession;
   rows.set("a", { id: "a", user_id: "u", provider: "claude", sleep_reason: null, state: "sleeping", created_at: new Date() });
   await manager.admitStart("u", "a", true, async () => { state.launched.push("a"); });
-  await manager.sleepSession("a", "manual");
+  manager.memory.cancel("a");
   rows.set("b", { ...rows.get("a"), id: "b" });
   await manager.admitStart("u", "b", false, async () => { state.launched.push("b"); });
   manager.memory.cancelUser("u");

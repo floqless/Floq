@@ -18,6 +18,8 @@ export const SETTLE_MS = 60_000;
 export const SAMPLE_MS = 30_000;
 export const QUEUE_MAX = 64;
 export const DRAIN_MS = 5_000;
+/** An agent-made start that waited this long ranks with the person's own, so a stream of those cannot starve it. */
+export const AGE_MS = 2 * 60_000;
 
 export interface MemoryReading {
   /** Bytes an agent could still take; null when it cannot be told. */
@@ -105,7 +107,9 @@ export function measureTrees(rootPids: number[], proc = SYSTEM.proc): number[] {
 
 export interface Hooks {
   /** Put the longest-idle agents to sleep, one at a time, until enough() is true or none may sleep. */
-  makeRoom(userId: string, enough: () => boolean): Promise<unknown>;
+  makeRoom(userId: string, enough: () => boolean, byUser: boolean): Promise<unknown>;
+  /** A start that failed only for now (an awake-agent limit): it keeps its place. */
+  retryable?: (error: unknown) => boolean;
   /** Root process ids of the running agents (not shells, not ones still settling). */
   agentPids(): number[];
   read?: () => MemoryReading;
@@ -121,6 +125,9 @@ export interface QueuedStart {
   /** Asked by the person, not by an agent: goes ahead of agent-made starts. */
   byUser: boolean;
   run(): Promise<unknown>;
+  /** When it began to wait; set by the queue unless restored. */
+  queuedAt?: number;
+  retryAt?: number;
 }
 
 /** Held by an admitted start until the launch is known to have worked or not. */
@@ -129,21 +136,27 @@ export interface Ticket {
   failed(): void;
 }
 
-export type Admission = { admitted: Ticket } | { queued: { reason: string; position: number } };
+export type Admission = { admitted: Ticket } | { queued: { reason: string; position: number } } | { starting: true };
+
+const NO_TICKET: Ticket = { started() {}, failed() {} };
 
 export class QueueFullError extends Error {
   constructor() { super("Too many agents are already waiting for memory"); }
 }
 
 export class MemoryAdmission {
-  private readonly reservations = new Map<string, { bytes: number; until: number }>();
+  private readonly reservations = new Map<string, { bytes: number; until: number; generation: number }>();
+  /** Starts that have their memory but no process yet: still cancellable. */
+  private readonly flights = new Map<string, { userId: string; generation: number; cancelled: boolean }>();
+  private generation = 0;
+  closed = false;
   private queue: QueuedStart[] = [];
   private readonly lastServed = new Map<string, number>();
   private served = 0;
   private sample: { at: number; bytes: number } | null = null;
   private turn: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | undefined;
-  private draining = false;
+  private draining: Promise<void> | undefined;
 
   /** enabled = false (the default on servers): everything is admitted at once and nothing is read. */
   constructor(readonly enabled: boolean, private readonly hooks: Hooks) {}
@@ -186,26 +199,59 @@ export class MemoryAdmission {
     return available === null || available - this.reserved() >= estimate + RESERVE_BYTES;
   }
 
-  /** Reads and reserves with no await between, so starts that arrive together cannot all take the same memory. */
-  private reserve(id: string): Ticket | null {
-    const estimate = this.estimate();
-    const memory = this.memory();
-    if (memory.pressured || !this.fits(estimate, memory.available)) return null;
-    this.reservations.set(id, { bytes: estimate, until: Number.POSITIVE_INFINITY });
-    return {
-      started: () => { this.reservations.set(id, { bytes: estimate, until: this.now() + SETTLE_MS }); },
-      failed: () => { this.release(id); },
+  private ticket(id: string, userId: string, bytes: number): Ticket {
+    const generation = ++this.generation;
+    this.reservations.set(id, { bytes, until: Number.POSITIVE_INFINITY, generation });
+    this.flights.set(id, { userId, generation, cancelled: false });
+    let done = false;
+    // Once, and only for its own reservation: an old ticket must not touch a newer start of the same session.
+    const finish = (settle: boolean) => {
+      if (done) return;
+      done = true;
+      if (this.flights.get(id)?.generation === generation) this.flights.delete(id);
+      if (this.reservations.get(id)?.generation !== generation) return;
+      if (settle) this.reservations.set(id, { bytes, until: this.now() + SETTLE_MS, generation });
+      else this.release(id);
     };
+    return { started: () => finish(true), failed: () => finish(false) };
   }
 
-  private async reserveMakingRoom(userId: string, id: string): Promise<Ticket | null> {
-    const ticket = this.reserve(id);
+  /** Reads and reserves with no await between, so starts that arrive together cannot all take the same memory. */
+  private reserve(id: string, userId: string): Ticket | null {
+    if (this.closed) return null;
+    // Only reached when off for a queue restored from a run that had admission on.
+    if (!this.enabled) return NO_TICKET;
+    const estimate = this.estimate();
+    const memory = this.memory();
+    // Memory that cannot be read admits, whatever the pressure says: queueing forever would be worse.
+    if (memory.available !== null && (memory.pressured || !this.fits(estimate, memory.available))) return null;
+    return this.ticket(id, userId, estimate);
+  }
+
+  /** For a process that replaces a running one: never queued or refused, but counted against starts that arrive meanwhile. */
+  hold(id: string, userId: string): Ticket {
+    if (!this.enabled || this.closed || this.flights.has(id)) return NO_TICKET;
+    return this.ticket(id, userId, this.estimate());
+  }
+
+  /** True between admission and the process: a second start or a provider switch must not run beside it. */
+  launching(id: string): boolean {
+    return this.flights.has(id);
+  }
+
+  /** The start was cancelled after admission: the launch must not create the process. */
+  cancelled(id: string): boolean {
+    return this.flights.get(id)?.cancelled === true;
+  }
+
+  private async reserveMakingRoom(userId: string, id: string, byUser: boolean): Promise<Ticket | null> {
+    const ticket = this.reserve(id, userId);
     if (ticket) return ticket;
     const estimate = this.estimate();
     // Pressure alone sleeps nobody: its average lags, and the memory may already be there.
-    if (this.fits(estimate, this.memory().available)) return null;
-    await this.hooks.makeRoom(userId, () => this.fits(estimate, this.memory().available));
-    return this.reserve(id);
+    if (this.closed || this.fits(estimate, this.memory().available)) return null;
+    await this.hooks.makeRoom(userId, () => this.fits(estimate, this.memory().available), byUser);
+    return this.reserve(id, userId);
   }
 
   /** One admission at a time, so two starts never put agents to sleep for the same memory. */
@@ -217,22 +263,42 @@ export class MemoryAdmission {
 
   /** Admit now, or queue and say why. A queued start runs later; the caller must not wait for it. */
   admit(start: QueuedStart): Promise<Admission> {
-    if (!this.enabled) return Promise.resolve({ admitted: { started() {}, failed() {} } });
+    if (!this.enabled) return Promise.resolve({ admitted: NO_TICKET });
     return this.inTurn(async () => {
+      if (this.closed) throw new Error("Runtime is shutting down");
+      if (this.flights.has(start.id)) return { starting: true as const };
       const waiting = this.position(start.id);
       // Nobody overtakes: only the person's own start passes the agent-made ones.
-      if (waiting === null && !this.queue.some((queued) => queued.byUser || !start.byUser)) {
-        const ticket = await this.reserveMakingRoom(start.userId, start.id);
+      if (waiting === null && !this.queue.some((queued) => this.urgent(queued) || !start.byUser)) {
+        const ticket = await this.reserveMakingRoom(start.userId, start.id, start.byUser);
         if (ticket) return { admitted: ticket };
+        if (this.closed) throw new Error("Runtime is shutting down");
       }
       if (waiting === null && this.queue.length >= QUEUE_MAX) throw new QueueFullError();
       const earlier = this.queue.find((queued) => queued.id === start.id);
       // Asked again: keep the place; the person's request raises an agent-made one.
       if (earlier) earlier.byUser ||= start.byUser;
-      else this.queue.push(start);
+      else this.push(start);
       this.arm();
       return { queued: { reason: this.reason(), position: this.position(start.id)! } };
     });
+  }
+
+  /** A start that was waiting before a restart takes its place again. It runs once: the same id is never queued twice. */
+  restore(start: QueuedStart): void {
+    if (this.closed || this.flights.has(start.id) || this.position(start.id) !== null) return;
+    this.push(start);
+    this.arm();
+    queueMicrotask(() => void this.drain());
+  }
+
+  private push(start: QueuedStart): void {
+    start.queuedAt ??= this.now();
+    this.queue.push(start);
+  }
+
+  private urgent(start: QueuedStart): boolean {
+    return start.byUser || this.now() - (start.queuedAt ?? this.now()) >= AGE_MS;
   }
 
   private reason(): string {
@@ -241,11 +307,11 @@ export class MemoryAdmission {
       : "Waiting for free memory: the agent starts when another one finishes or goes idle.";
   }
 
-  /** The person's starts first; within a class the user served longest ago, then arrival order. */
+  /** The person's starts and long-waiting ones first; within a class the user served longest ago, then arrival order. */
   private ordered(): QueuedStart[] {
     return this.queue
       .map((start, arrival) => ({ start, arrival }))
-      .sort((a, b) => Number(b.start.byUser) - Number(a.start.byUser) || (this.lastServed.get(a.start.userId) ?? 0) - (this.lastServed.get(b.start.userId) ?? 0) || a.arrival - b.arrival)
+      .sort((a, b) => Number(this.urgent(b.start)) - Number(this.urgent(a.start)) || (this.lastServed.get(a.start.userId) ?? 0) - (this.lastServed.get(b.start.userId) ?? 0) || a.arrival - b.arrival)
       .map((entry) => entry.start);
   }
 
@@ -267,6 +333,7 @@ export class MemoryAdmission {
   /** The user's home was locked or the account signed out: nothing of theirs can start. */
   cancelUser(userId: string): void {
     this.queue = this.queue.filter((start) => start.userId !== userId);
+    for (const flight of this.flights.values()) if (flight.userId === userId) flight.cancelled = true;
     this.disarm();
   }
 
@@ -274,7 +341,9 @@ export class MemoryAdmission {
     const before = this.queue.length;
     this.queue = this.queue.filter((start) => start.id !== id);
     this.disarm();
-    return this.queue.length < before;
+    const flight = this.flights.get(id);
+    if (flight) flight.cancelled = true;
+    return this.queue.length < before || flight !== undefined;
   }
 
   /** A session ended or was put to sleep: its reservation goes and the queue is looked at again. */
@@ -283,35 +352,42 @@ export class MemoryAdmission {
     if (this.queue.length) queueMicrotask(() => void this.drain());
   }
 
-  /** Start queued agents for as long as they fit. */
-  async drain(): Promise<void> {
-    if (this.draining) return;
-    this.draining = true;
-    try {
-      for (;;) {
-        const next = await this.inTurn(async () => {
-          const start = this.ordered()[0];
-          if (!start) return null;
-          const ticket = await this.reserveMakingRoom(start.userId, start.id);
-          if (!ticket) return null;
-          // Cancelled while room was being made.
-          if (!this.queue.includes(start)) { ticket.failed(); return null; }
-          this.queue = this.queue.filter((queued) => queued !== start);
-          this.lastServed.set(start.userId, ++this.served);
-          return { start, ticket };
-        });
-        if (!next) return;
-        try {
-          await next.start.run();
-          next.ticket.started();
-        } catch (error) {
-          next.ticket.failed();
-          this.hooks.onStartFailed?.(next.start, error);
-        }
-      }
-    } finally {
-      this.draining = false;
+  /** Start queued agents for as long as they fit. A call during a drain waits for that one. */
+  drain(): Promise<void> {
+    return this.draining ??= this.drainQueue().finally(() => {
+      this.draining = undefined;
       this.disarm();
+    });
+  }
+
+  private async drainQueue(): Promise<void> {
+    while (!this.closed) {
+      const next = await this.inTurn(async () => {
+        const start = this.ordered().find((queued) => (queued.retryAt ?? 0) <= this.now());
+        if (!start) return null;
+        const ticket = await this.reserveMakingRoom(start.userId, start.id, start.byUser);
+        if (!ticket) return null;
+        // Cancelled while room was being made.
+        if (!this.queue.includes(start)) { ticket.failed(); return { skipped: true as const }; }
+        this.queue = this.queue.filter((queued) => queued !== start);
+        this.lastServed.set(start.userId, ++this.served);
+        return { start, ticket };
+      });
+      if (!next) return;
+      if ("skipped" in next) continue;
+      try {
+        await next.start.run();
+        next.ticket.started();
+      } catch (error) {
+        const cancelled = this.cancelled(next.start.id);
+        next.ticket.failed();
+        if (cancelled || this.closed) continue;
+        if (this.hooks.retryable?.(error)) {
+          next.start.retryAt = this.now() + 4 * DRAIN_MS;
+          this.push(next.start);
+          this.arm();
+        } else this.hooks.onStartFailed?.(next.start, error);
+      }
     }
   }
 
@@ -337,6 +413,7 @@ export class MemoryAdmission {
   }
 
   close(): void {
+    this.closed = true;
     this.queue = [];
     this.disarm();
   }
