@@ -73,3 +73,48 @@ export function shouldShowLocalFirstStart(params: {
 }): boolean {
   return params.localMode && !params.hasProvider && !params.dismissed;
 }
+
+/** Agreed Tauri command names and shapes for the bundled local host (owned by src-tauri). */
+export const LOCAL_HOST_COMMANDS = {
+  status: "local_host_status",
+  install: "local_host_install",
+  start: "local_host_start",
+  stop: "local_host_stop",
+  logs: "local_host_logs",
+  session: "local_session",
+  vaultProof: "local_vault_proof",
+} as const;
+
+export const LOCAL_HOST_PROGRESS_EVENT = "local-host-progress";
+
+export interface LocalHostStatus {
+  state: string;
+  installed?: boolean;
+  healthy?: boolean;
+  url?: string;
+  error?: string | null;
+}
+
+export interface LocalSession {
+  url: string;
+  token: string;
+  expiresAt: string | number;
+}
+
+export interface LocalVaultProof {
+  nonce: string;
+  proof: string;
+}
+
+/**
+ * Map a LocalHostStatus from the desktop host to the UI lifecycle state:
+ * - stays "starting" until health proof succeeds
+ * - "unhealthy" maps to "needs_repair" (repair/logs)
+ */
+export function localHostToRuntimeState(status: Pick<LocalHostStatus, "state" | "healthy">): LocalRuntimeState {
+  const s = status.state.toLowerCase();
+  if (s === "unhealthy" || s === "error" || s === "needs_repair" || s === "repair") return "needs_repair";
+  if (s === "stopped" || s === "not_installed" || s === "missing") return "stopped";
+  if (s === "running" && status.healthy === true) return "running";
+  return "starting";
+}
