@@ -175,6 +175,13 @@ POST /v1/vault/unlock                                 (Authorization: Bearer <to
 
 **The session id** is returned with the token by `/v1/local/session`. It is not a credential: without the token it opens nothing and without the secret nothing can be signed for it. Rust keeps the id of the session it obtained and signs only that one; it never takes a session id from the webview. So the vault command takes no argument that the webview chooses: Rust fetches the nonce, shows the Windows prompt, signs, and either posts the unlock itself or hands the webview the `nonce` and `proof`, which work once and only for its own session. A nonce serves one session or one unlock, never both.
 
+```text
+GET /v1/working-agents                                (Authorization: Bearer <token>)
+200 {"working": 2}  or  {"working": "unknown"}
+```
+
+`working` counts the user's live agents that are working, at a permission prompt, or have an approval request open; idle and sleeping agents and plain shells do not count. It is `"unknown"`, never 0, when it cannot be told (unreadable state, or an agent interrupted by the last shutdown is still being resumed). The close dialog and the idle stop must treat `"unknown"` as "agents may be working". A holder that outlives the app signs in with the secret like the app does.
+
 The app must use a fresh random nonce for each health check and compare the proof before it sends anything else.
 
 Request checks in local mode, applied to everything except the agents' `/internal` routes:

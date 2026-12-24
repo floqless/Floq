@@ -2186,6 +2186,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       return send(res, 200, { ok: true });
     }
     if (url.pathname === "/v1/approvals" && method === "GET") return send(res, 200, { approvals: approvals.list(userId) });
+    // Read by the desktop before it closes or stops the runtime: a number, or "unknown".
+    if (url.pathname === "/v1/working-agents" && method === "GET") return send(res, 200, { working: await manager.workingAgentCount(userId, () => approvals.list(userId)) });
     if (url.pathname === "/v1/standing-approvals" && method === "GET") return send(res, 200, await standingApprovals.list(userId));
     if (url.pathname === "/v1/standing-approvals" && method === "POST") {
       const body = await readJson<any>(req);

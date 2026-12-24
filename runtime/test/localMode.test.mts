@@ -54,7 +54,7 @@ async function database(config) {
 }
 
 async function start(config, auth, pool, agentCalls = []) {
-  const manager = { activeCount: 0, displays: { subscribe: () => () => {} }, codexModels: async () => [], cliModels: async () => [] };
+  const manager = { activeCount: 0, displays: { subscribe: () => () => {} }, codexModels: async () => [], cliModels: async () => [], workingAgentCount: async (userId, approvals) => (userId === LOCAL_OWNER.id && Array.isArray(approvals()) ? "unknown" : 0) };
   const vault = { list: async () => [], view: async () => "value", authenticate: (header) => { agentCalls.push(header); return { userId: LOCAL_OWNER.id, sessionId: "s" }; } };
   const server = createRuntimeServer({ config, manager, auth, settings: { profile: async () => ({ acpAgents: [] }) }, github: {}, vault, orchestrator: {}, links: { hub: { subscribe: () => () => {} } }, pool, credentials: {}, claudeOauth: {}, usage: {}, skills: {}, gitReview: {} });
   await server.listen();
@@ -329,6 +329,14 @@ test("an agent token never unlocks the vault", async () => {
   const body = { nonce, proof: localProof(secret, PROOF_LABELS.vault, nonce, app.sessionId) };
   for (const path of ["/v1/vault/unlock", "/v1/vault/API_KEY/view"]) assert.equal((await call("POST", path, { headers: bearer("agent-token"), body })).status, 401, path);
   assert.equal((await call("POST", "/internal/vault/unlock", { headers: bearer("agent-token"), body })).status, 404);
+});
+
+test("the working-agent count is read with the app's token only", async () => {
+  const { token } = await signIn();
+  assert.deepEqual((await call("GET", "/v1/working-agents", { headers: bearer(token) })).json, { working: "unknown" });
+  assert.equal((await call("GET", "/v1/working-agents", { headers: bearer("agent-token") })).status, 401);
+  // The interrupted-turn query, on the real schema.
+  assert.equal((await pool.query("SELECT 1 FROM agent_sessions WHERE user_id = $1 AND resume_on_boot = TRUE AND interrupted_turn = TRUE AND state = 'sleeping' LIMIT 1", [LOCAL_OWNER.id])).rows.length, 0);
 });
 
 test("local mode refuses every server setting", () => {
