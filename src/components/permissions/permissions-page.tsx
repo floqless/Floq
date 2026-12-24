@@ -5,6 +5,7 @@ import { useSettingsChange, useSettingsPatch, useSettingsSave, type SettingsChan
 import { Button } from "@/components/ui/button";
 import { EGRESS_SETTINGS_EVENT } from "@/lib/browser-egress";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
+import { isLocalMode } from "@/lib/local-mode";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { UserSettings } from "@/lib/runtime/types";
 import { peekSettingFocus } from "@/lib/settings-index";
@@ -21,7 +22,7 @@ import WaitingRequests from "./waiting-requests";
 /** What agents may do, what they ask for, and how to stop it. Owns every permission switch: other screens show the state and link here. */
 export default function PermissionsPage() {
     const client = useClient();
-    const { settingsOpen, openSettings } = useRuntime();
+    const { info, settingsOpen, openSettings } = useRuntime();
     const isAdmin = useIsAdmin();
     const [settings, setSettings] = useState<UserSettings | null>(null);
     const changeSettings = useSettingsChange(setSettings);
@@ -109,9 +110,9 @@ export default function PermissionsPage() {
                         <ReachLinks settings={settings} version={version} />
                     </PermissionsGroup>
                     <OutsideApps headingId="permissions-outside" version={version} />
-                    <p className="px-1 text-sm text-muted-foreground">
+                    {!isLocalMode(info?.server.capabilities) && <p className="px-1 text-sm text-muted-foreground">
                         Looking for people? Go to <TextLink onClick={() => openSettings("organization")}>Organization</TextLink>{isAdmin && <> or <TextLink onClick={() => openSettings("users")}>Users</TextLink></>}.
-                    </p>
+                    </p>}
                 </div>
             </div>
         </div>

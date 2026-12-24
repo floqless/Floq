@@ -48,6 +48,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useIsAdmin } from "./use-admin";
 import { useSettingFocus } from "./use-setting-focus";
 import { searchSettings, type SettingsEntry } from "@/lib/settings-index";
+import { isLocalMode, LOCAL_MODE_HIDDEN_SECTIONS } from "@/lib/local-mode";
 import { missingSectionNote, PERMISSIONS_SUMMARY } from "@/lib/settings-routes";
 import { useSettingsChange } from "./use-settings-patch";
 
@@ -100,7 +101,13 @@ const GROUPS: { title: string; items: Item[] }[] = [
 ];
 
 /** Section list for this person: Users is for administrators only. */
-const groupsFor = (isAdmin: boolean) => isAdmin ? GROUPS.map((g) => (g.title === "You" ? { ...g, items: [...g.items, USERS] } : g)) : GROUPS;
+const groupsFor = (isAdmin: boolean, localMode: boolean) => {
+    const base = isAdmin ? GROUPS.map((g) => (g.title === "You" ? { ...g, items: [...g.items, USERS] } : g)) : GROUPS;
+    if (!localMode) return base;
+    return base
+        .map((g) => ({ ...g, items: g.items.filter((i) => !LOCAL_MODE_HIDDEN_SECTIONS.has(i.id)) }))
+        .filter((g) => g.items.length > 0);
+};
 
 const isWindowsApp = () => isTauri() && /Windows/i.test(navigator.userAgent);
 
@@ -138,17 +145,18 @@ function SettingsSearch({ query, onQuery, hits, onOpen }: { query: string; onQue
 }
 
 export default function SettingsDialog() {
-    const { client, settingsOpen, setSettingsOpen, settingsSection, openSettings } = useRuntime();
+    const { client, info, settingsOpen, setSettingsOpen, settingsSection, openSettings } = useRuntime();
     const [settings, setSettings] = useState<UserSettings | null>(null);
     const changeSettings = useSettingsChange(setSettings);
     const [loadError, setLoadError] = useState<string | null>(null);
     const isAdmin = useIsAdmin();
-    const groups = groupsFor(isAdmin);
+    const localMode = isLocalMode(info?.server.capabilities);
+    const groups = groupsFor(isAdmin, localMode);
     const [query, setQuery] = useState("");
-    const hits = useMemo(() => searchSettings(query, { admin: isAdmin, desktopWindows: isWindowsApp() }, 20), [query, isAdmin]);
+    const hits = useMemo(() => searchSettings(query, { admin: isAdmin, desktopWindows: isWindowsApp(), localMode }, 20), [query, isAdmin, localMode]);
     const openEntry = (entry: SettingsEntry) => openSettings(entry.id ?? entry.section);
     const ALL = groups.flatMap((g) => g.items);
-    const missing = missingSectionNote(settingsSection, ALL.map((i) => i.id));
+    const missing = missingSectionNote(settingsSection, ALL.map((i) => i.id), { localMode });
     const section = missing ? ALL[0]!.id : settingsSection;
 
     const reload = useCallback(async () => {

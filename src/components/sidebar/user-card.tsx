@@ -10,6 +10,7 @@ import {
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Badge } from "@/components/ui/badge";
 import { useIsAdmin } from "@/components/settings/use-admin";
+import { isLocalMode } from "@/lib/local-mode";
 import { useRuntime } from "@/lib/runtime/store";
 import { OrganizationHost } from "@/components/organization/organization-host";
 import { ROLE_LABEL, useOrganizationUi } from "@/lib/organizations";
@@ -30,11 +31,30 @@ export function shortName(label: string): string {
 }
 
 export default function UserCard() {
-    const { user, online, signOut, openSettings, organizations, activeOrganizationId } = useRuntime();
+    const { user, info, online, signOut, openSettings, organizations, activeOrganizationId } = useRuntime();
     const isAdmin = useIsAdmin();
     const { incoming } = useOrganizationUi();
     const pendingInvites = incoming.length;
     if (!user) return null;
+    if (isLocalMode(info?.server.capabilities)) {
+        return (
+            <SidebarMenu>
+                <SidebarMenuItem>
+                    <SidebarMenuButton
+                        size="lg"
+                        tooltip="Settings"
+                        aria-label="Settings"
+                        data-testid="local-mode-settings"
+                        onClick={() => openSettings()}
+                        className="h-10 rounded-[8px] group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0"
+                    >
+                        <IconSettings className="size-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate text-[13px] font-medium group-data-[collapsible=icon]:hidden">Settings</span>
+                    </SidebarMenuButton>
+                </SidebarMenuItem>
+            </SidebarMenu>
+        );
+    }
     const name = user.name?.trim() || user.email.split("@")[0];
     const short = shortName(name);
     const activeOrganization = organizations.find((organization) => organization.id === activeOrganizationId);
