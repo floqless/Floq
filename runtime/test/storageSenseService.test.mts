@@ -13,13 +13,19 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 const A = "aaaaaaaa-0000-4000-8000-000000000001", B = "aaaaaaaa-0000-4000-8000-000000000002", C = "aaaaaaaa-0000-4000-8000-000000000003", D = "aaaaaaaa-0000-4000-8000-000000000004", E = "aaaaaaaa-0000-4000-8000-000000000005";
 const FUTURE = Date.now() + 120 * DAY_MS;
 
-function fixture() {
+function fixture(withRemote = true) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "floq-ss-")));
   const repo = join(home, ".floq/projects/p1");
   mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q", "-b", "main");
   writeFileSync(join(repo, "a.txt"), "a\n");
   git(repo, "add", "."); git(repo, "commit", "-qm", "init");
+  const remote = join(home, "remote.git");
+  if (withRemote) {
+    git(repo, "init", "--bare", remote);
+    git(repo, "remote", "add", "origin", remote);
+    git(repo, "push", "-qu", "origin", "main");
+  }
   const workspaces: WorkspaceRow[] = [];
   const sessions: SessionRow[] = [];
   const addWt = (id: string) => {
@@ -37,7 +43,7 @@ function fixture() {
     freePercent: async () => 50,
     disk: async () => ({ totalBytes: 100, freeBytes: 50 }),
   };
-  return { home, repo, workspaces, sessions, addWt, host, unavailable, svc: new StorageSense(host) };
+  return { home, repo, remote, workspaces, sessions, addWt, host, unavailable, svc: new StorageSense(host) };
 }
 const run = (f: ReturnType<typeof fixture>, dryRun = false) => f.svc.run("u", DEFAULT_CONFIG, { dryRun, trigger: "manual", now: FUTURE });
 const find = (r: NonNullable<Awaited<ReturnType<typeof run>>>, label: string) => r.entries.find((e) => e.label.includes(label));
@@ -56,6 +62,7 @@ test("Storage Sense preview lists only stale removed CLI homes and cache entries
     const config = restrictConfig(DEFAULT_CONFIG, ["agentCache", "removedHomes"]);
     const r = (await f.svc.run("u", config, { dryRun: true, trigger: "manual", now: FUTURE }))!;
     assert.ok(r.entries.some((e) => e.category === "agentCache" && e.label.includes(A) && e.action === "would-remove"));
+    assert.ok(r.entries.some((e) => e.category === "agentCache" && e.label.includes(B) && e.reason === "agent_live"));
     assert.ok(r.entries.some((e) => e.category === "removedHomes" && e.label.includes(A) && e.action === "would-remove"));
     assert.ok(r.entries.some((e) => e.category === "removedHomes" && e.label.includes(B) && e.reason === "agent_live"));
     assert.equal(existsSync(stale), true, "planning does not remove files");
@@ -63,7 +70,23 @@ test("Storage Sense preview lists only stale removed CLI homes and cache entries
   } finally { rmSync(f.home, { recursive: true, force: true }); }
 });
 
-test("worktrees: clean+merged removed; dirty, unmerged and live-agent kept; cherry-picked counts as merged", async () => {
+test("Storage Sense cleans the shared CLI cache only when no agent session is active", async () => {
+  const f = fixture();
+  try {
+    const stale = join(f.home, ".floq/codex-shared/cache/remote_plugin_catalog");
+    mkdirSync(stale, { recursive: true }); writeFileSync(join(stale, "catalog"), "shared");
+    utimesSync(stale, new Date(1), new Date(1));
+    const config = restrictConfig(DEFAULT_CONFIG, ["agentCache"]);
+    f.sessions.push({ id: A, workspaceId: null, state: "running", lastActiveMs: Date.now() });
+    const active = (await f.svc.run("u", config, { dryRun: true, trigger: "manual", now: FUTURE }))!;
+    assert.equal(find(active, "remote_plugin_catalog")!.reason, "agent_live");
+    f.sessions.length = 0;
+    const inactive = (await f.svc.run("u", config, { dryRun: true, trigger: "manual", now: FUTURE }))!;
+    assert.equal(find(inactive, "remote_plugin_catalog")!.action, "would-remove");
+  } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test("worktrees: local refs retain unmerged commits; dirty and live-agent worktrees stay; cherry-picked counts as merged", async () => {
   const f = fixture();
   try {
     const clean = f.addWt(A);
@@ -73,6 +96,7 @@ test("worktrees: clean+merged removed; dirty, unmerged and live-agent kept; cher
     f.sessions.push({ id: "s1", workspaceId: "ws-" + D, state: "sleeping", lastActiveMs: 1 });
     const picked = f.addWt(E); writeFileSync(join(picked, "e.txt"), "e\n"); git(picked, "add", "."); git(picked, "commit", "-qm", "feature");
     git(f.repo, "cherry-pick", `floq/${E}`); // different commit id, same patch: not an ancestor of main
+    git(f.repo, "push", "-q", "origin", "main");
 
     const dry = (await run(f, true))!;
     assert.equal(existsSync(clean), true, "dry run removes nothing");
@@ -83,15 +107,61 @@ test("worktrees: clean+merged removed; dirty, unmerged and live-agent kept; cher
     assert.equal(existsSync(clean), false);
     assert.equal(git(f.repo, "branch", "--list", `floq/${A}`), "", "its branch is deleted too");
     assert.equal(find(r, B)!.reason, "unsaved_work"); assert.equal(existsSync(join(dirty, "new.txt")), true);
-    assert.equal(find(r, C)!.reason, "not_merged"); assert.equal(existsSync(unmerged), true);
+    assert.equal(find(r, C)!.action, "removed"); assert.equal(existsSync(unmerged), false, "the shared local branch retains its unmerged commit");
     assert.equal(find(r, D)!.reason, "agent_live"); assert.equal(existsSync(live), true);
     assert.equal(find(r, E)!.action, "removed", "cherry-picked content is merged"); assert.equal(existsSync(picked), false);
-    assert.equal(r.counts.attention, 2);
-    assert.deepEqual(f.unavailable.sort(), ["ws-" + A, "ws-" + E].sort());
+    assert.equal(r.counts.attention, 1);
+    assert.deepEqual(f.unavailable.sort(), ["ws-" + A, "ws-" + C, "ws-" + E].sort());
     // Idempotent: a second run has nothing left to remove.
     const again = (await run(f))!;
     assert.equal(again.counts.removed, 0);
   } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test("worktrees: retained local branches and shared stashes do not block cleanup; detached commits stay protected", async () => {
+  const f = fixture();
+  try {
+    const unpushed = f.addWt(A);
+    writeFileSync(join(unpushed, "new.txt"), "local commit\n"); git(unpushed, "add", "."); git(unpushed, "commit", "-qm", "unpublished");
+    const r = (await run(f))!;
+    assert.equal(find(r, A)!.action, "removed"); assert.equal(existsSync(unpushed), false, "the shared local branch retains the commit");
+  } finally { rmSync(f.home, { recursive: true, force: true }); }
+
+  const detached = fixture();
+  try {
+    const worktree = detached.addWt(B);
+    writeFileSync(join(worktree, "local.txt"), "detached commit\n"); git(worktree, "add", "."); git(worktree, "commit", "-qm", "detached");
+    git(worktree, "checkout", "--detach", "-q"); git(detached.repo, "branch", "-D", `floq/${B}`);
+    const r = (await run(detached))!;
+    assert.equal(find(r, B)!.reason, "unpushed"); assert.equal(existsSync(worktree), true);
+  } finally { rmSync(detached.home, { recursive: true, force: true }); }
+
+  const stashed = fixture();
+  try {
+    const worktree = stashed.addWt(B);
+    writeFileSync(join(worktree, "a.txt"), "stash me\n"); git(worktree, "stash", "push", "-qm", "keep me");
+    const r = (await run(stashed))!;
+    assert.equal(find(r, B)!.action, "removed"); assert.equal(existsSync(worktree), false);
+    assert.match(git(stashed.repo, "stash", "list"), /keep me/, "the stash remains in the shared repository");
+  } finally { rmSync(stashed.home, { recursive: true, force: true }); }
+
+  const noRemote = fixture(false);
+  try {
+    const worktree = noRemote.addWt(C);
+    const r = (await run(noRemote))!;
+    assert.equal(find(r, C)!.action, "removed", "the linked worktree's local branch keeps the commits"); assert.equal(existsSync(worktree), false);
+  } finally { rmSync(noRemote.home, { recursive: true, force: true }); }
+
+  const unreadable = fixture();
+  try {
+    const worktree = unreadable.addWt(D);
+    const normalGit = unreadable.host.git;
+    unreadable.host.git = async (userId, cwd, args) => args[0] === "status"
+      ? { stdout: "status unavailable", exitCode: 1 }
+      : normalGit(userId, cwd, args);
+    const r = (await run(unreadable))!;
+    assert.equal(find(r, D)!.reason, "unknown_state"); assert.equal(existsSync(worktree), true);
+  } finally { rmSync(unreadable.home, { recursive: true, force: true }); }
 });
 
 test("worktrees: recent activity keeps even a clean merged worktree", async () => {

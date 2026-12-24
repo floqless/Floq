@@ -19,6 +19,10 @@ const UNMOUNT_RETRY_MS = 500;
 
 /** Entries of a user's persistent /tmp older than this are deleted at wake. */
 export const TMP_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+/** Size cleanup only considers entries inactive for at least two days. */
+export const TMP_CAP_MIN_AGE_MS = 48 * 3600 * 1000;
+/** Default cap for persistent /tmp. */
+export const TMP_MAX_BYTES = 5 * 1024 ** 3;
 
 /** Home-relative location of the persistent /tmp. */
 const TMP_REL = ".floq/tmp";
@@ -39,6 +43,29 @@ function newestMtime(path: string, budget: { left: number }, depth = 0): number 
     if (child > newest) newest = child;
   }
   return newest;
+}
+
+/** Exact bounded metadata for one tree; links are leaves, and incomplete walks are unknown so pruning keeps them. */
+export function tmpTreeInfo(path: string, budget: { left: number }, depth = 0): { bytes: number; newest: number; hasGit: boolean } | null {
+  let stat;
+  try { stat = lstatSync(path); } catch { return null; }
+  if (!stat.isDirectory() || stat.isSymbolicLink()) return { bytes: stat.size, newest: Math.max(stat.mtimeMs, stat.ctimeMs), hasGit: basename(path) === ".git" };
+  if (depth >= PRUNE_MAX_DEPTH) return null;
+  let bytes = 0;
+  let newest = Math.max(stat.mtimeMs, stat.ctimeMs);
+  let hasGit = basename(path) === ".git";
+  let names: string[];
+  try { names = readdirSync(path); } catch { return null; }
+  for (const name of names) {
+    if (--budget.left < 0) return null;
+    if (name === ".git") hasGit = true;
+    const child = tmpTreeInfo(join(path, name), budget, depth + 1);
+    if (child === null) return null;
+    bytes += child.bytes;
+    newest = Math.max(newest, child.newest);
+    hasGit ||= child.hasGit;
+  }
+  return { bytes, newest, hasGit };
 }
 
 /**
@@ -92,18 +119,41 @@ export async function pruneOldEntriesAsync(dir: string, maxAgeMs: number, now = 
  * entries are listed and aged through that descriptor, and each stale entry is removed with removeHomeTree, which pins every
  * directory it descends into. A swapped link can only make root unlink the link itself.
  */
-export async function pruneHomeEntriesAsync(home: string, dir: string, maxAgeMs: number, now = Date.now()): Promise<number> {
+export async function pruneHomeEntriesAsync(home: string, dir: string, maxAgeMs: number, now = Date.now(), maxBytes = TMP_MAX_BYTES, onRemove?: (entry: string, reason: "age" | "size", bytes: number) => void): Promise<number> {
   const held = openHomeDir(home, dir);
   if (!held) return 0;
   let removed = 0;
   try {
     const names = readdirSync(held.path).slice(0, PRUNE_MAX_CHILDREN);
     for (const name of names) {
+      if (/^claude-\d+$/.test(name)) continue; // Scratchpad trees can belong to sleeping, resumable sessions.
       try {
-        const newest = newestMtime(join(held.path, name), { left: PRUNE_MAX_ENTRIES });
-        if (newest !== null && now - newest > maxAgeMs && removeHomeTree(home, join(dir, name))) removed++;
+        const info = tmpTreeInfo(join(held.path, name), { left: PRUNE_MAX_ENTRIES * 2 });
+        if (info && !info.hasGit && now - info.newest > maxAgeMs && removeHomeTree(home, join(dir, name))) { removed++; onRemove?.(name, "age", info.bytes); }
       } catch { /* raced with a running process; keep it */ }
       await new Promise<void>((done) => setImmediate(done));
+    }
+    if (Number.isFinite(maxBytes) && maxBytes > 0 && names.length <= PRUNE_MAX_CHILDREN) {
+      const entries: Array<{ name: string; newest: number; bytes: number }> = [];
+      let total = 0;
+      let complete = true;
+      const remaining = readdirSync(held.path);
+      if (remaining.length > PRUNE_MAX_CHILDREN) complete = false;
+      const sizeBudget = { left: PRUNE_MAX_ENTRIES * 2 };
+      for (const name of complete ? remaining : []) {
+        if (/^claude-\d+$/.test(name)) continue; // These trees are retained for session-owned scratchpads.
+        const info = tmpTreeInfo(join(held.path, name), sizeBudget);
+        if (!info) { complete = false; break; }
+        total += info.bytes;
+        if (!info.hasGit && now - info.newest >= TMP_CAP_MIN_AGE_MS) entries.push({ name, newest: info.newest, bytes: info.bytes });
+      }
+      if (complete && total > maxBytes) {
+        entries.sort((a, b) => a.newest - b.newest);
+        for (const entry of entries) {
+          if (total <= maxBytes) break;
+          if (removeHomeTree(home, join(dir, entry.name))) { total -= entry.bytes; removed++; onRemove?.(entry.name, "size", entry.bytes); }
+        }
+      }
     }
   } finally { held.close(); }
   return removed;
@@ -793,8 +843,10 @@ export class LinuxShardDriver implements ShardDriver {
   private readonly cipherRoot: string;
   private readonly mountRoot: string;
   private readonly metaRoot: string;
+  private readonly tmpMaxBytes: number;
 
   constructor(config: Config, private readonly netns: NetnsManager | null = null) {
+    this.tmpMaxBytes = config.tmpMaxBytes;
     this.cipherRoot = join(config.shardRoot, "cipher");
     // Ciphertext and metadata live on the shards volume; only the plaintext mountpoints live under /mnt.
     // Ubuntu >= 25.04 hosts confine /usr/bin/fusermount3 with an AppArmor profile that only allows FUSE
@@ -918,7 +970,7 @@ export class LinuxShardDriver implements ShardDriver {
     try {
       mkdirOwned(handle.mountPath, dir, handle.uid);
       chmodHomeDir(handle.mountPath, dir, 0o1777);
-      return pruneHomeEntriesAsync(handle.mountPath, dir, TMP_MAX_AGE_MS).catch((error) => log.warn("shard.tmp_prune_failed", { uid: handle.uid, error: error instanceof Error ? error.message.slice(0, 160) : String(error) }));
+      return pruneHomeEntriesAsync(handle.mountPath, dir, TMP_MAX_AGE_MS, Date.now(), this.tmpMaxBytes ?? TMP_MAX_BYTES, (entry, reason, bytes) => log.info("shard.tmp_entry_removed", { uid: handle.uid, entry, reason, bytes })).catch((error) => log.warn("shard.tmp_prune_failed", { uid: handle.uid, error: error instanceof Error ? error.message.slice(0, 160) : String(error) }));
     } catch (error) {
       log.warn("shard.tmp_prepare_failed", { uid: handle.uid, error: error instanceof Error ? error.message.slice(0, 160) : String(error) });
       return Promise.resolve();

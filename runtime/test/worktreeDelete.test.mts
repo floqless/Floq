@@ -194,6 +194,22 @@ test("commits that exist nowhere else are refused, then removed only with force 
   assert.deepEqual(await f.branches(), ["main"]);
 });
 
+test("Storage Sense may remove a worktree when its local branch keeps the commits", async (t) => {
+  const f = await fixture(t);
+  const w = await f.addWorktree();
+  writeFileSync(join(w.abs, "work.txt"), "work\n");
+  await git(w.abs, ["add", "."]);
+  await git(w.abs, ["commit", "-m", "wip"]);
+  const status = await inspectWorktree(w.ctx);
+  assert.equal(status.branch, `floq/${w.id}`);
+  assert.equal(status.unsavedCommits, 1);
+  await assert.rejects(deleteWorktree(w.ctx, status, false), { code: "worktree_has_changes" }, "manual deletion still protects the unique commit");
+  const result = await deleteWorktree(w.ctx, status, false, true);
+  assert.equal(result.branchDeleted, null, "Git keeps the unmerged branch");
+  assert.ok((await f.branches()).includes(`floq/${w.id}`), "the commit remains reachable from its local branch");
+  assert.equal(existsSync(w.abs), false);
+});
+
 test("pushed commits are not at risk; the branch is kept if Git will not delete it safely", async (t) => {
   const f = await fixture(t, { remote: true });
   const w = await f.addWorktree();

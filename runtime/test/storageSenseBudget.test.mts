@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DAY_MS, DEFAULT_CONFIG, decideSibling, isSiblingWorktreePath, type SiblingCandidate } from "../src/storageSense/plan.js";
+import { DAY_MS, DEFAULT_CONFIG, decideFs, decideSibling, isSiblingWorktreePath, type FsCandidate, type SiblingCandidate } from "../src/storageSense/plan.js";
 import { scanFs, shallowNewest } from "../src/storageSense/scan.js";
 import { StorageSense, type SessionRow, type StorageSenseHost, type WorkspaceRow } from "../src/storageSense/service.js";
 
@@ -81,6 +81,23 @@ test("an entry younger than its limit is never walked, even when it is huge", as
     assert.equal(found.length, 1);
     assert.equal(found[0].approx, true);
     assert.equal(found[0].bytes, 0, "size unknown, not measured");
+  } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test("Storage Sense keeps Git trees and scratchpads for existing sleeping sessions", async () => {
+  const f = fixture();
+  const id = "11111111-2222-4333-8444-555555555555";
+  try {
+    const scratch = join(f.home, `.floq/tmp/claude-12/project/${id}`);
+    mkdirSync(join(scratch, ".git"), { recursive: true });
+    writeFileSync(join(scratch, ".git/config"), "repo");
+    const sessions = new Map([[id, { live: false, sleeping: true, lastActiveMs: Date.now() - 100 * DAY_MS }]]);
+    const found = await scanFs({ home: f.home, sessions, deadline: Date.now() + 5000, attachmentsEnabled: false, tmpEnabled: false, scratchpadsEnabled: true, limits: { scratchpad: 0 } });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].session?.state, "live");
+    assert.equal(found[0].hasGit, true);
+    assert.equal(decideFs(found[0], DEFAULT_CONFIG, FUTURE).reason, "agent_live");
+    assert.equal(decideFs({ ...found[0], session: { state: "missing", lastActiveMs: null } }, DEFAULT_CONFIG, FUTURE).reason, "contains_git_metadata");
   } finally { rmSync(f.home, { recursive: true, force: true }); }
 });
 
@@ -167,6 +184,7 @@ test("sibling worktrees: clean + merged or pushed and idle are removed with git 
     const merged = s.add(".floq/projects/wt-merged", "b-merged"); // nothing new: identical to main
     const pushed = s.add(".floq/projects/cockpit-wt-pushed", "b-pushed"); s.commit(pushed, "p.txt"); git(pushed, "push", "-q", "origin", "b-pushed");
     const unpushed = s.add(".floq/projects/markets-unpushed", "b-unpushed"); s.commit(unpushed, "u.txt");
+    const detached = s.add(".floq/projects/wt-detached", "b-detached"); s.commit(detached, "d.txt"); git(detached, "checkout", "--detach", "-q"); git(s.repo, "branch", "-D", "b-detached");
     const dirty = s.add(".floq/projects/" + PROJECT + "/markets-dirty", "b-dirty"); writeFileSync(join(dirty, "wip.txt"), "wip\n");
     const mergedInProject = s.add(".floq/projects/" + PROJECT + "/markets-ui", "b-ui");
     mkdirSync(join(s.f.home, ".floq/projects/markets"), { recursive: true }); git(join(s.f.home, ".floq/projects/markets"), "init", "-q"); // a primary checkout named like one
@@ -175,13 +193,14 @@ test("sibling worktrees: clean + merged or pushed and idle are removed with git 
     assert.equal(existsSync(merged), false);
     assert.equal(find(r, "cockpit-wt-pushed")!.action, "removed"); assert.equal(existsSync(pushed), false);
     assert.equal(find(r, "markets-ui")!.action, "removed"); assert.equal(existsSync(mergedInProject), false);
-    const u = find(r, "markets-unpushed")!;
-    assert.equal(u.reason, "unpushed"); assert.equal(u.attention, true); assert.equal(existsSync(join(unpushed, "u.txt")), true);
+    assert.equal(find(r, "markets-unpushed")!.action, "removed", "the linked worktree's branch keeps its unpushed commits"); assert.equal(existsSync(unpushed), false);
+    const detachedResult = find(r, "wt-detached")!;
+    assert.equal(detachedResult.reason, "unpushed"); assert.equal(detachedResult.attention, true); assert.equal(existsSync(join(detached, "d.txt")), true);
     const d = find(r, "markets-dirty")!;
     assert.equal(d.reason, "unsaved_work"); assert.equal(d.attention, true); assert.equal(existsSync(join(dirty, "wip.txt")), true);
     assert.equal(find(r, ".floq/projects/markets")?.label === ".floq/projects/markets", false, "a primary checkout is not even a candidate");
     assert.equal(r.progress!.sibling!.status, "done");
-    assert.equal(r.progress!.sibling!.removed, 3);
+    assert.equal(r.progress!.sibling!.removed, 4);
     assert.ok(git(s.repo, "worktree", "list").includes("markets-unpushed"));
   } finally { rmSync(s.f.home, { recursive: true, force: true }); }
 });
@@ -204,12 +223,16 @@ test("sibling worktrees: a preview removes nothing, and one idle less than 7 day
 });
 
 test("sibling worktrees: one a Floq workspace uses is kept; the path rules", () => {
-  const base: SiblingCandidate = { category: "sibling", path: ".floq/projects/wt-x", isSymlink: false, sameDevice: true, linked: true, referenced: false, inUse: false, lastActivityMs: 0, git: { uncommittedFiles: 0, unpushed: 0, unmerged: 5, mainRepo: ".floq/projects/p" } };
+  const base: SiblingCandidate = { category: "sibling", path: ".floq/projects/wt-x", isSymlink: false, sameDevice: true, linked: true, referenced: false, inUse: false, lastActivityMs: 0, git: { uncommittedFiles: 0, unpushed: 0, unmerged: 5, hasRemote: true, stashes: 0, mainRepo: ".floq/projects/p" } };
   assert.equal(decideSibling(base, DEFAULT_CONFIG, FUTURE).action, "remove");
   assert.equal(decideSibling({ ...base, referenced: true }, DEFAULT_CONFIG, FUTURE).reason, "agent_exists");
   assert.equal(decideSibling({ ...base, inUse: undefined }, DEFAULT_CONFIG, FUTURE).reason, "in_use");
   assert.equal(decideSibling({ ...base, linked: false }, DEFAULT_CONFIG, FUTURE).reason, "protected_path");
   assert.equal(decideSibling({ ...base, git: { ...base.git!, unpushed: 2, unmerged: 2 } }, DEFAULT_CONFIG, FUTURE).reason, "unpushed");
+  assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, hasRemote: false } }, DEFAULT_CONFIG, FUTURE).reason, "no_remote");
+  assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, stashes: 1 } }, DEFAULT_CONFIG, FUTURE).reason, "stashed_work");
+  assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, unpushed: 5, hasRemote: false, branchRetained: true } }, DEFAULT_CONFIG, FUTURE).action, "remove", "the shared local branch retains commits and stashes belong to the repository");
+  assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, unpushed: 0, hasRemote: false, branchRetained: false } }, DEFAULT_CONFIG, FUTURE).reason, "unpushed", "detached commits remain protected even if remote counts look safe");
   assert.equal(decideSibling({ ...base, git: { ...base.git!, unpushed: null, unmerged: null } }, DEFAULT_CONFIG, FUTURE).reason, "unknown_state");
   assert.equal(decideSibling(base, { ...DEFAULT_CONFIG, siblingDays: 0 }, FUTURE).reason, "disabled");
   for (const ok of [".floq/projects/wt-a", ".floq/projects/cockpit-wt-auto", ".floq/projects/x-wt-y", ".floq/projects/" + PROJECT + "/markets-ui"]) assert.equal(isSiblingWorktreePath(ok), true, ok);
