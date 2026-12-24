@@ -22,6 +22,15 @@ function terminal(args: string[], input: string, cwd: string, env: NodeJS.Proces
     child.on("close", (status) => { clearTimeout(timer); resolve({ status, stdout, stderr }); });
   });
 }
+async function interruptPrompt(keyPath: string, cwd: string): Promise<number | null> {
+  const pty = await import("node-pty");
+  const child = pty.spawn(process.execPath, [scriptPath, "init", keyPath], { name: "xterm", cols: 80, rows: 24, cwd, env: { ...process.env, TERM: "xterm" } });
+  return await new Promise((resolve) => {
+    let sent = false; const timer = setTimeout(() => child.kill(), 10_000);
+    child.onData((chunk) => { if (!sent && chunk.includes("Vault transfer passphrase")) { sent = true; child.write("\u0003"); } });
+    child.onExit(({ exitCode }) => { clearTimeout(timer); resolve(exitCode); });
+  });
+}
 
 test("vault-export init/collect/finish/verify uses only a fake lead floq-vault", async () => {
   const dir = mkdtempSync(join(tmpdir(), "floq-vault-export-test-"));
@@ -71,4 +80,5 @@ exit 4
   assert.notEqual((await terminal(["finish", join(dir, "damaged.key"), sealed, join(dir, "bad-key.floqvault")], `${passphrase}\n`, dir)).status, 0);
   assert.notEqual((await terminal(["finish", key, join(dir, "damaged.sealed"), join(dir, "bad-sealed.floqvault")], `${passphrase}\n`, dir)).status, 0);
   assert.notEqual((await terminal(["--verify", join(dir, "damaged.floqvault")], `${passphrase}\n`, dir)).status, 0);
+  assert.equal(await interruptPrompt(join(dir, "interrupt.key"), dir), 130);
 });

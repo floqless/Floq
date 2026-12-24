@@ -8,19 +8,28 @@ import { resolve } from "node:path";
 const FORMAT = "floq-vault-export";
 const N = 131072, R = 8, P = 1, MAX_BYTES = 4 * 1024 * 1024, MAXMEM = 256 * 1024 * 1024;
 const die = (message) => { process.stderr.write(`vault-export: ${message}\n`); process.exit(1); };
-let activeTtyFd;
-process.on("SIGINT", () => {
-  if (activeTtyFd !== undefined) { spawnSync("stty", ["echo"], { stdio: [activeTtyFd, activeTtyFd, activeTtyFd] }); try { writeSync(activeTtyFd, "\n"); closeSync(activeTtyFd); } catch {} }
-  process.exit(130);
-});
 function requireTty() { if (!process.stdin.isTTY && !process.stderr.isTTY) die("an interactive terminal is required"); }
 function askHidden(prompt) {
-  requireTty(); const fd = openSync("/dev/tty", "r+"); activeTtyFd = fd;
-  if (spawnSync("stty", ["-echo"], { stdio: [fd, fd, fd] }).status !== 0) { closeSync(fd); activeTtyFd = undefined; die("could not disable terminal echo"); }
-  try { writeSync(fd, prompt); const bytes = [];
-    while (bytes.length < 8192) { const b = Buffer.alloc(1); if (!readSync(fd, b, 0, 1, null)) break; if (b[0] === 10 || b[0] === 13) break; bytes.push(b[0]); }
-    writeSync(fd, "\n"); return Buffer.from(bytes).toString("utf8");
-  } finally { spawnSync("stty", ["echo"], { stdio: [fd, fd, fd] }); try { closeSync(fd); } catch {} activeTtyFd = undefined; }
+  requireTty(); const fd = openSync("/dev/tty", "r+");
+  const mode = spawnSync("stty", ["-g"], { encoding: "utf8", stdio: [fd, "pipe", fd] });
+  if (mode.status !== 0 || !mode.stdout?.trim()) { closeSync(fd); die("could not read terminal settings"); }
+  const savedMode = mode.stdout.trim();
+  if (spawnSync("stty", ["-echo", "-isig", "-icanon", "min", "1", "time", "0"], { stdio: [fd, fd, fd] }).status !== 0) {
+    spawnSync("stty", [savedMode], { stdio: [fd, fd, fd] }); closeSync(fd); die("could not disable terminal echo");
+  }
+  const bytes = []; let cancelled = false;
+  try { writeSync(fd, prompt);
+    while (bytes.length <= 8192) {
+      const b = Buffer.alloc(1); if (!readSync(fd, b, 0, 1, null)) continue;
+      if (b[0] === 3) { cancelled = true; break; }
+      if (b[0] === 10 || b[0] === 13) break;
+      if (b[0] === 127 || b[0] === 8) bytes.pop(); else bytes.push(b[0]);
+    }
+    if (bytes.length > 8192) throw new Error("passphrase is too long");
+    writeSync(fd, "\n");
+  } finally { spawnSync("stty", [savedMode], { stdio: [fd, fd, fd] }); try { closeSync(fd); } catch {} }
+  if (cancelled) process.exit(130);
+  return Buffer.from(bytes).toString("utf8");
 }
 function askNewPassphrase() {
   const a = askHidden("Vault transfer passphrase (12–1024 characters): "); const b = askHidden("Confirm passphrase: ");
