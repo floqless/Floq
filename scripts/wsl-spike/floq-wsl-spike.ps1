@@ -723,8 +723,8 @@ $cleanup = [ordered]@{ distributions_removed = $false; folder_removed = $false; 
 
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $workCreated = $true
     [void](New-Item -ItemType Directory -Path $WorkDir)
+    $workCreated = $true   # only after New-Item: cleanup must never delete a folder this run did not create
     Add-MemorySample 'before' ($otherAtStart -gt 0)
 
     Write-Host ''
