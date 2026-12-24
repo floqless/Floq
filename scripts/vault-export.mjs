@@ -23,13 +23,16 @@ function askHidden(prompt) {
       const b = Buffer.alloc(1); if (!readSync(fd, b, 0, 1, null)) continue;
       if (b[0] === 3) { cancelled = true; break; }
       if (b[0] === 10 || b[0] === 13) break;
-      if (b[0] === 127 || b[0] === 8) bytes.pop(); else bytes.push(b[0]);
+      if (b[0] === 21) bytes.length = 0;
+      else if (b[0] === 127 || b[0] === 8) {
+        if (bytes.length) { const trailing = bytes.pop(); if (trailing >= 0x80 && trailing <= 0xbf) { while (bytes.length && bytes.at(-1) >= 0x80 && bytes.at(-1) <= 0xbf) bytes.pop(); if (bytes.length) bytes.pop(); } }
+      } else bytes.push(b[0]);
     }
     if (bytes.length > 8192) throw new Error("passphrase is too long");
     writeSync(fd, "\n");
   } finally { spawnSync("stty", [savedMode], { stdio: [fd, fd, fd] }); try { closeSync(fd); } catch {} }
   if (cancelled) process.exit(130);
-  return Buffer.from(bytes).toString("utf8");
+  return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(bytes));
 }
 function askNewPassphrase() {
   const a = askHidden("Vault transfer passphrase (12–1024 characters): "); const b = askHidden("Confirm passphrase: ");

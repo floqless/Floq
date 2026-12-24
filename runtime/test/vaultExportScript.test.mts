@@ -67,6 +67,13 @@ exit 4
   assert.notEqual(wrong.status, 0); assert.match(wrong.stdout + wrong.stderr, /wrong passphrase or damaged transfer key/);
   const noLead = spawnSync(process.execPath, [scriptPath, "collect", key, join(dir, "no-lead.sealed")], { cwd: dir, env: { ...env, FLOQ_AGENT_LEAD: "0" }, encoding: "utf8" });
   assert.notEqual(noLead.status, 0); assert.match(noLead.stderr, /floq-vault list failed/);
+  const correctedKey = join(dir, "corrected.key"), correctedSealed = join(dir, "corrected.sealed"), correctedOutput = join(dir, "corrected.floqvault");
+  const correctedInit = await terminal(["init", correctedKey], `discard this\u0015ç\u007f${passphrase}\n${passphrase}\n`, dir);
+  assert.equal(correctedInit.status, 0, correctedInit.stdout + correctedInit.stderr);
+  const correctedCollect = spawnSync(process.execPath, [scriptPath, "collect", correctedKey, correctedSealed], { cwd: dir, env, encoding: "utf8", timeout: 120_000 });
+  assert.equal(correctedCollect.status, 0, correctedCollect.stderr);
+  const correctedFinish = await terminal(["finish", correctedKey, correctedSealed, correctedOutput], `${passphrase}\n`, dir);
+  assert.equal(correctedFinish.status, 0, correctedFinish.stdout + correctedFinish.stderr);
   const overwrite = await terminal(["finish", key, sealed, output], `${passphrase}\n`, dir);
   assert.notEqual(overwrite.status, 0); assert.match(overwrite.stdout + overwrite.stderr, /refusing to overwrite/);
 
