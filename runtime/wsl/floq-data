@@ -1,0 +1,29 @@
+#!/bin/sh
+# Puts the data directory at /var/lib/floq. The one difference between one and two distributions is FLOQ_DATA_SOURCE
+# (/etc/floq/data.env): a directory another distribution shares, or empty to keep the data in this one.
+set -eu
+target=/var/lib/floq
+fail() { echo "floq-data: $*" >&2; exit 1; }
+
+case ${1:-} in
+  start)
+    if [ -n "${FLOQ_DATA_SOURCE:-}" ] && ! mountpoint -q "$target"; then
+      tries=60
+      while [ ! -d "$FLOQ_DATA_SOURCE" ]; do
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || fail "$FLOQ_DATA_SOURCE did not appear; is the data distribution running?"
+        sleep 1
+      done
+      # An empty directory on the shared tmpfs would accept writes and lose them at the next restart.
+      [ "$(findmnt -n -o FSTYPE --target "$FLOQ_DATA_SOURCE")" != tmpfs ] || fail "$FLOQ_DATA_SOURCE is not on a disk"
+      mount --bind "$FLOQ_DATA_SOURCE" "$target"
+    fi
+    chmod 755 "$target"
+    install -d -m 700 "$target/shards"
+    install -d -m 700 -o postgres -g postgres "$target/postgres"
+    ;;
+  stop)
+    if [ -n "${FLOQ_DATA_SOURCE:-}" ] && mountpoint -q "$target"; then umount "$target"; fi
+    ;;
+  *) fail "usage: floq-data start|stop" ;;
+esac

@@ -1,0 +1,4 @@
+[Unit]
+Description=Floq storage (local: a plain directory on ext4)
+Requires=floq-data.service
+After=floq-data.service

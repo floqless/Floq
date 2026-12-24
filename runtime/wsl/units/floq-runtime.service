@@ -1,0 +1,18 @@
+[Unit]
+Description=Floq runtime
+Requires=floq-data.service floq-postgres.service floq-storage.target
+After=floq-data.service floq-postgres.service floq-storage.target
+# Written by floq-secrets, which starts this unit.
+AssertPathExists=/run/floq/env
+
+[Service]
+WorkingDirectory=/app
+EnvironmentFile=/etc/floq/runtime.env
+EnvironmentFile=/run/floq/env
+ExecStart=/bin/sh -c './node_modules/.bin/prisma migrate deploy && exec node dist/index.js'
+KillMode=mixed
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+TasksMax=4096
+LimitNOFILE=1048576
