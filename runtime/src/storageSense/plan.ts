@@ -245,7 +245,6 @@ export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number
   if (c.inUse) return keep(c, c.path, "in_use", "A running process is using it", false, c.bytes);
   if (c.session?.state === "live" && !(c.category === "checkpoint" && c.staleGeneration)) return keep(c, c.path, "agent_live", "Its session is running or sleeping", false, c.bytes);
   if (c.hasGit) return keep(c, c.path, "contains_git_metadata", "Contains a Git repository or worktree", false, c.bytes);
-  if (c.category === "checkpoint" && !c.staleGeneration && c.session?.state !== "missing") return keep(c, c.path, "agent_exists", "Its session still exists; only superseded generations are cleaned", false, c.bytes);
   if (c.category === "removedHomes" && c.session?.state !== "missing") return keep(c, c.path, "agent_exists", "Its session still exists; its home is kept for resume", false, c.bytes);
   if (c.category === "pkgcache") return keep(c, c.path, "protected_path", "Package caches are judged together against the size cap", false, c.bytes);
   if (c.category === "build" && !c.cacheTag) return keep(c, c.path, "protected_path", "No CACHEDIR.TAG marker", false, c.bytes);
@@ -381,12 +380,12 @@ export function decideSibling(c: SiblingCandidate, config: StorageSenseConfig, n
   if (c.git.stashes > 0) return keep(c, c.path, "stashed_work", `Has ${c.git.stashes} stashed change(s)`, true, bytes);
   if (c.git.branchRetained === null) return keep(c, c.path, "unknown_state", "Could not tell whether another local branch will retain commits", true, bytes);
   if (c.git.branchRetained === false) return keep(c, c.path, "unpushed", "Detached commits have no local branch and are kept", true, bytes);
-  if (c.git.branchRetained !== true && c.git.hasRemote === null) return keep(c, c.path, "unknown_state", "Could not check whether the repository has a remote or another local branch will retain commits", true, bytes);
-  if (c.git.branchRetained !== true && !c.git.hasRemote) return keep(c, c.path, "no_remote", "Detached commits have no remote or local branch retaining them", true, bytes);
   if (!c.git.mainRepo) return keep(c, c.path, "unverifiable", "Could not locate the repository this worktree belongs to", true, bytes);
-  if (c.git.branchRetained !== true && c.git.unpushed === null && c.git.unmerged === null) return keep(c, c.path, "unknown_state", "Could not check its commits against the remotes or the base branch", true, bytes);
-  const pushed = c.git.branchRetained === true || c.git.unpushed === 0, merged = c.git.unmerged === 0;
+  if (c.git.branchRetained === true) return remove(c, c.path, "Clean, its local branch retains commits, and idle", bytes);
+  if (c.git.hasRemote === null) return keep(c, c.path, "unknown_state", "Could not check whether the repository has a remote", true, bytes);
+  if (!c.git.hasRemote) return keep(c, c.path, "no_remote", "Detached commits have no remote branch retaining them", true, bytes);
   if (c.git.unpushed === null && c.git.unmerged === null) return keep(c, c.path, "unknown_state", "Could not check its commits against the remotes or the base branch", true, bytes);
+  const pushed = c.git.unpushed === 0, merged = c.git.unmerged === 0;
   if (!pushed && !merged) return keep(c, c.path, "unpushed", `Has unsaved work: ${c.git.unpushed ?? c.git.unmerged} commit(s) are neither pushed nor merged`, true, bytes);
   return remove(c, c.path, pushed ? "Clean, every commit is on a remote, and idle" : "Clean, merged into the base branch, and idle", bytes);
 }

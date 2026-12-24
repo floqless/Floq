@@ -57,6 +57,9 @@ export function readHostFreeBytes(path = HOST_FREE_SPACE_FILE, now = Date.now())
 /** Moving back to a safer level needs one extra GiB beyond the boundary that caused the previous level. */
 export function applyDiskSpaceHysteresis(previous: DiskSpaceLevel, current: DiskSpaceAssessment, limits: DiskSpaceLimits, hysteresis = DISK_SPACE_HYSTERESIS_BYTES): DiskSpaceAssessment {
   if (current.freeBytes === null || current.level === "unknown") return current;
+  const rank: Record<DiskSpaceLevel, number> = { unknown: -1, ok: 0, warning: 1, refuse: 2, critical: 3 };
+  // Hysteresis delays recovery only. Worsening readings must take effect immediately.
+  if (rank[current.level] >= rank[previous]) return current;
   const recoveryBoundary = previous === "critical" ? limits.criticalBytes + hysteresis
     : previous === "refuse" ? limits.refuseBytes + hysteresis
       : previous === "warning" ? limits.warnBytes + hysteresis : null;

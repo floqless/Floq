@@ -215,7 +215,9 @@ export class StorageSense {
         uncommittedFiles: inspection.uncommittedFiles,
         unmergedPatches: patches,
         unpushedCommits: hasRemote ? (inspection.unsavedCommits > 0 ? inspection.unpushedCommits : 0) : null,
-        branchRetained: inspection.branch !== null || inspection.floqBranch !== null,
+        // A floq/<id> ref may still exist in Git, but the checked-out worktree is detached. Keep it until it is
+        // attached to a local branch so removing this checkout cannot silently discard its own state.
+        branchRetained: inspection.branch !== null,
         hasRemote,
         missing: inspection.missing,
       } };
@@ -385,7 +387,7 @@ export class StorageSense {
       }
       base.git = {
         uncommittedFiles: status.exitCode === 0 ? status.stdout.split(/\r?\n/).filter(Boolean).length : null,
-        unpushed: branch.exitCode === 0 && Boolean(branch.stdout.trim()) ? 0 : remotes.exitCode === 0 && remotes.stdout.trim().length > 0 && unpushed.exitCode === 0 && /^\d+$/.test(unpushed.stdout.trim()) ? Number(unpushed.stdout.trim()) : null,
+        unpushed: branch.exitCode === 0 && Boolean(branch.stdout.trim()) && branch.stdout.trim() !== "HEAD" ? 0 : remotes.exitCode === 0 && remotes.stdout.trim().length > 0 && unpushed.exitCode === 0 && /^\d+$/.test(unpushed.stdout.trim()) ? Number(unpushed.stdout.trim()) : null,
         unmerged, mainRepo: f.mainRepo,
         hasRemote: remotes.exitCode === 0 ? remotes.stdout.trim().length > 0 : null,
         branchRetained: branch.exitCode === 0 ? Boolean(branch.stdout.trim()) && branch.stdout.trim() !== "HEAD" : null,
@@ -437,7 +439,7 @@ export class StorageSense {
 export function sessionIndex(sessions: SessionRow[]): ScanContext["sessions"] {
   const map: ScanContext["sessions"] = new Map();
   for (const s of sessions) {
-    const info = { live: LIVE.has(s.state), sleeping: s.state === "sleeping", lastActiveMs: s.lastActiveMs, dismissedAtMs: s.dismissedAtMs };
+    const info = { live: LIVE.has(s.state) && s.dismissedAtMs == null, sleeping: s.state === "sleeping" && s.dismissedAtMs == null, lastActiveMs: s.lastActiveMs, dismissedAtMs: s.dismissedAtMs };
     for (const id of [s.id, ...(s.providerIds ?? [])]) {
       const key = id.toLowerCase();
       const prev = map.get(key);

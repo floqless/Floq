@@ -83,6 +83,19 @@ test("agent CLI cache and removed home paths are narrowly allowed and only remov
   assert.equal(decideFs(home, DEFAULT_CONFIG, NOW).action, "remove");
   assert.equal(decideFs({ ...home, session: { state: "ended", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_exists");
 });
+
+test("finished agent data ages out while sleeping data is protected across history, cache, checkpoint and scratchpad", () => {
+  const paths: Array<FsCandidate["category"]> = ["history", "agentCache", "checkpoint", "scratchpad"];
+  for (const category of paths) {
+    const path = category === "history" ? `.floq/codex/${ID}`
+      : category === "agentCache" ? `.floq/codex/${ID}/cache/remote_plugin_catalog`
+        : category === "checkpoint" ? `.floq/checkpoints/${ID}/generation-1.json`
+          : `.floq/tmp/claude-1000/project/${ID}`;
+    const entry = fsc({ category, path });
+    assert.equal(decideFs({ ...entry, session: { state: "live", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_live", `${category} for a sleeping agent`);
+    assert.equal(decideFs({ ...entry, session: { state: "ended", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).action, "remove", `${category} for an exited or dismissed agent`);
+  }
+});
 test("large homes of removed agents use a shorter age limit; small and still-existing homes keep the longer grace", () => {
   const now = 200 * DAY_MS;
   const home: FsCandidate = {

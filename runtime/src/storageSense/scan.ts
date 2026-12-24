@@ -180,7 +180,7 @@ async function candidate(ctx: ScanContext, category: FsCandidate["category"], re
 function sessionOf(sessions: ScanContext["sessions"], id: string): NonNullable<FsCandidate["session"]> {
   const known = sessions.get(id.toLowerCase());
   if (!known) return { state: "missing", lastActiveMs: null };
-  return { state: "live", lastActiveMs: known.lastActiveMs };
+  return { state: known.live ? "live" : "ended", lastActiveMs: known.lastActiveMs };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

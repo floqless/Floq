@@ -131,9 +131,10 @@ test("worktrees: retained local branches and shared stashes do not block cleanup
   try {
     const worktree = detached.addWt(B);
     writeFileSync(join(worktree, "local.txt"), "detached commit\n"); git(worktree, "add", "."); git(worktree, "commit", "-qm", "detached");
-    git(worktree, "checkout", "--detach", "-q"); git(detached.repo, "branch", "-D", `floq/${B}`);
+    git(worktree, "checkout", "--detach", "-q");
     const r = (await run(detached))!;
-    assert.equal(find(r, B)!.reason, "unpushed"); assert.equal(existsSync(worktree), true);
+    assert.equal(find(r, B)!.reason, "unpushed"); assert.equal(find(r, B)!.action, "kept"); assert.equal(existsSync(worktree), true);
+    assert.match(git(detached.repo, "branch", "--list", `floq/${B}`), new RegExp(`floq/${B}`), "the existing floq branch is not enough to remove a detached worktree");
   } finally { rmSync(detached.home, { recursive: true, force: true }); }
 
   const stashed = fixture();
