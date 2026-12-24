@@ -64,6 +64,8 @@ export type ReasonCode =
   | "in_use"
   | "under_cap"
   | "unpushed"
+  | "stashed_work"
+  | "no_remote"
   | "unverifiable"
   | "newest_kept"
   | "deferred";
@@ -93,7 +95,14 @@ export interface WorktreeCandidate {
   /** Newest sign of activity: sessions' last activity, the workspace row, the directory. */
   lastActivityMs: number;
   /** Null when git could not be inspected. */
-  git: { uncommittedFiles: number; /** Commits whose patch is not in the base branch (git cherry '+'). null: no base to compare with. */ unmergedPatches: number | null; missing: boolean } | null;
+  git: {
+    uncommittedFiles: number | null;
+    /** Commits whose patch is not in the base branch (git cherry '+'). null: no base to compare with. */ unmergedPatches: number | null;
+    /** Commits not present on any remote-tracking ref. null: no remote or check failed. */ unpushedCommits: number | null;
+    /** Number of saved stashes in the shared repository. null: status check failed. */ stashes: number | null;
+    hasRemote: boolean | null;
+    missing: boolean;
+  } | null;
 }
 
 export interface BranchCandidate {
@@ -197,10 +206,17 @@ export function decideWorktree(c: WorktreeCandidate, config: StorageSenseConfig,
   if (c.activeSessions > 0) return keep(c, c.path, "agent_live", "An agent in this worktree is running or sleeping");
   if (!c.git) return keep(c, c.path, "unknown_state", "Git could not inspect this worktree");
   if (now - c.lastActivityMs < limit) return keep(c, c.path, "too_recent", `Active ${days(now - c.lastActivityMs)} days ago (threshold ${days(limit)})`);
-  if (c.git.missing) return remove(c, c.path, "Directory is already gone; drops the stale git entry");
+  if (c.git.uncommittedFiles === null) return keep(c, c.path, "unknown_state", "Could not check for uncommitted files", true);
   if (c.git.uncommittedFiles > 0) return keep(c, c.path, "unsaved_work", `Has unsaved work: ${c.git.uncommittedFiles} uncommitted file(s)`, true);
+  if (c.git.stashes === null) return keep(c, c.path, "unknown_state", "Could not check for stashed work", true);
+  if (c.git.stashes > 0) return keep(c, c.path, "stashed_work", `Has ${c.git.stashes} stashed change(s)`, true);
+  if (c.git.hasRemote === null) return keep(c, c.path, "unknown_state", "Could not check whether the repository has a remote", true);
+  if (!c.git.hasRemote) return keep(c, c.path, "no_remote", "Repository has no remote; local commits cannot be verified as pushed", true);
+  if (c.git.unpushedCommits === null) return keep(c, c.path, "unknown_state", "Could not check for commits missing from remotes", true);
+  if (c.git.unpushedCommits > 0) return keep(c, c.path, "unpushed", `Has unsaved work: ${c.git.unpushedCommits} commit(s) not present on a remote`, true);
   if (c.git.unmergedPatches === null) return keep(c, c.path, "unknown_state", "No base branch to compare with", true);
   if (c.git.unmergedPatches > 0) return keep(c, c.path, "not_merged", `Has unsaved work: ${c.git.unmergedPatches} commit(s) not in the base branch`, true);
+  if (c.git.missing) return remove(c, c.path, "Directory is already gone; drops the stale git entry");
   return remove(c, c.path, "Clean, merged into the base branch and idle");
 }
 
@@ -329,7 +345,14 @@ export interface SiblingCandidate {
   /** Newest sign of life: folder, top-level entries, last commit. */
   lastActivityMs: number | null;
   /** Null when git could not inspect it. */
-  git: { uncommittedFiles: number | null; /** Commits of HEAD that no remote-tracking ref contains. null: unknown. */ unpushed: number | null; /** Commits of HEAD whose patch is not in the base branch. null: no base to compare with. */ unmerged: number | null; /** The main repository this worktree belongs to, relative to the home; null if it cannot be located. */ mainRepo: string | null } | null;
+  git: {
+    uncommittedFiles: number | null;
+    /** Commits of HEAD that no remote-tracking ref contains. null: unknown. */ unpushed: number | null;
+    /** Commits of HEAD whose patch is not in the base branch. null: no base to compare with. */ unmerged: number | null;
+    hasRemote: boolean | null;
+    stashes: number | null;
+    /** The main repository this worktree belongs to, relative to the home; null if it cannot be located. */ mainRepo: string | null;
+  } | null;
   bytes?: number;
 }
 
@@ -348,6 +371,10 @@ export function decideSibling(c: SiblingCandidate, config: StorageSenseConfig, n
   if (now - c.lastActivityMs < limit) return keep(c, c.path, "too_recent", `Active ${days(now - c.lastActivityMs)} days ago (threshold ${days(limit)})`, false, bytes);
   if (c.git.uncommittedFiles === null) return keep(c, c.path, "unknown_state", "Could not check for uncommitted files", true, bytes);
   if (c.git.uncommittedFiles > 0) return keep(c, c.path, "unsaved_work", `Has unsaved work: ${c.git.uncommittedFiles} uncommitted file(s)`, true, bytes);
+  if (c.git.stashes === null) return keep(c, c.path, "unknown_state", "Could not check for stashed work", true, bytes);
+  if (c.git.stashes > 0) return keep(c, c.path, "stashed_work", `Has ${c.git.stashes} stashed change(s)`, true, bytes);
+  if (c.git.hasRemote === null) return keep(c, c.path, "unknown_state", "Could not check whether the repository has a remote", true, bytes);
+  if (!c.git.hasRemote) return keep(c, c.path, "no_remote", "Repository has no remote; local commits cannot be verified as pushed", true, bytes);
   if (!c.git.mainRepo) return keep(c, c.path, "unverifiable", "Could not locate the repository this worktree belongs to", true, bytes);
   const pushed = c.git.unpushed === 0, merged = c.git.unmerged === 0;
   if (c.git.unpushed === null && c.git.unmerged === null) return keep(c, c.path, "unknown_state", "Could not check its commits against the remotes or the base branch", true, bytes);

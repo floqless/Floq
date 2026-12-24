@@ -204,12 +204,14 @@ test("sibling worktrees: a preview removes nothing, and one idle less than 7 day
 });
 
 test("sibling worktrees: one a Floq workspace uses is kept; the path rules", () => {
-  const base: SiblingCandidate = { category: "sibling", path: ".floq/projects/wt-x", isSymlink: false, sameDevice: true, linked: true, referenced: false, inUse: false, lastActivityMs: 0, git: { uncommittedFiles: 0, unpushed: 0, unmerged: 5, mainRepo: ".floq/projects/p" } };
+  const base: SiblingCandidate = { category: "sibling", path: ".floq/projects/wt-x", isSymlink: false, sameDevice: true, linked: true, referenced: false, inUse: false, lastActivityMs: 0, git: { uncommittedFiles: 0, unpushed: 0, unmerged: 5, hasRemote: true, stashes: 0, mainRepo: ".floq/projects/p" } };
   assert.equal(decideSibling(base, DEFAULT_CONFIG, FUTURE).action, "remove");
   assert.equal(decideSibling({ ...base, referenced: true }, DEFAULT_CONFIG, FUTURE).reason, "agent_exists");
   assert.equal(decideSibling({ ...base, inUse: undefined }, DEFAULT_CONFIG, FUTURE).reason, "in_use");
   assert.equal(decideSibling({ ...base, linked: false }, DEFAULT_CONFIG, FUTURE).reason, "protected_path");
   assert.equal(decideSibling({ ...base, git: { ...base.git!, unpushed: 2, unmerged: 2 } }, DEFAULT_CONFIG, FUTURE).reason, "unpushed");
+  assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, hasRemote: false } }, DEFAULT_CONFIG, FUTURE).reason, "no_remote");
+  assert.equal(decideSibling({ ...base, git: { ...base.git!, unmerged: 0, stashes: 1 } }, DEFAULT_CONFIG, FUTURE).reason, "stashed_work");
   assert.equal(decideSibling({ ...base, git: { ...base.git!, unpushed: null, unmerged: null } }, DEFAULT_CONFIG, FUTURE).reason, "unknown_state");
   assert.equal(decideSibling(base, { ...DEFAULT_CONFIG, siblingDays: 0 }, FUTURE).reason, "disabled");
   for (const ok of [".floq/projects/wt-a", ".floq/projects/cockpit-wt-auto", ".floq/projects/x-wt-y", ".floq/projects/" + PROJECT + "/markets-ui"]) assert.equal(isSiblingWorktreePath(ok), true, ok);

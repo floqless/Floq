@@ -209,7 +209,18 @@ export class StorageSense {
       }
       if (inspection.floqBranch) tips.push(`refs/heads/${inspection.floqBranch}`);
       const patches = tips.length ? await unmergedPatches(run, projectCwd, inspection.baseBranch, tips) : inspection.baseBranch ? 0 : null;
-      return { ...base, git: { uncommittedFiles: inspection.uncommittedFiles, unmergedPatches: patches, missing: inspection.missing } };
+      const remote = await run(projectCwd, ["remote"]);
+      const hasRemote = remote.exitCode === 0 ? remote.stdout.trim().length > 0 : null;
+      const stashResult = await run(projectCwd, ["stash", "list", "--format=%gd"]);
+      const stashes = stashResult.exitCode === 0 ? stashResult.stdout.split(/\r?\n/).filter(Boolean).length : null;
+      return { ...base, git: {
+        uncommittedFiles: inspection.uncommittedFiles,
+        unmergedPatches: patches,
+        unpushedCommits: hasRemote ? inspection.unpushedCommits : null,
+        stashes,
+        hasRemote,
+        missing: inspection.missing,
+      } };
     } catch { return { ...base, git: null }; }
   }
 
@@ -359,10 +370,12 @@ export class StorageSense {
     if (!f.linked || f.isSymlink || base.referenced || base.inUse !== false) return base;
     try {
       const top = await topNewest(join(home, f.path), Date.now() + 5_000);
-      const [status, commit, unpushed] = await Promise.all([
+      const [status, commit, unpushed, remotes, stashResult] = await Promise.all([
         run(f.path, ["status", "--porcelain", "--untracked-files=normal"]),
         run(f.path, ["log", "-1", "--format=%ct"]),
         run(f.path, ["rev-list", "--count", "HEAD", "--not", "--remotes"]),
+        run(f.path, ["remote"]),
+        run(f.path, ["stash", "list", "--format=%gd"]),
       ]);
       const commitMs = commit.exitCode === 0 && /^\d+$/.test(commit.stdout.trim()) ? Number(commit.stdout.trim()) * 1000 : null;
       // An unreadable folder time makes the idle time unknown (kept), never "old".
@@ -374,8 +387,10 @@ export class StorageSense {
       }
       base.git = {
         uncommittedFiles: status.exitCode === 0 ? status.stdout.split(/\r?\n/).filter(Boolean).length : null,
-        unpushed: unpushed.exitCode === 0 && /^\d+$/.test(unpushed.stdout.trim()) ? Number(unpushed.stdout.trim()) : null,
+        unpushed: remotes.exitCode === 0 && remotes.stdout.trim().length > 0 && unpushed.exitCode === 0 && /^\d+$/.test(unpushed.stdout.trim()) ? Number(unpushed.stdout.trim()) : null,
         unmerged, mainRepo: f.mainRepo,
+        hasRemote: remotes.exitCode === 0 ? remotes.stdout.trim().length > 0 : null,
+        stashes: stashResult.exitCode === 0 ? stashResult.stdout.split(/\r?\n/).filter(Boolean).length : null,
       };
     } catch { base.git = null; }
     return base;
