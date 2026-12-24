@@ -66,9 +66,9 @@ function clearTimer(id: string) {
 const nextId = (items: ApprovalItem[]) => sortedItems(items).find((item) => item.state === "pending")?.approval.id ?? null;
 
 /** Something was heard or done about a request: a list asked for before it is out of date. Set while the store is in sync. */
-let outdateList: () => void = () => undefined;
+let outdateList: (id?: string) => void = () => undefined;
 
-export function removeApproval(id: string) { outdateList(); drop(id); }
+export function removeApproval(id: string) { outdateList(id); drop(id); }
 function drop(id: string) {
   clearTimer(id);
   if (!state.items.some((item) => item.approval.id === id)) return;
@@ -92,7 +92,7 @@ export function endApproval(id: string, how: "expired" | "answered") {
 export function beginAnswer(id: string) { answering.add(id); }
 /** The runtime took the answer (`outcome`), or did not. */
 export function settleAnswer(id: string, outcome?: "allowed" | "denied") {
-  outdateList();
+  outdateList(id);
   const ended = endedMeanwhile.get(id);
   answering.delete(id); endedMeanwhile.delete(id);
   if (outcome) markApprovalOutcome(id, outcome);
@@ -109,7 +109,7 @@ export function setPromptOpen(open: boolean) {
 
 /** The user answered: show the outcome briefly, then drop it. */
 export function markApprovalOutcome(id: string, outcome: "allowed" | "denied") {
-  outdateList();
+  outdateList(id);
   clearTimer(id);
   set({ ...state, items: state.items.map((item) => (item.approval.id === id ? { ...item, state: outcome } : item)) });
   timers.set(id, setTimeout(() => removeApproval(id), OUTCOME_VISIBLE_MS));
@@ -119,7 +119,7 @@ export function upsertApproval(approval: ApprovalRequest) {
   const existing = state.items.find((item) => item.approval.id === approval.id);
   if (existing && existing.state !== "pending") return;
   clearTimer(approval.id);
-  timers.set(approval.id, setTimeout(() => { outdateList(); endApproval(approval.id, "expired"); }, Math.max(0, approval.remainingMs)));
+  timers.set(approval.id, setTimeout(() => { outdateList(approval.id); endApproval(approval.id, "expired"); }, Math.max(0, approval.remainingMs)));
   const item: ApprovalItem = { approval, deadline: Date.now() + approval.remainingMs, state: "pending" };
   if (existing) { set({ ...state, items: state.items.map((i) => (i.approval.id === approval.id ? item : i)) }); return; }
   const items = [...state.items, item];
@@ -165,7 +165,7 @@ function clearAttention() {
 }
 
 function applyFrame(frame: ApprovalFrame) {
-  outdateList();
+  outdateList(frame.type === "approval-request" ? frame.approval.id : frame.id);
   if (frame.type === "approval-request") upsertApproval(frame.approval);
   else if (frame.type === "approval-resolved") {
     const item = state.items.find((i) => i.approval.id === frame.id);
@@ -174,11 +174,11 @@ function applyFrame(frame: ApprovalFrame) {
 }
 
 /** Reconcile with the runtime's list: add what is new and drop what is gone (e.g. answered while disconnected). */
-function reconcile(approvals: ApprovalRequest[]) {
+function reconcile(approvals: ApprovalRequest[], changed: ReadonlySet<string>) {
   if (!state.known) set({ ...state, known: true });
   const live = new Set(approvals.map((a) => a.id));
-  for (const item of state.items) if (item.state === "pending" && !live.has(item.approval.id)) endApproval(item.approval.id, "answered");
-  for (const approval of approvals) upsertApproval(approval);
+  for (const item of state.items) if (item.state === "pending" && !live.has(item.approval.id) && !changed.has(item.approval.id)) endApproval(item.approval.id, "answered");
+  for (const approval of approvals) if (!changed.has(approval.id)) upsertApproval(approval);
 }
 
 /** Pushed frames on the events socket, a re-fetch on every (re)connect, and a slow poll as a fallback. */

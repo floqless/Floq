@@ -257,13 +257,12 @@ function held(kind: "approvals" | "portRequests" | "decisions") {
 }
 
 for (const kind of ["approvals", "portRequests", "decisions"] as const) {
-  test(`${kind}: an older empty list does not drop a request that was pushed since`, async () => {
+  test(`${kind}: an older empty list does not drop a request that was pushed since, and applies without re-ask loop`, async () => {
     const h = held(kind);
     await h.env.tick(25_000); assert.equal(h.answers.length, 1, "one read at a time");
     h.asked(); await h.answer([]);
-    assert.equal(h.pending(), "r");
-    assert.equal(h.answers.length, 1, "asked again");
-    await h.answer([h.item]); assert.equal(h.pending(), "r");
+    assert.equal(h.pending(), "r", "pushed id is skipped");
+    assert.equal(h.answers.length, 0, "no tight re-ask loop");
     await h.env.tick(10_001); await h.answer([]);
     assert.equal(h.pending(), "", "a newer list does end it");
   });
@@ -273,7 +272,7 @@ for (const kind of ["approvals", "portRequests", "decisions"] as const) {
     await h.env.tick(10_001); assert.equal(h.answers.length, 1);
     h.ended(); await h.env.tick(6_000); assert.equal(h.pending(), "");
     await h.answer([h.item]); assert.equal(h.pending(), "");
-    await h.answer([]); assert.equal(h.pending(), "");
+    assert.equal(h.answers.length, 0, "no tight re-ask loop");
   });
 }
 
@@ -300,4 +299,23 @@ test("both dialogs ask the guard before they send, and send the id they show", (
   assert.equal(approval.match(/client\.resolveApproval\(/g)!.length, 1);
   assert.match(ports, /!guard\.take\(guardKey\)\) return;/);
   assert.equal(ports.match(/client\.resolvePortRequest\((?!request\.id,)/g), null);
+});
+
+test("latest-poll applies within one answer even with a per-id event on every read", async () => {
+  const { createLatestPoll } = await import("../src/lib/latest-poll.ts");
+  let calls = 0;
+  const accepted: Array<{ answer: string[]; skipped: string[] }> = [];
+  const poll = createLatestPoll(
+    async () => {
+      calls++;
+      poll.outdate("hot");
+      return ["a", "hot"];
+    },
+    (answer, changed) => { accepted.push({ answer, skipped: [...changed] }); },
+    () => { throw new Error("unexpected failure"); },
+  );
+  poll.poll();
+  await new Promise(setImmediate);
+  assert.equal(calls, 1, "must not spin in a re-ask loop");
+  assert.deepEqual(accepted, [{ answer: ["a", "hot"], skipped: ["hot"] }]);
 });

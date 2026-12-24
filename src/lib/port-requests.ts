@@ -50,9 +50,9 @@ const nextId = (items: PortRequestItem[]) => items.find((item) => item.state ===
 const settle = (items: PortRequestItem[]): State => ({ ...state, items, shownId: items.some((item) => item.request.id === state.shownId && !item.dismissed) ? state.shownId : nextId(items) });
 
 /** Something was heard or done about a request: a list asked for before it is out of date. Set while the store is in sync. */
-let outdateList: () => void = () => undefined;
+let outdateList: (id?: string) => void = () => undefined;
 
-export function removePortRequest(id: string) { outdateList(); drop(id); }
+export function removePortRequest(id: string) { outdateList(id); drop(id); }
 function drop(id: string) {
   clearTimer(id);
   if (state.items.some((item) => item.request.id === id)) set(settle(state.items.filter((item) => item.request.id !== id)));
@@ -74,7 +74,7 @@ export function endPortRequest(id: string, how: "expired" | "answered") {
 export function beginPortAnswer(id: string) { answering.add(id); }
 /** The answer is through, and the request removed, or it failed: then what was heard meanwhile applies. */
 export function settlePortAnswer(id: string) {
-  outdateList();
+  outdateList(id);
   const ended = endedMeanwhile.get(id);
   answering.delete(id); endedMeanwhile.delete(id);
   if (ended) endPortRequest(id, ended);
@@ -86,7 +86,7 @@ export function upsertPortRequest(request: PortRequest) {
   if (existing && existing.state !== "pending") return;
   const deadline = Date.now() + request.remainingMs;
   clearTimer(request.id);
-  timers.set(request.id, setTimeout(() => { outdateList(); endPortRequest(request.id, "expired"); }, Math.max(0, request.remainingMs)));
+  timers.set(request.id, setTimeout(() => { outdateList(request.id); endPortRequest(request.id, "expired"); }, Math.max(0, request.remainingMs)));
   const item: PortRequestItem = { request, deadline, state: "pending", dismissed: existing?.dismissed ?? false };
   set(settle(existing ? state.items.map((i) => (i.request.id === request.id ? item : i)) : [...state.items, item]));
 }
@@ -104,7 +104,7 @@ export function reopenPortRequest(id: string): boolean {
 }
 
 function applyFrame(frame: PortRequestFrame) {
-  outdateList();
+  outdateList(frame.type === "port-request" ? frame.request.id : frame.id);
   if (frame.type === "port-request") upsertPortRequest(frame.request);
   else if (frame.type === "port-request-resolved") {
     endPortRequest(frame.id, frame.status === "timeout" || frame.status === "cancelled" ? "expired" : "answered");
@@ -112,11 +112,11 @@ function applyFrame(frame: PortRequestFrame) {
 }
 
 /** Reconcile with the runtime's list: add what is new and drop what is gone (e.g. resolved while disconnected). */
-function reconcile(requests: PortRequest[]) {
+function reconcile(requests: PortRequest[], changed: ReadonlySet<string>) {
   if (!state.known) set({ ...state, known: true });
   const live = new Set(requests.map((request) => request.id));
-  for (const item of state.items) if (item.state === "pending" && !live.has(item.request.id)) endPortRequest(item.request.id, "answered");
-  for (const request of requests) upsertPortRequest(request);
+  for (const item of state.items) if (item.state === "pending" && !live.has(item.request.id) && !changed.has(item.request.id)) endPortRequest(item.request.id, "answered");
+  for (const request of requests) if (!changed.has(request.id)) upsertPortRequest(request);
 }
 
 /** Keeps the store in sync: pushed frames on the events socket, a re-fetch on every (re)connect, and a slow poll as a fallback. */
