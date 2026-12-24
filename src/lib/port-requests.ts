@@ -12,8 +12,8 @@ export interface PortRequestItem {
   dismissed: boolean;
 }
 
-interface State { items: PortRequestItem[]; /** Id of the request in the dialog; null when it is closed. Only the user moves on from it. */ shownId: string | null }
-const EMPTY: State = { items: [], shownId: null };
+interface State { items: PortRequestItem[]; /** Id of the request in the dialog; null when it is closed. Only the user moves on from it. */ shownId: string | null; /** Whether the last look at the runtime's list worked; null before the first one. */ known: boolean | null }
+const EMPTY: State = { items: [], shownId: null, known: null };
 let state: State = EMPTY;
 /** Requests this window is answering: the runtime's own "resolved" frame can arrive before its reply, and is not news. */
 const answering = new Set<string>();
@@ -30,6 +30,7 @@ function set(next: State) {
 
 const usePortState = () => useSyncExternalStore((callback) => { listeners.add(callback); return () => listeners.delete(callback); }, () => state, () => state);
 export function usePortRequests(): PortRequestItem[] { return usePortState().items; }
+export function usePortRequestsKnown(): boolean | null { return usePortState().known; }
 /** The request in the dialog, if any. */
 export function useShownPortRequest(): PortRequestItem | undefined {
   const { items, shownId } = usePortState();
@@ -45,7 +46,7 @@ function clearTimer(id: string) {
 /** The oldest request that can still be answered and was not put off. */
 const nextId = (items: PortRequestItem[]) => items.find((item) => item.state === "pending" && !item.dismissed)?.request.id ?? null;
 /** Keeps the request in the dialog; when it is gone or was put off, the next one takes its place. */
-const settle = (items: PortRequestItem[]): State => ({ items, shownId: items.some((item) => item.request.id === state.shownId && !item.dismissed) ? state.shownId : nextId(items) });
+const settle = (items: PortRequestItem[]): State => ({ ...state, items, shownId: items.some((item) => item.request.id === state.shownId && !item.dismissed) ? state.shownId : nextId(items) });
 
 export function removePortRequest(id: string) {
   clearTimer(id);
@@ -92,7 +93,7 @@ export function dismissPortRequest(id: string) {
 /** The user picked this request: show exactly it, whatever else is waiting. False when it is gone. */
 export function reopenPortRequest(id: string): boolean {
   if (!state.items.some((item) => item.request.id === id)) return false;
-  set({ items: state.items.map((item) => (item.request.id === id ? { ...item, dismissed: false } : item)), shownId: id });
+  set({ ...state, items: state.items.map((item) => (item.request.id === id ? { ...item, dismissed: false } : item)), shownId: id });
   return true;
 }
 
@@ -104,8 +105,12 @@ function applyFrame(frame: PortRequestFrame) {
 }
 
 /** Reconcile with the runtime's list: add what is new and drop what is gone (e.g. resolved while disconnected). */
-async function refetch(client: RuntimeClient) {
-  const requests = await client.portRequests();
+async function refetch(client: RuntimeClient, active: () => boolean) {
+  let requests: PortRequest[];
+  try { requests = await client.portRequests(); }
+  catch (error) { const known = (error as { status?: number } | null)?.status === 404; if (active() && state.known !== known) set({ ...state, known }); return; } // 404: a runtime without port requests has none
+  if (!active()) return;
+  if (!state.known) set({ ...state, known: true });
   const live = new Set(requests.map((request) => request.id));
   for (const item of state.items) if (item.state === "pending" && !live.has(item.request.id)) endPortRequest(item.request.id, "answered");
   for (const request of requests) upsertPortRequest(request);
@@ -119,7 +124,7 @@ export function usePortRequestSync(client: RuntimeClient | null) {
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
-    const sync = () => { void refetch(client).catch(() => undefined); };
+    const sync = () => { void refetch(client, () => !stopped); };
     const connect = () => {
       if (stopped) return;
       try { ws = new WebSocket(client.eventsUrl()); } catch { return; }

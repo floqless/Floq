@@ -145,11 +145,19 @@ export async function stopEgress(): Promise<boolean> {
   return stopped;
 }
 
+/** Counts the user's choices about the route, so one that is still being prepared does not undo a later one. */
+let choices = 0;
+
 /** Stops the relay here first, then lets `save` switch the setting off for every computer. Rejects with what is still open. */
 export async function stopRouting(save: () => Promise<unknown>): Promise<void> {
+  choices++;
   setEgressHere(false);
+  // Asked for at once: nothing the user chose before may be saved after it.
+  const saved = save().then(() => null, (error: unknown) => ({ error }));
   const stopped = await stopEgress();
-  try { await save(); } catch (error) {
+  const failure = await saved;
+  if (failure) {
+    const { error } = failure;
     const why = error instanceof Error ? error.message : String(error);
     throw new Error(stopped
       ? `This computer stopped, but the server did not save the change, so another computer of yours may still be used. Try again. (${why})`
@@ -181,12 +189,15 @@ export async function stopUsingMyConnection(client: RuntimeClient): Promise<void
 /** Turns routing through this computer back on (same as the Settings switch): keeps "desktop-fallback" if that was chosen. */
 export async function startUsingMyConnection(client: RuntimeClient): Promise<void> {
   if (!egressSupported()) throw new Error("Available in the desktop app");
+  const mine = ++choices;
   const current = await client.settings().then((s) => s.agentBrowserEgress, () => undefined);
+  if (mine !== choices) throw new Error("It was stopped in the meantime.");
   const mode: BrowserEgressMode = current === "desktop-fallback" ? "desktop-fallback" : "desktop";
   setEgressHere(true);
   try {
     await client.updateSettings({ agentBrowserEgress: mode });
   } catch (error) { setEgressHere(false); throw error; }
+  if (mine !== choices) throw new Error("It was stopped in the meantime.");
   window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode }));
 }
 
@@ -240,6 +251,7 @@ export function describeRoute(egress: BrowserEgress | null | undefined, mode: Br
   if (egress === null) return "Allowed. Could not read which connection is in use.";
   const who = here ? "this computer" : egress.machine ? `another computer of yours, ${egress.machine}` : "another computer of yours";
   if (egress.override) return "Set aside for now: websites see Floq's server until your computer reconnects.";
+  if (egress.state === "down" && egress.effective === "server" && chosen === "desktop") return "No computer of yours is connected. Websites see Floq's server until the browser has restarted; after that it has no internet.";
   if (egress.state === "down") return chosen === "desktop-fallback"
     ? "On standby: no computer of yours is connected, so websites see Floq's server. It takes over when one connects."
     : "Paused: no computer of yours is connected, so the browser has no internet.";

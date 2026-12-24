@@ -7,7 +7,7 @@ import { IconWorld } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { stopConnection } from "@/components/window/stop-egress";
 import { errorMessage, useClient } from "@/lib/runtime/store";
-import { blockedNetworksToAsk, EGRESS_SETTINGS_EVENT, egressSupported, getEgressPolicy, refreshEgressStatus, setEgressPolicy, relayWanted, setEgressHere, setEgressStatus, startEgress, stopEgress, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
+import { blockedNetworksToAsk, EGRESS_SETTINGS_EVENT, egressSupported, getEgressPolicy, refreshEgressStatus, setEgressPolicy, relayWanted, stopUsingMyConnection, setEgressStatus, startEgress, stopEgress, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
 
 const MODE_POLL_MS = 20_000;
@@ -54,9 +54,7 @@ export function BrowserEgressRelay() {
       const a = await listen<EgressStatus>("egress://status", (event) => setEgressStatus({ ...event.payload }));
       // Tray "Stop using my connection": switch the setting off everywhere, not just locally.
       const b = await listen("egress://killed", () => {
-        setEgressHere(false);
-        void clientRef.current.updateSettings({ agentBrowserEgress: "server" }).then(() => { setMode("server"); window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" })); }).catch((error) => stopFailed(new Error(`This computer stopped, but the server did not save the change, so another computer of yours may still be used. Stop it again in Permissions. (${errorMessage(error)})`)));
-        setEgressStatus(null);
+        void stopUsingMyConnection(clientRef.current).then(() => setMode("server"), stopFailed);
       });
       if (gone) { a(); b(); } else unlisten = [a, b];
     })();

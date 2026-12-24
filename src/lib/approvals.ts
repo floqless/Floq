@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import type { RuntimeClient } from "@/lib/runtime/client";
-import { applyDecisionFrame, clearAttention as clearDecisionAttention, replaceDecisions, setAttentionConnected } from "@/lib/attention";
+import { applyDecisionFrame, clearAttention as clearDecisionAttention, decisionsUnavailable, replaceDecisions, setAttentionConnected } from "@/lib/attention";
 import type { DecisionFrame } from "@/lib/runtime/types";
 import type { ApprovalFrame, ApprovalRequest } from "@/lib/runtime/types";
 import { newestFirst } from "@/lib/approval-format";
@@ -21,8 +21,8 @@ export interface ApprovalItem {
   state: "pending" | "expired" | "answered" | "allowed" | "denied";
 }
 
-interface State { items: ApprovalItem[]; /** The user pressed Esc: the dialog stays closed (pill + footer chip remain) until a new request arrives. */ deferred: boolean; /** Id of the request in front. Never a position: a new, removed or reordered request must not change what the user is reading. */ shownId: string | null; /** The user clicked the footer chip or pill: show the dialog even while the island is handling approvals. */ manual: boolean }
-const EMPTY: State = { items: [], deferred: false, shownId: null, manual: false };
+interface State { items: ApprovalItem[]; /** The user pressed Esc: the dialog stays closed (pill + footer chip remain) until a new request arrives. */ deferred: boolean; /** Id of the request in front. Never a position: a new, removed or reordered request must not change what the user is reading. */ shownId: string | null; /** The user clicked the footer chip or pill: show the dialog even while the island is handling approvals. */ manual: boolean; /** Whether the last look at the runtime's list worked; null before the first one. No items means nothing until this is true. */ known: boolean | null }
+const EMPTY: State = { items: [], deferred: false, shownId: null, manual: false, known: null };
 let state: State = EMPTY;
 /** The dialog is on screen (told by ApprovalHost). While it is, only the user moves on from the request it shows. */
 let promptOpen = false;
@@ -118,7 +118,7 @@ export function upsertApproval(approval: ApprovalRequest) {
   const items = [...state.items, item];
   // A new request always shows itself, even when an earlier one was deferred, but never in place of one that is on screen.
   if (promptOpen && state.shownId) set({ ...state, items });
-  else set({ items, deferred: false, shownId: nextId(items), manual: false });
+  else set({ ...state, items, deferred: false, shownId: nextId(items), manual: false });
   attention();
 }
 
@@ -165,10 +165,16 @@ function applyFrame(frame: ApprovalFrame) {
   }
 }
 
+/** A runtime without this list (404) has nothing in it. Any other failure means nobody knows. */
+const missingList = (error: unknown) => (error as { status?: number } | null)?.status === 404;
+
 /** Reconcile with the runtime's list: add what is new and drop what is gone (e.g. answered while disconnected). */
 async function refetch(client: RuntimeClient, active: () => boolean) {
-  const approvals = await client.approvals();
+  let approvals: ApprovalRequest[];
+  try { approvals = await client.approvals(); }
+  catch (error) { const known = missingList(error); if (active() && state.known !== known) set({ ...state, known }); return; }
   if (!active()) return;
+  if (!state.known) set({ ...state, known: true });
   const live = new Set(approvals.map((a) => a.id));
   for (const item of state.items) if (item.state === "pending" && !live.has(item.approval.id)) endApproval(item.approval.id, "answered");
   for (const approval of approvals) upsertApproval(approval);
@@ -182,7 +188,7 @@ export function useApprovalSync(client: RuntimeClient | null) {
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
-    const sync = () => { void refetch(client, () => !stopped).catch(() => undefined); void client.decisions().then(items => { if (!stopped) replaceDecisions(items); }).catch(() => undefined); };
+    const sync = () => { void refetch(client, () => !stopped); void client.decisions().then(items => { if (!stopped) replaceDecisions(items); }).catch((error) => { if (stopped) return; if (missingList(error)) replaceDecisions([]); else decisionsUnavailable(); }); };
     const connect = () => {
       if (stopped) return;
       try { ws = new WebSocket(client.eventsUrl()); } catch { return; }

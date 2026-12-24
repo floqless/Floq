@@ -86,3 +86,8 @@ test("Tools stays closed once closed, and is open for everyone else", () => {
   assert.equal(loadUserPreferences("https://a.test", "u").toolsNavOpen, false);
   assert.equal(loadUserPreferences("https://a.test", "other").toolsNavOpen, true);
 });
+
+test("sidebar: when Tools need more room than there is, the part between header and footer scrolls and the project list keeps its minimum", () => {
+  const source = fs.readFileSync("src/components/app-sidebar.tsx", "utf8");
+  assert.match(source, /<div className="[^"]*min-h-0 flex-1 flex-col overflow-y-auto">\s*<SidebarContent className="min-h-40 /);
+});

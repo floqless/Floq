@@ -8,11 +8,10 @@ export interface SettingsSaver<S extends object> {
 /**
  * Saves can overlap. A reply is a snapshot of all settings and may be older than a change made since, so only the fields of its own save
  * are taken from it; and a failed save goes back to the last value the server confirmed, unless a newer save of that field is on its way.
- * Requests are sent one after the other, so the last change is also the last one the server sees.
+ * `send` is called at once: the client's gate keeps every write in the order it was asked for, also those that do not come from here.
  */
 export function createSettingsSaver<S extends object>(): SettingsSaver<S> {
   let saves = 0;
-  let queue: Promise<unknown> = Promise.resolve();
   const newest = new Map<keyof S, number>();
   const confirmed = new Map<keyof S, S[keyof S]>();
   return {
@@ -33,24 +32,27 @@ export function createSettingsSaver<S extends object>(): SettingsSaver<S> {
         }
         apply((now) => ({ ...now, ...values }));
       };
-      const sent = queue.then(send);
-      queue = sent.catch(() => undefined);
       try {
-        const saved = await sent;
+        const saved = await send();
         for (const field of fields) confirmed.set(field, saved[field]);
       } finally { settle(); }
     },
   };
 }
 
-/** Keeps a read of the settings from returning what they were before a change: every read and write of one client goes through it. */
+/**
+ * Every read and write of one client's settings goes through it. Writes are sent one after the other, in the order they were asked for, so a
+ * slow older one can never land after a newer one (a Stop must win). A read does not return what the settings were before a change.
+ */
 export function createSettingsGate<S>() {
   let writes = 0;
+  let last: Promise<unknown> = Promise.resolve();
   const pending = new Set<Promise<unknown>>();
   return {
     write(send: () => Promise<S>): Promise<S> {
       writes++;
-      const sent = send();
+      const sent = last.then(send);
+      last = sent.catch(() => undefined);
       const done: Promise<unknown> = sent.then(() => undefined, () => undefined).then(() => { pending.delete(done); });
       pending.add(done);
       return sent;

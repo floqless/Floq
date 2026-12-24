@@ -1,11 +1,12 @@
 import { useState } from "react";
+import { toast } from "sonner";
 import { IconPlugConnected, IconWorldUpload } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { NewStandingApprovalButton, StandingApprovalsPanel } from "@/components/window/standing-approvals";
 import { stopConnection } from "@/components/window/stop-egress";
 import { stopPort } from "@/components/window/stop-port";
 import { SettingRow } from "@/components/settings/ui";
-import { useClient, useRuntime } from "@/lib/runtime/store";
+import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import { PermissionsGroup } from "./permissions-group";
 import { keepFocus } from "./keep-focus";
 import type { ActiveGrantsState } from "./use-active-grants";
@@ -14,7 +15,7 @@ import type { ActiveGrantsState } from "./use-active-grants";
 export default function ActiveGrants({ headingId, grants }: { headingId: string; grants: ActiveGrantsState }) {
     const client = useClient();
     const { sessions } = useRuntime();
-    const { ports, route, routeStopping } = grants;
+    const { ports, route, routeStopping, routeUnconfirmed, refreshRoute } = grants;
     const [stopping, setStopping] = useState(false);
 
     async function stopEgress(button: HTMLElement) {
@@ -23,12 +24,22 @@ export default function ActiveGrants({ headingId, grants }: { headingId: string;
         try { await stopConnection(client); } finally { setStopping(false); refocus(); }
     }
 
+    /** The retry of a stop the browser did not confirm: it takes the saved route when it starts. */
+    async function restartBrowser(button: HTMLElement) {
+        const refocus = keepFocus(button);
+        setStopping(true);
+        try { await client.browserRestart(); } catch (error) { toast.error("Could not restart the browser", { description: errorMessage(error) }); }
+        finally { refreshRoute(); setStopping(false); refocus(); }
+    }
+
     return (
         <PermissionsGroup id={headingId} title="Active now" description="Exceptions you made. Each one can be stopped here.">
             {route && (
                 <SettingRow label={<span className="flex items-center gap-2"><IconWorldUpload size={16} aria-hidden="true" className="text-muted-foreground" />Browser uses your internet connection</span>}
-                    description={`All your computers. ${route}`}>
-                    {routeStopping
+                    description={routeUnconfirmed ? "All your computers. Not confirmed: the setting is off, but the browser still uses the connection of a computer of yours. Restarting the browser closes that connection; you may need to log in again on some sites." : `All your computers. ${route}`}>
+                    {routeUnconfirmed
+                        ? <Button type="button" size="sm" variant="outline" data-stop="" disabled={stopping} onClick={(event) => void restartBrowser(event.currentTarget)}>{stopping ? "Restarting…" : "Restart browser"}</Button>
+                        : routeStopping
                         ? <span role="status" className="text-xs text-muted-foreground">Switching…</span>
                         : <Button type="button" size="sm" variant="outline" data-stop="" disabled={stopping} onClick={(event) => void stopEgress(event.currentTarget)}>Stop<span className="sr-only"> using your internet connection</span></Button>}
                 </SettingRow>

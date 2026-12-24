@@ -48,6 +48,18 @@ test("asks again after a failure, and keeps what it knew", async () => {
   assert.equal(timers.size, 1);
 });
 
+test("a list that could not be refreshed is marked as last known until a whole one arrives", async () => {
+  const { store, items } = load(), state = () => store.useStandingApprovalsState();
+  let fail = false;
+  const client = { standingApprovals: async () => { if (fail) throw new Error("offline"); return [rule("a")]; } };
+  await store.refreshStandingApprovals(client); assert.equal(state().error, null);
+  fail = true; await store.refreshStandingApprovals(client);
+  assert.ok(state().loaded && state().error); assert.equal(items().length, 1);
+  store.upsertStandingApproval(rule("b")); assert.ok(state().error, "one rule by event is not the whole list");
+  const again = store.refreshStandingApprovals(client); assert.ok(state().error, "it stays while asking");
+  await again; fail = false; await store.refreshStandingApprovals(client); assert.equal(state().error, null);
+});
+
 test("a list asked for before an event does not undo it", async () => {
   const { store, items } = load();
   const answers: ((v: unknown) => void)[] = [];

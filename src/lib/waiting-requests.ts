@@ -15,6 +15,9 @@ export interface WaitingRequest {
   deadline: number;
 }
 
+/** Several lists read as one: false when any could not be read, null while one is still missing. */
+export const allKnown = (...parts: (boolean | null)[]): boolean | null => (parts.includes(false) ? false : parts.includes(null) ? null : true);
+
 /** Answerable requests only, the one that expires first at the top. */
 export function waitingRequests(approvals: readonly ApprovalItem[], ports: readonly PortRequestItem[]): WaitingRequest[] {
   return [
