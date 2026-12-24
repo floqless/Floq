@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SETTINGS_INDEX } from "../src/lib/settings-index.ts";
-import { missingSectionNote, resolveSettings } from "../src/lib/settings-routes.ts";
+import { missingSectionNote, PERMISSIONS_SUMMARY, resolveSettings } from "../src/lib/settings-routes.ts";
 
 /** Every section id released so far. Stored notifications may still carry any of them. */
 const RELEASED = ["account", "organization", "accounts", "appearance", "performance", "integrations", "agui", "plugins", "agents", "browser", "git", "desktop", "voice", "runtime", "advanced", "about", "users"];
@@ -33,7 +33,8 @@ test("plain names lead to the real place", () => {
     assert.deepEqual(resolveSettings("providers"), { kind: "section", section: "accounts" });
     assert.deepEqual(resolveSettings("updates"), { kind: "section", section: "about", row: "about-updates" });
     assert.deepEqual(resolveSettings("approvals"), { kind: "view", view: "permissions", row: "agents-approval" });
-    assert.deepEqual(resolveSettings("permissions"), { kind: "section", section: "permissions" });
+    assert.deepEqual(resolveSettings("permissions"), { kind: "view", view: "permissions", row: "agents-approval" }, "an old link, not the summary in the dialog");
+    assert.deepEqual(resolveSettings(PERMISSIONS_SUMMARY), { kind: "section", section: PERMISSIONS_SUMMARY });
 });
 
 test("sections and rows that moved keep their old links", () => {

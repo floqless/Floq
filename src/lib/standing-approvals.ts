@@ -260,6 +260,17 @@ export function validateStandingApprovalDraft(
 }
 
 /** Active grants first, then newest createdAt first (matches runtime GET /v1/standing-approvals ordering). */
+/** The list as it is at `now`: the runtime sends no event when the time of a rule runs out. */
+export function expireStandingApprovals(items: readonly StandingApprovalView[], now: number): StandingApprovalView[] {
+  return items.map((item) => (item.status === "active" && Date.parse(item.expiresAt) <= now ? { ...item, status: "expired" as const } : item));
+}
+
+/** When the next active rule runs out; null when none is active. */
+export function nextStandingExpiry(items: readonly StandingApprovalView[]): number | null {
+  const times = items.filter((item) => item.status === "active").map((item) => Date.parse(item.expiresAt)).filter(Number.isFinite);
+  return times.length ? Math.min(...times) : null;
+}
+
 export function sortStandingApprovals(items: readonly StandingApprovalView[]): StandingApprovalView[] {
   return [...items].sort((a, b) => {
     const aActive = a.status === "active" ? 1 : 0;

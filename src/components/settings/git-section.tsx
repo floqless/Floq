@@ -8,12 +8,12 @@ import { Spinner } from "@/components/ui/spinner";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { UserSettings } from "@/lib/runtime/types";
 import { GithubFlowPanel, useGithubDeviceFlow } from "./github-device-flow";
-import { useSettingsPatch } from "./use-settings-patch";
+import { useSettingsPatch, type SettingsChange } from "./use-settings-patch";
 import { SavedCheck, SettingRow, SettingsGroup, SettingsPage, useSavedFlash } from "./ui";
 
 interface Props {
     settings: UserSettings;
-    onChange: (settings: UserSettings) => void;
+    onChange: SettingsChange;
     reload: () => Promise<void>;
 }
 
@@ -34,7 +34,7 @@ function GitField({
     type?: string;
     stored: string | null;
     field: "gitName" | "gitEmail";
-    onChange: (settings: UserSettings) => void;
+    onChange: SettingsChange;
 }) {
     const client = useClient();
     const [value, setValue] = useState(stored ?? "");

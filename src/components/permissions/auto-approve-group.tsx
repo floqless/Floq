@@ -27,7 +27,7 @@ export default function AutoApproveRows({ settings, patch }: { settings: UserSet
                 {control("antigravity-auto", settings.antigravityAutoApprove ?? true, (v) => ({ antigravityAutoApprove: v }))}
             </SettingRow>
             <SettingRow settingId="agents-acp-auto-approve" label="ACP agents run without asking" htmlFor="acp-auto"
-                description="Picks the agent's allow option when an ACP agent asks. Off by default.">
+                description="When an ACP agent asks, picks the option that looks like allow. If there is none, the agent still asks you. Off by default.">
                 {control("acp-auto", settings.acpAutoApprove ?? false, (v) => ({ acpAutoApprove: v }))}
             </SettingRow>
         </>

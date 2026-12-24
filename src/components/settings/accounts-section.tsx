@@ -37,7 +37,7 @@ import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import { InlineUsageFallbackRows } from "./usage-fallback-group";
 import { fallbackChains, fallbackValue } from "./usage-fallback-model";
 import { confirmProviderStatus, useProviderStatus } from "./use-provider-status";
-import { useSettingsPatch } from "./use-settings-patch";
+import { useSettingsPatch, type SettingsChange } from "./use-settings-patch";
 
 const TAB_LABEL: Record<ProviderTabId, string> = {
     claude: "Claude",
@@ -96,7 +96,7 @@ function DestinationFallbackGroup({
     );
 }
 
-export default function AccountsSection({ settings, onChange }: { settings: UserSettings; onChange: (settings: UserSettings) => void }) {
+export default function AccountsSection({ settings, onChange }: { settings: UserSettings; onChange: SettingsChange }) {
     const client = useClient();
     const { info, openSettings } = useRuntime();
     const patch = useSettingsPatch(settings, onChange);

@@ -13,8 +13,7 @@ import { StateSwitch } from "./permissions-group";
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The switches of "What agents can reach", ordered from the agents' own workspace outward. */
-export function ReachSwitches({ settings, onChange, patch }: { settings: UserSettings; onChange: (settings: UserSettings) => void; patch: PatchSettings }) {
-    const client = useClient();
+export function ReachSwitches({ settings, save, patch }: { settings: UserSettings; /** Rejects when the save failed. */ save: PatchSettings; patch: PatchSettings }) {
     return (
         <>
             <SettingRow settingId="agents-cross-project" label="Your other projects" htmlFor="allow-cross-project"
@@ -22,12 +21,12 @@ export function ReachSwitches({ settings, onChange, patch }: { settings: UserSet
                 <StateSwitch id="allow-cross-project" checked={settings.allowCrossProjectAgents !== false} on="Allowed" off="Not allowed" onChange={(v) => void patch({ allowCrossProjectAgents: v })} />
             </SettingRow>
             <SettingRow settingId="browser-agent" label="Agent browser" htmlFor="agent-browser"
-                description="All your agents, in new or restarted sessions. One shared browser that you can watch on the canvas. Agents can use sites you sign in to there.">
+                description="All your agents. One shared browser that you can watch on the canvas. Agents can use sites you sign in to there. Switching it off also stops the browser if it is running.">
                 <StateSwitch id="agent-browser" checked={settings.agentBrowser !== false} on="On" off="Off" onChange={(v) => void patch({ agentBrowser: v })} />
             </SettingRow>
             <BrowserEgressSettings
                 mode={settings.agentBrowserEgress ?? "server"}
-                onMode={async (mode) => { onChange(await client.updateSettings({ agentBrowserEgress: mode })); window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode })); }}
+                onMode={async (mode) => { await save({ agentBrowserEgress: mode }); window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode })); }}
             />
             <ClaudeConnectorsRows enabled={settings.claudeAiConnectors !== false} onToggle={(v) => void patch({ claudeAiConnectors: v })} />
         </>
@@ -35,7 +34,7 @@ export function ReachSwitches({ settings, onChange, patch }: { settings: UserSet
 }
 
 /** A permission that is edited where its object lives: its state in words, loaded on its own, and a link. */
-function LinkRow({ label, description, load, version, open, children }: { label: string; description: ReactNode; load?: () => Promise<string>; version: number; open: () => void; children?: ReactNode }) {
+export function LinkRow({ label, description, load, version, open, children }: { label: string; description: ReactNode; load?: () => Promise<string>; version: number; open: () => void; children?: ReactNode }) {
     const [state, setState] = useState<{ text: string } | "loading" | "failed">("loading");
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
@@ -83,9 +82,9 @@ export function ReachLinks({ settings, version }: { settings: UserSettings | nul
                 {settings && <span className="text-xs text-muted-foreground">{settings.github ? `Connected as ${settings.github.login}` : "Not connected"}</span>}
             </LinkRow>
             <LinkRow label="Skills and MCP servers" description="Instructions and tools. The count is for all your projects; a project can add its own." load={skills} version={version} open={() => navigate("skills")} />
-            <LinkRow label="Plugins and WhatsApp" description="Screens, task sources and services added to Floq, for the whole runtime or only for you." version={version} open={() => openSettings("plugins")}>
+            <LinkRow label="Plugins" description="Screens, task sources and services added to Floq, for the whole runtime or only for you." version={version} open={() => openSettings("plugins")}>
                 {/* An empty list also means it could not be read: say nothing instead of "0 on". */}
-                {all.length > 0 && <span className="text-xs text-muted-foreground">{plugins.length} on</span>}
+                {all.length > 0 && <span className="text-xs text-muted-foreground">{plugins.map((p) => p.name).join(", ") || "None on"}</span>}
             </LinkRow>
             <LinkRow label="Subagents" description="Whether agents recruit others, and how many can run." version={version} open={() => openSettings("agents")} />
         </>

@@ -48,7 +48,8 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useIsAdmin } from "./use-admin";
 import { useSettingFocus } from "./use-setting-focus";
 import { searchSettings, type SettingsEntry } from "@/lib/settings-index";
-import { missingSectionNote } from "@/lib/settings-routes";
+import { missingSectionNote, PERMISSIONS_SUMMARY } from "@/lib/settings-routes";
+import { useSettingsChange } from "./use-settings-patch";
 
 type Item = { id: string; label: string; icon: ComponentType<{ className?: string }> };
 
@@ -66,7 +67,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
         title: "Agents",
         items: [
             { id: "agents", label: "Agents", icon: IconRobot },
-            { id: "permissions", label: "Permissions", icon: IconShieldLock },
+            { id: PERMISSIONS_SUMMARY, label: "Permissions", icon: IconShieldLock },
             { id: "accounts", label: "Providers", icon: IconCreditCard },
             { id: "browser", label: "Browser", icon: IconWorldWww },
             { id: "git", label: "Git & GitHub", icon: IconBrandGithub },
@@ -139,6 +140,7 @@ function SettingsSearch({ query, onQuery, hits, onOpen }: { query: string; onQue
 export default function SettingsDialog() {
     const { client, settingsOpen, setSettingsOpen, settingsSection, openSettings } = useRuntime();
     const [settings, setSettings] = useState<UserSettings | null>(null);
+    const changeSettings = useSettingsChange(setSettings);
     const [loadError, setLoadError] = useState<string | null>(null);
     const isAdmin = useIsAdmin();
     const groups = groupsFor(isAdmin);
@@ -165,7 +167,7 @@ export default function SettingsDialog() {
         else setQuery("");
     }, [settingsOpen, reload]);
 
-    const needsSettings = ["agents", "permissions", "browser", "accounts", "git"].includes(section);
+    const needsSettings = ["agents", PERMISSIONS_SUMMARY, "browser", "accounts", "git"].includes(section);
     // Settings search and links: once the target section has rendered, scroll to its row and flash it.
     useSettingFocus(".settings-dialog", settingsOpen && !(needsSettings && !settings), section);
 
@@ -183,12 +185,12 @@ export default function SettingsDialog() {
     } else if (section === "account") content = <AccountSection />;
     else if (section === "appearance") content = <AppearanceSection />;
     else if (section === "terminal") content = <TerminalSection />;
-    else if (section === "agents" && settings) content = <AgentsSection settings={settings} onChange={setSettings} />;
-    else if (section === "permissions" && settings) content = <PermissionsSection settings={settings} />;
+    else if (section === "agents" && settings) content = <AgentsSection settings={settings} onChange={changeSettings} />;
+    else if (section === PERMISSIONS_SUMMARY && settings) content = <PermissionsSection settings={settings} />;
     else if (section === "organization") content = <OrganizationSection />;
     else if (section === "browser" && settings) content = <BrowserSection settings={settings} />;
-    else if (section === "accounts" && settings) content = <AccountsSection settings={settings} onChange={setSettings} />;
-    else if (section === "git" && settings) content = <GitSection settings={settings} onChange={setSettings} reload={reload} />;
+    else if (section === "accounts" && settings) content = <AccountsSection settings={settings} onChange={changeSettings} />;
+    else if (section === "git" && settings) content = <GitSection settings={settings} onChange={changeSettings} reload={reload} />;
     else if (section === "desktop") content = <DesktopSection />;
     else if (section === "voice") content = <VoiceSection />;
     else if (section === "runtime") content = <RuntimeSection />;

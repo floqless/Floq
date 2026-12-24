@@ -8,6 +8,7 @@ import {
   IconShieldLock,
   IconShieldOff,
 } from "@tabler/icons-react";
+import { keepFocus } from "@/components/permissions/keep-focus";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
@@ -171,8 +172,9 @@ export function StandingApprovalsPanel() {
     [projects],
   );
 
-  async function handleRevoke(item: StandingApprovalView) {
+  async function handleRevoke(item: StandingApprovalView, button: HTMLElement) {
     if (!client || revokingId) return;
+    const refocus = keepFocus(button);
     setRevokingId(item.id);
     try {
       const updated = await client.revokeStandingApproval(item.id);
@@ -184,6 +186,7 @@ export function StandingApprovalsPanel() {
       toast.error("Could not revoke standing approval", { description: errorMessage(err) });
     } finally {
       setRevokingId(null);
+      refocus();
     }
   }
 
@@ -265,7 +268,8 @@ export function StandingApprovalsPanel() {
               variant="ghost"
               size="sm"
               disabled={revokingId !== null}
-              onClick={() => void handleRevoke(item)}
+              data-stop=""
+              onClick={(event) => void handleRevoke(item, event.currentTarget)}
               className="h-7 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             >
               {revokingId === item.id ? <Spinner /> : <IconShieldOff size={14} aria-hidden="true" />}

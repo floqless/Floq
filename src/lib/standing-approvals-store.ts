@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { subscribeConnect, subscribeFrames } from "@/lib/runtime/event-frames";
 import type { StandingApprovalFrame, StandingApprovalView } from "@/lib/runtime/types";
-import { isStandingApprovalsUnavailableError, sortStandingApprovals } from "@/lib/standing-approvals";
+import { expireStandingApprovals, isStandingApprovalsUnavailableError, nextStandingExpiry, sortStandingApprovals } from "@/lib/standing-approvals";
 
 export type StandingApprovalUsedEvent = Extract<StandingApprovalFrame, { type: "standing-approval-used" }>;
 
@@ -34,8 +34,19 @@ const INITIAL: StandingApprovalsState = {
 let state: StandingApprovalsState = INITIAL;
 const listeners = new Set<() => void>();
 
+let expiry: ReturnType<typeof setTimeout> | undefined;
+/** The longest delay a timer takes; a rule lasts at most a day, but the clock may be wrong. */
+const MAX_DELAY_MS = 2 ** 31 - 1;
+
+/** Every reader (list, badge, counts) gets the same items, so a rule stops being active everywhere at the moment its time runs out. */
 function set(patch: Partial<StandingApprovalsState>) {
   state = { ...state, ...patch };
+  if (patch.items) {
+    state.items = sortStandingApprovals(expireStandingApprovals(patch.items, Date.now()));
+    clearTimeout(expiry);
+    const next = nextStandingExpiry(state.items);
+    if (next !== null) expiry = setTimeout(() => set({ items: state.items }), Math.min(MAX_DELAY_MS, Math.max(0, next - Date.now())));
+  }
   for (const fn of [...listeners]) fn();
 }
 
@@ -69,6 +80,7 @@ export function upsertStandingApproval(approval: StandingApprovalView): void {
 }
 
 export function clearStandingApprovals(): void {
+  clearTimeout(expiry);
   state = INITIAL;
   for (const fn of [...listeners]) fn();
 }
@@ -189,8 +201,12 @@ export function useStandingApprovalsSync(
     const offConnect = subscribeConnect(() => {
       if (!stopped && state.loaded) refetch();
     });
+    // Timers stand still while the computer sleeps, and another device may have changed a rule.
+    const onFocus = () => { if (!stopped && state.loaded) { set({ items: state.items }); refetch(); } };
+    window.addEventListener("focus", onFocus);
     return () => {
       stopped = true;
+      window.removeEventListener("focus", onFocus);
       offFrames();
       offConnect();
     };

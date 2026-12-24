@@ -5,13 +5,15 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { IconWorld } from "@tabler/icons-react";
 import { toast } from "sonner";
-import { useClient } from "@/lib/runtime/store";
+import { errorMessage, useClient } from "@/lib/runtime/store";
 import { blockedNetworksToAsk, EGRESS_SETTINGS_EVENT, egressSupported, getEgressPolicy, refreshEgressStatus, setEgressPolicy, relayWanted, setEgressHere, setEgressStatus, startEgress, stopEgress, stopUsingMyConnection, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
 
 const MODE_POLL_MS = 20_000;
 /** The start notice (a toast) shows only briefly when the browser starts using the connection; the footer's Network item stays live. */
 export const EGRESS_NOTICE_MS = 6_000;
+
+const stopFailed = (error: unknown) => { toast.error("Could not stop everything", { description: errorMessage(error) }); };
 
 export function BrowserEgressRelay() {
   const supported = egressSupported();
@@ -52,7 +54,7 @@ export function BrowserEgressRelay() {
       // Tray "Stop using my connection": switch the setting off everywhere, not just locally.
       const b = await listen("egress://killed", () => {
         setEgressHere(false);
-        void clientRef.current.updateSettings({ agentBrowserEgress: "server" }).then(() => { setMode("server"); window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" })); }).catch(() => undefined);
+        void clientRef.current.updateSettings({ agentBrowserEgress: "server" }).then(() => { setMode("server"); window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" })); }).catch((error) => stopFailed(new Error(`This computer stopped, but the server did not save the change, so another computer of yours may still be used. Stop it again in Permissions. (${errorMessage(error)})`)));
         setEgressStatus(null);
       });
       if (gone) { a(); b(); } else unlisten = [a, b];
@@ -71,7 +73,7 @@ export function BrowserEgressRelay() {
     toast("Agent browser is using your connection", {
       id: "egress-notice", duration: EGRESS_NOTICE_MS, description: "Details and the switch are in the footer's Network item.",
       icon: <IconWorld className="size-4" aria-hidden="true" />,
-      action: { label: "Stop", onClick: () => { void stopUsingMyConnection(clientRef.current).catch(() => undefined); } },
+      action: { label: "Stop", onClick: () => { void stopUsingMyConnection(clientRef.current).catch(stopFailed); } },
     });
   }, [active, upSince]);
 

@@ -20,7 +20,11 @@ const ALIASES = new Map([
     ["agents-acp-agents", "accounts-acp-custom"],
     ["updates", "about-updates"],
     ["approvals", "agents-approval"],
+    ["permissions", "agents-approval"],
 ]);
+
+/** The summary in the dialog. It is not called "permissions", because that is an old link to the approval row. */
+export const PERMISSIONS_SUMMARY = "permissions-summary";
 
 const SECTION_OF_ROW = new Map(SETTINGS_INDEX.filter((e) => e.id).map((e) => [e.id!, e.section]));
 
@@ -30,7 +34,6 @@ export function resolveSettings(id: string): SettingsRoute {
     if (view) return { kind: "view", view };
     const current = ALIASES.get(id) ?? id;
     const section = SECTION_OF_ROW.get(current);
-    // "permissions" itself is a summary in the dialog; its rows are on the page.
     if (section === "permissions") return { kind: "view", view: "permissions", row: current };
     return section ? { kind: "section", section, row: current } : { kind: "section", section: current };
 }

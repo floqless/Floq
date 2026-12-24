@@ -136,7 +136,7 @@ export function EgressSection({ client, open }: { client: RuntimeClient | null; 
             {on && up && status && <Details status={status} upSince={upSince} />}
             {on ? (
                 <Button type="button" size="sm" variant="destructive" data-testid="network-egress-stop" disabled={busy || !client} className="w-full gap-1.5"
-                    onClick={() => run(() => stopUsingMyConnection(client!), "Stopped using your connection", "Could not save the setting", <IconPlugConnectedX className="size-4" aria-hidden="true" />)}>
+                    onClick={() => run(() => stopUsingMyConnection(client!), "Stopped using your connection", "Could not stop everything", <IconPlugConnectedX className="size-4" aria-hidden="true" />)}>
                     <IconPlugConnectedX size={14} aria-hidden="true" /> Stop using my connection
                 </Button>
             ) : (

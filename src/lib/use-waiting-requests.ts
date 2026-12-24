@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { reopenApprovals, selectApproval, useApprovalState } from "@/lib/approvals";
+import { toast } from "sonner";
+import { reviewApproval, useApprovalState } from "@/lib/approvals";
 import { reopenPortRequest, usePortRequests } from "@/lib/port-requests";
 import { waitingRequests, type WaitingRequest } from "@/lib/waiting-requests";
 
@@ -9,9 +10,7 @@ export function useWaitingRequests(): { requests: WaitingRequest[]; review: (req
   const ports = usePortRequests();
   const requests = useMemo(() => waitingRequests(items, ports), [items, ports]);
   function review(request: WaitingRequest) {
-    if (request.kind === "port") { reopenPortRequest(request.id); return; }
-    selectApproval(request.id);
-    reopenApprovals();
+    if (!(request.kind === "port" ? reopenPortRequest : reviewApproval)(request.id)) toast.info("This request has ended", { description: "It was answered somewhere else, or it expired." });
   }
   return { requests, review };
 }

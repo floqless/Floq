@@ -9,11 +9,11 @@ import { loadComposerPrefs, saveComposerPrefs, useAutoResumeOnClick } from "@/li
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { ProviderId, SettingsPatch, SubagentPolicy, UserSettings } from "@/lib/runtime/types";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
-import { useSettingsPatch } from "./use-settings-patch";
+import { useSettingsPatch, type SettingsChange } from "./use-settings-patch";
 
 interface Props {
     settings: UserSettings;
-    onChange: (settings: UserSettings) => void;
+    onChange: SettingsChange;
 }
 
 /** Read-only view of the fixed instruction every agent carries; loaded when first opened. */
