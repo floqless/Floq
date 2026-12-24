@@ -32,12 +32,11 @@ export default function OrganizationSection() {
 
     return (
         <SettingsPage title="Organization" description="Organizations belong to your account and follow you to every device. Switch the active one from the organization switcher at the top of the sidebar.">
-            <div className="flex flex-wrap items-center gap-2">
-                <Button variant="outline" onClick={organizationUi.openCreate}><IconPlus aria-hidden="true" />Create organization</Button>
-                {incoming.length > 0 && (
+            {incoming.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
                     <Button variant="outline" onClick={organizationUi.openInbox}><IconMailOpened aria-hidden="true" />{incoming.length} pending invitation{incoming.length === 1 ? "" : "s"}</Button>
-                )}
-            </div>
+                </div>
+            )}
 
             {!org ? (
                 <div className="material-content flex flex-col items-start gap-3 rounded-2xl p-5" aria-busy={organizationsLoading}>
@@ -119,6 +118,10 @@ export default function OrganizationSection() {
                     />
                 </>
             )}
+
+            <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" onClick={organizationUi.openCreate}><IconPlus aria-hidden="true" />Create organization</Button>
+            </div>
         </SettingsPage>
     );
 }

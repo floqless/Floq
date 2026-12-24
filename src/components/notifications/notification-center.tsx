@@ -60,7 +60,14 @@ export function NotificationCenterPanel({ onNavigate }: { onNavigate?: () => voi
   const projectName = (id: string | null) => (id ? projects.find((p) => p.id === id)?.name ?? null : null);
   const projectIds = useMemo(() => [...new Set(items.map((n) => n.projectId).filter((id): id is string => !!id))], [items]);
   const visible = useMemo(() => applyFilters(items, filters), [items, filters]);
-  const groups = useMemo(() => groupByDay(visible), [visible]);
+  const groups = useMemo(
+    () =>
+      groupByDay(visible).map((group) => ({
+        ...group,
+        items: [...group.items].sort((a, b) => Number(Boolean(a.readAt)) - Number(Boolean(b.readAt))),
+      })),
+    [visible],
+  );
   const categoryItems = useMemo(() => [{ value: "all", label: "All categories" }, ...CATEGORIES.map((c) => ({ value: c, label: c.charAt(0).toUpperCase() + c.slice(1) }))], []);
   const projectItems = useMemo(() => [{ value: "all", label: "All projects" }, ...projectIds.map((id) => ({ value: id, label: projectName(id) ?? "Project" }))], [projectIds, projects]);
   const menuFilters = (filters.category !== "all" ? 1 : 0) + (filters.project !== "all" ? 1 : 0);
