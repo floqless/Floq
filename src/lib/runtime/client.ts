@@ -213,7 +213,7 @@ export class RuntimeClient {
     method: string,
     path: string,
     body?: unknown,
-    options: { timeoutMs?: number; headers?: Record<string, string>; keepalive?: boolean } = {},
+    options: { timeoutMs?: number; headers?: Record<string, string>; keepalive?: boolean; signal?: AbortSignal } = {},
   ): Promise<{ data: T; headers: Headers }> {
     const headers: Record<string, string> = {};
     if (this.token) headers.Authorization = "Bearer " + this.token;
@@ -224,6 +224,8 @@ export class RuntimeClient {
     let text: string;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 90_000);
+    const cancel = () => controller.abort();
+    if (options.signal?.aborted) cancel(); else options.signal?.addEventListener("abort", cancel, { once: true });
     try {
       response = await fetch(this.baseUrl + path, {
         method,
@@ -234,12 +236,14 @@ export class RuntimeClient {
       });
       text = await response.text();
     } catch {
+      if (options.signal?.aborted) throw new RuntimeError(0, "aborted", "Cancelled");
       if (controller.signal.aborted) {
         throw new RuntimeError(408, "timeout", "The runtime took too long to respond. Retry the same action to check whether it completed.");
       }
       throw new RuntimeError(0, "network", "Runtime unreachable");
     } finally {
       clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", cancel);
     }
     let data: unknown = null;
     if (text) {
@@ -268,7 +272,7 @@ export class RuntimeClient {
     method: string,
     path: string,
     body?: unknown,
-    options?: { timeoutMs?: number; headers?: Record<string, string> },
+    options?: { timeoutMs?: number; headers?: Record<string, string>; signal?: AbortSignal },
   ): Promise<T> {
     return (await this.request<T>(method, path, body, options)).data;
   }
@@ -1037,10 +1041,10 @@ export class RuntimeClient {
 
   providersUsage = () => this.call<ProvidersUsage>("GET", "/v1/providers/usage");
 
-  opsStats = (range: "24h" | "7d" | "30d", projectId?: string) => {
+  opsStats = (range: "24h" | "7d" | "30d", projectId?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ range });
     if (projectId) params.set("projectId", projectId);
-    return this.call<OpsStats>("GET", `/v1/ops/stats?${params.toString()}`);
+    return this.call<OpsStats>("GET", `/v1/ops/stats?${params.toString()}`, undefined, { signal });
   };
 
   providersUsageAccounts = () => this.call<ProvidersUsageAccounts>("GET", "/v1/providers/usage/accounts");

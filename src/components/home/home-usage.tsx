@@ -10,12 +10,12 @@ import { OpsDashboard } from "./ops-dashboard";
 import { LoadingDashboard } from "./usage-loading";
 import { useOpsStats } from "./use-ops-stats";
 
-export interface UsageFilters { range: OpsRange; projectId: string | null }
+export interface UsageFilters { range: OpsRange; projectId: string | null; metric: "tokens" | "cost" }
 
 /** Statistics. Loaded with its chart library, and polling, only while the tab is open. */
 export default function HomeUsage({ filters, onFilters, onOpenNow }: { filters: UsageFilters; onFilters: (next: UsageFilters) => void; onOpenNow: () => void }) {
   const { client, sessions, projects, projectsLoading, focusOnCanvas, activeProjectId, activeWorkspaceId } = useRuntime();
-  const { range, projectId } = filters;
+  const { range, projectId, metric } = filters;
   const stats = useOpsStats(client, range, projectId);
   const { usage } = useProvidersUsage();
   const vm = useMemo(() => stats.data ? toOpsViewModel(stats.data, sessions, projects, range, usage) : null, [stats.data, sessions, projects, range, usage]);
@@ -25,8 +25,8 @@ export default function HomeUsage({ filters, onFilters, onOpenNow }: { filters: 
     selectedWorkspaceId={projectId === activeProjectId ? activeWorkspaceId : null}
     disabled={projectsLoading}
     allLabel="All projects"
-    onSelectAll={() => onFilters({ range, projectId: null })}
-    onSelect={(project) => onFilters({ range, projectId: project.id })}
+    onSelectAll={() => onFilters({ ...filters, projectId: null })}
+    onSelect={(project) => onFilters({ ...filters, projectId: project.id })}
     hideAdd
     onAddProject={() => undefined}
     className="text-muted-foreground"
@@ -35,7 +35,9 @@ export default function HomeUsage({ filters, onFilters, onOpenNow }: { filters: 
   if (vm) return <OpsDashboard
     data={vm}
     range={range}
-    onRangeChange={(next) => onFilters({ range: next, projectId })}
+    onRangeChange={(next) => onFilters({ ...filters, range: next })}
+    metric={metric}
+    onMetricChange={(next) => onFilters({ ...filters, metric: next })}
     projectPicker={projectPicker}
     refreshError={stats.error ? "refresh failed" : null}
     onRetry={stats.retry}

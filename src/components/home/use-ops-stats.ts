@@ -18,12 +18,13 @@ export function useOpsStats(client: RuntimeClient | null, range: OpsRange, proje
     let live = true;
     let timer: number | undefined;
     let inFlight = false;
+    const closed = new AbortController();
     const fetch = async () => {
       if (!live || document.visibilityState === "hidden" || inFlight) return;
       inFlight = true;
       setLoading(true);
       try {
-        const result: OpsStats = await client.opsStats(range, projectId ?? undefined);
+        const result: OpsStats = await client.opsStats(range, projectId ?? undefined, closed.signal);
         if (!live) return;
         setData(result); setError(null); setOutdated(false);
       } catch (cause) {
@@ -47,7 +48,7 @@ export function useOpsStats(client: RuntimeClient | null, range: OpsRange, proje
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("focus", visibility);
     visibility();
-    return () => { live = false; if (timer !== undefined) window.clearTimeout(timer); document.removeEventListener("visibilitychange", visibility); window.removeEventListener("focus", visibility); };
+    return () => { live = false; closed.abort(); if (timer !== undefined) window.clearTimeout(timer); document.removeEventListener("visibilitychange", visibility); window.removeEventListener("focus", visibility); };
   }, [client, range, projectId, version]);
   return { data, loading, error, outdated, retry };
 }
