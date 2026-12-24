@@ -39,6 +39,7 @@ import { countPlainFiles, countPorcelain, planCheckouts, removeManagedCheckout, 
 import { moveProjectsInFolders, pruneProjectFromFolders } from "./projectFolders.js";
 import type { StorageSenseHost } from "./storageSense/service.js";
 import { statfs } from "node:fs/promises";
+import { assessDiskSpace } from "./diskAdmission.js";
 import { assertCanDelete, deleteWorktree, inspectWorktree, type WorktreeDeleteResult, type WorktreeStatus } from "./worktreeDelete.js";
 import { CLAUDE_CONVERSATION_SQL, canSwitchTo, endConversation, listConversations, planFreshStart, recordConversation, resolveClaudeConversationId, type ConversationRow } from "./agentConversations.js";
 import { classifyResumeExit, resumeRetryDelay, bootRetryDelay, isTransientBootError, claudeProjectSlug, RESUME_FAILED_REASON, RESUME_FAILED_TITLE, BOOT_PAUSED_TITLE, type ResumeExitKind } from "./resumeRecovery.js";
@@ -1945,6 +1946,7 @@ export class SessionManager {
 
   /** Start (or restart) the PTY for a session row inside the user's shard. */
   private async launch(row: Row, profile: RuntimeProfile, handle: ShardHandle, resume: boolean, prompt?: string, strictResume = false): Promise<Session> {
+    await this.assertDiskAdmission(row.user_id);
     // Usage-limit fallback, proactive: a full plan window is handled BEFORE the process starts (model or account step), so no turn is wasted.
     if (row.provider === "claude" && !this.manualProviderSwitches.has(row.user_id + ":" + row.id) && this.fallback?.beforeLaunch) {
       const pre = await this.fallback.beforeLaunch(row).catch(() => null);
@@ -2709,6 +2711,7 @@ export class SessionManager {
 
   async create(userId: string, profile: RuntimeProfile, input: CreateSessionInput, options: CreateSessionOptions = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
+    await this.assertDiskAdmission(userId);
     if (!PROVIDER_IDS.includes(input.provider)) {
       throw badRequest("provider must be one of: " + PROVIDER_IDS.join(", "), "invalid_provider");
     }
@@ -2924,6 +2927,7 @@ export class SessionManager {
 
   private async resumeOnce(userId: string, profile: RuntimeProfile, id: string, strictResume = false, launchOpts: { fresh?: boolean; prompt?: string } = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
+    await this.assertDiskAdmission(userId);
     const stopping = this.stoppingSessions.get(id);
     if (stopping && stopping.userId !== userId) throw notFound("Session " + id + " not found");
     if (stopping && !stopping.hasExited) throw unavailable("The previous process is still stopping; try resuming again after it exits.", "session_stopping");
@@ -4319,6 +4323,34 @@ export class SessionManager {
       return;
     }
     await this.shards.sleepAll();
+  }
+
+  private async assertDiskAdmission(userId: string): Promise<void> {
+    let filesystemFreeBytes: number | null = null;
+    try {
+      const st = await statfs(this.config.shardRoot);
+      if (st.blocks > 0) filesystemFreeBytes = st.bavail * st.bsize;
+    } catch { /* unknown storage is fail-open; never lock users out on a missing telemetry source */ }
+    const limits = this.config.diskSpace;
+    const assessment = assessDiskSpace(filesystemFreeBytes, limits.hostFreeBytes, limits);
+    if (assessment.level === "unknown") {
+      log.warn("disk.space_unknown", { userId, message: "Disk free-space reading is unknown; allowing agent start/resume without a disk-space gate." });
+      return;
+    }
+    if (assessment.level === "ok") return;
+    const free = assessment.freeBytes === null ? "unknown" : `${(assessment.freeBytes / 1024 ** 3).toFixed(1)} GiB`;
+    const message = `Only ${free} of disk space remains. Agent homes, project checkouts, build outputs, package caches, and temporary files can fill the shard disk. Review Storage Sense and remove eligible stale temporary or build/package caches; keep active and uncommitted work. Floq reserves ${(limits.reserveBytes / 1024 ** 3).toFixed(1)} GiB for the runtime and database.`;
+    if (assessment.level === "warning") {
+      log.warn("disk.space_warning", { userId, freeBytes: assessment.freeBytes, warnBytes: limits.warnBytes, message });
+      return;
+    }
+    if (assessment.level === "critical") {
+      log.error("disk.space_critical", { userId, freeBytes: assessment.freeBytes, criticalBytes: limits.criticalBytes, reserveBytes: limits.reserveBytes, message });
+      await this.shutdown();
+      throw unavailable(message + " Floq stopped agents cleanly because disk space reached the critical threshold.", "disk_space_critical");
+    }
+    log.warn("disk.space_refused", { userId, freeBytes: assessment.freeBytes, refuseBytes: limits.refuseBytes, message });
+    throw unavailable(message + ` New agents and resumes are refused below ${(limits.refuseBytes / 1024 ** 3).toFixed(1)} GiB free.`, "disk_space_low");
   }
 
   private assertLifecycleOpen(): void {
