@@ -45,10 +45,19 @@ const find = (r: NonNullable<Awaited<ReturnType<typeof run>>>, label: string) =>
 const only = (cfg: Partial<StorageSenseConfig>): Partial<StorageSenseConfig> => ({ worktreeDays: 0, branchDays: 0, scratchpadDays: 0, buildDays: 0, attachmentDays: 0, tmpDays: 0, historyDays: 0, checkpointDays: 0, cacheMaxMB: 0, orphanDays: 0, siblingDays: 0, gradleDays: 0, idleCheckoutDays: 0, ...cfg });
 
 test("sessionIndex: provider ids resolve to the session, a live session wins over an ended one sharing an id", () => {
-  const m = sessionIndex([{ id: A, workspaceId: null, state: "sleeping", lastActiveMs: 5, providerIds: [B.toUpperCase()] }, { id: C, workspaceId: null, state: "stopped", lastActiveMs: 9, providerIds: [B] }]);
+  const m = sessionIndex([
+    { id: A, workspaceId: null, state: "sleeping", lastActiveMs: 5, providerIds: [B.toUpperCase()] },
+    { id: C, workspaceId: null, state: "stopped", lastActiveMs: 9, providerIds: [B] },
+    { id: D, workspaceId: null, state: "starting", lastActiveMs: 10 },
+    { id: E, workspaceId: null, state: "exited", lastActiveMs: 11 },
+    { id: "11111111-2222-4333-8444-555555555556", workspaceId: null, state: "sleeping", lastActiveMs: 12, dismissedAtMs: 12 },
+  ]);
   assert.equal(m.get(B)!.live, true);
   assert.equal(m.get(A)!.sleeping, true);
   assert.equal(m.get(C)!.live, false);
+  assert.equal(m.get(D)!.live, true, "starting sessions are still protected");
+  assert.equal(m.get(E)!.live, false, "exited sessions are ended");
+  assert.equal(m.get("11111111-2222-4333-8444-555555555556")!.live, false, "dismissed sessions are ended even if their stored state is sleeping");
 });
 
 test("idle checkout generated dirs are previewed by default, protected when live, and removed only after opting in", async () => {

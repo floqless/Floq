@@ -321,6 +321,13 @@ await plugins.load();
 manager.modelAdvisors = plugins.modelAdvisors;
 // A dead gocryptfs mount was remounted: live agent sandboxes still hold the dead mount, so restart them (guarded) and tell the user.
 const notifications = new Notifications({ pool });
+manager.onDiskSpaceChange((level, body) => {
+  const severity = level === "critical" || level === "refuse" ? "error" : level === "warning" ? "warning" : "success";
+  void pool.query('SELECT id FROM "user"').then(({ rows }) => Promise.all(rows.map((row: { id: string }) =>
+    notifications.create(row.id, { title: "Floq disk space", body, level: severity, category: "system" }).catch((error) => log.warn("disk.space_notification_failed", { userId: row.id, error: error instanceof Error ? error.message.slice(0, 120) : String(error) })),
+  ))).catch((error) => log.warn("disk.space_users_failed", { error: error instanceof Error ? error.message.slice(0, 120) : String(error) }));
+});
+manager.startDiskSpaceMonitor();
 const mountStormGuard = new RestartStormGuard();
 // Storage Sense (bundled plugin) reaches awake homes only through this narrow host API.
 {

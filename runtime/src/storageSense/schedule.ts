@@ -45,6 +45,8 @@ export function effectiveConfig(settings: Record<string, unknown>): { mode: Mode
       idleCheckoutDays: days(settings.idleCheckoutDays, DEFAULT_CONFIG.idleCheckoutDays),
       agentCacheDays: days(settings.agentCacheDays, DEFAULT_CONFIG.agentCacheDays),
       removedHomesDays: days(settings.removedHomesDays, DEFAULT_CONFIG.removedHomesDays),
+      removedHomesLargeDays: days(settings.removedHomesLargeDays, DEFAULT_CONFIG.removedHomesLargeDays),
+      removedHomesMaxMB: days(settings.removedHomesMaxMB, DEFAULT_CONFIG.removedHomesMaxMB, 10_000_000),
       lowSpacePercent: days(settings.lowSpacePercent, DEFAULT_CONFIG.lowSpacePercent, 90),
     },
   };
