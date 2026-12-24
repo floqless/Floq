@@ -115,6 +115,14 @@ floq-storage probe|format|start|stop|status|check   # JSON on stdout, exit 0 = o
 
 `probe` returns `{backend, supported, reason}`; `status` returns `{mounted, totalBytes, freeBytes}`. Nothing else in the desktop code knows which backend runs. `local` is the only backend: a directory in `floq-data`, with gocryptfs on top as today. PostgreSQL uses ext4 too.
 
+**Limits and cleanup**, agreed with the local storage design (`docs/design/local-storage.md`, commit `dad5f0a5`); all values are first proposals, not measured:
+
+- Disk thresholds are the Windows host ones above. The data VHDX stays non-sparse, capped at the smaller of 100 GB and 60% of free space, separate from the system disk.
+- Project budget: warn at 4 GiB, refuse new sessions at 5 GiB. It is a runtime admission check, because gocryptfs backing names do not map project boundaries.
+- Per-user quota (ext4: warn 16 GiB, refuse new sessions 20 GiB, hard 24 GiB) is for **servers**. The desktop has one owner, so it would cap the whole installation below the VHDX limit; on the desktop the VHDX cap is the per-user limit.
+- Cleanup reuses Storage Sense's bounded scans and active-session guards: expired runtime temporaries and regenerable per-user build and package caches. Package caches stay private per user; tool and browser binaries ship once, read-only, in the base. Artifacts, uploads, browser profiles, project data and uncommitted or unpushed work are never removed; **worktree cleanup needs a new unpushed-commit guard first**.
+- gocryptfs runs without `-sharedstorage` (it disables stat caching and hard links). Its memory per home is not measured; section 9 gets the figure from `smaps_rollup`.
+
 ## 6. Security
 
 - **Loopback only.** `FLOQ_HOST=127.0.0.1`; NAT mode [forwards localhost binds](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) to Windows. Check with `netstat` in NAT and [mirrored](https://learn.microsoft.com/en-us/windows/wsl/networking) modes that nothing listens on a LAN address (**[unverified]**).
@@ -158,7 +166,7 @@ Agents in sandboxes can reach the port (that is how `floq` works) but cannot rea
 
 ### Actions that asked for the password
 
-Today only reading a vault value does (`vaultUnlock.ts`, `/v1/vault/unlock`). **No vault export or import route exists in this code**; if one is added it uses the same gate.
+Today only reading a vault value does (`vaultUnlock.ts`, `/v1/vault/unlock`). Vault export and import routes are being added on branch `floq/2b133357-4c81-4d88-bf35-92cbe66a90f3` and use `VaultUnlock.require`, so the unlock proof below covers them.
 
 In local mode the app asks Windows to verify the person with Windows Hello (PIN, face or fingerprint) through [`IUserConsentVerifierInterop`](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync), the desktop form of [`UserConsentVerifier`](https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.ui.userconsentverifier). It is a Rust command using the `windows` crate Tauri already depends on; reliability inside the Tauri window is **[unverified]**. Only after success does Rust sign `HMAC(secret, "floq-vault-v1" | nonce | session id)`, which `/v1/vault/unlock` accepts instead of a password for the usual 5 minutes. A compromised webview therefore cannot skip the prompt.
 
@@ -274,10 +282,10 @@ CI note: [nested virtualization on GitHub runners is not officially supported](h
 | 9a | Session proof and Windows Hello prompt in Rust | `src-tauri/src/local_runtime/` | CI-W: unit tests with a fake verifier, secret absent from logs and arguments. WIN: Hello present, absent, cancelled, remote session |
 | 10 | Base and data update and rollback | same folder | CI-W: state machine tests. WIN: base update, kill mid-update, data intact |
 | 11 | UI states and texts | `src/lib/local-runtime.ts`, `local-runtime-onboarding.tsx`, `local-runtime-group.tsx` | CI-U: state tests for every row; WIN: visual check |
-| 11a | No-account UI, local and server connections side by side | the files in the section 6a table | CI-U: local mode shows no sign-in or account controls; switching to a server asks for its account |
+| 11a | No-account UI, local and server connections side by side. **Split ownership:** the redesign (session `b9c0b417-4a1e-419f-949e-58b8c18da7c4`, its slice 7, last) does the interface; this design's side does the runtime, the `local-mode` capability, Rust, `login-screen.tsx` and the connection logic in `store.tsx` | Redesign: `user-card.tsx`, account and users sections, `settings-index.ts`, org switcher, first-start screen. This side: `login-screen.tsx`, `store.tsx` (**ask `b9c0b417` before editing it**), Rust, runtime | CI-U: local mode shows no sign-in or account controls; switching to a server asks for its account |
 | 12 | Installers: full and slim, hooks, size gate | `tauri.conf.json` plus a full override, `installer-hooks.nsh`, `build-windows.yml` | CI-W: both compile, `check-installer-hooks.mjs` passes, base under 1.9 GB, updater feed points to slim. WIN: install, upgrade, both uninstall choices |
 | 13 | Remove Docker path, rewrite docs | section 8 list | No `docker` reference left in desktop code; server compose tests pass |
-| 14 | Memory limits and settings from section 9 | `runtime/wsl/`, `runtime/src/manager.ts` | CI-U: units carry the limits, admission refuses with a reason. WIN: idle and per-agent figures measured and written into section 9 |
+| 14 | Memory limits and settings from section 9, and the capacity number (how many more agents fit), which the runtime reports as `unknown` when it cannot compute it, never 0 | `runtime/wsl/`, `runtime/src/manager.ts` | CI-U: units carry the limits, admission refuses with a reason; capacity is `unknown`, never 0, when it cannot be computed. WIN: idle and per-agent figures measured and written into section 9 |
 | 15 | Real-machine matrix | `docs/local-runtime.md` | WIN: standard user, virtualization off, WSL absent, policy block, sleep/resume, forced power-off, low disk, busy port, second distribution present |
 
 Order: 1 and 2 first; 3 then 4 to 7b in parallel; 9a with 9; 11a with 11; 8, then 9 to 11; 12 and 13; 14 with 8 to 11; 15 last.
