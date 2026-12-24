@@ -85,7 +85,7 @@ test("agent CLI cache and removed home paths are narrowly allowed and only remov
 });
 
 test("finished agent data ages out while sleeping data is protected across history, cache, checkpoint and scratchpad", () => {
-  const paths: Array<FsCandidate["category"]> = ["history", "agentCache", "checkpoint", "scratchpad"];
+  const paths: Array<FsCandidate["category"]> = ["history", "agentCache", "scratchpad"];
   for (const category of paths) {
     const path = category === "history" ? `.floq/codex/${ID}`
       : category === "agentCache" ? `.floq/codex/${ID}/cache/remote_plugin_catalog`
@@ -95,6 +95,11 @@ test("finished agent data ages out while sleeping data is protected across histo
     assert.equal(decideFs({ ...entry, session: { state: "live", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_live", `${category} for a sleeping agent`);
     assert.equal(decideFs({ ...entry, session: { state: "ended", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).action, "remove", `${category} for an exited or dismissed agent`);
   }
+  const checkpoint = fsc({ category: "checkpoint", path: `.floq/checkpoints/${ID}/generation-1.json` });
+  assert.equal(decideFs({ ...checkpoint, session: { state: "live", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_live");
+  assert.equal(decideFs({ ...checkpoint, session: { state: "ended", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).reason, "agent_exists", "the newest generation stays while an ended or dismissed session row exists");
+  assert.equal(decideFs({ ...checkpoint, session: { state: "missing", lastActiveMs: null } }, DEFAULT_CONFIG, NOW).action, "remove", "a missing session's checkpoint ages out");
+  assert.equal(decideFs({ ...checkpoint, staleGeneration: true, session: { state: "live", lastActiveMs: old } }, DEFAULT_CONFIG, NOW).action, "remove", "superseded generations may be cleaned while a session is live");
 });
 test("large homes of removed agents use a shorter age limit; small and still-existing homes keep the longer grace", () => {
   const now = 200 * DAY_MS;

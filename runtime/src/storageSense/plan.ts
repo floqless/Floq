@@ -245,6 +245,7 @@ export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number
   if (c.inUse) return keep(c, c.path, "in_use", "A running process is using it", false, c.bytes);
   if (c.session?.state === "live" && !(c.category === "checkpoint" && c.staleGeneration)) return keep(c, c.path, "agent_live", "Its session is running or sleeping", false, c.bytes);
   if (c.hasGit) return keep(c, c.path, "contains_git_metadata", "Contains a Git repository or worktree", false, c.bytes);
+  if (c.category === "checkpoint" && !c.staleGeneration && c.session?.state !== "missing") return keep(c, c.path, "agent_exists", "Its session still exists; only superseded generations are cleaned", false, c.bytes);
   if (c.category === "removedHomes" && c.session?.state !== "missing") return keep(c, c.path, "agent_exists", "Its session still exists; its home is kept for resume", false, c.bytes);
   if (c.category === "pkgcache") return keep(c, c.path, "protected_path", "Package caches are judged together against the size cap", false, c.bytes);
   if (c.category === "build" && !c.cacheTag) return keep(c, c.path, "protected_path", "No CACHEDIR.TAG marker", false, c.bytes);
