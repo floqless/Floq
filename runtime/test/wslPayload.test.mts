@@ -16,9 +16,7 @@ const pgBin = [process.env.FLOQ_TEST_PG_BIN ?? "", ...["17", "16", "15"].map((v)
 const skip = process.platform !== "linux" || !pgBin ? "needs Linux and a local PostgreSQL installation" : false;
 
 let server = "";
-let health = "";
 let healthy = () => false;
-const web = createServer((_req, res) => { res.statusCode = healthy() ? 200 : 503; res.end(); });
 
 before(async () => {
   if (skip) return;
@@ -29,15 +27,18 @@ before(async () => {
   };
   run("initdb", "-D", join(server, "data"), "--auth=trust", "-U", userInfo().username);
   run("pg_ctl", "-D", join(server, "data"), "-w", "-l", join(server, "log"), "-o", "-k " + server + " -c listen_addresses= -c fsync=off", "start");
-  await new Promise<void>((resolve) => web.listen(0, "127.0.0.1", resolve));
-  health = "http://127.0.0.1:" + (web.address() as { port: number }).port + "/healthz";
 });
 after(() => {
-  web.close();
   if (!server) return;
   spawnSync(join(pgBin!, "pg_ctl"), ["-D", join(server, "data"), "-m", "immediate", "stop"], { stdio: "ignore" });
   rmSync(server, { recursive: true, force: true });
 });
+
+function allocatePort(): number {
+  const out = spawnSync(process.execPath, ["-e", 'const n=require("net"),s=n.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'], { encoding: "utf8" });
+  assert.equal(out.status, 0, out.stderr);
+  return Number(out.stdout.trim());
+}
 
 const stub = `#!/bin/sh
 case $1 in
@@ -45,9 +46,9 @@ case $1 in
   show)
     state=$(cat "$STUB/state" 2>/dev/null || echo inactive)
     pid=$(cat "$STUB/pid" 2>/dev/null || echo 0)
-    printf 'ActiveState=%s\\nMainPID=%s\\n' "$state" "$pid" ;;
+    printf 'ActiveState=%s\\nMainPID=%s\\nControlGroup=\\n' "$state" "$pid" ;;
   stop)
-    if [ -f "$STUB/pid" ]; then kill "$(cat "$STUB/pid")" 2>/dev/null || true; rm -f "$STUB/pid"; fi
+    if [ -f "$STUB/pid" ]; then kill "$(cat "$STUB/pid")" 2>/dev/null || true; sleep 0.05; rm -f "$STUB/pid"; fi
     echo inactive >"$STUB/state"
     rm -f "$STUB/healthy" ;;
   start)
@@ -56,12 +57,15 @@ case $1 in
     node "$FLOQ_PAYLOAD_SCRIPT" recover --boot >/dev/null || exit 1
     target=$(readlink -f "$FLOQ_APP_ROOT/current") || exit 1
     echo "start $(readlink "$FLOQ_APP_ROOT/current")" >>"$STUB/log"
-    (cd "$target" && exec sleep 300) </dev/null >/dev/null 2>&1 &
-    echo $! >"$STUB/pid"
-    echo active >"$STUB/state"
+    port=$(sed -n 's/^FLOQ_PORT=//p' "$FLOQ_RUN_DIR/env" | head -n1)
+    if [ -z "$port" ]; then port=8787; fi
     cd "$target" || exit 1
     if [ -f migration.sql ]; then psql -h "$FLOQ_PG_HOST" -d "$FLOQ_DB_NAME" -v ON_ERROR_STOP=1 -qf migration.sql >/dev/null 2>&1; fi
-    if [ -f broken ]; then rm -f "$STUB/healthy"; else : >"$STUB/healthy"; fi ;;
+    if [ -f broken ]; then rm -f "$STUB/healthy"; else : >"$STUB/healthy"; fi
+    (cd "$target" && exec node -e 'const http=require("http"),fs=require("fs");http.createServer((q,r)=>{r.statusCode=fs.existsSync(process.argv[1])?200:503;r.end()}).listen(Number(process.argv[2]),"127.0.0.1")' "$STUB/healthy" "$port") </dev/null >/dev/null 2>&1 &
+    echo $! >"$STUB/pid"
+    echo active >"$STUB/state"
+    node "$FLOQ_PAYLOAD_SCRIPT" recover --confirm --health-timeout 3 >/dev/null || exit 1 ;;
   *) : ;;
 esac
 `;
@@ -79,17 +83,18 @@ function setup(t: TestContext) {
     rmSync(root, { recursive: true, force: true });
   });
   for (const dir of Object.values(dirs)) if (dir !== dirs.backups) mkdirSync(dir);
+  const port = allocatePort();
   mkdirSync(join(dirs.base, "node_modules"));
   writeFileSync(join(dirs.base, "package.json"), JSON.stringify({ version: "1.0.0", dependencies: { a: "1" } }));
   symlinkSync(dirs.base, join(dirs.app, "current"));
-  writeFileSync(join(dirs.run, "env"), "BETTER_AUTH_SECRET=x\n");
+  writeFileSync(join(dirs.run, "env"), "BETTER_AUTH_SECRET=x\nFLOQ_PORT=" + port + "\n");
   writeFileSync(join(dirs.stub, "systemctl"), stub, { mode: 0o755 });
   writeFileSync(join(dirs.stub, "state"), "active\n");
   healthy = () => existsSync(join(dirs.stub, "healthy"));
   const env = {
     ...process.env, PATH: dirs.stub + ":" + pgBin + ":" + process.env.PATH, STUB: dirs.stub, FLOQ_PAYLOAD_SCRIPT: script,
     FLOQ_APP_ROOT: dirs.app, FLOQ_BASE_APP: dirs.base, FLOQ_RUN_DIR: dirs.run, FLOQ_BACKUP_DIR: dirs.backups,
-    FLOQ_DB_NAME: db, FLOQ_DB_OWNER: userInfo().username, FLOQ_PG_HOST: server, FLOQ_PG_BIN: pgBin!, FLOQ_PG_RUNAS: "", FLOQ_HEALTH_URL: health,
+    FLOQ_DB_NAME: db, FLOQ_DB_OWNER: userInfo().username, FLOQ_PG_HOST: server, FLOQ_PG_BIN: pgBin!, FLOQ_PG_RUNAS: "",
   };
   const psql = (database: string, statement: string) => {
     const result = spawnSync(join(pgBin!, "psql"), ["-h", server, "-d", database, "-v", "ON_ERROR_STOP=1", "-tAqc", statement], { encoding: "utf8" });
@@ -139,7 +144,7 @@ function setup(t: TestContext) {
   const journal = () => existsSync(join(dirs.app, "journal.json"));
   const backups = () => (existsSync(dirs.backups) ? readdirSync(dirs.backups).filter((n) => n.endsWith(".dump")).sort() : []);
   const running = () => readFileSync(join(dirs.stub, "state"), "utf8").trim() === "active";
-  return { root, dirs, env, db, psql, snapshot, payload, call, apply, current, journal, backups, running };
+  return { root, dirs, env, db, port, psql, snapshot, payload, call, apply, current, journal, backups, running };
 }
 
 test("payload: a healthy update migrates, switches and keeps the previous version and copy", { skip }, async (t) => {
@@ -221,6 +226,12 @@ test("payload: killed at every step, recovery ends in one whole version", { skip
       if (outcome === "old") {
         assert.equal(s.current(), s.dirs.base, label);
         assert.equal(s.snapshot(), before, label);
+        if (boot && s.journal()) {
+          // Boot recovery keeps phase=restored until startup readiness is confirmed by recover --confirm.
+          assert.equal((await s.call(["status"])).body.pending?.phase, "restored", label);
+          assert.equal(spawnSync(join(s.dirs.stub, "systemctl"), ["stop", "floq-runtime.service"], { env: s.env }).status, 0, label);
+          assert.equal(spawnSync(join(s.dirs.stub, "systemctl"), ["start", "floq-runtime.service"], { env: s.env }).status, 0, label);
+        }
       } else {
         assert.match(s.current(), /^1\.1\.0-[0-9a-f]{8}-[0-9a-f]{8}$/, label);
         assert.match(s.snapshot(), /^added_1_1_0,body,id 10:/, label);
@@ -404,24 +415,103 @@ test("payload: a killed online rollback before restart retains journal phase res
   assert.ok(s.running() && !s.journal());
 });
 
-test("payload: a no-op systemctl start is rejected and rolls back", { skip }, async (t) => {
-  const s = setup(t);
-  const before = s.snapshot();
-  // Replace stub with one where stop is ignored and start is a no-op (old process keeps answering 200 OK).
-  const noopStub = `#!/bin/sh
+test("payload: a no-op systemctl start and a mismatched health responder are rejected", { skip }, async (t) => {
+  // 1. No-op start (unconsumed start-auth.json) is rejected and rolls back.
+  {
+    const s = setup(t);
+    const before = s.snapshot();
+    const noopStub = `#!/bin/sh
 case $1 in
   is-active) echo active ;;
-  show) printf 'ActiveState=active\\nMainPID=%s\\n' "$$" ;;
+  show) printf 'ActiveState=active\\nMainPID=%s\\nControlGroup=\\n' "$$" ;;
   stop) exit 0 ;;
   start) exit 0 ;;
   *) : ;;
 esac
 `;
-  writeFileSync(join(s.dirs.stub, "systemctl"), noopStub, { mode: 0o755 });
-  const result = await s.apply(s.payload("2.0.0"));
-  assert.notEqual(result.status, 0, "apply must fail when runtime did not stop/restart");
-  assert.equal(s.current(), s.dirs.base);
+    writeFileSync(join(s.dirs.stub, "systemctl"), noopStub, { mode: 0o755 });
+    const result = await s.apply(s.payload("2.0.0"));
+    assert.notEqual(result.status, 0, "apply must fail when runtime did not stop/restart");
+    assert.equal(s.current(), s.dirs.base);
+    assert.equal(s.snapshot(), before);
+  }
+  // 2. Fresh unit starts (consuming start-auth), but a different standalone process answers 200 OK on the port.
+  {
+    const s = setup(t);
+    const before = s.snapshot();
+    const rogue = createServer((_req, res) => { res.statusCode = 200; res.end(); });
+    await new Promise<void>((resolve) => rogue.listen(s.port, "127.0.0.1", resolve));
+    t.after(() => rogue.close());
+    const mismatchStub = `#!/bin/sh
+case $1 in
+  is-active) cat "$STUB/state" 2>/dev/null || echo inactive ;;
+  show)
+    state=$(cat "$STUB/state" 2>/dev/null || echo inactive)
+    pid=$(cat "$STUB/pid" 2>/dev/null || echo 0)
+    printf 'ActiveState=%s\\nMainPID=%s\\nControlGroup=\\n' "$state" "$pid" ;;
+  stop)
+    if [ -f "$STUB/pid" ]; then kill "$(cat "$STUB/pid")" 2>/dev/null || true; rm -f "$STUB/pid"; fi
+    echo inactive >"$STUB/state" ;;
+  start)
+    node "$FLOQ_PAYLOAD_SCRIPT" recover --boot >/dev/null || exit 1
+    target=$(readlink -f "$FLOQ_APP_ROOT/current") || exit 1
+    (cd "$target" && exec sleep 300) </dev/null >/dev/null 2>&1 &
+    echo $! >"$STUB/pid"
+    echo active >"$STUB/state" ;;
+  *) : ;;
+esac
+`;
+    writeFileSync(join(s.dirs.stub, "systemctl"), mismatchStub, { mode: 0o755 });
+    const result = await s.apply(s.payload("2.0.0"));
+    assert.equal(result.status, 4, result.stderr);
+    assert.equal(result.body.error.code, "rollback-incomplete");
+    assert.match(result.body.error.message, /not served by the unit process/);
+    assert.equal(s.current(), s.dirs.base);
+    assert.equal(s.snapshot(), before);
+    assert.ok(s.journal());
+  }
+});
+
+test("payload: boot recovery keeps phase=restored until confirm verifies readiness, and online recovery checks stopped", { skip }, async (t) => {
+  const s = setup(t);
+  const before = s.snapshot();
+  assert.equal((await s.apply(s.payload("2.0.0", { broken: true }), { env: { FLOQ_PAYLOAD_DIE_AT: "undo-linked" } })).status, 137);
+  const boot = await s.call(["recover", "--boot"]);
+  assert.deepEqual([boot.status, boot.body.recovered], [0, "rolled-back"]);
+  assert.equal((await s.call(["status"])).body.pending?.phase, "restored");
+  // Confirm before unit is running fails and preserves the journal.
+  assert.notEqual((await s.call(["recover", "--confirm", "--health-timeout", "1"])).status, 0);
+  assert.equal((await s.call(["status"])).body.pending?.phase, "restored");
+  // Start the unit: ExecStartPre allows the boot and ExecStartPost (--confirm) verifies health and clears the journal.
+  writeFileSync(join(s.dirs.stub, "state"), "inactive\n");
+  assert.equal(spawnSync(join(s.dirs.stub, "systemctl"), ["start", "floq-runtime.service"], { env: s.env }).status, 0);
+  assert.equal(s.journal(), false);
   assert.equal(s.snapshot(), before);
+
+  // Online recovery refuses destructive undo if stop leaves the runtime active.
+  assert.equal((await s.apply(s.payload("2.0.1"), { env: { FLOQ_PAYLOAD_DIE_AT: "switched" } })).status, 137);
+  writeFileSync(join(s.dirs.stub, "systemctl"), `#!/bin/sh
+case $1 in
+  is-active) echo active ;;
+  show) printf 'ActiveState=active\\nMainPID=1\\nControlGroup=\\n' ;;
+  stop) exit 0 ;;
+  *) : ;;
+esac
+`, { mode: 0o755 });
+  const refused = await s.call(["recover", "--health-timeout", "1"]);
+  assert.notEqual(refused.status, 0);
+  assert.ok(s.journal());
+});
+
+test("payload: takeBackup never overwrites an existing snapshot", { skip }, async (t) => {
+  const s = setup(t);
+  writeFileSync(join(s.dirs.stub, "state"), "inactive\n");
+  const first = await s.call(["backup"], { env: { FLOQ_BACKUP_ID: "sameid" } });
+  const second = await s.call(["backup"], { env: { FLOQ_BACKUP_ID: "sameid" } });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(second.status, 0, second.stderr);
+  assert.notEqual(first.body.backup.name, second.body.backup.name);
+  assert.equal(s.backups().length, 2);
 });
 
 /** The real tools, except that loading a copy into the database fails. */

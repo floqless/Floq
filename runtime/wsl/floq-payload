@@ -151,12 +151,13 @@ function requireSpace(dir, needed) {
 function takeBackup(kind) {
   fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
   requireSpace(backupDir, databaseBytes());
-  const name = new Date().toISOString().replace(/[-:.]/g, "") + "-" + kind + ".dump";
+  const suffix = env.FLOQ_BACKUP_ID || crypto.randomBytes(4).toString("hex");
+  const name = new Date().toISOString().replace(/[-:.]/g, "") + "-" + suffix + "-" + kind + ".dump";
   const file = path.join(backupDir, name);
   const temporary = path.join(backupDir, "." + name + ".tmp");
   try {
     // Root opens the files and the postgres tools use the descriptors, so the directory stays root-only.
-    const out = fs.openSync(temporary, "w", 0o600);
+    const out = fs.openSync(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
     try {
       step("backup-write");
       pg("pg_dump", ["-h", pgHost, "-Fc", database], { stdio: ["ignore", out, "pipe"] });
@@ -164,7 +165,9 @@ function takeBackup(kind) {
     } finally { fs.closeSync(out); }
     verifyArchive(temporary);
     const backup = { name, sha256: hashFile(temporary), bytes: fs.statSync(temporary).size };
-    fs.renameSync(temporary, file);
+    // Publish without overwriting any existing snapshot (link fails with EEXIST if name collides).
+    fs.linkSync(temporary, file);
+    fs.unlinkSync(temporary);
     syncPath(backupDir);
     return backup;
   } catch (e) {
@@ -238,12 +241,113 @@ function port() {
   try { return /^FLOQ_PORT=(\d+)$/m.exec(fs.readFileSync(path.join(runDir, "env"), "utf8"))?.[1] ?? "8787"; }
   catch { return "8787"; }
 }
-function answers(url) {
+function unitProcessInfo() {
+  const out = spawnSync("systemctl", ["show", "-p", "ActiveState", "-p", "MainPID", "-p", "ControlGroup", unit], { encoding: "utf8", timeout: 30_000 });
+  if (out.status !== 0 || !out.stdout) return null;
+  const active = /^ActiveState=(.+)$/m.exec(out.stdout)?.[1]?.trim() === "active";
+  const pid = Number(/^MainPID=(\d+)$/m.exec(out.stdout)?.[1] ?? "0");
+  const cgroup = /^ControlGroup=(.+)$/m.exec(out.stdout)?.[1]?.trim() || "";
+  if (!active || !pid) return { active: false, pid: 0, cgroup: "", cwd: null };
+  let cwd = null;
+  try { cwd = fs.realpathSync("/proc/" + pid + "/cwd"); } catch {}
+  return { active: true, pid, cgroup, cwd };
+}
+function findServerSocketInode(serverPort, clientPort) {
+  const srvHex = ":" + serverPort.toString(16).toUpperCase().padStart(4, "0");
+  const cliHex = ":" + clientPort.toString(16).toUpperCase().padStart(4, "0");
+  for (const table of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    let text;
+    try { text = fs.readFileSync(table, "utf8"); } catch { continue; }
+    for (const line of text.split("\n").slice(1)) {
+      const cols = line.trim().split(/\s+/);
+      if (cols.length < 10) continue;
+      if (cols[3] === "01" && cols[1].endsWith(srvHex) && cols[2].endsWith(cliHex)) {
+        return cols[9];
+      }
+    }
+  }
+  return null;
+}
+function unitOwnsSocketInode(inode, mainPid, cgroup) {
+  const target = "socket:[" + inode + "]";
+  const pids = new Set([String(mainPid)]);
+  if (cgroup && cgroup.startsWith("/")) {
+    try {
+      for (const line of fs.readFileSync(path.join("/sys/fs/cgroup", cgroup, "cgroup.procs"), "utf8").split("\n")) {
+        const trimmed = line.trim();
+        if (/^\d+$/.test(trimmed)) pids.add(trimmed);
+      }
+    } catch {}
+  }
+  for (const pid of pids) {
+    let fds;
+    try { fds = fs.readdirSync("/proc/" + pid + "/fd"); } catch { continue; }
+    for (const fd of fds) {
+      try {
+        if (fs.readlinkSync("/proc/" + pid + "/fd/" + fd) === target) return true;
+      } catch {}
+    }
+  }
+  return false;
+}
+function probeHealthAttested(url, expectedReal) {
   return new Promise((resolve) => {
-    const request = http.get(url, { timeout: 3000 }, (response) => { response.resume(); resolve(response.statusCode === 200); });
-    request.on("timeout", () => request.destroy());
-    request.on("error", () => resolve(false));
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      agent.destroy();
+      resolve(value);
+    };
+    const request = http.get(url, { agent, timeout: 3000, headers: { Connection: "keep-alive" } }, (response) => {
+      const status = response.statusCode;
+      const localPort = response.socket?.localPort;
+      const remotePort = response.socket?.remotePort;
+      if (status !== 200) {
+        response.resume();
+        finish({ ok: false, reason: "status " + status });
+        return;
+      }
+      const info = unitProcessInfo();
+      if (!info || !info.active || !info.pid) {
+        response.resume();
+        finish({ ok: false, mismatch: true, reason: "unit is not active while health answered 200" });
+        return;
+      }
+      if (info.cwd !== expectedReal) {
+        response.resume();
+        finish({ ok: false, mismatch: true, reason: "healthy runtime is running " + (info.cwd ?? "unknown payload") + ", expected " + expectedReal });
+        return;
+      }
+      if (!localPort || !remotePort) {
+        response.resume();
+        finish({ ok: false, mismatch: true, reason: "could not inspect health connection ports" });
+        return;
+      }
+      const inode = findServerSocketInode(remotePort, localPort);
+      if (!inode || !unitOwnsSocketInode(inode, info.pid, info.cgroup)) {
+        response.resume();
+        finish({ ok: false, mismatch: true, reason: "health response is not served by the unit process (MainPID " + info.pid + ")" });
+        return;
+      }
+      response.resume();
+      finish({ ok: true });
+    });
+    request.on("timeout", () => { request.destroy(); finish({ ok: false, reason: "timeout" }); });
+    request.on("error", () => finish({ ok: false, reason: "error" }));
   });
+}
+async function waitHealthyAndAttest(expectedReal, healthSeconds) {
+  const url = env.FLOQ_HEALTH_URL || "http://127.0.0.1:" + port() + "/healthz";
+  const until = Date.now() + healthSeconds * 1000;
+  while (Date.now() < until) {
+    const result = await probeHealthAttested(url, expectedReal);
+    if (result.ok) return;
+    if (result.mismatch) throw new Error(result.reason);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error("the runtime did not answer within " + healthSeconds + " s");
 }
 function issueStartAuth(target) {
   const token = crypto.randomBytes(16).toString("hex");
@@ -255,14 +359,6 @@ function consumeStartAuth() {
   try { fs.renameSync(startAuthFile, claimed); } catch { return null; }
   try { return readJson(claimed); } catch { return null; }
   finally { remove(claimed); }
-}
-function runningPayloadDir() {
-  const out = spawnSync("systemctl", ["show", "-p", "ActiveState", "-p", "MainPID", unit], { encoding: "utf8", timeout: 30_000 });
-  if (out.status !== 0 || !out.stdout) return null;
-  const active = /^ActiveState=(.+)$/m.exec(out.stdout)?.[1]?.trim();
-  const pid = Number(/^MainPID=(\d+)$/m.exec(out.stdout)?.[1] ?? "0");
-  if (active !== "active" || !pid) return null;
-  try { return fs.realpathSync("/proc/" + pid + "/cwd"); } catch { return null; }
 }
 async function startRuntime(expectedTarget, healthSeconds) {
   const expectedReal = realDir(expectedTarget);
@@ -278,17 +374,7 @@ async function startRuntime(expectedTarget, healthSeconds) {
     if (fs.existsSync(startAuthFile)) {
       throw new Error("the runtime did not execute a fresh start");
     }
-    const url = env.FLOQ_HEALTH_URL || "http://127.0.0.1:" + port() + "/healthz";
-    const until = Date.now() + healthSeconds * 1000;
-    while (Date.now() < until) {
-      if (await answers(url)) {
-        const running = runningPayloadDir();
-        if (running === expectedReal) return;
-        throw new Error("healthy runtime is running " + (running ?? "unknown payload") + ", expected " + expectedReal);
-      }
-      await new Promise((r) => setTimeout(r, 500));
-    }
-    throw new Error("the runtime did not answer within " + healthSeconds + " s");
+    await waitHealthyAndAttest(expectedReal, healthSeconds);
   } finally {
     remove(startAuthFile);
   }
@@ -332,14 +418,18 @@ function finishUndone(journal) {
   syncPath(appRoot);
   note("kept version " + versionOf(journal.from) + "; the database copy " + journal.backup?.name + " is retained");
 }
-/** Brings an interrupted update to an end. `online` stops and restarts the runtime; at boot systemd starts it next. */
-async function settle(journal, online, healthSeconds) {
+/** Brings an interrupted update to an end. `online` stops and restarts the runtime; `atBoot` leaves finalization for `--confirm`. */
+async function settle(journal, online, healthSeconds, atBoot = false) {
   if (journal.phase === "committed") {
     finishCommitted(journal);
     return "committed";
   }
   if (journal.phase === "prepared") {
     // The runtime may be stopped, but neither the database nor the link changed.
+    if (atBoot) {
+      writeJson(journalFile, { ...journal, phase: "restored", outcome: "unchanged", pid: process.pid });
+      return "unchanged";
+    }
     if (online && !runtimeActive()) {
       writeJson(journalFile, { ...journal, phase: "restored", outcome: "unchanged", pid: process.pid });
       await startRuntime(journal.from, healthSeconds);
@@ -347,7 +437,10 @@ async function settle(journal, online, healthSeconds) {
     finishUndone(journal);
     return "unchanged";
   }
-  if (online) systemctl("stop", unit);
+  if (online) {
+    systemctl("stop", unit);
+    if (runtimeActive()) throw new Error("the runtime did not stop");
+  }
   if (journal.phase !== "restored") {
     requirePostgres();
     undo(journal);
@@ -359,8 +452,10 @@ async function settle(journal, online, healthSeconds) {
       writeJson(journalFile, journal);
     }
     await startRuntime(journal.from, healthSeconds);
+    finishUndone(journal);
+  } else if (!atBoot) {
+    finishUndone(journal);
   }
-  finishUndone(journal);
   return journal.outcome === "unchanged" ? "unchanged" : "rolled-back";
 }
 
@@ -523,6 +618,23 @@ const commands = {
   },
   async recover(options) {
     const journal = readJson(journalFile);
+    if (options.confirm) {
+      if (!journal) {
+        sweep([readJson(stateFile)?.previous]);
+        pruneBackups();
+        return { recovered: "nothing", current: describe(currentTarget()) };
+      }
+      if (journal.phase === "committed") {
+        finishCommitted(journal);
+        return { recovered: "committed", current: describe(currentTarget()) };
+      }
+      if (journal.phase !== "restored") {
+        throw new Failure(EXIT.failed, "pending", "cannot confirm recovery in phase " + journal.phase);
+      }
+      await waitHealthyAndAttest(realDir(journal.from), options.health);
+      finishUndone(journal);
+      return { recovered: journal.outcome === "unchanged" ? "unchanged" : "rolled-back", current: describe(currentTarget()) };
+    }
     if (!journal) {
       sweep([readJson(stateFile)?.previous]);
       pruneBackups();
@@ -537,7 +649,7 @@ const commands = {
       }
       return { recovered: restore ? "restored" : "nothing", current: describe(currentTarget()) };
     }
-    return { recovered: await settle(journal, !options.boot, options.health), current: describe(currentTarget()) };
+    return { recovered: await settle(journal, !options.boot, options.health, Boolean(options.boot)), current: describe(currentTarget()) };
   },
   async apply(options) { return apply(options.sha256, options.health); },
   // For a base system change (task 10): a copy before it, and the way back.
@@ -578,6 +690,7 @@ function parse(argv) {
     if (rest[i] === "--sha256" && name === "apply" && /^[0-9a-f]{64}$/.test(rest[i + 1] ?? "")) options.sha256 = rest[++i];
     else if (rest[i] === "--health-timeout" && (name === "apply" || name === "recover") && /^[1-9]\d{0,2}$/.test(rest[i + 1] ?? "")) options.health = Number(rest[++i]);
     else if (rest[i] === "--boot" && name === "recover") options.boot = true;
+    else if (rest[i] === "--confirm" && name === "recover") options.confirm = true;
     else return null;
   }
   if (name === "apply" && !options.sha256) return null;
@@ -591,6 +704,10 @@ function underLock(command) {
   const result = spawnSync("flock", ["-n", "-E", "75", path.join(runDir, "payload.lock"), process.execPath, process.argv[1], ...process.argv.slice(2)],
     { stdio: "inherit", env: { ...env, FLOQ_PAYLOAD_LOCKED: "1" } });
   if (result.status === 75) {
+    if (command.options.confirm) {
+      print({ recovered: "in-progress" });
+      return false;
+    }
     // Only the lock holder's own start, after the expected link is durable, may proceed while the lock is held.
     if (command.options.boot && !pendingRestore()) {
       const auth = consumeStartAuth();
@@ -627,7 +744,7 @@ async function main() {
   process.chdir("/");
   const command = parse(process.argv.slice(2));
   if (!command) {
-    print({ error: { code: "usage", message: "floq-payload status|apply --sha256 HEX|recover [--boot]|backup|restore NAME" } });
+    print({ error: { code: "usage", message: "floq-payload status|apply --sha256 HEX|recover [--boot|--confirm]|backup|restore NAME" } });
     process.exitCode = EXIT.usage;
     return;
   }

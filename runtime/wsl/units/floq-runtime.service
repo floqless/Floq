@@ -19,6 +19,7 @@ RestrictAddressFamilies=~AF_VSOCK AF_ALG
 ExecStartPre=/usr/local/bin/floq-payload recover --boot
 TimeoutStartSec=20min
 ExecStart=/usr/local/bin/floq-seccomp /etc/floq/seccomp.json -- /bin/sh -c './node_modules/.bin/prisma migrate deploy && exec node dist/index.js'
+ExecStartPost=/usr/local/bin/floq-payload recover --confirm --health-timeout 120
 KillMode=mixed
 TimeoutStopSec=30
 Restart=on-failure
