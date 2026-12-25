@@ -2989,7 +2989,7 @@ export class SessionManager {
         const byUser = !options.parentSessionId && !options.invokedBySessionId;
         // Stored before admission: a queued start reads it from the row, also after a restart.
         if (this.memory.enabled) await this.pool.query("UPDATE agent_sessions SET queued_fresh = TRUE, queued_prompt = $2 WHERE id = $1", [id, prompt ?? null]);
-        const admission = await this.admitStart(userId, id, byUser, () => this.startQueued(userId, profile, id, false, since));
+        const admission = await this.admitStart(userId, id, byUser, () => this.startQueued(userId, profile, id, false, since), false, since);
         if ("queued" in admission) summary = admission.queued;
         else {
           ticket = admission.ticket;
@@ -3066,7 +3066,7 @@ export class SessionManager {
     try {
       // Inside a transition (a replacement) there is nothing to wait for: its memory is already held.
       if (launchOpts.admit && row.provider !== "shell" && this.gate.holding() !== id) {
-        const admission = await this.admitStart(userId, id, launchOpts.admit.byUser, () => this.startQueued(userId, profile, id, strictResume, since), strictResume);
+        const admission = await this.admitStart(userId, id, launchOpts.admit.byUser, () => this.startQueued(userId, profile, id, strictResume, since), strictResume, since);
         if ("queued" in admission) return admission.queued;
         ticket = admission.ticket;
       } else if (row.provider !== "shell") ticket = this.memory.hold(id, userId);
@@ -4725,13 +4725,19 @@ export class SessionManager {
   }
 
   /** Admit a start now (the ticket), or queue it and return the sleeping agent as the caller sees it. */
-  private async admitStart(userId: string, id: string, byUser: boolean, run: () => Promise<unknown>, strict = false): Promise<{ ticket: Ticket } | { queued: SessionSummary }> {
+  private async admitStart(userId: string, id: string, byUser: boolean, run: () => Promise<unknown>, strict = false, since?: number): Promise<{ ticket: Ticket } | { queued: SessionSummary }> {
     if (this.gate.holding()) throw new Error("A session transition cannot wait for memory");
+    if (since !== undefined && this.gate.epoch(id) !== since) throw conflict("This start was cancelled.", "start_cancelled");
     let admission;
     try { admission = await this.memory.admit({ id, userId, byUser, run }); }
     catch (error) {
       if (error instanceof QueueFullError) throw tooMany(error.message);
       throw error;
+    }
+    if (since !== undefined && this.gate.epoch(id) !== since) {
+      if ("admitted" in admission) admission.admitted.failed();
+      else if ("queued" in admission) this.memory.cancel(id);
+      throw conflict("This start was cancelled.", "start_cancelled");
     }
     if ("admitted" in admission) return { ticket: admission.admitted };
     // Already on its way: answer with the session as it is, never start a second process.
@@ -4765,8 +4771,8 @@ export class SessionManager {
     if (this.live.get(id)?.isAlive) return false;
     const owned = await this.pool.query("SELECT queued_at, sleep_reason, starting_at FROM agent_sessions WHERE id = $1 AND user_id = $2", [id, userId]);
     if (!owned.rows.length) return false;
-    // Either still queued, or admitted and not yet a process.
-    const pending = this.memory.pending(userId).includes(id);
+    // Either still queued, admitted and not yet a process, or in flight before admission.
+    const pending = this.memory.pending(userId).includes(id) || this.resumeTasks.has(userId + ":" + id);
     // Dismissing a start that a restart interrupted drops its prompt too.
     if (!pending && !(owned.rows[0] as Row).queued_at && !this.startInterrupted(owned.rows[0] as Row)) return false;
     // At once, so a start on its way creates no process; the row is written when that start has given up.
