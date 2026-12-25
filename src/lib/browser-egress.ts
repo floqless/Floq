@@ -135,9 +135,17 @@ const browserNotRunning = (browserState: BrowserState | undefined, egress: Brows
   return browserState === "stopped" || browserState === "disabled" || browserState === "unavailable";
 };
 
+/** Mark the current unacknowledged stop as unconfirmed before starting a post-write read. Returns the generation token to pass to showSavedRoute. */
+export function markStopUnconfirmed(): number | undefined {
+  if (!state.stopAsked || stopAckGen !== null) return undefined;
+  if (!state.stopUnconfirmed) set({ ...state, stopUnconfirmed: true });
+  return stopGen;
+}
+
 /** Reconcile an unconfirmed stop when an authoritative post-write settings read confirms the runtime is on server mode. */
-export function reconcileStopUnconfirmed(mode: BrowserEgressMode | undefined) {
-  if (!state.stopUnconfirmed) return;
+export function reconcileStopUnconfirmed(mode: BrowserEgressMode | undefined, stopGenAtRead?: number) {
+  if (!state.stopUnconfirmed && !(state.stopAsked && stopAckGen === null)) return;
+  if (stopGenAtRead !== undefined && stopGenAtRead !== stopGen) return;
   if (mode === "server") {
     stopAckGen = ++stopGen;
     set({ ...state, stopUnconfirmed: false });
@@ -197,7 +205,13 @@ export async function stopRouting(save: () => Promise<unknown>): Promise<void> {
   set({ ...state, stopAsked: true, stopUnconfirmed: false });
   setEgressHere(false);
   // Asked for at once: nothing the user chose before may be saved after it.
-  const saved = save().then(() => null, (error: unknown) => ({ error }));
+  const saved = save().then(
+    () => null,
+    (error: unknown) => {
+      if (stopGen === myStop) set({ ...state, stopUnconfirmed: true });
+      return { error };
+    },
+  );
   const stopped = await stopEgress();
   const failure = await saved;
   if (!failure && stopGen === myStop) {
@@ -205,7 +219,7 @@ export async function stopRouting(save: () => Promise<unknown>): Promise<void> {
     set({ ...state, stopUnconfirmed: false });
   }
   if (failure) {
-    if (stopGen === myStop) set({ ...state, stopUnconfirmed: true });
+    if (stopGen === myStop && !state.stopUnconfirmed) set({ ...state, stopUnconfirmed: true });
     const { error } = failure;
     const why = error instanceof Error ? error.message : String(error);
     throw new Error(stopped
@@ -225,9 +239,9 @@ export async function refreshEgressStatus(): Promise<EgressStatus | null> {
 }
 
 /** After a save that failed or has no answer: every screen shows what the runtime has, not what was last on screen. */
-export function showSavedRoute(client: RuntimeClient) {
+export function showSavedRoute(client: RuntimeClient, stopGenAtRead?: number) {
   void client.settings().then((s) => {
-    reconcileStopUnconfirmed(s.agentBrowserEgress);
+    reconcileStopUnconfirmed(s.agentBrowserEgress, stopGenAtRead);
     window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: s.agentBrowserEgress ?? "server" }));
   }, () => undefined);
 }
@@ -238,7 +252,7 @@ export function showSavedRoute(client: RuntimeClient) {
  */
 export async function stopUsingMyConnection(client: RuntimeClient): Promise<void> {
   await stopRouting(async () => {
-    try { await client.updateSettings({ agentBrowserEgress: "server" }); } catch (error) { showSavedRoute(client); throw error; }
+    try { await client.updateSettings({ agentBrowserEgress: "server" }); } catch (error) { showSavedRoute(client, markStopUnconfirmed()); throw error; }
     window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" }));
   });
 }

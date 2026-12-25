@@ -117,7 +117,7 @@ function App() {
       {user && ready && <AskDialogHost />}
       {user && ready && <AutoApproveConfirmHost />}
       {user && ready && <LocalFirstStartHost onSettled={setFirstStartSettled} />}
-      {user && ready && (!localMode || firstStartSettled) && <AutoApproveNotice />}
+      {user && ready && Boolean(info) && (!localMode || firstStartSettled) && <AutoApproveNotice />}
       {ready && !user && <LoginScreen />}
       {user && (
         <>

@@ -14,7 +14,7 @@ Object.assign(globalThis, {
   isTauri: true, window: globalThis, dispatchEvent: () => true, localStorage: { getItem: () => null, setItem: () => undefined },
   __TAURI_INTERNALS__: { invoke: async () => { if (relayFails) throw "busy"; } },
 });
-const { describeRoute, noteRoute, reconcileStopUnconfirmed, routeCheckToken, useBrowserEgress, routeSwitching, startUsingMyConnection, stopRouting, stopUsingMyConnection } = await import("../src/lib/browser-egress.ts");
+const { describeRoute, markStopUnconfirmed, noteRoute, reconcileStopUnconfirmed, routeCheckToken, showSavedRoute, useBrowserEgress, routeSwitching, startUsingMyConnection, stopRouting, stopUsingMyConnection } = await import("../src/lib/browser-egress.ts");
 
 test("the route is what the runtime says, also when another computer relays", () => {
   assert.equal(describeRoute({ mode: "server", state: "down" }, "desktop", false), null);
@@ -159,6 +159,23 @@ test("only a fresh runtime word after stop acknowledgement ends a stop", async (
   assert.equal(stateOf().stopUnconfirmed, false, "server read reconciles unconfirmed stop");
   noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "running");
   assert.equal(stateOf().stopAsked, false, "fresh status after reconciliation clears stopAsked");
+
+  // markStopUnconfirmed + showSavedRoute fences by exact stop generation so a stale read cannot reconcile a newer stop.
+  await assert.rejects(() => stopRouting(async () => { throw new Error("timeout-1"); }), /did not save/);
+  const gen1 = markStopUnconfirmed();
+  assert.ok(gen1 !== undefined);
+  let resolveSettings!: (v: { agentBrowserEgress: "server" }) => void;
+  showSavedRoute({ settings: () => new Promise((r) => { resolveSettings = r; }) } as never, gen1);
+  // A newer stop starts before gen1's read returns.
+  let finishStop2!: () => void;
+  const stop2 = stopRouting(() => new Promise<void>((r) => { finishStop2 = r; }));
+  resolveSettings({ agentBrowserEgress: "server" });
+  await new Promise(setImmediate);
+  assert.equal(stateOf().stopAsked, true, "stale gen1 read must not reconcile newer stop");
+  finishStop2();
+  await stop2;
+  noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "running");
+  assert.equal(stateOf().stopAsked, false);
 });
 
 test("startUsingMyConnection reconciles returned mode before emitting desktop", async () => {

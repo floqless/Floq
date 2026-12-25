@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { IconArrowRight, IconDeviceLaptop, IconServer } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useProviderStatus } from "@/components/settings/use-provider-status";
 import { CONNECT_TO_SERVER_NOTE, isLocalMode, LOCAL_FIRST_START_KEY, shouldShowLocalFirstStart } from "@/lib/local-mode";
 import { useRuntime } from "@/lib/runtime/store";
@@ -75,16 +75,18 @@ export function LocalFirstStartHost({ onSettled }: { onSettled: (settled: boolea
     const localMode = isLocalMode(info?.server.capabilities);
     const { status, unsupported, failed } = useProviderStatus();
     const [dismissed, setDismissed] = useState(() => isLocalFirstStartDone());
+    const [connectingProvider, setConnectingProvider] = useState(false);
 
     const providerChecked = unsupported || failed || status !== null;
     const hasProvider = Boolean(status && Object.values(status).some((entry) => entry?.connected));
-    const show = shouldShowLocalFirstStart({ localMode, hasProvider, dismissed }) && providerChecked;
-    const settled = !localMode || dismissed || (providerChecked && hasProvider);
+    const show = !connectingProvider && shouldShowLocalFirstStart({ localMode, hasProvider, dismissed }) && providerChecked;
+    const settled = Boolean(info) && (!localMode || dismissed || connectingProvider || (providerChecked && hasProvider));
 
     useEffect(() => {
         if (localMode && !dismissed && providerChecked && hasProvider) {
             markLocalFirstStartDone();
             setDismissed(true);
+            setConnectingProvider(false);
         }
     }, [localMode, dismissed, providerChecked, hasProvider]);
 
@@ -103,8 +105,15 @@ export function LocalFirstStartHost({ onSettled }: { onSettled: (settled: boolea
     return (
         <Dialog open onOpenChange={(open) => { if (!open) finish(); }}>
             <DialogContent showCloseButton={false} className="max-w-lg border-0 bg-transparent p-0 shadow-none">
+                <DialogTitle className="sr-only">Connect your first agent</DialogTitle>
+                <DialogDescription className="sr-only">
+                    Floq is running on this computer with no account needed. Connect a provider so agents can start working, or skip for now.
+                </DialogDescription>
                 <LocalFirstStart
-                    onConnectProvider={() => finish(() => openSettings("accounts"))}
+                    onConnectProvider={() => {
+                        setConnectingProvider(true);
+                        openSettings("accounts");
+                    }}
                     onSkip={() => finish()}
                     onConnectServer={() => finish(() => void requestServerChange("remote"))}
                 />

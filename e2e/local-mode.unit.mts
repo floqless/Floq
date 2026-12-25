@@ -134,5 +134,9 @@ test("slice 7 gating keeps localMode consistent across command palette, browser 
   assert.match(networkEgress, /if\s*\(localMode\)/, "network egress gates local mode before Use my connection button");
   const app = readFileSync(resolve(root, "src/App.tsx"), "utf8");
   assert.ok(app.indexOf("<LocalFirstStartHost") < app.indexOf("<AutoApproveNotice"), "LocalFirstStartHost renders before AutoApproveNotice in App.tsx");
-  assert.match(app, /\(!localMode \|\| firstStartSettled\) && <AutoApproveNotice/, "AutoApproveNotice waits for LocalFirstStart in local mode");
+  assert.match(app, /Boolean\(info\)\s*&&\s*\(!localMode \|\| firstStartSettled\)\s*&&\s*<AutoApproveNotice/, "AutoApproveNotice waits for /v1/info and LocalFirstStart in local mode");
+  const firstStart = readFileSync(resolve(root, "src/components/onboarding/local-first-start.tsx"), "utf8");
+  assert.match(firstStart, /<DialogTitle/, "LocalFirstStartHost includes DialogTitle");
+  assert.match(firstStart, /<DialogDescription/, "LocalFirstStartHost includes DialogDescription");
+  assert.doesNotMatch(firstStart, /onConnectProvider=\{\(\) => finish\(/, "Connect a provider must not mark first-start done before connection is confirmed");
 });
