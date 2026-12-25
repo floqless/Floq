@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { SkillsService, loadRemovedSkills } from "./skills.js";
-import { mergeGlobalCodexMcp } from "./mcpConfig.js";
+import { FLOQ_BROWSER_MCP_SPEC, mergeGlobalCodexMcp, resolveReservedMcpUrl } from "./mcpConfig.js";
 import { FLOQ_RULES_GUIDANCE, agyTokenValid, antigravityPrompt, antigravitySettings, opencodeConfigContent, opencodeHomeRel, parseAntigravityConversationId, parseOpencodeSessionId } from "./cliProviders.js";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, lchownSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -551,9 +551,10 @@ export class SessionManager {
   /** Test hook: overrides the TUI-ready detection timing. */
   readyTiming?: { quietMs: number; timeoutMs: number };
   /** Agent browser (set by index.ts): its daemon holds the shard awake and is stopped before the home locks. */
-  browser?: { stop(userId: string, reason?: string): Promise<void>; onActivity?: (userId: string, running: boolean) => void };
+  browser?: { stop(userId: string, reason?: string): Promise<void>; capability?(): "available" | "disabled" | "missing"; onActivity?: (userId: string, running: boolean) => void };
+  browserMcp?: { endAgent(userId: string, agentSessionId: string): Promise<void> };
   /** Per-user toggles the manager reads at launch (set by index.ts); absent = defaults. */
-  settings?: { claudeAiConnectors(userId: string): Promise<boolean>; profile?(userId: string): Promise<RuntimeProfile> };
+  settings?: { claudeAiConnectors(userId: string): Promise<boolean>; agentBrowser?(userId: string): Promise<boolean>; profile?(userId: string): Promise<RuntimeProfile> };
   private readonly browserRunning = new Set<string>();
   private readonly reaper: NodeJS.Timeout;
   private readonly checkpointSweepTimers: NodeJS.Timeout[] = [];
@@ -2033,6 +2034,7 @@ export class SessionManager {
       if (text) args.push(...(definition.promptArgs?.(text) ?? ["--", text]));
     } else if (!resuming && prompt && row.provider !== "acp") args.push(...(definition.promptArgs?.(prompt) ?? ["--", prompt]));
     const env = buildSessionEnv(this.config, row.provider, profile, row.id);
+    const browserMcpEnabled = this.browser?.capability?.() === "available" && (await this.settings?.agentBrowser?.(row.user_id).catch(() => false)) === true;
     if (row.provider === "acp") {
       env.FLOQ_ACP_AUTO_APPROVE = profile.acpAutoApprove ? "1" : "0";
       env.FLOQ_ACP_SESSION_ID = resume ? providerId ?? "" : "";
@@ -2062,7 +2064,7 @@ export class SessionManager {
       mkdirOwned(handle.mountPath, this.shards.driver.hostPath(handle, ".floq/codex-shared/cache"), handle.uid, 0o700);
       linkSharedCliCache(handle.mountPath, codexHomeRel(row.id), ".floq/codex-shared", { migrateExisting: !this.live.get(row.id)?.isAlive });
       this.shards.seed(codexHome, ".codex", handle.uid, await loadRemovedSkills(this.pool, row.user_id).catch(() => null), handle.mountPath);
-      this.syncGlobalCodexMcp(handle, codexHome);
+      this.syncGlobalCodexMcp(handle, codexHome, env.FLOQ_API_URL);
       try {
         syncProtectedFloqSkill(codexHome, join(this.config.skelDir, ".codex/skills/floq-orchestrate"), handle.uid, handle.mountPath);
       } catch (error) {
@@ -2109,7 +2111,7 @@ export class SessionManager {
       } catch (error) {
         log.warn("opencode.session_setup_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
       }
-      env.OPENCODE_CONFIG_CONTENT = opencodeConfigContent(instructions);
+      env.OPENCODE_CONFIG_CONTENT = opencodeConfigContent(instructions, browserMcpEnabled);
     }
     let agyUsedOauth = false;
     if (row.provider === "antigravity") {
@@ -2138,6 +2140,7 @@ export class SessionManager {
         oauth,
         hasApiKey: Boolean(env.GEMINI_API_KEY),
         trustedWorkspaces: managedTrustDirectories(this.shards.driver.homePath(handle), this.shards.driver.name === "linux" ? handle.mountPath : null, [row.cwd, row.project_cwd]),
+        browserMcp: browserMcpEnabled,
       });
       if (settings) args.unshift("--settings", settings);
     }
@@ -2253,6 +2256,7 @@ export class SessionManager {
     session.modelDecision = row.model_decision ?? null;
     if (codexStamp) this.codexCredentialStamps.set(session, codexStamp);
     this.live.set(row.id, session);
+    this.endBrowserSessionsWhenCurrentSessionExits(session);
     try {
       session.organizationId = await this.sessionOrg(row.user_id, row.project_id);
     } catch (error) {
@@ -2321,6 +2325,13 @@ export class SessionManager {
     if (row.provider === "antigravity") this.trackAgySwarm(row, handle, providerId);
     if (row.provider === "opencode" || row.provider === "antigravity") this.watchActualModel(row, handle);
     return session;
+  }
+
+  private endBrowserSessionsWhenCurrentSessionExits(session: Session): void {
+    void session.whenExited().then(() => {
+      const current = this.live.get(session.id);
+      if (current === session || !current) return this.browserMcp?.endAgent(session.userId, session.id);
+    }).catch(() => undefined);
   }
 
   /** Antigravity's native swarm stays on (its workers are mirrored on the canvas): set plugins.swarm.enabled=true only when the key is missing; an explicit user value is respected. */
@@ -3563,7 +3574,7 @@ export class SessionManager {
    * Skills page or `floq mcp add`) would not reach them. At every start or resume, append the global servers the session
    * config does not define yet. Only `mcp_servers` is copied. Never fatal: a failure just leaves the session as it was.
    */
-  private syncGlobalCodexMcp(handle: ShardHandle, codexHome: string): void {
+  private syncGlobalCodexMcp(handle: ShardHandle, codexHome: string, apiUrl: string): void {
     try {
       const root = realpathSync(handle.mountPath);
       const globalRaw = SkillsService.readSafeConfig(this.shards.driver.hostPath(handle, ".codex/config.toml"), root);
@@ -3576,7 +3587,8 @@ export class SessionManager {
       try { bundledRaw = readFileSync(join(this.config.skelDir, ".codex", "config.toml"), "utf8"); } catch { /* no bundle in development */ }
       const merged = mergeGlobalCodexMcp(globalRaw, sessionRaw, bundledRaw);
       if (merged === null) return;
-      writeFileOwned(handle.mountPath, target, merged, handle.uid, 0o600);
+      const resolved = resolveReservedMcpUrl(merged, FLOQ_BROWSER_MCP_SPEC, apiUrl + "/internal/browser/mcp");
+      writeFileOwned(handle.mountPath, target, resolved, handle.uid, 0o600);
     } catch (error) {
       log.warn("codex.mcp_sync_failed", { error: error instanceof Error ? error.message.slice(0, 200) : "unknown" });
     }
@@ -3995,6 +4007,7 @@ export class SessionManager {
       [id, reason, summary.seq, options.resumeOnBoot === true, options.resumeOnBoot === true && options.interruptedTurn === true],
     );
     session.broadcast({ type: "state", session: { ...summary, state: "sleeping", sleepReason: reason, pid: null } });
+    await this.browserMcp?.endAgent(session.userId, id).catch(() => undefined);
     if (options.waitForExit) {
       if (!(await session.disposeAndWait())) {
         this.intentionalSleep.delete(id);
@@ -4098,6 +4111,7 @@ export class SessionManager {
     if (this.logins.get(id)?.userId === userId) return this.endLogin(id);
     const row = await this.row(id, userId);
     if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
+    await this.browserMcp?.endAgent(userId, id).catch(() => undefined);
     const awake = this.shards.awakeHandle(userId);
     if (awake) { try { removeHomeTree(awake.mountPath, this.secretDir(awake, id)); } catch { /* best effort */ } }
     this.agyMirror?.forget(id);

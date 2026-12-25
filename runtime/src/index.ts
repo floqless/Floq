@@ -16,7 +16,7 @@ import { conflict } from "./errors.js";
 import { GithubLinker } from "./github.js";
 import { configureLogger, log } from "./logger.js";
 import { SessionManager } from "./manager.js";
-import { createShardDriver } from "./shard.js";
+import { createShardDriver, safeRelative } from "./shard.js";
 import { ShardService } from "./shards.js";
 import { createRuntimeServer } from "./server.js";
 import { assertUsersMatchMode, ensureLocalOwner, readLocalSecret } from "./localMode.js";
@@ -57,6 +57,7 @@ import { CatalogClient } from "./plugins/catalog.js";
 import { loadInstalledPackages, pluginDirFromEnv } from "./plugins/installed.js";
 import { PluginInstaller } from "./plugins/installer.js";
 import { BrowserService } from "./browser.js";
+import { BrowserMcpService } from "./browserMcp.js";
 import { EgressHub } from "./browserEgress.js";
 import { BrowserLinks } from "./browserLinks.js";
 import { FLOQ_BROWSER_MCP_SPEC } from "./mcpConfig.js";
@@ -117,6 +118,15 @@ const manager = new SessionManager(config, pool, shards, vault);
 const skills = new SkillsService(config, shards, pool, (userId, operation) => manager.withUserShardActivity(userId, operation));
 // Agent browser: one sandboxed Chromium daemon per user (docs/design/agent-browser.md). The floq-browser MCP entry follows the user's toggle.
 const browser = new BrowserService(shards, settings, { sync: (userId, desired) => skills.syncReservedMcp(userId, FLOQ_BROWSER_MCP_SPEC, desired) }, config.browser, (userId) => manager.inNetns(userId));
+const browserMcp = new BrowserMcpService(shards, browser, undefined, async (userId, agentSessionId) => {
+  const handle = shards.awakeHandle(userId);
+  if (!handle) return null;
+  const result = await pool.query("SELECT COALESCE(project_cwd, cwd) AS root FROM agent_sessions WHERE id = $1 AND user_id = $2", [agentSessionId, userId]);
+  const root = result.rows[0]?.root;
+  if (typeof root !== "string") return null;
+  try { return join(shards.driver.homePath(handle), safeRelative(root)); } catch { return null; }
+});
+manager.browserMcp = browserMcp;
 browser.egress = new EgressHub({ onChange: (userId, rttOnly) => browser.onEgressChange(userId, rttOnly) });
 manager.settings = settings;
 manager.attachBrowser(browser);
@@ -356,7 +366,7 @@ const automations = new Automations(pool, projectTasks);
 const schedulerChannels = new Channels(pool, manager, orchestrator);
 const schedulerThreads = new ChannelThreads(pool, schedulerChannels);
 const channelRoutines = new ChannelRoutines(pool, schedulerThreads);
-const server = createRuntimeServer({ projectTasks, automations, channels: schedulerChannels, channelThreads: schedulerThreads, channelRoutines, notifications, config, setupToken, manager, auth, settings, github, vault, orchestrator, links: agentLinks, notes: canvasNotes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, shards, plugins, whatsapp, browser, browserLinks });
+const server = createRuntimeServer({ projectTasks, automations, channels: schedulerChannels, channelThreads: schedulerThreads, channelRoutines, notifications, config, setupToken, manager, auth, settings, github, vault, orchestrator, links: agentLinks, notes: canvasNotes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, shards, plugins, whatsapp, browser, browserMcp, browserLinks });
 
 // The one synchronous CLI version check happens here, before clients connect; afterwards it only refreshes in the background.
 warmProviderVersions(config);
@@ -389,6 +399,7 @@ async function stop(signal: string): Promise<void> {
   taskScheduler.stop();
   whatsapp.stop();
   await plugins.stopAll();
+  await browserMcp.shutdown();
   await browser.shutdown();
   browser.egress?.close();
   await manager.shutdown();

@@ -451,6 +451,8 @@ export class CdpMux {
   readonly targets = new Map<string, TargetInfo>();
   /** Page targets created through an agent client. */
   readonly agentOpened = new Set<string>();
+  /** Agent-created pages and popups are closed when their owning MCP/CDP client disconnects. */
+  private readonly agentOwnedTargets = new Map<string, number>();
   private daemonSessionByTarget = new Map<string, string>();
   /** Pages owned by a Browser node (the user's live view). Unscoped agents never see them: a linked agent sees exactly its nodes' pages. */
   readonly claimed = new Set<string>();
@@ -579,6 +581,11 @@ export class CdpMux {
     this.discover.delete(clientId);
     this.scopes.delete(clientId);
     this.clientProject.delete(clientId);
+    for (const [targetId, owner] of [...this.agentOwnedTargets]) {
+      if (owner !== clientId) continue;
+      this.agentOwnedTargets.delete(targetId);
+      if (this.targets.get(targetId)?.type === "page") this.command("Target.closeTarget", { targetId }).catch(() => {});
+    }
     for (const [sid, owner] of this.owners) {
       if (owner === clientId) {
         this.owners.delete(sid);
@@ -605,6 +612,7 @@ export class CdpMux {
     if (sessionId !== undefined) {
       if (this.owners.get(sessionId) !== client.id) return fail("Session with given id not found.");
       const tid = this.sessionTarget.get(sessionId);
+      if (method === "Page.navigate" && !normalizeNavUrl(params.url)) return fail("Only http, https and about:blank navigation is allowed");
       if (tid && this.userHeld(tid) && !isReadOnlyCdp(method)) return fail(USER_CONTROL_MESSAGE);
       if (tid && !method.startsWith("Target.")) this.onActivity(tid);
       return this.forward(client, id, method, params, sessionId);
@@ -631,6 +639,7 @@ export class CdpMux {
       case "Target.getTargets":
         return client.send({ id, result: { targetInfos: [...this.targets.values()].filter((t) => this.visible(client.id, t.targetId)).map((t) => this.infoFor(t)) } });
       case "Target.createTarget":
+        if (params.url !== undefined && !normalizeNavUrl(params.url)) return fail("Only http, https and about:blank navigation is allowed");
         // A linked agent works in its nodes' pages: it may not open more (the user watches exactly those pages).
         if (this.isScoped(client.id)) return fail("This agent is linked to browser pages on the canvas; navigate one of those instead of opening a new one (the user can link another Browser node)");
         // Always a window of its own: headful Chromium paints only the active tab of a window, so a tab opened next to a node's
@@ -708,6 +717,7 @@ export class CdpMux {
       let afterAttach: Promise<void> | undefined;
       if (r && p.method === "Target.createTarget" && typeof r.targetId === "string") {
         this.agentOpened.add(r.targetId);
+        this.agentOwnedTargets.set(r.targetId, p.client.id);
         // The page belongs to the creator's project; assigned before the creator is attached, so it is shown to that project's agents only.
         this.assign(r.targetId, this.projectOf(p.client.id));
         this.onTargetsChanged();
@@ -783,6 +793,8 @@ export class CdpMux {
       case "Target.targetCreated": {
         const info = p.targetInfo as TargetInfo;
         this.targets.set(info.targetId, info);
+        const openerOwner = info.openerId ? this.agentOwnedTargets.get(info.openerId) : undefined;
+        if (openerOwner !== undefined) this.agentOwnedTargets.set(info.targetId, openerOwner);
         // A page the daemon is creating for a Browser node is claimed before anyone can see it.
         if (this.reserve && info.type === "page") { this.claimed.add(info.targetId); this.reserved.push(info.targetId); if (this.reserveProject !== undefined) this.pageProject.set(info.targetId, this.reserveProject); }
         // A tab or popup opened by a page stays in that page's project.
@@ -804,6 +816,7 @@ export class CdpMux {
         const id = String(p.targetId ?? "");
         this.targets.delete(id);
         this.agentOpened.delete(id);
+        this.agentOwnedTargets.delete(id);
         this.pageProject.delete(id);
         this.daemonSessionByTarget.delete(id);
         this.broadcastDiscovery(msg);

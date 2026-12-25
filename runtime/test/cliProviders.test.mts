@@ -63,6 +63,8 @@ test("native subagents: opencode denies the task tool via config; no CLI flags f
   assert.equal(conf.permission.task, "deny");
   assert.equal(conf.autoupdate, false);
   assert.deepEqual(conf.instructions, ["/home/agent/.floq/opencode/s/instructions.md"]);
+  const remote = JSON.parse(opencodeConfigContent(null, true)).mcp.servers["floq-browser"];
+  assert.deepEqual(remote, { type: "remote", url: "{env:FLOQ_API_URL}/internal/browser/mcp", oauth: false, codemode: false, headers: { Authorization: "Bearer {env:FLOQ_AGENT_TOKEN}" } });
   assert.equal("instructions" in JSON.parse(opencodeConfigContent(null)), false);
 });
 
@@ -72,6 +74,11 @@ test("antigravity settings and first message carry the Floq block", () => {
   assert.equal(antigravityPrompt("", undefined, false), null);
   assert.match(antigravityPrompt("BLOCK", "do it", false), /BLOCK[\s\S]*do it/);
   assert.match(antigravityPrompt("BLOCK", undefined, true), /refreshed on resume[\s\S]*BLOCK/);
+  assert.deepEqual(JSON.parse(antigravitySettings({ hasApiKey: false, trustedWorkspaces: [], browserMcp: true })).mcpServers["floq-browser"], {
+    command: "/usr/local/bin/floq-browser-mcp",
+    env: { FLOQ_API_URL: "$FLOQ_API_URL", FLOQ_AGENT_TOKEN: "$FLOQ_AGENT_TOKEN" },
+    timeout: 60_000,
+  });
 });
 
 test("session id discovery parsers", () => {

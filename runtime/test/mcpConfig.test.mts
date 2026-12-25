@@ -4,7 +4,7 @@ import { parse as parseToml } from "smol-toml";
 import {
   mcpHelperError, bundledEntry, bundledExtensionProblem,
   FLOQ_BROWSER_MCP_SPEC, isReservedMcpName, reconcileReservedMcp,
-  addToJsonConfig, addToTomlConfig, describeMcp, mergeGlobalCodexMcp, normalizeMcpInput, removeFromJsonConfig, removeFromTomlConfig,
+  addToJsonConfig, addToTomlConfig, describeMcp, mergeGlobalCodexMcp, normalizeMcpInput, removeFromJsonConfig, removeFromTomlConfig, resolveReservedMcpUrl,
 } from "../dist/mcpConfig.js";
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -220,13 +220,21 @@ test("floq-browser is reserved: users and plugins cannot install it, in any lett
   assert.equal(normalizeMcpInput({ name: "floq-browser-notes", command: "node" }).name, "floq-browser-notes");
 });
 
-test("the browser spec carries no secrets and no endpoint: only the wrapper, with the session env forwarded for Codex", () => {
-  assert.deepEqual(FLOQ_BROWSER_MCP_SPEC, { name: "floq-browser", type: "stdio", command: "/usr/local/bin/floq-browser-mcp", args: [], env: {}, headers: {}, envSecrets: {}, headerSecrets: {}, plaintextSensitive: [], forwardEnv: true });
+test("the browser spec uses session environment expansion and never stores a token", () => {
+  assert.deepEqual(FLOQ_BROWSER_MCP_SPEC, { name: "floq-browser", type: "http", url: "${FLOQ_API_URL}/internal/browser/mcp", args: [], env: {}, headers: { Authorization: "Bearer ${FLOQ_AGENT_TOKEN}" }, envSecrets: {}, headerSecrets: {}, envHttpHeaders: { Authorization: "FLOQ_AGENT_TOKEN" }, plaintextSensitive: [] });
   const claude = JSON.parse(addToJsonConfig(null, FLOQ_BROWSER_MCP_SPEC, "c"));
-  assert.deepEqual(claude.mcpServers["floq-browser"], { type: "stdio", command: "/usr/local/bin/floq-browser-mcp", args: [] });
+  assert.deepEqual(claude.mcpServers["floq-browser"], { type: "http", url: "${FLOQ_API_URL}/internal/browser/mcp", headers: { Authorization: "Bearer ${FLOQ_AGENT_TOKEN}" } });
   const toml = parseToml(addToTomlConfig(null, FLOQ_BROWSER_MCP_SPEC, "c"));
-  assert.deepEqual(plain(toml.mcp_servers["floq-browser"]), { command: "/usr/local/bin/floq-browser-mcp", args: [], env_vars: ["FLOQ_API_URL", "FLOQ_AGENT_TOKEN"] });
-  for (const text of [JSON.stringify(claude), JSON.stringify(toml)]) assert.ok(!/token=|Bearer|ws:\/\//i.test(text.replace("FLOQ_AGENT_TOKEN", "")), "no endpoint or token in the config");
+  assert.deepEqual(plain(toml.mcp_servers["floq-browser"]), { url: "${FLOQ_API_URL}/internal/browser/mcp", env_http_headers: { Authorization: "FLOQ_AGENT_TOKEN" } });
+  for (const text of [JSON.stringify(claude), JSON.stringify(toml)]) assert.ok(!/Bearer [A-Za-z0-9._~-]{20,}|ws:\/\//i.test(text), "no credential or browser endpoint in the config");
+});
+
+test("Codex resolves the reserved browser URL per session without overwriting a hand-edited entry", () => {
+  const template = addToTomlConfig(null, FLOQ_BROWSER_MCP_SPEC, "c");
+  const resolved = parseToml(resolveReservedMcpUrl(template, FLOQ_BROWSER_MCP_SPEC, "http://10.255.255.1:8787/internal/browser/mcp"));
+  assert.equal(resolved.mcp_servers["floq-browser"].url, "http://10.255.255.1:8787/internal/browser/mcp");
+  assert.deepEqual(plain(resolved.mcp_servers["floq-browser"].env_http_headers), { Authorization: "FLOQ_AGENT_TOKEN" });
+  assert.equal(resolveReservedMcpUrl(template.replace("${FLOQ_API_URL}", "http://user-edited"), FLOQ_BROWSER_MCP_SPEC, "http://127.0.0.1:8787/internal/browser/mcp"), template.replace("${FLOQ_API_URL}", "http://user-edited"));
 });
 
 for (const kind of ["json", "toml"]) {
@@ -248,6 +256,18 @@ for (const kind of ["json", "toml"]) {
     assert.equal(fromNothing.state, "installed");
     assert.deepEqual(apply(fromNothing.next, true), { next: null, state: "unchanged" });
     assert.equal(apply("", true).state, "installed");
+  });
+
+  test(`reconcile (${kind}): upgrades the exact legacy per-agent browser entry`, () => {
+    const legacy = kind === "json"
+      ? JSON.stringify({ mcpServers: { "floq-browser": { type: "stdio", command: "/usr/local/bin/floq-browser-mcp", args: [] } } })
+      : '[mcp_servers.floq-browser]\ncommand = "/usr/local/bin/floq-browser-mcp"\nargs = []\nenv_vars = ["FLOQ_API_URL", "FLOQ_AGENT_TOKEN"]\n';
+    const upgraded = apply(legacy, true);
+    assert.equal(upgraded.state, "installed");
+    const upgradedEntry = parsed(upgraded.next)["floq-browser"];
+    assert.deepEqual(kind === "json" ? upgradedEntry : plain(upgradedEntry), kind === "json"
+      ? { type: "http", url: "${FLOQ_API_URL}/internal/browser/mcp", headers: { Authorization: "Bearer ${FLOQ_AGENT_TOKEN}" } }
+      : { url: "${FLOQ_API_URL}/internal/browser/mcp", env_http_headers: { Authorization: "FLOQ_AGENT_TOKEN" } });
   });
 
   test(`reconcile (${kind}): removes only its own entry when no longer wanted, and removing again is a no-op`, () => {

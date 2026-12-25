@@ -27,6 +27,8 @@ export interface McpServerSpec {
   envSecrets: Record<string, string>;
   /** Header name -> value template with {{SECRET}} placeholders, resolved at connect time by `floq-vault headers`. */
   headerSecrets: Record<string, string>;
+  /** Codex only: map an HTTP header to the name of a session environment variable. */
+  envHttpHeaders?: Record<string, string>;
   /** Literal env/header names that look sensitive: refused unless the caller explicitly allows plain text. */
   plaintextSensitive: string[];
   /** Codex only: forward FLOQ_API_URL / FLOQ_AGENT_TOKEN to this stdio server (Codex scrubs the child's env otherwise). Set only by Floq's own entries. */
@@ -116,7 +118,7 @@ export const isReservedMcpName = (name: string): boolean => RESERVED_MCP_NAMES.h
  * with the session's own FLOQ_API_URL / FLOQ_AGENT_TOKEN, so neither the endpoint nor its token is ever written to a config file.
  */
 export const FLOQ_BROWSER_MCP_SPEC: McpServerSpec = {
-  name: "floq-browser", type: "stdio", command: "/usr/local/bin/floq-browser-mcp", args: [], env: {}, headers: {}, envSecrets: {}, headerSecrets: {}, plaintextSensitive: [], forwardEnv: true,
+  name: "floq-browser", type: "http", url: "${FLOQ_API_URL}/internal/browser/mcp", args: [], env: {}, headers: { Authorization: "Bearer ${FLOQ_AGENT_TOKEN}" }, envSecrets: {}, headerSecrets: {}, envHttpHeaders: { Authorization: "FLOQ_AGENT_TOKEN" }, plaintextSensitive: [],
 };
 
 export function validateMcpName(value: unknown): string {
@@ -324,7 +326,9 @@ function codexTable(spec: McpServerSpec, launcher: VaultLauncher): Plain {
   // Verified with codex 0.166: its http_headers_helper runs with a scrubbed environment (no Floq session credentials),
   // so the wrapper cannot authenticate to the vault from there. Refuse instead of writing the value in plain text.
   if (Object.keys(spec.headerSecrets).length) throw badRequest("Codex cannot read vault secrets for HTTP headers: its header helper runs without Floq's session credentials. Install this server for Claude Code only, or keep the header as plain text.", "mcp_secret_unsupported");
-  return { url: spec.url, ...(Object.keys(spec.headers).length ? { http_headers: spec.headers } : {}) };
+  const dynamicHeaders = new Set(Object.keys(spec.envHttpHeaders ?? {}).map((key) => key.toLowerCase()));
+  const headers = Object.fromEntries(Object.entries(spec.headers).filter(([key]) => !dynamicHeaders.has(key.toLowerCase())));
+  return { url: spec.url, ...(Object.keys(headers).length ? { http_headers: headers } : {}), ...(Object.keys(spec.envHttpHeaders ?? {}).length ? { env_http_headers: spec.envHttpHeaders } : {}) };
 }
 
 function parseTomlConfig(raw: string | null, label: string): Plain {
@@ -412,6 +416,14 @@ export function replaceInTomlConfig(raw: string | null, spec: McpServerSpec, lab
   return addToTomlConfig(without, spec, label, launcher);
 }
 
+/** Updates the runtime URL only when a reserved Codex entry still matches the exact Floq-managed template. */
+export function resolveReservedMcpUrl(raw: string, template: McpServerSpec, url: string): string {
+  const servers = tomlServers(parseTomlConfig(raw, "session"), "session");
+  const existing = servers?.[template.name];
+  if (!sameJson(existing, codexTable(template, DEFAULT_LAUNCHER))) return raw;
+  return replaceInTomlConfig(raw, { ...template, url }, "session");
+}
+
 function parseTomlConfigSafe(raw: string): Plain | null {
   try { return parseToml(raw) as Plain; } catch { return null; }
 }
@@ -479,6 +491,14 @@ export function reconcileReservedMcp(raw: string | null, kind: "json" | "toml", 
     existing = servers && Object.prototype.hasOwnProperty.call(servers, spec.name) ? servers[spec.name] : undefined;
   }
   const expected = kind === "json" ? claudeEntry(spec, DEFAULT_LAUNCHER) : codexTable(spec, DEFAULT_LAUNCHER);
+  const legacyBrowser = kind === "json"
+    ? { type: "stdio", command: "/usr/local/bin/floq-browser-mcp", args: [] }
+    : { command: "/usr/local/bin/floq-browser-mcp", args: [], env_vars: CODEX_FORWARDED_ENV };
+  if (spec.name === "floq-browser" && sameJson(existing, legacyBrowser)) {
+    if (desired) return { next: kind === "json" ? replaceInJsonConfig(raw, spec, label) : replaceInTomlConfig(raw, spec, label), state: "installed" };
+    const next = kind === "json" ? removeFromJsonConfig(raw, spec.name, label) : removeFromTomlConfig(raw, spec.name, label);
+    return { next, state: next === null ? "unchanged" : "removed" };
+  }
   if (existing === undefined) {
     if (!desired) return { next: null, state: "unchanged" };
     return { next: kind === "json" ? addToJsonConfig(raw, spec, label) : addToTomlConfig(raw, spec, label), state: "installed" };
