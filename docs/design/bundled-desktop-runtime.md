@@ -325,6 +325,20 @@ Two changes will lower this, and the figure stays at 0.5 GB until they are measu
 - **Admission is by free memory, never by a fixed count.** Start or wake an agent only if `MemAvailable` in the VM covers the per-agent estimate (0.5 GB until measured) plus a 0.25 GB reserve; the estimate should follow the measured size of running agents. Otherwise first put the longest-idle agents to sleep, then queue the start and say why. Pressure (`/proc/pressure/memory`, `CONFIG_PSI=y`) also holds new starts. `FLOQ_MAX_SESSIONS` (default 256) stays only as a runaway guard.
 - The browser keeps its existing idle timer; desktop uses a short one.
 
+#### Wire format (runtime)
+
+- `FLOQ_MEMORY_ADMISSION`: on by default in local mode, off on servers. Off, nothing is read, queued or put to sleep.
+- `GET /v1/capacity` returns `{ "agents": number | "unknown", "waiting": [{ "id": string, "position": number }] }`. `agents` is how many more fit now, capped by `FLOQ_MAX_SESSIONS`; `"unknown"` when memory cannot be read or admission is off. `waiting` lists only the caller's queued sessions, positions counted over the whole queue from 1.
+- A queued create or resume answers with the normal session object: `state: "sleeping"`, `sleepReason: "waiting-for-memory"`. It starts by itself; the client must not retry. `POST /v1/sessions/:id/sleep` or deleting the session takes it out of the queue. A start that fails later gets `sleepReason: "start-failed"` and a notification. An agent put to sleep to make room has `sleepReason: "memory-pressure"`.
+- Recruit and orchestrator spawn answer `state: "queued"` with a `note`.
+- A full queue (64) answers 429.
+- An automatic sleep (memory, critical disk with admission on) is decided by one rule, asked when the agent is picked and again right before its process is stopped, with no await between: not a login or terminal, not still starting, not waiting for a usage limit, an approval, a decision or a question, and idle by its transcript or its screen. A quiet terminal alone is not enough, so opencode and antigravity are never put to sleep this way, nor is a Claude or Codex agent before its transcript exists. Input during the sleep aborts it; input during the last step is typed into the next process, which is started for it. A person's own sleep is unchanged. With admission off, the disk path behaves as before, plus the approval and decision protection.
+- An agent woken by a message is not picked again for 5 minutes, unless nothing else is eligible and the person asked for the start.
+- A cancelled, removed or locked-out start creates no process, also after it left the queue. A provider switch or fresh start during a launch answers 409 `session_busy`. A replacement of a running process is never queued or refused but is counted.
+- Memory that cannot be read admits everything, whatever the pressure says. An agent-made start that waited 2 minutes ranks with the person's. A start refused by the awake-subagent limit keeps its place and is tried again.
+- A parent must not wait for a queued child: recruit says so, and `check`/`wait` answer at once. A parent slept for memory is woken when its child reports. There is no special "waiting for a child" state: a parent with an open turn is not put to sleep.
+- The queue survives a runtime restart: `agent_sessions.queued_at`, `queued_by_user`, `queued_fresh`, `queued_prompt`. The prompt is user content: never logged; cleared when the agent starts (claimed before the launch, so it is delivered at most once; a runtime killed during the launch loses it) and when the start is cancelled or the agent removed. A failed start, or locking the home, takes the agent out of the queue and keeps the prompt for the next manual resume.
+
 ### Machine size
 
 With the WSL default the VM gets half of Windows RAM. The counts are arithmetic on the targets above (idle stack 0.7 GB, 0.5 GB per agent, 0.25 GB reserve), **not measurements and not limits**: admission reads free memory at run time.

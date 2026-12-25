@@ -1063,7 +1063,7 @@ export default function SessionTerminal({ sessionId, active, titlebarActions = t
                                 ) : (
                                     stoppedAgo && <p>Stopped {stoppedAgo}.</p>
                                 )}
-                                <p>{resumeHint(session.provider)}</p>
+                                <p>{session.sleepReason === "start-interrupted" ? "Click Resume to start it again. Sending the first prompt again may duplicate it." : resumeHint(session.provider)}</p>
                             </div>
                             <Button
                                 autoFocus={active && focusOnActive}

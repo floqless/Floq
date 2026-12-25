@@ -381,6 +381,10 @@ log.info("runtime.listening", {
   github: Boolean(config.githubClientId),
 });
 
+// Starts that were waiting for memory when the runtime stopped wait again.
+void manager.restoreQueue((userId) => settings.profile(userId))
+  .catch((error) => log.error("runtime.queue_restore_failed", { error: error instanceof Error ? error.message.slice(0, 200) : String(error) }));
+
 // Continue the work the previous runtime interrupted at shutdown (sessions the user put to sleep are not flagged).
 void manager.resumeAfterBoot((userId) => settings.profile(userId))
   .then((r) => log.info("runtime.boot_resume_done", r))

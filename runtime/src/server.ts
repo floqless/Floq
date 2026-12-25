@@ -258,6 +258,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   const memoryOff = () => new HttpError(503, "memory_disabled", "Memory is disabled on this Floq server (set FLOQ_REDIS_URL)");
   const decisions = new Decisions({ pool, deliver: (userId, sessionId, text) => orchestrator.deliverApproval(userId, sessionId, text) });
   const decisionsReady = decisions.init();
+  // Approvals, and questions waiting for the user: the agent that asked is never put to sleep.
+  manager.pendingApprovals = (userId) => [...approvals.list(userId), ...decisions.list(userId).map((decision) => ({ requester: { id: decision.sessionId } })), ...portRequests.list(userId).map((request) => ({ requester: { id: request.sessionId } }))];
   const notifications = sharedNotifications ?? new Notifications({ pool });
   plugins?.setAttention({ approvals, decisions });
   plugins?.setNotifications(notifications);
@@ -2221,6 +2223,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     }
     if (url.pathname === "/v1/approvals" && method === "GET") return send(res, 200, { approvals: approvals.list(userId) });
     // Read by the desktop before it closes or stops the runtime: a number, or "unknown".
+    if (url.pathname === "/v1/capacity" && method === "GET") return send(res, 200, manager.memoryCapacity(userId));
     if (url.pathname === "/v1/working-agents" && method === "GET") return send(res, 200, { working: await manager.workingAgentCount(userId, () => approvals.list(userId)) });
     if (url.pathname === "/v1/standing-approvals" && method === "GET") return send(res, 200, await standingApprovals.list(userId));
     if (url.pathname === "/v1/standing-approvals" && method === "POST") {
@@ -2411,13 +2414,23 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         return send(res, 200, { ok: true });
       }
       if (action === "resume" && method === "POST") {
-        await fallback?.userResumed(match[1], userId);
-        const session = await manager.resume(userId, await settings.profile(userId), match[1]);
-        return send(res, 200, { session });
+        const id = match[1];
+        const fence = manager.beginResume?.(userId, id);
+        try {
+          await fallback?.userResumed(id, userId);
+          const profile = await settings.profile(userId);
+          const session = await manager.resume(userId, profile, id, fence ? { since: fence.since } : undefined);
+          return send(res, 200, { session });
+        } finally {
+          fence?.done();
+        }
       }
       if (action === "sleep" && method === "POST") {
-        manager.getLive(match[1], userId);
-        await manager.sleepSession(match[1], "manual");
+        // An agent waiting for memory is not live: sleeping it takes it out of the queue.
+        if (!(await manager.cancelQueued?.(userId, match[1]))) {
+          manager.getLive(match[1], userId);
+          await manager.sleepSession(match[1], "manual");
+        }
         return send(res, 200, { session: await manager.get(match[1], userId) });
       }
       if (action === "ready" && method === "POST") {

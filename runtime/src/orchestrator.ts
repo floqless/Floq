@@ -3,6 +3,7 @@ import type { ModelEntry } from "./config.js";
 import { HttpError, badRequest, conflict, notFound } from "./errors.js";
 import { safeRelative } from "./shard.js";
 import type { SessionManager } from "./manager.js";
+import { WAITING_FOR_MEMORY } from "./capacity.js";
 import type { Session } from "./session.js";
 import { agentStatus, DEFAULT_REPLY_CHARS, truncateReply, type AgentStatus, type TranscriptTurn } from "./turn.js";
 import type { SettingsStore } from "./settings.js";
@@ -17,6 +18,19 @@ import { parseRecruitSkills } from "./recruitSkills.js";
 import { descendantsOf, uniqueName } from "./subagents.js";
 import { AgentProgress, WATCH_MAX_WAIT_SEC, cleanPercent, cleanProgressMessage, cleanStatus, pushLine } from "./progress.js";
 import { formatDecision } from "./plugins/modelAdvisor.js";
+
+/** How a recruit or spawn that just ran is reported: "queued" is not a failure and must not be waited for. */
+function startState(created: SessionSummary): { state: string; note?: string } {
+  return created.sleepReason === WAITING_FOR_MEMORY
+    ? { state: "queued", note: "Not started yet: it starts by itself when memory frees up, possibly only after you stop using yours. Do not wait for it and do not recruit it again: continue with your own work or end your turn. Messages sent to it are delivered when it starts." }
+    : { state: created.state };
+}
+
+function asleepOutput(row: object): string {
+  return (row as { sleep_reason?: string | null }).sleep_reason === WAITING_FOR_MEMORY
+    ? "(queued: waiting for memory, not started. Do not wait for it: continue your work or end your turn.)"
+    : "(agent is asleep; use ask to wake it)";
+}
 
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 const QUIET_MS = 5_000;
@@ -308,7 +322,7 @@ export class Orchestrator {
     const outboxId = await this.outbox.enqueue(userId, sessionId, "message", neutralizeApprovalMarker("[Message from " + from.title + "] " + typedBody));
     if (!live || !live.isAlive) {
       try {
-        await this.manager.resume(userId, await this.settings.profile(userId), sessionId);
+        await this.manager.resume(userId, await this.settings.profile(userId), sessionId, { byAgent: true });
       } catch (error) {
         if (error instanceof HttpError && error.code === "provider_not_connected") throw error;
         log.warn("agent.system_message_queued_wake_failed", { userId, toSessionId: sessionId, error: String(error).slice(0, 120) });
@@ -362,7 +376,7 @@ export class Orchestrator {
   }
 
   private async rows(userId: string) {
-    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, s.invoked_by_session_id, p.name AS project_name, p.organization_id AS org_id FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL", [userId])).rows as Array<{
+    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.sleep_reason, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, s.invoked_by_session_id, p.name AS project_name, p.organization_id AS org_id FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL", [userId])).rows as Array<{
       id: string;
       title: string;
       provider: ProviderId;
@@ -593,7 +607,7 @@ export class Orchestrator {
 
   private async checkRaw(userId: string, other: { id: string; title: string; state: string }, chars: number | undefined, full: boolean) {
     const live = this.manager.findLive(other.id, userId);
-    if (!live) return { id: other.id, name: other.title, state: other.state, status: "asleep" as AgentStatus, source: "none", output: "(agent is asleep; use ask to wake it)", truncated: 0 };
+    if (!live) return { id: other.id, name: other.title, state: other.state, status: "asleep" as AgentStatus, source: "none", output: asleepOutput(other), truncated: 0 };
     const { turn, status } = this.snapshot(live, userId);
     if (turn?.reply && status === "idle") {
       const cut = truncateReply(turn.reply, full ? null : chars ? Math.max(chars, 200) : DEFAULT_REPLY_CHARS);
@@ -641,7 +655,7 @@ export class Orchestrator {
   async wait(userId: string, sessionId: string, name: unknown, timeoutSec?: number, chars?: number, full = false) {
     const { me, other } = await this.target(userId, sessionId, name);
     const live = this.manager.findLive(other.id, userId);
-    if (!live) return { id: other.id, name: other.title, status: "asleep", source: "none", output: "(agent is asleep; use ask to wake it)", truncated: 0 };
+    if (!live) return { id: other.id, name: other.title, status: "asleep", source: "none", output: asleepOutput(other), truncated: 0 };
     const timeoutMs = Math.min(Math.max((timeoutSec ?? DEFAULT_TIMEOUT_MS / 1000) * 1000, 10_000), MAX_TIMEOUT_MS);
     // An idle agent satisfies "prompts > afterPrompts" at once; a working one only when its open turn completes.
     const afterPrompts = Math.max(0, (this.manager.readAgentTurn(other.id, userId)?.prompts ?? 0) - 1);
@@ -680,7 +694,7 @@ export class Orchestrator {
     let live = this.manager.findLive(other.id, userId);
     if (!live || !live.isAlive) {
       try {
-        await this.manager.resume(userId, await this.settings.profile(userId), other.id);
+        await this.manager.resume(userId, await this.settings.profile(userId), other.id, { byAgent: true });
       } catch (error) {
         log.warn("agent.message_queued_wake_failed", { userId, toSessionId: other.id, error: String(error).slice(0, 120) });
         return queued();
@@ -775,6 +789,11 @@ export class Orchestrator {
       const stored = needsInbox(event.message) ? await this.inbox.store(userId, { id: me.id, title: me.title }, parent.id, await this.scrub(userId, [parent.id, me.id], event.message)) : undefined;
       await this.outbox.enqueue(userId, parent.id, "message", await this.scrub(userId, [parent.id, me.id], pushLine({ id: me.id, title: me.title }, event, stored)));
       void this.deliverPending(userId, parent.id).catch(() => undefined);
+      // A parent put to sleep to make room for its child must hear the child.
+      if ((parent as { sleep_reason?: string | null }).sleep_reason === "memory-pressure") {
+        void this.settings.profile(userId).then((profile) => this.manager.resume(userId, profile, parent.id, { byAgent: true }))
+          .catch((error) => log.warn("agent.parent_wake_failed", { userId, toSessionId: parent.id, error: String(error).slice(0, 120) }));
+      }
       pushed = true;
     }
     return { seq: event.seq, status: event.status, pushed, parent: parent ? { id: parent.id, name: parent.title } : null };
@@ -905,7 +924,7 @@ export class Orchestrator {
       }, 6_000).unref();
     }
     if (input.wire !== false) await this.links?.record(userId, me.id, created.id, "recruit", "none", "recruit", roleText || "Recruited " + name + (provider === "codex" ? " (codex)" : ""));
-    return { id: created.id, name, provider, model: created.model ?? "default", state: created.state, skills, ...(created.modelDecision ? { decision: formatDecision(created.modelDecision) } : {}) };
+    return { id: created.id, name, provider, model: created.model ?? "default", ...startState(created), skills, ...(created.modelDecision ? { decision: formatDecision(created.modelDecision) } : {}) };
   }
 
   private serialSpawn<T>(userId: string, work: () => Promise<T>): Promise<T> {
@@ -1061,7 +1080,7 @@ export class Orchestrator {
         name,
         provider,
         model: created.model ?? "default",
-        state: created.state,
+        ...startState(created),
         role: ORCHESTRATOR_ROLE_ID,
         lead: true,
         parentId: null,
