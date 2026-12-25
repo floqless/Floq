@@ -518,9 +518,9 @@ test("round 4 high: transient writeRunningState failure keeps launch marker unti
   manager.assertDiskAdmission = async () => {};
   manager.capacityReservations = { reserve: () => () => {} };
   const s = fakeSession(id, U);
-  manager.launch = async () => {
+  manager.launch = async (_r: any, _p: any, _h: any, _res: any, _pr: any, _st: any, launchMarker: Date | null) => {
     manager.live.set(id, s.session);
-    await manager.writeRunningState(id, 1, s.session);
+    await manager.writeRunningState(id, 1, s.session, 0, launchMarker);
     return s.session;
   };
 
@@ -542,5 +542,43 @@ test("round 4 high: transient writeRunningState failure keeps launch marker unti
   assert.equal(afterRetry.queued_fresh, false);
   assert.equal(afterRetry.queued_prompt, null);
   assert.equal(manager.pendingRunningState?.has(s.session) ?? false, false);
+  manager.memory.close();
+});
+
+test("round 5 high: delayed in-flight writeRunningState retry affects 0 rows after sleep or replacement", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "f2000000-0000-4000-8000-000000000017";
+  const oldMarker = new Date("2026-12-24T10:00:00.000Z");
+  const newMarker = new Date("2026-12-24T10:05:00.000Z");
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, starting_at, queued_fresh, queued_prompt, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping','manual',$3,TRUE,'new-prompt',80,24)",
+    [id, U, newMarker],
+  );
+  const queryGate = deferred<void>();
+  const wrappedPool = {
+    query: async (sql: string, params?: unknown[]) => {
+      if (sql.includes("SET state = 'running'")) await queryGate.promise;
+      return pool.query(sql, params);
+    },
+  };
+  const { manager } = bareManager(wrappedPool);
+  const oldSession = fakeSession(id, U);
+  manager.live.set(id, oldSession.session);
+
+  // Start a retry while oldSession is still live; delay its SQL UPDATE past replacement.
+  const inflight = manager.writeRunningState(id, 1, oldSession.session, 1, oldMarker);
+  await settle();
+
+  // Replacement happens while the retry query is in flight.
+  queryGate.resolve();
+  await inflight;
+
+  const row = (await db.query("SELECT state, sleep_reason, starting_at, queued_fresh, queued_prompt FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.equal(row.state, "sleeping");
+  assert.equal(row.sleep_reason, "manual");
+  assert.ok(row.starting_at, "newer launch marker must survive stale in-flight retry");
+  assert.equal(row.queued_fresh, true);
+  assert.equal(row.queued_prompt, "new-prompt");
   manager.memory.close();
 });

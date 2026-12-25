@@ -2033,7 +2033,7 @@ export class SessionManager {
   }
 
   /** Start (or restart) the PTY for a session row inside the user's shard. */
-  private async launch(row: Row, profile: RuntimeProfile, handle: ShardHandle, resume: boolean, prompt?: string, strictResume = false): Promise<Session> {
+  private async launch(row: Row, profile: RuntimeProfile, handle: ShardHandle, resume: boolean, prompt?: string, strictResume = false, launchMarker?: Date | null): Promise<Session> {
     // Usage-limit fallback, proactive: a full plan window is handled BEFORE the process starts (model or account step), so no turn is wasted.
     if (row.provider === "claude" && !this.manualProviderSwitches.has(row.user_id + ":" + row.id) && this.fallback?.beforeLaunch) {
       const pre = await this.fallback.beforeLaunch(row).catch(() => null);
@@ -2370,7 +2370,7 @@ export class SessionManager {
       session.dispose();
       this.assertStartWanted(row.id);
     }
-    await this.writeRunningState(row.id, resumeCount, session);
+    await this.writeRunningState(row.id, resumeCount, session, 0, launchMarker ?? null);
     void this.readyFlow(session);
     void this.updateNativeTitle(row.id);
     if (row.provider === "claude" || row.provider === "codex") this.pollNativeTitleSoon(row.id);
@@ -3000,7 +3000,7 @@ export class SessionManager {
         }
       }
       if (!summary) {
-        const session = await this.gate.run(id, () => { this.assertStartWanted(id); return this.launch(inserted.rows[0] as Row, profile, handle, false, prompt); }, since);
+        const session = await this.gate.run(id, () => { this.assertStartWanted(id); return this.launch(inserted.rows[0] as Row, profile, handle, false, prompt, false, launchMarker); }, since);
         summary = session.toSummary();
         if (ticket && this.memory.enabled && launchMarker && !this.pendingRunningState?.has(session)) {
           await this.clearStartingMarker(id, userId, launchMarker);
@@ -3156,7 +3156,7 @@ export class SessionManager {
       }
       let session: Session;
       try {
-        session = await this.launch(row, profile, handle, !first && launchOpts.fresh !== true, first ? row.queued_prompt ?? undefined : launchOpts.prompt, strictResume);
+        session = await this.launch(row, profile, handle, !first && launchOpts.fresh !== true, first ? row.queued_prompt ?? undefined : launchOpts.prompt, strictResume, launchMarker);
       } catch (error) {
         // Once the PTY is published and alive, keep the claimed marker and reservation instead of rearming replay.
         if (this.live.get(id)?.isAlive) {
@@ -4280,13 +4280,29 @@ export class SessionManager {
     );
   }
 
-  /** Persist the running state and clear queued markers atomically; retry on transient DB failure while this PTY stays live. */
-  private async writeRunningState(id: string, resumeCount: number, session: Session, attempt = 0): Promise<boolean> {
+  /** Persist the running state and clear queued markers atomically; retry on transient DB failure fenced by the launch marker. */
+  private async writeRunningState(id: string, resumeCount: number, session: Session, attempt = 0, launchMarker: Date | null = null): Promise<boolean> {
+    if (attempt > 0 && (this.live.get(id) !== session || !session.isAlive)) {
+      this.pendingRunningState?.delete(session);
+      return false;
+    }
     try {
-      await this.pool.query(
-        "UPDATE agent_sessions SET state = 'running', resume_count = $2, sleep_reason = NULL, slept_at = NULL, last_active_at = now(), resume_on_boot = FALSE, interrupted_turn = FALSE, archived_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1",
-        [id, resumeCount],
-      );
+      if (launchMarker) {
+        await this.pool.query(
+          "UPDATE agent_sessions SET state = 'running', resume_count = $2, sleep_reason = NULL, slept_at = NULL, last_active_at = now(), resume_on_boot = FALSE, interrupted_turn = FALSE, archived_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1 AND starting_at = $3",
+          [id, resumeCount, launchMarker],
+        );
+      } else if (attempt > 0) {
+        await this.pool.query(
+          "UPDATE agent_sessions SET state = 'running', resume_count = $2, sleep_reason = NULL, slept_at = NULL, last_active_at = now(), resume_on_boot = FALSE, interrupted_turn = FALSE, archived_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1 AND starting_at IS NULL AND archived_at IS NULL AND queued_at IS NULL AND sleep_reason IS DISTINCT FROM 'waiting-for-memory'",
+          [id, resumeCount],
+        );
+      } else {
+        await this.pool.query(
+          "UPDATE agent_sessions SET state = 'running', resume_count = $2, sleep_reason = NULL, slept_at = NULL, last_active_at = now(), resume_on_boot = FALSE, interrupted_turn = FALSE, archived_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1",
+          [id, resumeCount],
+        );
+      }
       this.pendingRunningState?.delete(session);
       return true;
     } catch (error) {
@@ -4295,7 +4311,7 @@ export class SessionManager {
       if (attempt < 5 && !this.shuttingDown && this.live.get(id) === session && session.isAlive) {
         setTimeout(() => {
           if (!this.shuttingDown && this.live.get(id) === session && session.isAlive) {
-            void this.writeRunningState(id, resumeCount, session, attempt + 1);
+            void this.writeRunningState(id, resumeCount, session, attempt + 1, launchMarker);
           }
         }, Math.min(60_000, 1_000 * 2 ** attempt)).unref();
       }
