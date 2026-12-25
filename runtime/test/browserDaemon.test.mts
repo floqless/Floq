@@ -679,6 +679,46 @@ function playwright(): any | null {
 const REAL = realChromium();
 const PW = playwright();
 
+test("real Chromium: node handles dialogs and reports completed downloads", { skip: !REAL ? "no runnable Chromium" : !PW ? "no Playwright" : false, timeout: 30_000 }, async (t) => {
+  const site = createServer((req, res) => {
+    res.setHeader("content-type", "text/html");
+    if (req.url === "/dl") { res.setHeader("content-disposition", "attachment; filename=report.txt"); return res.end("data"); }
+    res.end(`<button id="dlg" style="position:absolute;left:10px;top:90px" onclick="window.__r=[alert('hello'),confirm('sure?'),prompt('name?','bob')]">dlg</button>
+      <a id="dl" href="/dl" style="position:absolute;left:10px;top:130px">download</a>`);
+  });
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+  t.after(() => site.close());
+  const base = `http://127.0.0.1:${(site.address() as any).port}`;
+  const agent = "44444444-4444-4444-8444-444444444444";
+  const d = await startDaemon(t, { exe: REAL! });
+  d.send({ type: "page.open", nodeId: "gate", url: base });
+  const opened = await d.waitFor((m) => m.type === "page" && m.nodeId === "gate");
+  d.send({ type: "agent.scope", agent, nodeId: "gate" });
+  const browser = await PW!.chromium.connectOverCDP(`ws://127.0.0.1:${d.ready.port}/devtools/browser?agent=${agent}`, { headers: { Authorization: "Bearer " + agentToken(d.ready.token, agent) } });
+  t.after(() => browser.close().catch(() => {}));
+  let page: any;
+  for (let i = 0; i < 50 && !page; i++) { page = browser.contexts()[0]?.pages().find((candidate: any) => candidate.url().startsWith(base)); if (!page) await new Promise((resolve) => setTimeout(resolve, 100)); }
+  assert.ok(page);
+  page.on("dialog", () => {});
+  const click = async (y: number) => {
+    d.send({ type: "input.mouse", targetId: opened.targetId, kind: "mouseMoved", x: 15, y, button: "none", buttons: 0, clickCount: 0, modifiers: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    for (const kind of ["mousePressed", "mouseReleased"]) d.send({ type: "input.mouse", targetId: opened.targetId, kind, x: 15, y, button: "left", buttons: kind === "mousePressed" ? 1 : 0, clickCount: 1, modifiers: 0 });
+  };
+  await click(98);
+  const replies: Array<[boolean, string | undefined]> = [[true, undefined], [true, undefined], [true, "alice"]];
+  for (const [i, [accept, text]] of replies.entries()) {
+    const kind = ["alert", "confirm", "prompt"][i];
+    const dialog = await d.waitFor((m) => m.type === "dialog" && m.kind === kind);
+    assert.equal(dialog.targetId, opened.targetId);
+    d.send({ type: "dialog.reply", targetId: opened.targetId, accept, ...(text ? { text } : {}) });
+    await d.waitFor((m) => m.type === "dialogClosed" && m.targetId === opened.targetId);
+  }
+  await click(138);
+  await d.waitFor((m) => m.type === "download" && m.state === "started" && m.name === "report.txt");
+  await d.waitFor((m) => m.type === "download" && m.state === "done");
+});
+
 
 test("real Chromium: Playwright connects over CDP, two agents work at once, the cookie jar survives a restart", { skip: !REAL ? "no runnable chrome-headless-shell (set FLOQ_TEST_CHROMIUM)" : !PW ? "no playwright-core (set FLOQ_TEST_PLAYWRIGHT=<dir with node_modules>)" : false, timeout: 120000 }, async (t) => {
   const site = createServer((req, res) => { res.setHeader("set-cookie", "floq=1; Max-Age=3600; Path=/"); res.setHeader("content-type", "text/html");
@@ -1029,17 +1069,13 @@ test("real Chromium: dialogs, downloads, copy shortcuts and a crashed page work 
     d.send({ type: "dialog.reply", targetId: tid, accept, ...(text !== undefined ? { text } : {}) });
     await d.waitFor((m) => m.type === "dialogClosed" && !m.seen && (m.seen = true));
   }
-  assert.ok(d.msgs.some((m) => m.type === "dialogClosed"), "the browser closed the handled dialogs and resumed the page");
+  await wait(async () => JSON.stringify(await page.evaluate("window.__r")) === '[null,true,"alice"]', "dialog answers reach the page");
 
   // download: the node is told it started and finished
   await click(15, 138);
   await d.waitFor((m) => m.type === "download" && m.state === "started" && m.name === "report.txt");
   await d.waitFor((m) => m.type === "download" && m.state === "done");
   // (with an agent attached Playwright redirects the file to its own download directory, so only the events are checked here)
-  await goto("/"); // Chromium may replace the document context after completing a download.
-  page = b.contexts()[0]?.pages().find((candidate: any) => candidate.url() === base + "/");
-  assert.ok(page, "the page is available again after the download navigation");
-
   // Ctrl+A selects the input's text and Ctrl+C reports it for the user's clipboard
   await click(20, 178);
   await page.focus("#i");
