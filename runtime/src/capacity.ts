@@ -128,6 +128,8 @@ export interface QueuedStart {
   /** When it began to wait; set by the queue unless restored. */
   /** Restore claim / queue entry metadata passed back on failures and retries. */
   claim?: string;
+  /** Optional DB persistence step executed inside inTurn before drain can select the entry. */
+  persistClaim?: () => Promise<string | undefined>;
   /** Monotonic token for the specific queue entry. */
   queuedAt?: number;
   retryAt?: number;
@@ -279,7 +281,17 @@ export class MemoryAdmission {
       const earlier = this.queue.find((queued) => queued.id === start.id);
       // Asked again: keep the place; the person's request raises an agent-made one.
       if (earlier) earlier.byUser ||= start.byUser;
-      else this.push(start);
+      else {
+        this.push(start);
+        if (start.persistClaim) {
+          try {
+            start.claim = await start.persistClaim();
+          } catch (error) {
+            this.queue = this.queue.filter((queued) => queued !== start);
+            throw error;
+          }
+        }
+      }
       this.arm();
       return { queued: { reason: this.reason(), position: this.position(start.id)! } };
     });

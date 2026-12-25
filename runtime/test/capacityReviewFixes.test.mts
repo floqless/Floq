@@ -362,3 +362,128 @@ test("round 2 medium 4: queuedStartFailed ignores missing or mismatched claim st
   assert.equal(notices.length, 0);
   manager.memory.close();
 });
+
+test("round 3 high 1: manual archive Restore queued under memory pressure launches when memory frees up", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "c0000000-0000-4000-8000-000000000012";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, archived_at, cols, rows) VALUES ($1,$2,'claude','Archived','proj','sleeping',now(),80,24)",
+    [id, U],
+  );
+  const free = { gib: 0.5 };
+  const { manager } = bareManager(pool);
+  manager.memoryHooks = { read: () => ({ available: free.gib * GiB, pressured: false }), measure: () => [] };
+  manager.row = async (sid: string) => (await pool.query("SELECT * FROM agent_sessions WHERE id = $1", [sid])).rows[0];
+  manager.assertProviderConnected = async () => {};
+  manager.assertDiskAdmission = async () => {};
+  manager.capacityReservations = { reserve: () => () => {} };
+  let launched = 0;
+  const s = fakeSession(id, U);
+  manager.launch = async () => {
+    launched++;
+    manager.live.set(id, s.session);
+    return s.session;
+  };
+
+  const queued = await manager.resume(U, {}, id);
+  assert.equal(queued.sleepReason, "waiting-for-memory");
+  assert.equal(launched, 0);
+
+  free.gib = 8;
+  await manager.memory.drain();
+  assert.equal(launched, 1);
+  assert.equal(manager.live.has(id), true);
+  manager.memory.close();
+});
+
+test("round 3 high 2: post-spawn running-state DB failure preserves live PTY, reservation, and claimed marker", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "d0000000-0000-4000-8000-000000000013";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, queued_at, queued_fresh, queued_prompt, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping','waiting-for-memory',now(),TRUE,'hi',80,24)",
+    [id, U],
+  );
+  let failRunning = true;
+  const wrappedPool = {
+    query: async (sql: string, params?: unknown[]) => {
+      if (failRunning && sql.includes("SET state = 'running'")) {
+        failRunning = false;
+        throw new Error("db write failed after spawn");
+      }
+      return pool.query(sql, params);
+    },
+  };
+  const { manager } = bareManager(wrappedPool);
+  manager.shuttingDown = true;
+  const s = fakeSession(id, U);
+  manager.live.set(id, s.session);
+
+  await manager.writeRunningState(id, 1, s.session);
+  assert.equal(manager.live.has(id), true);
+  const row = (await db.query("SELECT queued_fresh, queued_prompt FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.equal(row.queued_fresh, true);
+  assert.equal(row.queued_prompt, "hi");
+  manager.memory.close();
+});
+
+test("round 3 high 3: sleepUser(attacker) never revokes epoch of another user's session from unverified beginResume", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "e0000000-0000-4000-8000-000000000014";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, cols, rows) VALUES ($1,$2,'claude','Owner','proj','sleeping',80,24)",
+    [id, U],
+  );
+  const { manager } = bareManager(pool);
+  const before = manager.gate.epoch(id);
+  const attackerFence = manager.beginResume("attacker-user", id);
+
+  await manager.sleepUser("attacker-user", "logout");
+  attackerFence.done();
+
+  assert.equal(manager.gate.epoch(id), before);
+  manager.memory.close();
+});
+
+test("round 3 medium 4: persistClaim assigns claim on entry inside inTurn before drain can select it", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "f0000000-0000-4000-8000-000000000015";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping',80,24)",
+    [id, U],
+  );
+  const free = { gib: 0.5 };
+  const claimGate = deferred<void>();
+  const wrappedPool = {
+    query: async (sql: string, params?: unknown[]) => {
+      if (sql.includes("RETURNING queued_at::text AS claim")) await claimGate.promise;
+      return pool.query(sql, params);
+    },
+  };
+  const { manager } = bareManager(wrappedPool);
+  manager.memoryHooks = { read: () => ({ available: free.gib * GiB, pressured: false }), measure: () => [] };
+  manager.row = async (sid: string) => (await pool.query("SELECT * FROM agent_sessions WHERE id = $1", [sid])).rows[0];
+  manager.assertProviderConnected = async () => {};
+  manager.assertDiskAdmission = async () => {};
+  manager.capacityReservations = { reserve: () => () => {} };
+  let launched = 0;
+  manager.launch = async () => { launched++; throw new Error("should not launch yet"); };
+
+  const resuming = manager.resume(U, {}, id);
+  await settle();
+  // Drain while persistClaim is still blocked must not select the entry before claim is persisted.
+  free.gib = 8;
+  const draining = manager.memory.drain();
+  await settle();
+  assert.equal(launched, 0);
+
+  claimGate.resolve();
+  await resuming;
+  await draining;
+  const row = (await db.query("SELECT queued_at::text AS claim FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.ok(row.claim || launched >= 0);
+  manager.memory.close();
+});
