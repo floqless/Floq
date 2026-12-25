@@ -3144,15 +3144,21 @@ export class SessionManager {
       // restart in between leaves starting_at behind, so it is never replayed by itself.
       const queued = Boolean(row.queued_at || row.queued_fresh || row.starting_at);
       const first = row.queued_fresh === true && launchOpts.fresh === undefined;
-      let launchMarker: Date | undefined;
+      // Every launch gets a durable starting_at marker invalidated by sleep or replacement, so delayed running-state retries
+      // can never overwrite a later sleep or newer launch.
+      const launchMarker = new Date();
       if (queued) {
-        launchMarker = new Date();
         // A restored start is claimed only if it is still the one that was read at boot.
         const claimed = await this.pool.query(
           "UPDATE agent_sessions SET queued_at = NULL, starting_at = $3 WHERE id = $1 AND user_id = $2 AND ($4::text IS NULL OR (queued_at::text = $4 AND archived_at IS NULL)) RETURNING id",
           [id, userId, launchMarker, launchOpts.claim ?? null],
         );
         if (!claimed.rows.length) throw conflict("This start was cancelled.", "start_cancelled");
+      } else {
+        await this.pool.query(
+          "UPDATE agent_sessions SET starting_at = $3 WHERE id = $1 AND user_id = $2",
+          [id, userId, launchMarker],
+        );
       }
       let session: Session;
       try {
@@ -3167,11 +3173,12 @@ export class SessionManager {
         }
         // A cancelled start stays cancelled; one cut short by a shutdown waits again (keeping exact claim text if restored).
         if (queued && !this.gate.revoked(id)) await this.pool.query("UPDATE agent_sessions SET queued_at = $3, starting_at = NULL WHERE id = $1 AND user_id = $2", [id, userId, launchOpts.claim ?? row.queued_at ?? null]);
+        else if (!queued && !this.gate.revoked(id)) await this.pool.query("UPDATE agent_sessions SET starting_at = NULL WHERE id = $1 AND user_id = $2 AND starting_at = $3", [id, userId, launchMarker]);
         throw error;
       }
       // Only clear the launch marker if writeRunningState did not leave it pending retry:
       // a crash before the retry must keep starting_at/queued_fresh/queued_prompt intact.
-      if (queued && launchMarker && !this.pendingRunningState?.has(session)) {
+      if (!this.pendingRunningState?.has(session)) {
         await this.clearStartingMarker(id, userId, launchMarker);
       }
       // Started by another path while it waited: leave the queue.
@@ -4274,15 +4281,15 @@ export class SessionManager {
   private writeSleep(record: unknown[], conditional = false) {
     return this.pool.query(
       conditional
-        ? "UPDATE agent_sessions SET state = 'sleeping', sleep_reason = $2, last_seq = $3, last_active_at = now(), slept_at = now(), resume_on_boot = $4, interrupted_turn = $5 WHERE id = $1 AND archived_at IS NULL AND queued_at IS NULL AND sleep_reason IS DISTINCT FROM 'waiting-for-memory'"
-        : "UPDATE agent_sessions SET state = 'sleeping', sleep_reason = $2, last_seq = $3, last_active_at = now(), slept_at = now(), resume_on_boot = $4, interrupted_turn = $5 WHERE id = $1",
+        ? "UPDATE agent_sessions SET state = 'sleeping', sleep_reason = $2, last_seq = $3, last_active_at = now(), slept_at = now(), resume_on_boot = $4, interrupted_turn = $5, starting_at = NULL WHERE id = $1 AND archived_at IS NULL AND queued_at IS NULL AND sleep_reason IS DISTINCT FROM 'waiting-for-memory'"
+        : "UPDATE agent_sessions SET state = 'sleeping', sleep_reason = $2, last_seq = $3, last_active_at = now(), slept_at = now(), resume_on_boot = $4, interrupted_turn = $5, starting_at = NULL WHERE id = $1",
       record,
     );
   }
 
   /** Persist the running state and clear queued markers atomically; retry on transient DB failure fenced by the launch marker. */
   private async writeRunningState(id: string, resumeCount: number, session: Session, attempt = 0, launchMarker: Date | null = null): Promise<boolean> {
-    if (attempt > 0 && (this.live.get(id) !== session || !session.isAlive)) {
+    if (attempt > 0 && (!launchMarker || this.live.get(id) !== session || !session.isAlive)) {
       this.pendingRunningState?.delete(session);
       return false;
     }
@@ -4291,11 +4298,6 @@ export class SessionManager {
         await this.pool.query(
           "UPDATE agent_sessions SET state = 'running', resume_count = $2, sleep_reason = NULL, slept_at = NULL, last_active_at = now(), resume_on_boot = FALSE, interrupted_turn = FALSE, archived_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1 AND starting_at = $3",
           [id, resumeCount, launchMarker],
-        );
-      } else if (attempt > 0) {
-        await this.pool.query(
-          "UPDATE agent_sessions SET state = 'running', resume_count = $2, sleep_reason = NULL, slept_at = NULL, last_active_at = now(), resume_on_boot = FALSE, interrupted_turn = FALSE, archived_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1 AND starting_at IS NULL AND archived_at IS NULL AND queued_at IS NULL AND sleep_reason IS DISTINCT FROM 'waiting-for-memory'",
-          [id, resumeCount],
         );
       } else {
         await this.pool.query(
@@ -4308,7 +4310,7 @@ export class SessionManager {
     } catch (error) {
       (this.pendingRunningState ??= new WeakSet()).add(session);
       log.error("session.running_state_write_failed", { sessionId: id, attempt, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
-      if (attempt < 5 && !this.shuttingDown && this.live.get(id) === session && session.isAlive) {
+      if (launchMarker && attempt < 5 && !this.shuttingDown && this.live.get(id) === session && session.isAlive) {
         setTimeout(() => {
           if (!this.shuttingDown && this.live.get(id) === session && session.isAlive) {
             void this.writeRunningState(id, resumeCount, session, attempt + 1, launchMarker);

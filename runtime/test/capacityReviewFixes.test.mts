@@ -582,3 +582,60 @@ test("round 5 high: delayed in-flight writeRunningState retry affects 0 rows aft
   assert.equal(row.queued_prompt, "new-prompt");
   manager.memory.close();
 });
+
+test("round 6 high: manual non-queued resume retry delayed past manual sleep affects 0 rows", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "f3000000-0000-4000-8000-000000000018";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, cols, rows) VALUES ($1,$2,'claude','Manual','proj','sleeping','manual',80,24)",
+    [id, U],
+  );
+  let failOnce = true;
+  const queryGate = deferred<void>();
+  let retryStarted = false;
+  const wrappedPool = {
+    query: async (sql: string, params?: unknown[]) => {
+      if (sql.includes("SET state = 'running'")) {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("transient DB failure");
+        }
+        retryStarted = true;
+        await queryGate.promise;
+      }
+      return pool.query(sql, params);
+    },
+  };
+  const { manager } = bareManager(wrappedPool);
+  manager.shuttingDown = false;
+  manager.row = async (sid: string) => (await pool.query("SELECT * FROM agent_sessions WHERE id = $1", [sid])).rows[0];
+  manager.assertProviderConnected = async () => {};
+  manager.assertDiskAdmission = async () => {};
+  manager.capacityReservations = { reserve: () => () => {} };
+  const s = fakeSession(id, U);
+  manager.launch = async (_r: any, _p: any, _h: any, _res: any, _pr: any, _st: any, launchMarker: Date | null) => {
+    assert.ok(launchMarker, "manual non-queued resume must receive a launchMarker");
+    manager.live.set(id, s.session);
+    await manager.writeRunningState(id, 1, s.session, 0, launchMarker);
+    return s.session;
+  };
+
+  await manager.resume(U, {}, id);
+  // Trigger the delayed retry while the session is still live; hold its SQL UPDATE in flight.
+  t.mock.timers.tick(1_000);
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(retryStarted, true);
+
+  // Manual sleep commits (clearing starting_at) while the retry UPDATE is in flight.
+  await manager.sleepSession(id, "manual");
+  queryGate.resolve();
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+
+  const row = (await db.query("SELECT state, sleep_reason, starting_at FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.equal(row.state, "sleeping");
+  assert.equal(row.sleep_reason, "manual");
+  assert.equal(row.starting_at, null);
+  manager.memory.close();
+});
