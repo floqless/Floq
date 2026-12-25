@@ -38,6 +38,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 hmac = "0.12"
 sha2 = "0.10"
+zeroize = { version = "1", features = ["derive"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"

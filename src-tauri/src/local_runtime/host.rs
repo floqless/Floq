@@ -17,6 +17,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use zeroize::Zeroizing;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -134,7 +135,7 @@ pub trait WslExecutor: Send + Sync {
         stdin: &[u8],
         timeout: Duration,
     ) -> Result<Output, HostError>;
-    fn loader_input(&self, port: u16) -> Vec<u8>;
+    fn loader_input(&self, port: u16) -> Zeroizing<Vec<u8>>;
     fn redact(&self, text: &str) -> String;
     fn spawn_holder(&self, distro: &str) -> Result<Box<dyn HolderProcess>, HostError>;
     fn localhost_forwarding_enabled(&self) -> Result<bool, HostError>;
@@ -981,7 +982,7 @@ impl WslExecutor for SystemWslExecutor {
             .args(args);
         run_bounded_with_input(&mut cmd, stdin, timeout, "wsl.exe secret loader")
     }
-    fn loader_input(&self, port: u16) -> Vec<u8> {
+    fn loader_input(&self, port: u16) -> Zeroizing<Vec<u8>> {
         self.secrets.loader_input(port)
     }
     fn redact(&self, text: &str) -> String {

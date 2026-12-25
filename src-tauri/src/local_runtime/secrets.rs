@@ -8,10 +8,11 @@ use std::path::Path;
 #[cfg(test)]
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io, path::PathBuf};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 type HmacSha256 = Hmac<Sha256>;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Zeroize, ZeroizeOnDrop)]
 pub struct RuntimeSecrets {
     pub better_auth_secret: String,
     pub encryption_key: String,
@@ -28,12 +29,12 @@ impl RuntimeSecrets {
     }
 
     /// The loader accepts these values through stdin only. Do not log or display the result.
-    pub fn loader_input(&self, port: u16) -> Vec<u8> {
-        format!(
+    pub fn loader_input(&self, port: u16) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(format!(
             "BETTER_AUTH_SECRET={}\nFLOQ_ENCRYPTION_KEY={}\nFLOQ_LOCAL_SECRET={}\nFLOQ_PORT={}\n",
             self.better_auth_secret, self.encryption_key, self.local_secret, port
         )
-        .into_bytes()
+        .into_bytes())
     }
 
     fn valid(&self) -> bool {
@@ -73,8 +74,8 @@ pub fn local_proof(secret_text: &str, label: &str, parts: &[&str]) -> Result<Str
 }
 
 pub trait Protector {
-    fn protect(&self, plaintext: &[u8]) -> Result<Vec<u8>, String>;
-    fn unprotect(&self, ciphertext: &[u8]) -> Result<Vec<u8>, String>;
+    fn protect(&self, plaintext: &[u8]) -> Result<Zeroizing<Vec<u8>>, String>;
+    fn unprotect(&self, ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, String>;
 }
 
 pub struct SecretStore<P> {
@@ -105,7 +106,8 @@ impl<P: Protector> SecretStore<P> {
                 if let Some(parent) = self.path.parent() {
                     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                 }
-                let plaintext = serde_json::to_vec(&secrets).map_err(|e| e.to_string())?;
+                let plaintext =
+                    Zeroizing::new(serde_json::to_vec(&secrets).map_err(|e| e.to_string())?);
                 let ciphertext = self.protector.protect(&plaintext)?;
                 let mut temp = self.path.clone();
                 temp.set_extension("bin.tmp");
@@ -143,16 +145,16 @@ impl<P: Protector> SecretStore<P> {
 pub struct DpapiProtector;
 #[cfg(windows)]
 impl Protector for DpapiProtector {
-    fn protect(&self, plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    fn protect(&self, plaintext: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         dpapi_transform(plaintext, true)
     }
-    fn unprotect(&self, ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    fn unprotect(&self, ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         dpapi_transform(ciphertext, false)
     }
 }
 
 #[cfg(windows)]
-fn dpapi_transform(input: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+fn dpapi_transform(input: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8>>, String> {
     use std::{ffi::c_void, slice};
     use windows::{
         Win32::{
@@ -163,6 +165,7 @@ fn dpapi_transform(input: &[u8], protect: bool) -> Result<Vec<u8>, String> {
         },
         core::PCWSTR,
     };
+    use zeroize::Zeroize;
     let input_blob = CRYPT_INTEGER_BLOB {
         cbData: input
             .len()
@@ -198,7 +201,14 @@ fn dpapi_transform(input: &[u8], protect: bool) -> Result<Vec<u8>, String> {
         "Windows could not protect or unprotect Floq runtime secrets with DPAPI".to_string()
     });
     result?;
-    let bytes = unsafe { slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
+    let bytes = Zeroizing::new(unsafe {
+        slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec()
+    });
+    if !protect {
+        unsafe {
+            slice::from_raw_parts_mut(output.pbData, output.cbData as usize).zeroize();
+        }
+    }
     unsafe {
         LocalFree(Some(HLOCAL(output.pbData as *mut c_void)));
     }
@@ -221,16 +231,16 @@ mod tests {
     use super::*;
     struct TestProtector;
     impl Protector for TestProtector {
-        fn protect(&self, plaintext: &[u8]) -> Result<Vec<u8>, String> {
+        fn protect(&self, plaintext: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
             let mut output = b"FAKE".to_vec();
             output.extend(plaintext.iter().map(|b| b ^ 0xa5));
-            Ok(output)
+            Ok(Zeroizing::new(output))
         }
-        fn unprotect(&self, ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+        fn unprotect(&self, ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
             let body = ciphertext
                 .strip_prefix(b"FAKE")
                 .ok_or_else(|| "tampered fake ciphertext".to_string())?;
-            Ok(body.iter().map(|b| b ^ 0xa5).collect())
+            Ok(Zeroizing::new(body.iter().map(|b| b ^ 0xa5).collect()))
         }
     }
 
@@ -271,7 +281,8 @@ mod tests {
             encryption_key: "encryptionkey0123456789012345678901".into(),
             local_secret: "localsecret012345678901234567890123".into(),
         };
-        let text = String::from_utf8(secrets.loader_input(8787)).unwrap();
+        let loader_input = secrets.loader_input(8787);
+        let text = String::from_utf8(loader_input.to_vec()).unwrap();
         assert!(text.starts_with("BETTER_AUTH_SECRET="));
         assert!(text.contains("\nFLOQ_ENCRYPTION_KEY="));
         assert!(text.contains("\nFLOQ_LOCAL_SECRET="));
