@@ -239,6 +239,13 @@ test("superseded failing Stop 1 does not call unfenced showSavedRoute or clear p
   assert.equal(stateOf().stopAsked, false);
 });
 
+test("reach-group onMode skips showSavedRoute on superseded Stop but always refreshes on failed Start/policy", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const src = readFileSync(resolve(import.meta.dirname, "../src/components/permissions/reach-group.tsx"), "utf8");
+  assert.match(src, /if \(mode === "server"\) \{[\s\S]*markStopUnconfirmed\(myStop\)[\s\S]*if \(gen !== undefined\) showSavedRoute\(client, gen\);[\s\S]*\} else \{[\s\S]*showSavedRoute\(client, myStop\);/);
+});
+
 test("startUsingMyConnection reconciles returned mode before emitting desktop", async () => {
   const events: unknown[] = [];
   const origDispatch = globalThis.dispatchEvent;
