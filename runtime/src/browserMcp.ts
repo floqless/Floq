@@ -42,6 +42,7 @@ interface UserWorker {
   nextId: number;
   idleTimer?: NodeJS.Timeout;
   sessions: Set<string>;
+  retiring?: Promise<void>;
 }
 
 class BrowserMcpError extends Error {}
@@ -132,6 +133,10 @@ export class BrowserMcpService {
     const handle = this.shards.awakeHandle(binding.userId);
     if (!handle) throw new BrowserMcpError("User sandbox is not awake");
     let worker = this.workers.get(binding.userId);
+    if (worker?.retiring) {
+      await worker.retiring;
+      worker = this.workers.get(binding.userId);
+    }
     try {
       if (!worker || worker.child.exitCode !== null || worker.child.signalCode !== null) worker = this.startWorker(binding.userId, handle);
     } catch {
@@ -256,15 +261,27 @@ export class BrowserMcpService {
   }
 
   private retireWorker(worker: UserWorker, error: Error): void {
+    if (worker.retiring) return;
     clearTimeout(worker.idleTimer);
-    if (this.workers.get(worker.userId) === worker) this.workers.delete(worker.userId);
+    let finishRetirement!: () => void;
+    worker.retiring = new Promise<void>((resolve) => { finishRetirement = resolve; });
     for (const pending of worker.pending.values()) pending.reject(error);
     worker.pending.clear();
-    if (worker.child.exitCode === null && worker.child.signalCode === null) {
-      worker.child.kill("SIGTERM");
-      const force = setTimeout(() => worker.child.kill("SIGKILL"), STOP_WAIT_MS);
-      force.unref?.();
-    }
+    void (async () => {
+      try {
+        if (worker.child.exitCode === null && worker.child.signalCode === null) {
+          worker.child.kill("SIGTERM");
+          const exited = await waitForExit(worker.child, STOP_WAIT_MS);
+          if (!exited && worker.child.exitCode === null && worker.child.signalCode === null) {
+            worker.child.kill("SIGKILL");
+            await waitForExit(worker.child);
+          }
+        }
+      } finally {
+        if (this.workers.get(worker.userId) === worker) this.workers.delete(worker.userId);
+        finishRetirement();
+      }
+    })();
   }
 
   private closeWorkerSession(userId: string, mcpSessionId: string): void {
@@ -278,14 +295,11 @@ export class BrowserMcpService {
 
   private armWorkerIdle(worker: UserWorker): void {
     clearTimeout(worker.idleTimer);
-    if (worker.sessions.size > 0 || worker.pending.size > 0) return;
+    if (worker.retiring || worker.sessions.size > 0 || worker.pending.size > 0) return;
     worker.idleTimer = setTimeout(() => {
       if (this.workers.get(worker.userId) !== worker) return;
       if (worker.sessions.size > 0 || worker.pending.size > 0) return;
-      this.workers.delete(worker.userId);
-      worker.child.kill("SIGTERM");
-      const force = setTimeout(() => worker.child.kill("SIGKILL"), STOP_WAIT_MS);
-      force.unref?.();
+      this.retireWorker(worker, new BrowserMcpError("Shared browser worker was retired."));
     }, this.idleMs);
     worker.idleTimer.unref?.();
   }

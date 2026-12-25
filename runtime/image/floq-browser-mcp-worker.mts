@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { getOrCreateSession } from "./browser-mcp-session-cache.mjs";
+import { closeWorkerSessions, ensureBrowserContext, SerialToolQueue, type SessionLifecycle } from "./browser-mcp-worker-state.mjs";
 
 const require = createRequire("/opt/floq/playwright-mcp/package.json");
 const playwrightMcp = require("@playwright/mcp") as { createConnection(config: unknown, contextGetter: () => Promise<unknown>): Promise<{ connect(transport: unknown): Promise<void>; close(): Promise<void> }> };
@@ -40,13 +41,14 @@ interface McpSession {
   nextRpcId: number;
   pending: Map<string, { resolve(message: Rpc): void; reject(error: Error): void }>;
   inflight: Map<string, string>;
-  callQueue: Promise<void>;
+  callQueue: SerialToolQueue;
+  lifecycle: SessionLifecycle;
   endpoint: string;
   token: string;
   workspaceRoot: string;
   browser?: { contexts(): Array<unknown>; isConnected(): boolean; close(): Promise<void> };
   context?: unknown;
-  initialize?: Promise<void>;
+  contextConnect?: Promise<unknown>;
 }
 
 const sessions = new Map<string, McpSession>();
@@ -98,29 +100,31 @@ async function makeSession(request: Request): Promise<McpSession> {
     nextRpcId: 0,
     pending: new Map<string, { resolve(message: Rpc): void; reject(error: Error): void }>(),
     inflight: new Map<string, string>(),
-    callQueue: Promise.resolve(),
+    callQueue: new SerialToolQueue(),
+    lifecycle: "connecting",
     endpoint: request.endpoint!,
     token: request.token!,
     workspaceRoot: request.workspaceRoot!,
-    browser: undefined as McpSession["browser"],
-    context: undefined,
+    browser: undefined,
   };
   state.transport = localTransport(state);
   state.server = await playwrightMcp.createConnection({ browser: { browserName: "chromium", cdpEndpoint: state.endpoint, cdpHeaders: { Authorization: "Bearer " + state.token } }, outputDir, imageResponses: "omit" }, async () => {
-    if (!state.context) {
-      state.browser = await playwright.chromium.connectOverCDP(state.endpoint, { headers: { Authorization: "Bearer " + state.token } });
-      const browser = state.browser;
-      state.context = browser.contexts()[0];
-      if (!state.context) throw new Error("Persistent browser context is unavailable");
-    }
-    return state.context;
+    return ensureBrowserContext(state, async () => {
+      const browser = await playwright.chromium.connectOverCDP(state.endpoint, { headers: { Authorization: "Bearer " + state.token } });
+      const context = browser.contexts()[0];
+      if (!context) {
+        await browser.close().catch(() => undefined);
+        throw new Error("Persistent browser context is unavailable");
+      }
+      return { browser, context };
+    });
   });
   await state.server.connect(state.transport);
-  state.initialize = (async () => {
+  await (async () => {
     await rpc(state, "initialize", { protocolVersion: "2025-06-18", capabilities: { roots: { listChanged: false } }, clientInfo: { name: "floq-browser-worker", version: "1" } });
     state.transport.receive({ jsonrpc: "2.0", method: "notifications/initialized" });
   })();
-  await state.initialize;
+  state.lifecycle = "connected";
   return state;
 }
 
@@ -128,6 +132,9 @@ async function closeSession(id: string, closePages = true): Promise<void> {
   await creating.get(id)?.catch(() => undefined);
   const session = sessions.get(id);
   if (!session) return;
+  session.lifecycle = "closing";
+  session.callQueue.close(new Error("Browser session closed"));
+  for (const rpcId of session.inflight.values()) session.transport.receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: rpcId, reason: "browser session closed" } });
   sessions.delete(id);
   if (closePages && session.browser?.isConnected()) {
     await Promise.all((session.browser.contexts()[0] as { pages?(): Array<{ close(): Promise<void> }> } | undefined)?.pages?.().map((page) => page.close().catch(() => undefined)) ?? []);
@@ -148,14 +155,15 @@ input.on("line", (line) => {
     }
     if (request.op === "cancel") {
       const session = sessions.get(request.mcpSessionId);
-      const requestId = request.requestId ? session?.inflight.get(request.requestId) : undefined;
+      const queuedOrRunning = request.requestId ? session?.callQueue.cancel(request.requestId) : false;
+      const requestId = queuedOrRunning && request.requestId ? session?.inflight.get(request.requestId) : undefined;
       if (session && requestId) session.transport.receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId, reason: "caller cancelled" } });
       return;
     }
     try {
       if (!ALLOWED_TOOL_NAMES.has(request.name ?? "")) throw new Error("Browser tool is not allowed");
       let session = sessions.get(request.mcpSessionId);
-      if (session && ((request.endpoint && session.endpoint !== request.endpoint) || (request.token && session.token !== request.token) || (request.workspaceRoot && session.workspaceRoot !== request.workspaceRoot) || !session.browser?.isConnected())) {
+      if (session && ((request.endpoint && session.endpoint !== request.endpoint) || (request.token && session.token !== request.token) || (request.workspaceRoot && session.workspaceRoot !== request.workspaceRoot) || session.lifecycle === "disconnected" || session.lifecycle === "closing")) {
         await closeSession(request.mcpSessionId, false);
         session = undefined;
       }
@@ -163,16 +171,11 @@ input.on("line", (line) => {
         if (!request.endpoint || !request.token || !request.workspaceRoot) throw new Error("Browser connection is unavailable");
         session = await getOrCreateSession(request.mcpSessionId, sessions, creating, () => makeSession(request));
       }
-      const previousCall = session.callQueue;
-      let finishCall!: () => void;
-      session.callQueue = new Promise<void>((resolve) => { finishCall = resolve; });
-      await previousCall;
-      let message: Rpc;
-      try {
-        message = await rpc(session, "tools/call", { name: request.name, arguments: request.arguments ?? {} }, request.id);
-      } finally {
-        finishCall();
-      }
+      let message: Rpc | undefined;
+      await session.callQueue.enqueue(request.id, async () => {
+        message = await rpc(session!, "tools/call", { name: request.name, arguments: request.arguments ?? {} }, request.id);
+      });
+      if (!message) throw new Error("Browser worker returned no message");
       reply(request.id, { message });
     } catch (error) {
       reply(request.id, { error: error instanceof Error ? error.message.slice(0, 300) : "Browser worker failed" });
@@ -181,5 +184,5 @@ input.on("line", (line) => {
 });
 
 process.on("SIGTERM", () => {
-  void Promise.all([...sessions.keys()].map((id) => closeSession(id))).finally(() => process.exit(0));
+  void closeWorkerSessions([...sessions.keys()], closeSession).finally(() => process.exit(0));
 });
