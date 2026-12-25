@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
     IconAlertTriangle, IconArrowRight, IconChartBar, IconCircleCheck, IconCircleX, IconClockHour4, IconCoin, IconDatabase,
@@ -73,8 +72,7 @@ function BarList({ rows, emptyLabel = "No data in this range." }: { rows: { labe
 
 export type OpsDashboardData = ReturnType<typeof import("./ops-model").toOpsViewModel>;
 
-export function OpsDashboard({ data, range = "7d", onRangeChange, projectPicker, refreshError, onRetry, onOpenNow, onOpenAgent }: { data: OpsDashboardData; range?: OpsRange; onRangeChange?: (range: OpsRange) => void; projectPicker?: React.ReactNode; refreshError?: string | null; onRetry?: () => void; onOpenNow?: () => void; onOpenAgent?: (s: SessionSummary) => void }) {
-    const [metric, setMetric] = useState<"tokens" | "cost">("tokens");
+export function OpsDashboard({ data, range = "7d", onRangeChange, metric, onMetricChange, projectPicker, refreshError, onRetry, onOpenNow, onOpenAgent }: { data: OpsDashboardData; range?: OpsRange; onRangeChange?: (range: OpsRange) => void; metric: "tokens" | "cost"; onMetricChange: (metric: "tokens" | "cost") => void; projectPicker?: React.ReactNode; refreshError?: string | null; onRetry?: () => void; onOpenNow?: () => void; onOpenAgent?: (s: SessionSummary) => void }) {
     const t = data.totals;
     const maxAgent = Math.max(1, ...data.topAgents.map((a) => a.tokens));
     const series = shapeSeries(data.series.statsSeries, metric, data.series.bucket);
@@ -100,7 +98,7 @@ export function OpsDashboard({ data, range = "7d", onRangeChange, projectPicker,
 
             <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-10 @[860px]:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
                 <Section title="Token consumption" aside={
-                    <ToggleGroup type="single" variant="outline" size="sm" value={metric} onValueChange={(v) => v && setMetric(v as "tokens" | "cost")} aria-label="Metric">
+                    <ToggleGroup type="single" variant="outline" size="sm" value={metric} onValueChange={(v) => v && onMetricChange(v as "tokens" | "cost")} aria-label="Metric">
                         <ToggleGroupItem value="tokens">Tokens</ToggleGroupItem><ToggleGroupItem value="cost">Cost</ToggleGroupItem>
                     </ToggleGroup>}>
                     <div className="home-card rounded-2xl border px-3 pb-2 pt-4">

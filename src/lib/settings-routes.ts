@@ -1,5 +1,6 @@
 /** Where a settings link leads. Links come from the palette, buttons, toasts and stored notifications (`floq notify --action-settings ID`),
  *  so old ids must keep working after a section is renamed or a row moves. Pure and React free: runs under plain node tests. */
+import { LOCAL_MODE_HIDDEN_SECTIONS, LOCAL_MODE_NO_ACCOUNTS_NOTE } from "./local-mode.ts";
 import { SETTINGS_INDEX } from "./settings-index.ts";
 
 export type SettingsRoute =
@@ -43,8 +44,9 @@ export function resolveSettings(id: string): SettingsRoute {
 }
 
 /** What to tell someone whose link names a section this dialog does not show; null when it does. */
-export function missingSectionNote(section: string, shown: readonly string[]): string | null {
+export function missingSectionNote(section: string, shown: readonly string[], options?: { localMode?: boolean }): string | null {
     if (shown.includes(section)) return null;
+    if (options?.localMode && LOCAL_MODE_HIDDEN_SECTIONS.has(section)) return LOCAL_MODE_NO_ACCOUNTS_NOTE;
     const known = SETTINGS_INDEX.find((e) => !e.id && e.section === section);
     return known ? `${known.label} settings are not available here.` : `There is no settings section named "${section.slice(0, 40)}". Choose one from the list.`;
 }

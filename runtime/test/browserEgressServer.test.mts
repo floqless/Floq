@@ -183,6 +183,65 @@ test("'Use server this time' is a transient override: the setting stays, routing
   w.ws!.close();
 });
 
+/** The settings row, as Postgres would update it for the statements this store sends. */
+function egressStore() {
+  const row: Record<string, any> = { user_id: "u1", agent_browser_egress: null, agent_browser_egress_revision: 0 };
+  const pool = {
+    async query(sql: string, values: unknown[] = []) {
+      if (sql.startsWith("SELECT * FROM user_settings")) return { rows: [{ ...row }] };
+      if (sql.startsWith("SELECT login") || sql.startsWith("INSERT INTO user_settings")) return { rows: [] };
+      const where = /AND agent_browser_egress_revision = \$(\d+)(?:\s|$)/.exec(sql);
+      if (where && row.agent_browser_egress_revision !== values[Number(where[1]) - 1]) return { rows: [], rowCount: 0 };
+      for (const [, column, n] of sql.matchAll(/(\w+) = \$(\d+)(?=,| WHERE)/g)) row[column!] = values[Number(n) - 1];
+      if (sql.includes("agent_browser_egress_revision = agent_browser_egress_revision + 1")) row.agent_browser_egress_revision++;
+      return { rows: [{ ...row }], rowCount: 1 };
+    },
+  } as never as pg.Pool;
+  return new SettingsStore(pool, { gitCoauthor: "", encryptionKey: Buffer.alloc(32) } as never);
+}
+
+test("settings: a stop returns the atomic UPDATE RETURNING * snapshot even if another stop lands right after", async () => {
+  const row: Record<string, any> = { user_id: "u1", agent_browser_egress: "desktop", agent_browser_egress_revision: 0 };
+  const pool = {
+    async query(sql: string, values: unknown[] = []) {
+      if (sql.startsWith("SELECT * FROM user_settings")) return { rows: [{ ...row }] };
+      if (sql.startsWith("SELECT login")) return { rows: [] };
+      if (sql.startsWith("INSERT INTO user_settings")) return { rows: [] };
+      if (sql.startsWith("UPDATE user_settings")) {
+        row.agent_browser_egress = values[1];
+        row.agent_browser_egress_revision = 1;
+        const snapshot = { ...row };
+        // Simulate another window's Stop committing immediately after UPDATE RETURNING *, independently of SELECT *.
+        row.agent_browser_egress_revision = 2;
+        return { rows: [snapshot], rowCount: 1 };
+      }
+      throw new Error("unexpected query " + sql);
+    },
+  } as never as pg.Pool;
+  const store = new SettingsStore(pool, { gitCoauthor: "", encryptionKey: Buffer.alloc(32) } as never);
+  const res = await store.update("u1", { agentBrowserEgress: "server" });
+  assert.equal(res.agentBrowserEgress, "server");
+  assert.equal(res.agentBrowserEgressRevision, 1, "must return rev 1 from atomic RETURNING *, not rev 2");
+  assert.equal((await store.get("u1")).agentBrowserEgressRevision, 2);
+});
+
+test("settings: a choice made before a stop cannot be saved after it", async () => {
+  const store = egressStore();
+  const seen = (await store.get("u1")).agentBrowserEgressRevision;
+  assert.equal(seen, 0);
+  const on = await store.update("u1", { agentBrowserEgress: "desktop", agentBrowserEgressRevision: seen });
+  assert.deepEqual([on.agentBrowserEgress, on.agentBrowserEgressRevision], ["desktop", 0], "only a stop raises it");
+  const off = await store.update("u1", { agentBrowserEgress: "server" });
+  assert.deepEqual([off.agentBrowserEgress, off.agentBrowserEgressRevision], ["server", 1]);
+  await assert.rejects(store.update("u1", { agentBrowserEgress: "desktop", agentBrowserEgressRevision: seen, claudeAutoApprove: false }), (e: any) => e.status === 409 && e.code === "egress_changed");
+  const now = await store.get("u1");
+  assert.equal(now.agentBrowserEgress, "server"); assert.equal(now.claudeAutoApprove, true, "nothing of a refused change is saved");
+  assert.equal((await store.update("u1", { agentBrowserEgress: "server", agentBrowserEgressRevision: 0 })).agentBrowserEgressRevision, 2, "a stop is taken whatever it saw");
+  assert.equal((await store.update("u1", { agentBrowserEgress: "desktop-fallback", agentBrowserEgressRevision: 2 })).agentBrowserEgress, "desktop-fallback");
+  assert.equal((await store.update("u1", { agentBrowserEgress: "desktop" })).agentBrowserEgress, "desktop", "older apps send no revision");
+  for (const bad of ["1", -1, 1.5, null]) await assert.rejects(store.update("u1", { agentBrowserEgress: "desktop", agentBrowserEgressRevision: bad as never }), /agentBrowserEgressRevision/);
+});
+
 test("settings: agentBrowserEgress accepts only the three modes and defaults to server", async () => {
   const row: Record<string, unknown> = { user_id: "u1" };
   let exists = false;

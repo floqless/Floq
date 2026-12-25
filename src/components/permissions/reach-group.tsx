@@ -3,7 +3,8 @@ import { BrowserEgressSettings } from "@/components/settings/browser-egress-sett
 import ClaudeConnectorsRows from "@/components/settings/claude-connectors-group";
 import { SettingRow } from "@/components/settings/ui";
 import { Button } from "@/components/ui/button";
-import { EGRESS_SETTINGS_EVENT } from "@/lib/browser-egress";
+import { currentStopGen, EGRESS_SETTINGS_EVENT, markStopUnconfirmed, showSavedRoute } from "@/lib/browser-egress";
+import { isLocalMode } from "@/lib/local-mode";
 import { useClient, useRuntime } from "@/lib/runtime/store";
 import type { PatchSettings } from "@/components/settings/use-settings-patch";
 import type { UserSettings } from "@/lib/runtime/types";
@@ -14,6 +15,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** The switches of "What agents can reach", ordered from the agents' own workspace outward. */
 export function ReachSwitches({ settings, save, patch }: { settings: UserSettings; /** Rejects when the save failed. */ save: PatchSettings; patch: PatchSettings }) {
+    const client = useClient();
+    const { info } = useRuntime();
     return (
         <>
             <SettingRow settingId="agents-cross-project" label="Your other projects" htmlFor="allow-cross-project"
@@ -24,10 +27,23 @@ export function ReachSwitches({ settings, save, patch }: { settings: UserSetting
                 description="All your agents. One shared browser that you can watch on the canvas. Agents can use sites you sign in to there. Switching it off also stops the browser if it is running.">
                 <StateSwitch id="agent-browser" checked={settings.agentBrowser !== false} on="On" off="Off" onChange={(v) => void patch({ agentBrowser: v })} />
             </SettingRow>
-            <BrowserEgressSettings
+            {!isLocalMode(info?.server.capabilities) && <BrowserEgressSettings
                 mode={settings.agentBrowserEgress ?? "server"}
-                onMode={async (mode) => { await save({ agentBrowserEgress: mode }); window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode })); }}
-            />
+                onMode={async (mode) => {
+                    const myStop = currentStopGen();
+                    try { await save({ agentBrowserEgress: mode }); }
+                    catch (error) {
+                        if (mode === "server") {
+                            const gen = markStopUnconfirmed(myStop);
+                            if (gen !== undefined) showSavedRoute(client, gen);
+                        } else {
+                            showSavedRoute(client, myStop);
+                        }
+                        throw error;
+                    }
+                    window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode }));
+                }}
+            />}
             <ClaudeConnectorsRows enabled={settings.claudeAiConnectors !== false} onToggle={(v) => void patch({ claudeAiConnectors: v })} />
         </>
     );

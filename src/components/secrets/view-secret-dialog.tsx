@@ -7,8 +7,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LoadingState } from "@/components/ui/spinner";
 import { copyText } from "@/lib/clipboard";
+import { vaultUnlockMode } from "@/lib/local-mode";
+import { requestLocalVaultProof } from "@/lib/local-vault";
 import { RuntimeError } from "@/lib/runtime/client";
-import { errorMessage, useClient } from "@/lib/runtime/store";
+import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 
 /** A value left on screen closes by itself after this long. */
 const HIDE_AFTER_MS = 60_000;
@@ -19,6 +21,8 @@ const HIDE_AFTER_MS = 60_000;
  */
 export function ViewSecretDialog({ name, onClose }: { name: string | null; onClose: () => void }) {
     const client = useClient();
+    const { info } = useRuntime();
+    const proofMode = vaultUnlockMode(info?.server.capabilities) === "proof";
     const unlockRef = useRef<string | null>(null);
     const [stage, setStage] = useState<"loading" | "password" | "value">("loading");
     const [password, setPassword] = useState("");
@@ -67,11 +71,14 @@ export function ViewSecretDialog({ name, onClose }: { name: string | null; onClo
 
     async function onSubmit(event: FormEvent) {
         event.preventDefault();
-        if (!name || !password || busy) return;
+        if (!name || busy) return;
+        if (!proofMode && !password) return;
         setBusy(true);
         setError(null);
         try {
-            const { unlockToken } = await client.unlockVault(password);
+            const { unlockToken } = proofMode
+                ? await client.unlockVaultWithProof(await requestLocalVaultProof())
+                : await client.unlockVault(password);
             unlockRef.current = unlockToken;
             setPassword("");
             await show(name, unlockToken);
@@ -97,30 +104,45 @@ export function ViewSecretDialog({ name, onClose }: { name: string | null; onClo
                 <DialogHeader>
                     <DialogTitle className="break-all font-mono text-sm">{name}</DialogTitle>
                     <DialogDescription>
-                        {stage === "value" ? "Only you can see this. It closes by itself after one minute." : "Enter your Floq password to see this value. You won't be asked again for 5 minutes."}
+                        {stage === "value"
+                            ? "Only you can see this. It closes by itself after one minute."
+                            : proofMode
+                              ? "Confirm that it is you to see this value. You won't be asked again for 5 minutes."
+                              : "Enter your Floq password to see this value. You won't be asked again for 5 minutes."}
                     </DialogDescription>
                 </DialogHeader>
                 {stage === "loading" ? (
                     <LoadingState label="Loading value…" className="min-h-20" />
                 ) : stage === "password" ? (
                     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-                        <div className="flex flex-col gap-2">
-                            <Label htmlFor="vault-password">Password</Label>
-                            <Input
-                                id="vault-password"
-                                type="password"
-                                autoComplete="current-password"
-                                autoFocus
-                                value={password}
-                                aria-invalid={error !== null}
-                                aria-describedby={error ? "vault-password-error" : undefined}
-                                onChange={(e) => { setPassword(e.target.value); setError(null); }}
-                            />
-                            {error && <p id="vault-password-error" role="alert" className="text-sm text-destructive">{error}</p>}
-                        </div>
+                        {proofMode ? (
+                            <div className="flex flex-col gap-2">
+                                <p className="text-sm text-muted-foreground">
+                                    Floq on this computer has no account password. Confirm in the desktop prompt to unlock your vault.
+                                </p>
+                                {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                            </div>
+                        ) : (
+                            <div className="flex flex-col gap-2">
+                                <Label htmlFor="vault-password">Password</Label>
+                                <Input
+                                    id="vault-password"
+                                    type="password"
+                                    autoComplete="current-password"
+                                    autoFocus
+                                    value={password}
+                                    aria-invalid={error !== null}
+                                    aria-describedby={error ? "vault-password-error" : undefined}
+                                    onChange={(e) => { setPassword(e.target.value); setError(null); }}
+                                />
+                                {error && <p id="vault-password-error" role="alert" className="text-sm text-destructive">{error}</p>}
+                            </div>
+                        )}
                         <DialogFooter>
                             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-                            <Button type="submit" disabled={busy || !password}>{busy ? "Checking…" : "Show value"}</Button>
+                            <Button type="submit" disabled={busy || (!proofMode && !password)}>
+                                {busy ? (proofMode ? "Confirming…" : "Checking…") : proofMode ? "Confirm to show value" : "Show value"}
+                            </Button>
                         </DialogFooter>
                     </form>
                 ) : (

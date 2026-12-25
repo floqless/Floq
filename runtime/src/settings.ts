@@ -1,7 +1,7 @@
 import type pg from "pg";
 import type { Config } from "./config.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
-import { badRequest } from "./errors.js";
+import { badRequest, HttpError } from "./errors.js";
 import { parseUsageFallback, readUsageFallback, reconcileCodexAccounts, type UsageFallback } from "./fallback.js";
 import { BUILTIN_ACP_AGENTS } from "./acp/agents.js";
 
@@ -67,6 +67,8 @@ export interface PublicSettings {
   agentBrowser: boolean;
   /** Where the agent browser's traffic leaves the internet (docs/design/browser-user-egress.md §4.1). */
   agentBrowserEgress: BrowserEgressMode;
+  /** Raised every time the user stops using their own connection. */
+  agentBrowserEgressRevision: number;
   github: { login: string; connectedAt: string } | null;
 }
 
@@ -98,6 +100,11 @@ export interface SettingsPatch {
   adaptiveModels?: boolean;
   agentBrowser?: boolean;
   agentBrowserEgress?: BrowserEgressMode;
+  /**
+   * The revision the user saw when they turned their connection on. Refused (409 egress_changed) when a stop was saved since. Not needed for
+   * "server": a stop is always taken. Absent from older apps, whose late writes can therefore still undo a stop.
+   */
+  agentBrowserEgressRevision?: number;
 }
 
 /** Decrypted values used to launch one user's agent session. */
@@ -139,13 +146,7 @@ export class SettingsStore {
     return `${userId}:${field}`;
   }
 
-  async get(userId: string): Promise<PublicSettings> {
-    const [settings, github] = await Promise.all([
-      this.pool.query("SELECT * FROM user_settings WHERE user_id = $1", [userId]),
-      this.pool.query("SELECT login, created_at FROM github_credentials WHERE user_id = $1", [userId]),
-    ]);
-    const row = settings.rows[0];
-    const gh = github.rows[0];
+  private toPublicSettings(row: Record<string, any> | undefined, gh: Record<string, any> | undefined): PublicSettings {
     return {
       claudeAutoApprove: row?.claude_auto_approve ?? true,
       codexAutoApprove: row?.codex_auto_approve ?? true,
@@ -168,13 +169,23 @@ export class SettingsStore {
       claudeAiConnectors: row?.claude_ai_connectors !== false,
       agentBrowser: row?.agent_browser !== false,
       agentBrowserEgress: readEgressMode(row?.agent_browser_egress),
+      agentBrowserEgressRevision: row?.agent_browser_egress_revision ?? 0,
       github: gh ? { login: gh.login, connectedAt: new Date(gh.created_at).toISOString() } : null,
     };
+  }
+
+  async get(userId: string): Promise<PublicSettings> {
+    const [settings, github] = await Promise.all([
+      this.pool.query("SELECT * FROM user_settings WHERE user_id = $1", [userId]),
+      this.pool.query("SELECT login, created_at FROM github_credentials WHERE user_id = $1", [userId]),
+    ]);
+    return this.toPublicSettings(settings.rows[0], github.rows[0]);
   }
 
   async update(userId: string, patch: SettingsPatch): Promise<PublicSettings> {
     const sets: string[] = [];
     const values: unknown[] = [userId];
+    let egressSeen: number | undefined;
     const push = (column: string, value: unknown) => {
       values.push(value);
       sets.push(`${column} = $${values.length}`);
@@ -264,6 +275,12 @@ export class SettingsStore {
     if (patch.agentBrowserEgress !== undefined) {
       if (typeof patch.agentBrowserEgress !== "string" || !BROWSER_EGRESS_MODES.includes(patch.agentBrowserEgress)) throw badRequest("agentBrowserEgress must be server, desktop or desktop-fallback");
       push("agent_browser_egress", patch.agentBrowserEgress);
+      if (patch.agentBrowserEgress === "server") sets.push("agent_browser_egress_revision = agent_browser_egress_revision + 1");
+      else if (patch.agentBrowserEgressRevision !== undefined) {
+        const seen: unknown = patch.agentBrowserEgressRevision;
+        if (typeof seen !== "number" || !Number.isInteger(seen) || seen < 0) throw badRequest("agentBrowserEgressRevision must be a whole number");
+        egressSeen = seen;
+      }
     }
     if (patch.gitName !== undefined) push("git_name", cleanText(patch.gitName, "gitName", 100));
     if (patch.gitEmail !== undefined) {
@@ -278,7 +295,18 @@ export class SettingsStore {
         `INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`,
         [userId],
       );
-      await this.pool.query(`UPDATE user_settings SET ${sets.join(", ")} WHERE user_id = $1`, values);
+      // Compared in the same statement, so no stop can come in between.
+      let where = "user_id = $1";
+      if (egressSeen !== undefined) { values.push(egressSeen); where += ` AND agent_browser_egress_revision = $${values.length}`; }
+      const { rowCount, rows } = await this.pool.query(
+        `UPDATE user_settings SET ${sets.join(", ")} WHERE ${where} RETURNING *`,
+        values,
+      );
+      if (egressSeen !== undefined && rowCount === 0) throw new HttpError(409, "egress_changed", "Your connection was stopped since. Turn it on again if you still want agents to use it.");
+      if (rows[0]) {
+        const github = await this.pool.query("SELECT login, created_at FROM github_credentials WHERE user_id = $1", [userId]);
+        return this.toPublicSettings(rows[0], github.rows[0]);
+      }
     }
     return this.get(userId);
   }

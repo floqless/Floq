@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { IconPlus } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,7 +21,14 @@ const HomeUsage = lazy(() => import("./home-usage").catch(() => ({ default: Usag
 export default function HomeView() {
   const { setNewAgentOpen } = useRuntime();
   const [tab, setTab] = useState("now");
-  const [filters, setFilters] = useState<UsageFilters>({ range: "7d", projectId: null });
+  const [filters, setFilters] = useState<UsageFilters>({ range: "7d", projectId: null, metric: "tokens" });
+  // The button in Usage that leads here goes away with its tab: keyboard focus moves on to what it opened.
+  const toNeeds = useRef(false);
+  useEffect(() => {
+    if (tab !== "now" || !toNeeds.current) return;
+    toNeeds.current = false;
+    document.getElementById("home-needs-you")?.focus();
+  }, [tab]);
 
   return <div className="home-root absolute inset-0 overflow-y-auto">
     <div aria-hidden="true" className="home-backdrop" />
@@ -37,7 +44,7 @@ export default function HomeView() {
           <TabsTrigger value="usage" className="px-3">Usage</TabsTrigger>
         </TabsList>
         <TabsContent value="now"><HomeNow /></TabsContent>
-        <TabsContent value="usage"><Suspense fallback={<LoadingDashboard />}><HomeUsage filters={filters} onFilters={setFilters} onOpenNow={() => setTab("now")} /></Suspense></TabsContent>
+        <TabsContent value="usage"><Suspense fallback={<LoadingDashboard />}><HomeUsage filters={filters} onFilters={setFilters} onOpenNow={() => { toNeeds.current = true; setTab("now"); }} /></Suspense></TabsContent>
       </Tabs>
     </div>
   </div>;

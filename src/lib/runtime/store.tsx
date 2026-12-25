@@ -102,6 +102,8 @@ export interface SignInInput {
   invitationToken?: string;
 }
 
+export type InfoState = "loading" | "loaded" | "failed";
+
 interface RuntimeContextValue {
   /** False while a stored token is being validated at startup. */
   ready: boolean;
@@ -109,6 +111,8 @@ interface RuntimeContextValue {
   client: RuntimeClient | null;
   user: AuthUser | null;
   info: RuntimeInfo | null;
+  /** Lifecycle of /v1/info for the current client (independent of sessions polling). */
+  infoState: InfoState;
   sessions: SessionSummary[];
   /** Conversations of removed agents: kept by the server, hidden from the canvas, restorable from the Conversations tab. */
   archivedSessions: SessionSummary[];
@@ -250,6 +254,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const [synced, setSynced] = useState(false);
   const [missedPolls, setMissedPolls] = useState(0);
   const [info, setInfo] = useState<RuntimeInfo | null>(null);
+  const [infoState, setInfoState] = useState<InfoState>("loading");
   const [allSessions, setSessions] = useState<SessionSummary[]>(() => hydrated?.sessions ?? []);
   const [projects, setProjects] = useState<RuntimeProject[]>(() => hydrated?.projects ?? []);
   const [projectsLoading, setProjectsLoading] = useState(false);
@@ -358,6 +363,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     mutation.current++;
     setConnection(null);
     setInfo(null);
+    setInfoState("loading");
     setSessions([]);
     setProjects([]);
     projectsLoaded.current = false;
@@ -771,14 +777,22 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     if (!client || !signedIn) return;
     let cancelled = false;
     let latestInfoRequest = 0;
+    setInfoState("loading");
     const refreshInfo = () => {
       const request = ++latestInfoRequest;
       void client
         .info()
         .then((value) => {
-          if (!cancelled && request === latestInfoRequest) setInfo(value);
+          if (!cancelled && request === latestInfoRequest) {
+            setInfo(value);
+            setInfoState("loaded");
+          }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!cancelled && request === latestInfoRequest) {
+            setInfoState((prev) => (prev === "loaded" ? "loaded" : "failed"));
+          }
+        });
     };
     refreshInfo();
     const infoTimer = setInterval(refreshInfo, 5 * 60_000);
@@ -1095,6 +1109,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       client: signedIn ? client : null,
       user: signedIn ? (connection?.user ?? null) : null,
       info,
+      infoState,
       sessions: visibleSessions,
       archivedSessions,
       restoreConversation,
@@ -1179,6 +1194,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       signedIn,
       client,
       info,
+      infoState,
       visibleSessions,
       archivedSessions,
       restoreConversation,

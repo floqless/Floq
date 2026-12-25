@@ -8,7 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { saveFile } from "@/lib/file-download";
-import { errorMessage, useClient } from "@/lib/runtime/store";
+import { vaultUnlockMode } from "@/lib/local-mode";
+import { requestLocalVaultProof } from "@/lib/local-vault";
+import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { SecretInfo } from "@/lib/runtime/types";
 import {
     VAULT_PASSPHRASE_MAX,
@@ -34,6 +36,8 @@ export function ExportSecretsDialog({
     onClose: () => void;
 }) {
     const client = useClient();
+    const { info } = useRuntime();
+    const proofMode = vaultUnlockMode(info?.server.capabilities) === "proof";
     const unlockRef = useRef<string | null>(null);
     const [stage, setStage] = useState<Stage>("select");
     const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -76,11 +80,13 @@ export function ExportSecretsDialog({
 
     async function handleUnlock(event: FormEvent) {
         event.preventDefault();
-        if (!password || busy) return;
+        if (busy || (!proofMode && !password)) return;
         setBusy(true);
         setError(null);
         try {
-            const { unlockToken } = await client.unlockVault(password);
+            const { unlockToken } = proofMode
+                ? await client.unlockVaultWithProof(await requestLocalVaultProof())
+                : await client.unlockVault(password);
             unlockRef.current = unlockToken;
             setPassword("");
             setStage("passphrase");
@@ -132,7 +138,9 @@ export function ExportSecretsDialog({
                         {stage === "select"
                             ? "Choose which secrets to include in an encrypted .floqvault file."
                             : stage === "password"
-                              ? "Enter your Floq password to unlock the vault for export."
+                              ? proofMode
+                                ? "Confirm that it is you to unlock the vault for export."
+                                : "Enter your Floq password to unlock the vault for export."
                               : `Protect ${selectedNames.length === 1 ? "1 secret" : `${selectedNames.length} secrets`} with a passphrase.`}
                     </DialogDescription>
                 </DialogHeader>
@@ -186,30 +194,43 @@ export function ExportSecretsDialog({
 
                 {stage === "password" && (
                     <form onSubmit={handleUnlock} noValidate className="flex flex-col gap-3">
-                        <div className="flex flex-col gap-2">
-                            <Label htmlFor="export-vault-password">Floq password</Label>
-                            <Input
-                                id="export-vault-password"
-                                type="password"
-                                autoComplete="current-password"
-                                autoFocus
-                                value={password}
-                                aria-invalid={error !== null}
-                                aria-describedby={error ? "export-vault-password-error" : undefined}
-                                onChange={(e) => { setPassword(e.target.value); setError(null); }}
-                            />
-                            {error && (
-                                <p id="export-vault-password-error" role="alert" className="text-sm text-destructive">
-                                    {error}
+                        {proofMode ? (
+                            <div className="flex flex-col gap-2">
+                                <p className="text-sm text-muted-foreground">
+                                    Floq on this computer has no account password. Confirm in the desktop prompt to unlock your vault.
                                 </p>
-                            )}
-                        </div>
+                                {error && (
+                                    <p role="alert" className="text-sm text-destructive">
+                                        {error}
+                                    </p>
+                                )}
+                            </div>
+                        ) : (
+                            <div className="flex flex-col gap-2">
+                                <Label htmlFor="export-vault-password">Floq password</Label>
+                                <Input
+                                    id="export-vault-password"
+                                    type="password"
+                                    autoComplete="current-password"
+                                    autoFocus
+                                    value={password}
+                                    aria-invalid={error !== null}
+                                    aria-describedby={error ? "export-vault-password-error" : undefined}
+                                    onChange={(e) => { setPassword(e.target.value); setError(null); }}
+                                />
+                                {error && (
+                                    <p id="export-vault-password-error" role="alert" className="text-sm text-destructive">
+                                        {error}
+                                    </p>
+                                )}
+                            </div>
+                        )}
                         <DialogFooter>
                             <Button type="button" variant="outline" disabled={busy} onClick={() => { setPassword(""); setError(null); setStage("select"); }}>
                                 Back
                             </Button>
-                            <Button type="submit" disabled={busy || !password}>
-                                {busy ? "Checking…" : "Unlock vault"}
+                            <Button type="submit" disabled={busy || (!proofMode && !password)}>
+                                {busy ? (proofMode ? "Confirming…" : "Checking…") : proofMode ? "Confirm and unlock" : "Unlock vault"}
                             </Button>
                         </DialogFooter>
                     </form>

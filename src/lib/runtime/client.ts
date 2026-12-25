@@ -2,6 +2,7 @@ import type { BrowserData, BrowserEgress, BrowserImportPreview, BrowserImportRes
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { collectBrowserEnv } from "./browser-env.ts"; // explicit extension: client.ts is also loaded by node --test unit tests
 import { agUiAgentEndpointUrl } from "../ag-ui.ts";
+import { createRouteWriter } from "../egress-write.ts";
 import { createSettingsGate } from "../settings-save.ts";
 import type {
   AcpAgentInfo,
@@ -174,9 +175,15 @@ function dataQuery(target: RuntimeDataTarget, path: string): string {
   return `${dataRoute(target, "files")}?${params.toString()}`;
 }
 
+/** What waits for the user is asked for one request at a time: one that hangs may not hold back the next for long. */
+const LIST_TIMEOUT_MS = 20_000;
+
 export class RuntimeClient {
   private readonly createSessionKeys = new Map<string, string>();
   private readonly settingsGate = createSettingsGate<UserSettings>();
+  private readonly patchSettings = async (patch: SettingsPatch) => (await this.call<{ settings: UserSettings }>("PATCH", "/v1/settings", patch)).settings;
+  private readonly route = createRouteWriter<UserSettings, SettingsPatch>(this.patchSettings,
+    async () => (await this.call<{ settings: UserSettings }>("GET", "/v1/settings", undefined, { timeoutMs: 10_000 })).settings);
 
   readonly baseUrl: string;
   readonly token: string | null;
@@ -210,7 +217,7 @@ export class RuntimeClient {
     method: string,
     path: string,
     body?: unknown,
-    options: { timeoutMs?: number; headers?: Record<string, string>; keepalive?: boolean } = {},
+    options: { timeoutMs?: number; headers?: Record<string, string>; keepalive?: boolean; signal?: AbortSignal } = {},
   ): Promise<{ data: T; headers: Headers }> {
     const headers: Record<string, string> = {};
     if (this.token) headers.Authorization = "Bearer " + this.token;
@@ -221,6 +228,8 @@ export class RuntimeClient {
     let text: string;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 90_000);
+    const cancel = () => controller.abort();
+    if (options.signal?.aborted) cancel(); else options.signal?.addEventListener("abort", cancel, { once: true });
     try {
       response = await fetch(this.baseUrl + path, {
         method,
@@ -231,12 +240,14 @@ export class RuntimeClient {
       });
       text = await response.text();
     } catch {
+      if (options.signal?.aborted) throw new RuntimeError(0, "aborted", "Cancelled");
       if (controller.signal.aborted) {
         throw new RuntimeError(408, "timeout", "The runtime took too long to respond. Retry the same action to check whether it completed.");
       }
       throw new RuntimeError(0, "network", "Runtime unreachable");
     } finally {
       clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", cancel);
     }
     let data: unknown = null;
     if (text) {
@@ -265,7 +276,7 @@ export class RuntimeClient {
     method: string,
     path: string,
     body?: unknown,
-    options?: { timeoutMs?: number; headers?: Record<string, string> },
+    options?: { timeoutMs?: number; headers?: Record<string, string>; signal?: AbortSignal },
   ): Promise<T> {
     return (await this.request<T>(method, path, body, options)).data;
   }
@@ -1034,10 +1045,10 @@ export class RuntimeClient {
 
   providersUsage = () => this.call<ProvidersUsage>("GET", "/v1/providers/usage");
 
-  opsStats = (range: "24h" | "7d" | "30d", projectId?: string) => {
+  opsStats = (range: "24h" | "7d" | "30d", projectId?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ range });
     if (projectId) params.set("projectId", projectId);
-    return this.call<OpsStats>("GET", `/v1/ops/stats?${params.toString()}`);
+    return this.call<OpsStats>("GET", `/v1/ops/stats?${params.toString()}`, undefined, { signal });
   };
 
   providersUsageAccounts = () => this.call<ProvidersUsageAccounts>("GET", "/v1/providers/usage/accounts");
@@ -1060,7 +1071,7 @@ export class RuntimeClient {
   // --- settings ---
 
   async settings(): Promise<UserSettings> {
-    return this.settingsGate.read(async () => (await this.call<{ settings: UserSettings }>("GET", "/v1/settings")).settings);
+    return this.route.note(await this.settingsGate.read(async () => (await this.call<{ settings: UserSettings }>("GET", "/v1/settings")).settings));
   }
 
   async subagentPolicy(): Promise<SubagentPolicy> {
@@ -1068,8 +1079,12 @@ export class RuntimeClient {
   }
 
   async updateSettings(patch: SettingsPatch): Promise<UserSettings> {
-    return this.settingsGate.write(async () => (await this.call<{ settings: UserSettings }>("PATCH", "/v1/settings", patch)).settings);
+    if (patch.agentBrowserEgress !== undefined) return this.route.write(patch, (task) => this.settingsGate.write(task));
+    return this.settingsGate.write(() => this.patchSettings(patch));
   }
+
+  /** Last known egress revision and whether a stop from this window is still unanswered. */
+  routeState() { return this.route.state(); }
 
   async skills(): Promise<{ skills: Array<{ name: string; description: string; source: "home" | "bundled"; provider: "claude" | "codex"; location: string }>; homeScanned: boolean }> {
     return this.call("GET", "/v1/skills");
@@ -1158,6 +1173,11 @@ export class RuntimeClient {
   /** Trades the account password for a few minutes of reading secrets. Needs the runtime capability "vault-view". */
   async unlockVault(password: string): Promise<{ unlockToken: string; expiresAt: string }> {
     return this.call("POST", "/v1/vault/unlock", { password });
+  }
+
+  /** Local mode stand-in for unlockVault: trades a signed nonce/proof from the desktop app. Never sends a password. */
+  async unlockVaultWithProof(proof: { nonce: string; proof: string }): Promise<{ unlockToken: string; expiresAt: string }> {
+    return this.call("POST", "/v1/vault/unlock", { nonce: proof.nonce, proof: proof.proof });
   }
 
   async viewSecret(name: string, unlockToken: string): Promise<string> {
@@ -1292,14 +1312,14 @@ export class RuntimeClient {
   }
 
   /** Port requests agents are waiting on (re-fetched after a reconnect). */
-  portRequests = async () => (await this.call<{ requests: PortRequest[] }>("GET", "/v1/port-requests")).requests;
+  portRequests = async () => (await this.call<{ requests: PortRequest[] }>("GET", "/v1/port-requests", undefined, { timeoutMs: LIST_TIMEOUT_MS })).requests;
 
   /** Answer a port request. Rejects (404) once the runtime has expired or cancelled it. */
   resolvePortRequest = (id: string, body: { decision: "allow" | "deny" } | { decision: "error"; message: string }) =>
     this.call<{ status: string }>("POST", `/v1/port-requests/${encodeURIComponent(id)}/resolve`, body);
 
   /** Approvals agents are waiting on (re-fetched after a reconnect). */
-  approvals = async () => (await this.call<{ approvals: ApprovalRequest[] }>("GET", "/v1/approvals")).approvals;
+  approvals = async () => (await this.call<{ approvals: ApprovalRequest[] }>("GET", "/v1/approvals", undefined, { timeoutMs: LIST_TIMEOUT_MS })).approvals;
 
   /** The user's decision on an approval. Only the signed-in user can do this; rejects once it expired. */
   resolveApproval = (id: string, decision: "allow" | "deny") =>
@@ -1318,7 +1338,7 @@ export class RuntimeClient {
   standingApprovalUses = async (id: string): Promise<StandingApprovalUse[]> =>
     (await this.call<{ uses: StandingApprovalUse[] }>("GET", `/v1/standing-approvals/${encodeURIComponent(id)}/uses`)).uses;
 
-  decisions = async () => (await this.call<{ decisions: DecisionView[] }>("GET", "/v1/decisions")).decisions;
+  decisions = async () => (await this.call<{ decisions: DecisionView[] }>("GET", "/v1/decisions", undefined, { timeoutMs: LIST_TIMEOUT_MS })).decisions;
   inbox = async (query: { limit?: number; before?: string } = {}) => {
     const params = new URLSearchParams(); if (query.limit) params.set('limit', String(query.limit)); if (query.before) params.set('before', query.before);
     return (await this.call<{ items: import('@/lib/runtime/types').InboxItem[] }>('GET', `/v1/inbox${params.size ? `?${params}` : ''}`)).items;

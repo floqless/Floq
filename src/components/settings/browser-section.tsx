@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
+import { isLocalMode } from "@/lib/local-mode";
 import type { UserSettings } from "@/lib/runtime/types";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import type { BrowserData, BrowserStatus } from "@/lib/runtime/browser-types";
@@ -108,7 +109,8 @@ function BrowserControls({ enabled }: { enabled: boolean }) {
 }
 
 export default function BrowserSection({ settings }: { settings: UserSettings }) {
-    const { openSettings } = useRuntime();
+    const { info, openSettings } = useRuntime();
+    const localMode = isLocalMode(info?.server.capabilities);
     const enabled = settings.agentBrowser !== false;
     return (
         <SettingsPage title="Browser" description="The shared headless browser your agents use: its status and stored data.">
@@ -117,10 +119,12 @@ export default function BrowserSection({ settings }: { settings: UserSettings })
                     <span className="text-xs text-muted-foreground">{enabled ? "On" : "Off"}</span>
                     <Button type="button" variant="outline" size="sm" onClick={() => openSettings("browser-agent")}>Open Permissions</Button>
                 </SettingRow>
-                <SettingRow label="Internet connection" description="Where the browser's traffic leaves from. Changed in Permissions.">
-                    <span className="text-xs text-muted-foreground">{(settings.agentBrowserEgress ?? "server") === "server" ? "Floq's server" : "Your computer"}</span>
-                    <Button type="button" variant="outline" size="sm" onClick={() => openSettings("browser-egress")}>Change<span className="sr-only"> internet connection</span></Button>
-                </SettingRow>
+                {!localMode && (
+                    <SettingRow label="Internet connection" description="Where the browser's traffic leaves from. Changed in Permissions.">
+                        <span className="text-xs text-muted-foreground">{(settings.agentBrowserEgress ?? "server") === "server" ? "Floq's server" : "Your computer"}</span>
+                        <Button type="button" variant="outline" size="sm" onClick={() => openSettings("browser-egress")}>Change<span className="sr-only"> internet connection</span></Button>
+                    </SettingRow>
+                )}
                 <BrowserControls enabled={enabled} />
             </SettingsGroup>
         </SettingsPage>

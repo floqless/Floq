@@ -3,7 +3,9 @@
  *  `settingId` its SettingRow declares (src/components/settings/ui.tsx); e2e/settings-index.unit.mts
  *  fails when a literal SettingRow label or settingId drifts away from this list. Keep it free of
  *  React so it stays unit-testable. */
-export type SettingsVisibility = { admin: boolean; desktopWindows: boolean };
+import { isHiddenInLocalMode } from "./local-mode.ts";
+
+export type SettingsVisibility = { admin: boolean; desktopWindows: boolean; localMode?: boolean };
 
 export type SettingsEntry = {
     /** Section id. Rows of "permissions" are on the Permissions page, not in the dialog: open an entry by its row id. */
@@ -169,7 +171,7 @@ export function scoreEntry(entry: SettingsEntry, query: string): number {
 }
 
 export function visibleEntries(vis: SettingsVisibility): SettingsEntry[] {
-    return SETTINGS_INDEX.filter((e) => (vis.admin || !e.admin) && (vis.desktopWindows || !e.windowsDesktop));
+    return SETTINGS_INDEX.filter((e) => (vis.admin || !e.admin) && (vis.desktopWindows || !e.windowsDesktop) && (!vis.localMode || !isHiddenInLocalMode(e.section, e.id)));
 }
 
 export function searchSettings(query: string, vis: SettingsVisibility, limit = 8): SettingsEntry[] {

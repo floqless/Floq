@@ -55,9 +55,11 @@ test('Usage keeps the filters, totals, charts and lists, and the choice of range
   await page.getByRole('tab', { name: 'Usage' }).click();
   for (const name of ['Overview', 'Token consumption', 'Usage limits', 'Top agents', 'Operations', 'By model', 'By project', 'Tools']) await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
   await page.getByRole('radio', { name: '30 days' }).click();
+  await page.getByRole('radio', { name: 'Cost' }).click();
   await page.getByRole('button', { name: /Questions and approvals/ }).click();
-  await expect(needsYou(page)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Needs you' })).toBeFocused();
   await page.getByRole('tab', { name: 'Usage' }).click();
+  await expect(page.getByRole('radio', { name: 'Cost' })).toBeChecked();
   await expect(page.getByRole('radio', { name: '30 days' })).toBeChecked();
   expect(await noHorizontalScroll(page)).toBe(true);
 });
