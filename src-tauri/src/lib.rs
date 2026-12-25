@@ -1163,6 +1163,11 @@ fn egress_status(window: WebviewWindow, state: tauri::State<'_, egress::Egress>)
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    if let Some((root, distro)) = local_runtime::host::disk_monitor_arguments() {
+        local_runtime::host::run_disk_monitor_process(&root, &distro);
+        return;
+    }
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if argv.iter().any(|arg| arg == "--background") {
@@ -1182,6 +1187,7 @@ pub fn run() {
         .manage(NativeMaterial::default())
         .manage(island::IslandRuntime::default())
         .manage(desktop::DesktopState::default())
+        .manage(local_runtime::commands::LocalSessionState::default())
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let tauri::WindowEvent::Focused(true) = event {
@@ -1204,6 +1210,13 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             set_runtime_origin,
+            local_runtime::commands::local_host_status,
+            local_runtime::commands::local_host_install,
+            local_runtime::commands::local_host_start,
+            local_runtime::commands::local_host_stop,
+            local_runtime::commands::local_host_logs,
+            local_runtime::commands::local_session,
+            local_runtime::commands::local_vault_proof,
             local_runtime::local_runtime_status,
             local_runtime::local_runtime_pull,
             local_runtime::local_runtime_start,

@@ -12,8 +12,8 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-const COMPOSE: &str = include_str!("../../runtime/docker-compose.local.yml");
-const SECCOMP: &[u8] = include_bytes!("../../runtime/seccomp-floq.json");
+const COMPOSE: &str = include_str!("../../../runtime/docker-compose.local.yml");
+const SECCOMP: &[u8] = include_bytes!("../../../runtime/seccomp-floq.json");
 const URL: &str = "http://127.0.0.1:8787";
 const PORT: u16 = 8787;
 const TAIL_LINES: usize = 200;
@@ -151,7 +151,7 @@ fn set_private_file(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn random_hex_32() -> Result<String, String> {
+pub(super) fn random_hex_32() -> Result<String, String> {
     let mut bytes = [0_u8; 32];
     #[cfg(unix)]
     File::open("/dev/urandom")
