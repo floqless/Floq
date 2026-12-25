@@ -1,5 +1,39 @@
 export type SessionLifecycle = "connecting" | "connected" | "disconnected" | "closing";
 
+export class PendingWorkerCalls {
+  private readonly active = new Map<string, Set<string>>();
+  private readonly cancelled = new Map<string, Set<string>>();
+
+  begin(sessionId: string, requestId: string): void {
+    let ids = this.active.get(sessionId);
+    if (!ids) this.active.set(sessionId, ids = new Set());
+    ids.add(requestId);
+  }
+
+  cancel(sessionId: string, requestId: string): boolean {
+    if (!this.active.get(sessionId)?.has(requestId)) return false;
+    let ids = this.cancelled.get(sessionId);
+    if (!ids) this.cancelled.set(sessionId, ids = new Set());
+    ids.add(requestId);
+    return true;
+  }
+
+  takeCancellation(sessionId: string, requestId: string): boolean {
+    const ids = this.cancelled.get(sessionId);
+    if (!ids?.delete(requestId)) return false;
+    if (ids.size === 0) this.cancelled.delete(sessionId);
+    return true;
+  }
+
+  finish(sessionId: string, requestId: string): void {
+    for (const registry of [this.active, this.cancelled]) {
+      const ids = registry.get(sessionId);
+      ids?.delete(requestId);
+      if (ids?.size === 0) registry.delete(sessionId);
+    }
+  }
+}
+
 export interface BrowserContextState<B extends { isConnected(): boolean; close(): Promise<void> }, C> {
   lifecycle: SessionLifecycle;
   browser?: B;

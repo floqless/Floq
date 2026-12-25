@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { closeWorkerSessions, ensureBrowserContext, SerialToolQueue } from "../dist/image/browser-mcp-worker-state.mjs";
+import { closeWorkerSessions, ensureBrowserContext, PendingWorkerCalls, SerialToolQueue } from "../dist/image/browser-mcp-worker-state.mjs";
 
 test("the packaged worker's relative session-cache import is installed beside the worker", async (t) => {
   const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
@@ -50,6 +50,28 @@ test("queued tool cancellation skips dispatch and session close rejects remainin
   releaseActive();
   await active;
   await assert.rejects(queue.enqueue("after-close", async () => undefined), /session replaced/);
+});
+
+test("cancellation during MCP session creation prevents later tool dispatch", async () => {
+  const pending = new PendingWorkerCalls();
+  pending.begin("mcp-session", "request-1");
+  let finishCreation!: () => void;
+  const creatingSession = new Promise<void>((resolve) => { finishCreation = resolve; });
+  let dispatched = false;
+  const call = (async () => {
+    try {
+      await creatingSession;
+      if (pending.takeCancellation("mcp-session", "request-1")) return;
+      dispatched = true;
+    } finally {
+      pending.finish("mcp-session", "request-1");
+    }
+  })();
+  assert.equal(pending.cancel("mcp-session", "request-1"), true);
+  finishCreation();
+  await call;
+  assert.equal(dispatched, false);
+  assert.equal(pending.cancel("mcp-session", "request-1"), false, "completed request cancellation state is cleaned up");
 });
 
 test("overlapping tool requests share the in-progress CDP connection", async () => {

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { getOrCreateSession } from "./browser-mcp-session-cache.mjs";
-import { closeWorkerSessions, ensureBrowserContext, SerialToolQueue, type SessionLifecycle } from "./browser-mcp-worker-state.mjs";
+import { closeWorkerSessions, ensureBrowserContext, PendingWorkerCalls, SerialToolQueue, type SessionLifecycle } from "./browser-mcp-worker-state.mjs";
 
 const require = createRequire("/opt/floq/playwright-mcp/package.json");
 const playwrightMcp = require("@playwright/mcp") as { createConnection(config: unknown, contextGetter: () => Promise<unknown>): Promise<{ connect(transport: unknown): Promise<void>; close(): Promise<void> }> };
@@ -53,6 +53,7 @@ interface McpSession {
 
 const sessions = new Map<string, McpSession>();
 const creating = new Map<string, Promise<McpSession>>();
+const pendingCalls = new PendingWorkerCalls();
 const ALLOWED_TOOL_NAMES = new Set([
   "browser_close", "browser_resize", "browser_console_messages", "browser_handle_dialog", "browser_emulate_media",
   "browser_evaluate", "browser_file_upload", "browser_drop", "browser_find", "browser_fill_form", "browser_press_key",
@@ -157,9 +158,14 @@ input.on("line", (line) => {
       const session = sessions.get(request.mcpSessionId);
       const queuedOrRunning = request.requestId ? session?.callQueue.cancel(request.requestId) : false;
       const requestId = queuedOrRunning && request.requestId ? session?.inflight.get(request.requestId) : undefined;
-      if (session && requestId) session.transport.receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId, reason: "caller cancelled" } });
+      if (session && queuedOrRunning) {
+        if (requestId) session.transport.receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId, reason: "caller cancelled" } });
+      } else if (request.requestId) {
+        pendingCalls.cancel(request.mcpSessionId, request.requestId);
+      }
       return;
     }
+    pendingCalls.begin(request.mcpSessionId, request.id);
     try {
       if (!ALLOWED_TOOL_NAMES.has(request.name ?? "")) throw new Error("Browser tool is not allowed");
       let session = sessions.get(request.mcpSessionId);
@@ -171,6 +177,7 @@ input.on("line", (line) => {
         if (!request.endpoint || !request.token || !request.workspaceRoot) throw new Error("Browser connection is unavailable");
         session = await getOrCreateSession(request.mcpSessionId, sessions, creating, () => makeSession(request));
       }
+      if (pendingCalls.takeCancellation(request.mcpSessionId, request.id)) throw new Error("Browser call was cancelled");
       let message: Rpc | undefined;
       await session.callQueue.enqueue(request.id, async () => {
         message = await rpc(session!, "tools/call", { name: request.name, arguments: request.arguments ?? {} }, request.id);
@@ -179,6 +186,8 @@ input.on("line", (line) => {
       reply(request.id, { message });
     } catch (error) {
       reply(request.id, { error: error instanceof Error ? error.message.slice(0, 300) : "Browser worker failed" });
+    } finally {
+      pendingCalls.finish(request.mcpSessionId, request.id);
     }
   })();
 });
