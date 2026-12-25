@@ -639,3 +639,27 @@ test("round 6 high: manual non-queued resume retry delayed past manual sleep aff
   assert.equal(row.starting_at, null);
   manager.memory.close();
 });
+
+test("round 7 high: writeRunningState with memory.enabled=false and stored launchMarker updates 1 row to running and returns false on mismatch", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "f4000000-0000-4000-8000-000000000019";
+  const marker = new Date("2026-12-24T12:00:00.000Z");
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, starting_at, cols, rows) VALUES ($1,$2,'claude','Fresh','proj','sleeping',$3,80,24)",
+    [id, U, marker],
+  );
+  const { manager } = bareManager(pool, false);
+  const s = fakeSession(id, U);
+  manager.live.set(id, s.session);
+
+  // Stored marker matches: returns true and transitions row to running while clearing starting_at.
+  assert.equal(await manager.writeRunningState(id, 0, s.session, 0, marker), true);
+  const row = (await db.query("SELECT state, starting_at FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.equal(row.state, "running");
+  assert.equal(row.starting_at, null);
+
+  // Mismatched marker (0 rows affected): returns false instead of silently succeeding.
+  assert.equal(await manager.writeRunningState(id, 0, s.session, 0, new Date("2026-12-24T11:00:00.000Z")), false);
+  manager.memory.close();
+});

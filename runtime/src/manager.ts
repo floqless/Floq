@@ -2996,13 +2996,13 @@ export class SessionManager {
         else {
           ticket = admission.ticket;
           launchMarker = new Date();
-          if (this.memory.enabled) await this.pool.query("UPDATE agent_sessions SET starting_at = $2 WHERE id = $1", [id, launchMarker]);
+          await this.pool.query("UPDATE agent_sessions SET starting_at = $2 WHERE id = $1", [id, launchMarker]);
         }
       }
       if (!summary) {
         const session = await this.gate.run(id, () => { this.assertStartWanted(id); return this.launch(inserted.rows[0] as Row, profile, handle, false, prompt, false, launchMarker); }, since);
         summary = session.toSummary();
-        if (ticket && this.memory.enabled && launchMarker && !this.pendingRunningState?.has(session)) {
+        if (ticket && launchMarker && !this.pendingRunningState?.has(session)) {
           await this.clearStartingMarker(id, userId, launchMarker);
         }
         ticket?.started();
@@ -4295,10 +4295,15 @@ export class SessionManager {
     }
     try {
       if (launchMarker) {
-        await this.pool.query(
+        const res = await this.pool.query(
           "UPDATE agent_sessions SET state = 'running', resume_count = $2, sleep_reason = NULL, slept_at = NULL, last_active_at = now(), resume_on_boot = FALSE, interrupted_turn = FALSE, archived_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1 AND starting_at = $3",
           [id, resumeCount, launchMarker],
         );
+        if (!res.rowCount) {
+          this.pendingRunningState?.delete(session);
+          log.warn("session.running_state_marker_mismatch", { sessionId: id, attempt });
+          return false;
+        }
       } else {
         await this.pool.query(
           "UPDATE agent_sessions SET state = 'running', resume_count = $2, sleep_reason = NULL, slept_at = NULL, last_active_at = now(), resume_on_boot = FALSE, interrupted_turn = FALSE, archived_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1",
