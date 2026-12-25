@@ -235,6 +235,9 @@ fn clean_command(program: &str) -> Command {
         "APPDATA",
         "LOCALAPPDATA",
         "SystemRoot",
+        // The Docker CLI finds its system-wide plugins (compose) through these on Windows.
+        "ProgramFiles",
+        "ProgramData",
         "TEMP",
         "TMP",
         "DOCKER_CONFIG",
