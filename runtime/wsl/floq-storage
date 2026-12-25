@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// floq-storage probe|format|start|stop|status|check|host-space BYTES: the storage layer's only interface.
+// One JSON object on stdout; exit 0 = ok, 1 = not ok, 2 = usage. "local" (a plain directory on ext4) is the only backend.
+// No daemon. Contract: docs/design/bundled-desktop-runtime.md section 5a.
+"use strict";
+const crypto = process.getBuiltinModule("node:crypto");
+const fs = process.getBuiltinModule("node:fs");
+const path = process.getBuiltinModule("node:path");
+
+const backend = "local";
+const root = process.env.FLOQ_SHARD_ROOT || "/var/lib/floq/shards";
+const runDir = process.env.FLOQ_RUN_DIR || "/run/floq";
+const hostFile = path.join(runDir, "host-disk-space.json");
+const GiB = 1024 ** 3;
+// Same thresholds and reading rules as runtime/src/diskAdmission.ts (a test keeps them equal).
+const limits = { warnBytes: 10 * GiB, refuseBytes: 5 * GiB, criticalBytes: 2 * GiB };
+const maxAge = 5 * 60_000;
+
+function say(body, code = 0) {
+  process.stdout.write(JSON.stringify({ backend, ...body }) + "\n");
+  process.exitCode = code;
+}
+function fail(code, message, exit = 1) {
+  say({ error: { code, message } }, exit);
+}
+
+function directory() {
+  try { return fs.statSync(root).isDirectory(); } catch { return false; }
+}
+function support() {
+  if (process.platform !== "linux") return "Linux is required";
+  let at = root;
+  while (!fs.existsSync(at)) at = path.dirname(at);
+  if (!fs.statSync(at).isDirectory()) return at + " is not a directory";
+  // tmpfs and ramfs would lose the data at the next restart.
+  const type = fs.statfsSync(at).type;
+  if (type === 0x01021994 || type === 0x858458f6) return at + " is in memory, not on a disk";
+  return null;
+}
+function space() {
+  try {
+    const s = fs.statfsSync(root);
+    return { totalBytes: s.blocks * s.bsize, freeBytes: s.bavail * s.bsize };
+  } catch { return { totalBytes: null, freeBytes: null }; }
+}
+function hostFree(now = Date.now()) {
+  try {
+    const v = JSON.parse(fs.readFileSync(hostFile, "utf8"));
+    if (!Number.isFinite(v.freeBytes) || v.freeBytes < 0) return null;
+    if (!Number.isFinite(v.timestamp) || v.timestamp > now + 30_000 || now - v.timestamp > maxAge) return null;
+    return v.freeBytes;
+  } catch { return null; }
+}
+
+const commands = {
+  probe() {
+    const reason = support();
+    say({ supported: reason === null, reason }, reason === null ? 0 : 1);
+  },
+  // Creates what is missing and never removes anything.
+  format() {
+    const reason = support();
+    if (reason !== null) return fail("unsupported", reason);
+    const changed = !directory();
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    fs.chmodSync(root, 0o700);
+    say({ formatted: true, changed });
+  },
+  start() {
+    if (!directory()) return fail("not-formatted", root + " is missing");
+    const probe = path.join(root, ".floq-write-test-" + process.pid + "-" + crypto.randomBytes(8).toString("hex"));
+    const fd = fs.openSync(probe, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+    try {
+      fs.writeSync(fd, "ok");
+    } finally {
+      fs.closeSync(fd);
+      fs.unlinkSync(probe);
+    }
+    say({ started: true });
+  },
+  // A directory needs no teardown; floq-data owns the mount.
+  stop() { say({ stopped: true }); },
+  status() {
+    const mounted = directory();
+    say({ mounted, ...(mounted ? space() : { totalBytes: null, freeBytes: null }) });
+  },
+  check() {
+    const mounted = directory();
+    const { freeBytes } = mounted ? space() : { freeBytes: null };
+    const host = hostFree();
+    const readings = [freeBytes, host].filter((v) => v !== null);
+    const free = readings.length ? Math.min(...readings) : null;
+    const level = free === null ? "unknown" : free < limits.criticalBytes ? "critical"
+      : free < limits.refuseBytes ? "refuse" : free < limits.warnBytes ? "warning" : "ok";
+    const problems = [];
+    if (!mounted) problems.push("the storage directory is missing");
+    if (level === "refuse" || level === "critical") problems.push("free space is too low");
+    // The desktop has one owner: no per-user quota and no project limit (docs/design/local-storage.md).
+    say({ ok: problems.length === 0, level, freeBytes, hostFreeBytes: host, quota: "off", problems }, problems.length ? 1 : 0);
+  },
+  // The desktop app reports the Windows drive's free space; the guest's clock stamps it, so clock drift after sleep
+  // cannot make a fresh reading look stale.
+  "host-space"(value) {
+    if (!/^\d{1,15}$/.test(value ?? "")) return fail("usage", "host-space needs a byte count", 2);
+    fs.mkdirSync(runDir, { recursive: true, mode: 0o755 });
+    fs.writeFileSync(hostFile + ".tmp", JSON.stringify({ freeBytes: Number(value), timestamp: Date.now() }), { mode: 0o644 });
+    fs.renameSync(hostFile + ".tmp", hostFile);
+    say({ recorded: true });
+  },
+};
+
+const [name, ...rest] = process.argv.slice(2);
+if (!Object.hasOwn(commands, name ?? "") || rest.length !== (name === "host-space" ? 1 : 0)) {
+  fail("usage", "floq-storage probe|format|start|stop|status|check|host-space BYTES", 2);
+} else {
+  try { commands[name](rest[0]); } catch (e) { fail(e.code || "error", e.message); }
+}

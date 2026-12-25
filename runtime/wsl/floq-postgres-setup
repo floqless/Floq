@@ -1,17 +1,28 @@
 #!/bin/sh
 # Runs as the postgres user: "init" creates the cluster once, "role" creates the runtime's role and database.
 set -eu
-bin=/usr/lib/postgresql/17/bin
-data=/var/lib/floq/postgres
+bin=${FLOQ_PG_BIN:-/usr/lib/postgresql/17/bin}
+data=${FLOQ_PG_DATA:-/var/lib/floq/postgres}
+host=${FLOQ_PG_HOST:-/run/postgresql}
 
 case ${1:-} in
   init)
     [ -f "$data/PG_VERSION" ] || "$bin/initdb" -D "$data" --auth=peer --encoding=UTF8 --locale=C.UTF-8
     ;;
   role)
-    sql() { "$bin/psql" -h /run/postgresql -d postgres -v ON_ERROR_STOP=1 -tAqc "$1"; }
+    sql() { "$bin/psql" -h "$host" -d postgres -v ON_ERROR_STOP=1 -tAqc "$1"; }
     [ -n "$(sql "SELECT 1 FROM pg_roles WHERE rolname = 'floq'")" ] || sql "CREATE ROLE floq LOGIN"
-    [ -n "$(sql "SELECT 1 FROM pg_database WHERE datname = 'floq'")" ] || sql "CREATE DATABASE floq OWNER floq"
+    # Created once. A database that disappears later is never replaced by an empty one: floq-payload keeps the runtime
+    # from starting and restores a copy. PostgreSQL stays up so that it can.
+    created=$data/floq-database-created
+    if [ -n "$(sql "SELECT 1 FROM pg_database WHERE datname = 'floq'")" ]; then
+      : >"$created"
+    elif [ -e "$created" ]; then
+      echo "floq-postgres-setup: the floq database is missing; restore a copy with floq-payload restore" >&2
+    else
+      sql "CREATE DATABASE floq OWNER floq"
+      : >"$created"
+    fi
     ;;
   *) echo "usage: floq-postgres-setup init|role" >&2; exit 2 ;;
 esac
