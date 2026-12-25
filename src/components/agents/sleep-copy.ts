@@ -15,6 +15,7 @@ const SLEEP_REASON_COPY: Record<string, string> = {
     shutdown: "It stopped when the server shut down.",
     restart: "It stopped when the server restarted.",
     resume_failed: "Couldn't resume, conversation kept. Try Resume again, or start fresh from the history menu.",
+    "start-interrupted": "It did not start before a restart, and its first prompt may already have run. Use Retry to send it again or Dismiss to drop it.",
 };
 
 /** Never returns the raw internal value: unknown or missing reasons get a neutral sentence. */

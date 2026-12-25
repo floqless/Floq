@@ -86,7 +86,7 @@ async function world(seed: number) {
   });
   const discard = manager.discardInput;
   manager.discardInput = function (userId: string, id: string) {
-    discarded.set(id, discarded.get(id)! + (this.inputs?.get(id) ?? ""));
+    discarded.set(id, discarded.get(id)! + (this.inputs?.get(id)?.text ?? ""));
     return discard.call(this, userId, id);
   };
   return { db, manager, rand, pick, sockets, delivered, discarded, typed, alive, deleted, parked, failures, clock, free, count: () => launches };
@@ -121,7 +121,7 @@ for (const seed of [0x51a7c0de, 7, 1234567, 99991]) {
         if (w.deleted.has(id) || w.parked.has(id)) assert.ok(!running && !waiting.has(id), `step ${step}: deleted, cancelled or slept by the person, yet running or queued`);
         const stored = (await w.db.query("SELECT state FROM agent_sessions WHERE id = $1", [id])).rows[0] as { state: string };
         assert.equal(stored.state, running ? "running" : "sleeping", `step ${step}: stored state of ${id}`);
-        const got = tokens(w.delivered.get(id)!), lost = tokens(w.discarded.get(id)!), held = tokens(manager.inputs?.get(id) ?? "");
+        const got = tokens(w.delivered.get(id)!), lost = tokens(w.discarded.get(id)!), held = tokens(manager.inputs?.get(id)?.text ?? "");
         assert.deepEqual(got, [...got].sort((a, b) => a - b), `step ${step}: delivered out of order`);
         assert.deepEqual([...got, ...lost, ...held].sort((a, b) => a - b), w.typed.get(id), `step ${step}: typed text of ${id} is neither delivered once nor accounted for`);
       }

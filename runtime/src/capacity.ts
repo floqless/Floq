@@ -126,6 +126,9 @@ export interface QueuedStart {
   byUser: boolean;
   run(): Promise<unknown>;
   /** When it began to wait; set by the queue unless restored. */
+  /** Restore claim / queue entry metadata passed back on failures and retries. */
+  claim?: string;
+  /** Monotonic token for the specific queue entry. */
   queuedAt?: number;
   retryAt?: number;
 }
@@ -222,8 +225,8 @@ export class MemoryAdmission {
   /** Reads and reserves with no await between, so starts that arrive together cannot all take the same memory. */
   private reserve(id: string, userId: string): Ticket | null {
     if (this.closed) return null;
-    // Only reached when off for a queue restored from a run that had admission on.
-    if (!this.enabled) return NO_TICKET;
+    // Only reached when off for a queue restored from a run that had admission on: still track in flights so cancel/sleepUser finds it.
+    if (!this.enabled) return this.ticket(id, userId, 0);
     const estimate = this.estimate();
     const memory = this.memory();
     // Memory that cannot be read admits, whatever the pressure says: queueing forever would be worse.

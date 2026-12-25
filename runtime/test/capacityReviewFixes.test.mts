@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+import { GiB } from "../dist/capacity.js";
+import { SessionManager } from "../dist/manager.js";
+import { Session } from "../dist/session.js";
+import { database, deferred, settle, U } from "./capacityFixture.ts";
+
+function fakeSession(id: string, userId = U) {
+  const written: string[] = [];
+  const broadcasts: unknown[] = [];
+  let alive = true;
+  let onExitCb: ((event: { exitCode: number }) => void) = () => {};
+  const pty = {
+    pid: Math.floor(Math.random() * 100_000) + 1,
+    write(data: string) { written.push(data); },
+    resize() {},
+    kill() { if (!alive) return; alive = false; setImmediate(() => onExitCb({ exitCode: 0 })); },
+    onData() { return { dispose() {} }; },
+    onExit(cb: typeof onExitCb) { onExitCb = cb; return { dispose() {} }; },
+  };
+  const session = new Session({
+    id, userId, projectId: null, workspaceId: null, provider: "claude", model: null,
+    title: id, cwd: ".", cols: 80, rows: 24, resumeCount: 0, createdAt: new Date(),
+    pty: pty as never, outputBufferBytes: 4096,
+  });
+  session.subscribe((frame) => broadcasts.push(frame));
+  return { session, written, broadcasts, isAlive: () => alive };
+}
+
+function bareManager(pool?: any, memoryAdmission = true) {
+  const notices: Array<{ userId: string; sessionId: string | null; title: string }> = [];
+  const manager = Object.create(SessionManager.prototype) as any;
+  Object.assign(manager, {
+    config: { memoryAdmission, maxSessions: 16 },
+    bootedAt: new Date(),
+    live: new Map(),
+    logins: new Map(),
+    stoppingSessions: new Map(),
+    resumeTasks: new Map(),
+    restartTasks: new Map(),
+    nativeTitleSessions: new Set(),
+    intentionalSleep: new Set(),
+    cliProbes: new Map(),
+    checkpointStamps: new Map(),
+    releaseAgyGate: () => {},
+    fallback: null,
+    memoryHooks: { read: () => ({ available: 8 * GiB, pressured: false }), measure: () => [] },
+    lifecycle: { assertOpen() {}, close() {} },
+    checkpoints: { flush: async () => {}, forget: () => {} },
+    shards: { wake: async () => ({}), sleep: async () => {}, awakeHandle: () => null },
+    browser: { stop: async () => {} },
+    stopCodexPoll: () => {},
+    vault: { revokeSession: () => {} },
+    scheduleLock: () => {},
+    cancelLock: () => {},
+    hasActiveProcess: () => false,
+    notifyUser: (userId: string, n: { sessionId: string | null; title: string }) => notices.push({ userId, ...n }),
+    pool: pool ?? { query: async () => ({ rows: [], rowCount: 0 }) },
+  });
+  Object.defineProperty(manager, "paintedSessions", { value: new WeakSet() });
+  return { manager, notices };
+}
+
+test("finding 1: sleepUser(A) never discards or notifies A about B's buffered input when B is absent from live", async () => {
+  const { manager, notices } = bareManager();
+  const sB = fakeSession("b-sess", "user-B");
+  // Simulate B being absent from live during auto-sleep/replacement.
+  manager.holdInput(sB.session);
+  sB.session.write("secret-from-B");
+
+  await manager.sleepUser("user-A", "logout");
+
+  assert.equal(manager.inputs.get("b-sess")?.text, "secret-from-B");
+  assert.equal(notices.length, 0);
+
+  // B's own sleepUser discards and notifies B only.
+  await manager.sleepUser("user-B", "logout");
+  assert.equal(manager.inputs.has("b-sess"), false);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0]!.userId, "user-B");
+  assert.equal(notices[0]!.sessionId, "b-sess");
+  manager.memory.close();
+});
+
+test("finding 2: manually sleeping a live replacement that is still buffering detaches its sink and does not recurse", async () => {
+  const { manager } = bareManager();
+  const oldS = fakeSession("a", "user-1");
+  const newS = fakeSession("a", "user-1");
+  manager.holdInput(oldS.session);
+  manager.live.set("a", newS.session);
+  manager.holdInput(newS.session);
+  newS.session.write("buffered");
+
+  await manager.sleepSession("a", "manual");
+
+  assert.equal(manager.inputs.has("a"), false);
+  // Writing after manual sleep must not recurse (RangeError) through typeInto -> live.write -> sink.
+  assert.doesNotThrow(() => newS.session.write("after-sleep"));
+  assert.doesNotThrow(() => oldS.session.write("after-sleep-old"));
+  manager.memory.close();
+});
+
+test("finding 3: stale background wake after dismiss does not resurrect archived agent", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "30000000-0000-4000-8000-000000000003";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, cols, rows) VALUES ($1,$2,'claude','A','proj','running',80,24)",
+    [id, U],
+  );
+  const { manager } = bareManager(pool);
+  const profileGate = deferred<any>();
+  manager.bootProfileFor = () => profileGate.promise;
+  manager.row = async (sid: string) => (await pool.query("SELECT * FROM agent_sessions WHERE id = $1", [sid])).rows[0];
+  manager.assertProviderConnected = async () => {};
+  manager.assertDiskAdmission = async () => {};
+  manager.capacityReservations = { reserve: () => () => {} };
+  let launched = 0;
+  manager.launch = async () => { launched++; throw new Error("should not launch"); };
+
+  const s = fakeSession(id, U);
+  manager.live.set(id, s.session);
+  manager.holdInput(s.session);
+  s.session.write("hello");
+
+  await manager.sleepSession(id, "memory-pressure", { waitForExit: true, guard: () => true });
+  // Dismiss while profile lookup is still blocked.
+  await manager.remove(id, U);
+
+  profileGate.resolve({});
+  await settle();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(launched, 0);
+  const row = (await db.query("SELECT archived_at, state FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.ok(row.archived_at, "agent must remain archived");
+  assert.equal(row.state, "sleeping");
+  manager.memory.close();
+});
+
+test("finding 4: cancel during assertCanWake cancels resume before it registers admission", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "40000000-0000-4000-8000-000000000004";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, queued_at, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping','waiting-for-memory',now(),80,24)",
+    [id, U],
+  );
+  const { manager } = bareManager(pool);
+  const wakeGate = deferred<() => void>();
+  manager.subagents = { assertCanWake: () => wakeGate.promise };
+  manager.row = async (sid: string) => (await pool.query("SELECT * FROM agent_sessions WHERE id = $1", [sid])).rows[0];
+  manager.assertProviderConnected = async () => {};
+  manager.assertDiskAdmission = async () => {};
+  manager.capacityReservations = { reserve: () => () => {} };
+  let launched = 0;
+  manager.launch = async () => { launched++; throw new Error("should not launch"); };
+
+  const resuming = manager.resume(U, {}, id);
+  assert.equal(manager.resumeTasks.has(`${U}:${id}`), true);
+
+  const cancelled = await manager.cancelQueued(U, id);
+  assert.equal(cancelled, true);
+
+  wakeGate.resolve(() => {});
+  await assert.rejects(() => resuming, (err: any) => err?.code === "start_cancelled");
+  assert.equal(launched, 0);
+  manager.memory.close();
+});
+
+test("finding 5: cleanup UPDATE failure after PTY is published preserves row and reservation", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "50000000-0000-4000-8000-000000000005";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, queued_at, queued_fresh, queued_prompt, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping','waiting-for-memory',now(),TRUE,'hi',80,24)",
+    [id, U],
+  );
+  let failClear = true;
+  const wrappedPool = {
+    query: async (sql: string, params?: unknown[]) => {
+      if (failClear && sql.includes("starting_at = NULL, queued_fresh = FALSE")) {
+        failClear = false;
+        throw new Error("transient DB failure");
+      }
+      return pool.query(sql, params);
+    },
+  };
+  const { manager } = bareManager(wrappedPool);
+  manager.row = async (sid: string) => (await pool.query("SELECT * FROM agent_sessions WHERE id = $1", [sid])).rows[0];
+  manager.assertProviderConnected = async () => {};
+  manager.assertDiskAdmission = async () => {};
+  manager.capacityReservations = { reserve: () => () => {} };
+  const s = fakeSession(id, U);
+  manager.launch = async () => {
+    manager.live.set(id, s.session);
+    return s.session;
+  };
+  manager.shuttingDown = true; // avoid dangling retry timer in test
+
+  const summary = await manager.resume(U, {}, id);
+  assert.equal(summary.id, id);
+  assert.equal(manager.live.has(id), true);
+  assert.equal(manager.memory.settling(id), true);
+  const row = (await db.query("SELECT id FROM agent_sessions WHERE id = $1", [id])).rows;
+  assert.equal(row.length, 1);
+  manager.memory.close();
+});
+
+test("finding 6: auto-sleep retry never overwrites waiting-for-memory or archived state", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "60000000-0000-4000-8000-000000000006";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, queued_at, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping','waiting-for-memory',now(),80,24)",
+    [id, U],
+  );
+  const { manager } = bareManager(pool);
+  // Conditional retry (attempt = 1) must not overwrite waiting-for-memory.
+  await manager.recordSleep([id, "memory-pressure", 0, false, false], manager.gate.epoch(id), 1);
+  const row = (await db.query("SELECT sleep_reason, queued_at FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.equal(row.sleep_reason, "waiting-for-memory");
+  assert.ok(row.queued_at);
+  manager.memory.close();
+});
+
+test("finding 7: restoreQueue preserves exact microsecond claim string and cancels when memory admission is off", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "70000000-0000-4000-8000-000000000007";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, queued_at, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping','waiting-for-memory','2026-12-24 10:00:00.123456+00',80,24)",
+    [id, U],
+  );
+  const profileGate = deferred<any>();
+  const { manager } = bareManager(pool, false);
+  const count = await manager.restoreQueue(() => profileGate.promise);
+  assert.equal(count, 1);
+
+  // Even with memory admission off, the restored entry is tracked in flights during profile lookup.
+  await settle();
+  assert.deepEqual(manager.memory.pending(U), [id]);
+
+  // sleepUser revokes and clears it while profile lookup is blocked.
+  await manager.sleepUser(U, "logout");
+  profileGate.resolve({});
+  await settle();
+  const row = (await db.query("SELECT queued_at FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.equal(row.queued_at, null);
+  manager.memory.close();
+});
+
+test("finding 8: sleep-copy.ts has explicit start-interrupted copy mentioning retry/dismiss", () => {
+  const src = fs.readFileSync(new URL("../../src/components/agents/sleep-copy.ts", import.meta.url), "utf8");
+  assert.match(src, /"start-interrupted":/);
+  assert.match(src, /may already have run/i);
+  assert.match(src, /Retry/);
+  assert.match(src, /Dismiss/);
+});

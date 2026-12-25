@@ -538,7 +538,8 @@ export class SessionManager {
   private messageWakes?: Set<string>;
   private wokenAt?: Map<string, number>;
   /** What was typed while a session was stopping or starting, in order: typed into its next process. */
-  private inputs?: Map<string, string>;
+  /** Text typed while a session is stopping or starting, owned strictly by the session's user. */
+  private inputs?: Map<string, { userId: string; text: string; sessions: Set<Session> }>;
   private sessionGate?: SessionGate;
   /** One transition at a time per session (transitions.ts). */
   private get gate(): SessionGate {
@@ -556,7 +557,7 @@ export class SessionManager {
       agentPids: () => [...this.live.values()]
         .filter((s) => s.isAlive && s.provider !== "shell" && !this.memory.settling(s.id))
         .flatMap((s) => s.toSummary().pid ?? []),
-      onStartFailed: (start, error) => { void this.queuedStartFailed(start.userId, start.id, error); },
+      onStartFailed: (start, error) => { void this.queuedStartFailed(start.userId, start.id, error, start.claim); },
       ...this.memoryHooks,
     });
   }
@@ -2998,7 +2999,7 @@ export class SessionManager {
       }
       if (!summary) {
         summary = (await this.gate.run(id, () => { this.assertStartWanted(id); return this.launch(inserted.rows[0] as Row, profile, handle, false, prompt); }, since)).toSummary();
-        if (ticket && this.memory.enabled) await this.pool.query("UPDATE agent_sessions SET starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1", [id]);
+        if (ticket && this.memory.enabled) await this.clearStartingMarker(id, userId);
         ticket?.started();
         log.info("session.create", { sessionId: id, userId, provider: input.provider, promptLength: prompt?.length ?? 0 });
       }
@@ -3010,6 +3011,12 @@ export class SessionManager {
       }
       return summary;
     } catch (error) {
+      // Once the PTY is published and alive, keep its row and reservation.
+      if (this.live.get(id)?.isAlive) {
+        ticket?.started();
+        log.error("session.create_post_launch_failed", { sessionId: id, userId, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
+        return this.live.get(id)!.toSummary();
+      }
       ticket?.failed();
       await this.pool.query("DELETE FROM agent_sessions WHERE id = $1", [id]);
       if (error instanceof HttpError && error.status === 429) throw error;
@@ -3024,26 +3031,35 @@ export class SessionManager {
   }
 
   /** Wake the shard and continue the provider's last conversation in this session's directory. */
-  async resume(userId: string, profile: RuntimeProfile, id: string, options: { strict?: boolean; boot?: boolean; byAgent?: boolean } = {}): Promise<SessionSummary> {
+  async resume(userId: string, profile: RuntimeProfile, id: string, options: { strict?: boolean; boot?: boolean; byAgent?: boolean; since?: number; requireInput?: boolean } = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
     const key = userId + ":" + id;
     const restart = this.restartTasks.get(key);
     if (restart) return restart;
+    // Capture epoch and register the task BEFORE the first await (assertCanWake) so cancelQueued sees it.
+    const since = options.since ?? this.gate.epoch(id);
     if (options.byAgent && !this.live.get(id)?.isAlive) (this.messageWakes ??= new Set()).add(id);
-    const releaseWake = !options.boot && !(this.live.get(id)?.isAlive) ? await this.subagents?.assertCanWake?.(userId, id) : undefined;
-    try {
-      const pendingRestart = this.restartTasks.get(key);
-      if (pendingRestart) return await pendingRestart;
-      return await coalesce(this.resumeTasks, key, () => this.resumeOnce(userId, profile, id, options.strict === true, { admit: { byUser: !options.boot && !options.byAgent } }));
-    } finally {
-      releaseWake?.();
-    }
+    return coalesce(this.resumeTasks, key, async () => {
+      const releaseWake = !options.boot && !(this.live.get(id)?.isAlive) ? await this.subagents?.assertCanWake?.(userId, id) : undefined;
+      try {
+        const pendingRestart = this.restartTasks.get(key);
+        if (pendingRestart) return await pendingRestart;
+        if (this.gate.epoch(id) !== since) throw conflict("This start was cancelled.", "start_cancelled");
+        return await this.resumeOnce(userId, profile, id, options.strict === true, { admit: { byUser: !options.boot && !options.byAgent }, since, requireInput: options.requireInput });
+      } finally {
+        releaseWake?.();
+      }
+    });
   }
 
-  private async resumeOnce(userId: string, profile: RuntimeProfile, id: string, strictResume = false, launchOpts: { fresh?: boolean; prompt?: string; admit?: { byUser: boolean }; since?: number; claim?: string } = {}): Promise<SessionSummary> {
+  private async resumeOnce(userId: string, profile: RuntimeProfile, id: string, strictResume = false, launchOpts: { fresh?: boolean; prompt?: string; admit?: { byUser: boolean }; since?: number; claim?: string; requireInput?: boolean } = {}): Promise<SessionSummary> {
     // Read before anything waits: a cancel or removal from here on reaches this start.
     const since = launchOpts.since ?? this.gate.epoch(id);
     this.assertLifecycleOpen();
+    if (launchOpts.requireInput) {
+      const held = this.inputs?.get(id);
+      if (!held || held.userId !== userId || !held.text) throw conflict("This start was cancelled.", "start_cancelled");
+    }
     const stopping = this.stoppingSessions.get(id);
     if (stopping && stopping.userId !== userId) throw notFound("Session " + id + " not found");
     if (stopping && !stopping.hasExited) throw unavailable("The previous process is still stopping; try resuming again after it exits.", "session_stopping");
@@ -3052,6 +3068,7 @@ export class SessionManager {
     if (existing && existing.userId === userId && existing.isAlive) return existing.toSummary();
 
     const row = await this.row(id, userId);
+    if ((launchOpts.requireInput || launchOpts.since !== undefined) && row.archived_at) throw conflict("This start was cancelled.", "start_cancelled");
     if (row.workspace_id) {
       const gone = await this.pool.query("SELECT 1 FROM floq_project_workspaces WHERE id=$1 AND user_id=$2 AND is_worktree=TRUE AND available=FALSE", [row.workspace_id, userId]);
       if (gone.rows[0]) throw conflict("This agent's worktree was deleted or removed, so it cannot be resumed. You can still delete the conversation.", "worktree_deleted");
@@ -3066,7 +3083,7 @@ export class SessionManager {
     try {
       // Inside a transition (a replacement) there is nothing to wait for: its memory is already held.
       if (launchOpts.admit && row.provider !== "shell" && this.gate.holding() !== id) {
-        const admission = await this.admitStart(userId, id, launchOpts.admit.byUser, () => this.startQueued(userId, profile, id, strictResume, since), strictResume, since);
+        const admission = await this.admitStart(userId, id, launchOpts.admit.byUser, () => this.startQueued(userId, profile, id, strictResume, since, undefined, launchOpts.requireInput), strictResume, since);
         if ("queued" in admission) return admission.queued;
         ticket = admission.ticket;
       } else if (row.provider !== "shell") ticket = this.memory.hold(id, userId);
@@ -3080,8 +3097,12 @@ export class SessionManager {
     }
   }
 
-  private async launchResumed(userId: string, profile: RuntimeProfile, id: string, strictResume: boolean, launchOpts: { fresh?: boolean; prompt?: string; admit?: { byUser: boolean }; claim?: string }, ticket: Ticket | undefined): Promise<SessionSummary> {
+  private async launchResumed(userId: string, profile: RuntimeProfile, id: string, strictResume: boolean, launchOpts: { fresh?: boolean; prompt?: string; admit?: { byUser: boolean }; claim?: string; requireInput?: boolean }, ticket: Ticket | undefined): Promise<SessionSummary> {
       this.assertStartWanted(id);
+      if (launchOpts.requireInput) {
+        const held = this.inputs?.get(id);
+        if (!held || held.userId !== userId || !held.text) throw conflict("This start was cancelled.", "start_cancelled");
+      }
       const stopping = this.stoppingSessions.get(id);
       if (stopping && !stopping.hasExited) throw unavailable("The previous process is still stopping; try resuming again after it exits.", "session_stopping");
       const running = this.live.get(id);
@@ -3090,6 +3111,7 @@ export class SessionManager {
         return running.toSummary();
       }
       const row = await this.row(id, userId);
+      if ((launchOpts.requireInput || launchOpts.claim !== undefined) && row.archived_at) throw conflict("This start was cancelled.", "start_cancelled");
       // Its first prompt may have reached the agent before the restart: only the person sends it again.
       if (this.startInterrupted(row) && !launchOpts.admit?.byUser) throw conflict("This agent did not start before a restart. Retry it from the canvas.", START_INTERRUPTED);
       const handle = await this.shards.wake(userId);
@@ -3110,11 +3132,12 @@ export class SessionManager {
       try {
         session = await this.launch(row, profile, handle, !first && launchOpts.fresh !== true, first ? row.queued_prompt ?? undefined : launchOpts.prompt, strictResume);
       } catch (error) {
-        // A cancelled start stays cancelled; one cut short by a shutdown waits again.
-        if (queued && !this.gate.revoked(id)) await this.pool.query("UPDATE agent_sessions SET queued_at = $3, starting_at = NULL WHERE id = $1 AND user_id = $2", [id, userId, row.queued_at ?? null]);
+        // A cancelled start stays cancelled; one cut short by a shutdown waits again (keeping exact claim text if restored).
+        if (queued && !this.gate.revoked(id)) await this.pool.query("UPDATE agent_sessions SET queued_at = $3, starting_at = NULL WHERE id = $1 AND user_id = $2", [id, userId, launchOpts.claim ?? row.queued_at ?? null]);
         throw error;
       }
-      if (queued) await this.pool.query("UPDATE agent_sessions SET starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1 AND user_id = $2", [id, userId]);
+      // Once the PTY exists, never let a cleanup UPDATE failure release its reservation.
+      if (queued) await this.clearStartingMarker(id, userId);
       // Started by another path while it waited: leave the queue.
       this.memory.cancel(id);
       if (this.messageWakes?.delete(id)) (this.wokenAt ??= new Map()).set(id, Date.now());
@@ -4158,6 +4181,7 @@ export class SessionManager {
     this.nativeTitleSessions.delete(id);
     // A replacement or an automatic sleep: what is typed from here on goes to the next process.
     if (this.memory.enabled && options.waitForExit) this.holdInput(session);
+    const stopEpoch = this.gate.epoch(id);
     const record = [id, reason, summary.seq, options.resumeOnBoot === true, options.resumeOnBoot === true && options.interruptedTurn === true];
     const stopped = { ...summary, state: "sleeping" as const, sleepReason: reason, pid: null };
     let exit: Promise<boolean> | undefined;
@@ -4165,7 +4189,7 @@ export class SessionManager {
       // Signalled before the database is touched: a failing write never leaves a process nobody owns.
       session.broadcast({ type: "state", session: stopped });
       exit = session.disposeAndWait();
-      await this.recordSleep(record);
+      await this.recordSleep(record, stopEpoch);
     } else {
       await this.writeSleep(record);
       session.broadcast({ type: "state", session: stopped });
@@ -4198,64 +4222,102 @@ export class SessionManager {
     log.info("session.sleep", { sessionId: id, userId: session.userId, reason });
     this.scheduleLock(session.userId);
     // Typed while it was being stopped: wake it again so that reaches the agent. Asked from outside this transition.
-    if (guard && this.inputs?.get(id) && this.bootProfileFor) {
+    if (guard && this.inputs?.get(id)?.text && this.bootProfileFor) {
       const profileFor = this.bootProfileFor;
-      this.gate.outside(() => { void profileFor(session.userId).then((profile) => this.resume(session.userId, profile, id))
-        .catch((error) => log.warn("session.held_input_wake_failed", { sessionId: id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" })); });
+      const owner = session.userId;
+      this.gate.outside(() => {
+        void profileFor(owner).then((profile) => {
+          const held = this.inputs?.get(id);
+          if (this.gate.epoch(id) !== stopEpoch || !held || held.userId !== owner || !held.text) return;
+          return this.resume(owner, profile, id, { since: stopEpoch, requireInput: true });
+        }).catch((error) => log.warn("session.held_input_wake_failed", { sessionId: id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
+      });
     }
   }
 
-  private writeSleep(record: unknown[]) {
+  private writeSleep(record: unknown[], conditional = false) {
     return this.pool.query(
-      "UPDATE agent_sessions SET state = 'sleeping', sleep_reason = $2, last_seq = $3, last_active_at = now(), slept_at = now(), resume_on_boot = $4, interrupted_turn = $5 WHERE id = $1",
+      conditional
+        ? "UPDATE agent_sessions SET state = 'sleeping', sleep_reason = $2, last_seq = $3, last_active_at = now(), slept_at = now(), resume_on_boot = $4, interrupted_turn = $5 WHERE id = $1 AND archived_at IS NULL AND queued_at IS NULL AND sleep_reason IS DISTINCT FROM 'waiting-for-memory'"
+        : "UPDATE agent_sessions SET state = 'sleeping', sleep_reason = $2, last_seq = $3, last_active_at = now(), slept_at = now(), resume_on_boot = $4, interrupted_turn = $5 WHERE id = $1",
       record,
     );
   }
 
-  /** For a process already being stopped: the row is written again later if the database fails now. */
-  private async recordSleep(record: unknown[], attempt = 0): Promise<void> {
+  /** Clear the starting marker after a PTY is published; retry on transient DB errors without tearing down the live process. */
+  private async clearStartingMarker(id: string, userId: string, attempt = 0): Promise<void> {
     try {
-      await this.writeSleep(record);
+      await this.pool.query(
+        "UPDATE agent_sessions SET starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1 AND user_id = $2",
+        [id, userId],
+      );
+    } catch (error) {
+      log.error("session.starting_marker_clear_failed", { sessionId: id, attempt, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
+      if (attempt < 5 && !this.shuttingDown) {
+        setTimeout(() => {
+          if (!this.shuttingDown) void this.clearStartingMarker(id, userId, attempt + 1);
+        }, Math.min(60_000, 1_000 * 2 ** attempt)).unref();
+      }
+    }
+  }
+
+  /** For a process already being stopped: the row is written again later if the database fails now. */
+  private async recordSleep(record: unknown[], epoch?: number, attempt = 0): Promise<void> {
+    try {
+      await this.writeSleep(record, attempt > 0);
     } catch (error) {
       const id = record[0] as string;
       log.error("session.sleep_record_failed", { sessionId: id, attempt, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
       setTimeout(() => {
-        // Through the gate: a start that came meanwhile has its own state, which this must not overwrite.
-        if (!this.shuttingDown) void this.gate.run(id, async () => { if (!this.live.has(id)) await this.recordSleep(record, attempt + 1); });
+        // Through the gate: a start, cancel or archive that came meanwhile has its own state, which this must not overwrite.
+        if (!this.shuttingDown) void this.gate.run(id, async () => {
+          if (!this.live.has(id) && (epoch === undefined || this.gate.epoch(id) === epoch)) await this.recordSleep(record, epoch, attempt + 1);
+        });
       }, Math.min(60_000, 1_000 * 2 ** attempt)).unref();
     }
   }
 
   private holdInput(session: Session): void {
     const inputs = (this.inputs ??= new Map());
-    if (!inputs.has(session.id)) inputs.set(session.id, "");
+    let entry = inputs.get(session.id);
+    if (!entry) {
+      entry = { userId: session.userId, text: "", sessions: new Set() };
+      inputs.set(session.id, entry);
+    }
+    entry.sessions.add(session);
     session.redirect((data) => this.typeInto(session.id, data));
   }
 
   /** Everything typed for a session, from any socket, in the order it came. */
   private typeInto(id: string, data: string): void {
-    const held = this.inputs?.get(id);
-    if (held === undefined) this.live.get(id)?.write(data);
-    else if (held.length + data.length <= 65_536) this.inputs!.set(id, held + data);
+    const entry = this.inputs?.get(id);
+    if (!entry) this.live.get(id)?.write(data);
+    else if (entry.text.length + data.length <= 65_536) entry.text += data;
   }
 
   private discardInput(userId: string, id: string): void {
-    const text = this.inputs?.get(id);
-    this.inputs?.delete(id);
-    if (!text) return;
-    this.live.get(id)?.broadcast({ type: "error", code: "input_not_delivered", message: "What you typed was not delivered to the agent." });
-    this.notifyUser(userId, { sessionId: id, projectId: null, title: "Typed text was not delivered", body: "The agent was stopped before it received what you typed." });
+    const entry = this.inputs?.get(id);
+    if (!entry || entry.userId !== userId) return;
+    this.inputs!.delete(id);
+    // Detach every sink atomically with discarding the buffer so a live session never recurses through typeInto -> live.write -> sink.
+    for (const s of entry.sessions) s.redirect(undefined);
+    const live = this.live.get(id);
+    if (live && live.userId === userId) live.redirect(undefined);
+    if (!entry.text) return;
+    if (live && live.userId === userId) live.broadcast({ type: "error", code: "input_not_delivered", message: "What you typed was not delivered to the agent." });
+    this.notifyUser(entry.userId, { sessionId: id, projectId: null, title: "Typed text was not delivered", body: "The agent was stopped before it received what you typed." });
   }
 
   async sleepUser(userId: string, reason: string): Promise<void> {
-    if (this.memory.enabled) for (const id of new Set([...this.memory.pending(userId), ...(this.inputs?.keys() ?? [])])) {
-      if (this.live.get(id) && this.live.get(id)!.userId !== userId) continue;
-      if (this.memory.pending(userId).includes(id)) this.gate.revoke(id);
+    const ownedInputs = [...(this.inputs?.entries() ?? [])].filter(([, e]) => e.userId === userId).map(([id]) => id);
+    const pending = this.memory.pending(userId);
+    for (const id of new Set([...pending, ...ownedInputs])) {
+      if (pending.includes(id)) this.gate.revoke(id);
       this.discardInput(userId, id);
     }
     this.memory.cancelUser(userId);
     // Out of the queue; an undelivered first prompt stays for when the person resumes the agent.
-    if (this.memory.enabled) await this.pool.query("UPDATE agent_sessions SET queued_at = NULL WHERE user_id = $1 AND queued_at IS NOT NULL", [userId]);
+    await this.pool.query("UPDATE agent_sessions SET queued_at = NULL WHERE user_id = $1 AND queued_at IS NOT NULL", [userId]);
     const mine = [...this.live.values()].filter((s) => s.userId === userId);
     await Promise.all(mine.map((s) => (s.isAlive ? this.sleepSession(s.id, reason) : Promise.resolve())));
     if (this.hasActiveProcess(userId)) {
@@ -4490,11 +4552,11 @@ export class SessionManager {
     try {
       if (await this.waitReady(session)) this.paintedSessions.add(session);
       // What was typed while it stopped or started goes first. No await between taking the text and opening the way.
-      const typed = this.inputs?.get(session.id);
-      if (typed !== undefined && session.isAlive && this.live.get(session.id) === session) {
+      const entry = this.inputs?.get(session.id);
+      if (entry && entry.userId === session.userId && session.isAlive && this.live.get(session.id) === session) {
         this.inputs!.delete(session.id);
         session.redirect(undefined);
-        if (typed) session.write(typed);
+        if (entry.text) session.write(entry.text);
       }
       const notice = this.bootNotices?.get(session.id);
       if (notice !== undefined) {
@@ -4543,8 +4605,10 @@ export class SessionManager {
       const bootNotices = (this.bootNotices ??= new Map());
       if (row.interrupted_turn && row.provider !== "shell") bootNotices.set(row.id, BOOT_RESUME_NOTICE);
       try {
+        const since = this.gate.epoch(row.id);
         const profile = await profileFor(row.user_id);
-        const summary = await this.resume(row.user_id, profile, row.id, { boot: true });
+        if (this.gate.epoch(row.id) !== since || this.shuttingDown) { result.skipped++; return false; }
+        const summary = await this.resume(row.user_id, profile, row.id, { boot: true, since });
         // Waiting for memory is not resumed: it starts from the queue, keeping its notice.
         if (summary?.sleepReason === WAITING_FOR_MEMORY) return false;
         result.resumed++;
@@ -4597,7 +4661,7 @@ export class SessionManager {
     this.lifecycle.close();
     this.agyMirror?.dispose();
     this.memory.close();
-    for (const id of this.inputs?.keys() ?? []) { const owner = this.live.get(id)?.userId; if (owner) this.discardInput(owner, id); }
+    for (const [id, entry] of [...(this.inputs?.entries() ?? [])]) this.discardInput(entry.userId, id);
     clearInterval(this.reaper);
     if (this.diskSpaceTimer) clearInterval(this.diskSpaceTimer);
     for (const timer of this.checkpointSweepTimers) { clearTimeout(timer); clearInterval(timer); }
@@ -4748,14 +4812,14 @@ export class SessionManager {
   }
 
   /** Start an agent whose turn in the queue came. Its first prompt, if it never started, is on its row. */
-  private async startQueued(userId: string, profile: RuntimeProfile, id: string, strict: boolean, since: number, claim?: string): Promise<void> {
+  private async startQueued(userId: string, profile: RuntimeProfile, id: string, strict: boolean, since: number, claim?: string, requireInput?: boolean): Promise<void> {
     this.assertLifecycleOpen();
     if (this.gate.epoch(id) !== since || this.memory.closed) throw conflict("This start was cancelled.", "start_cancelled");
     const releaseWake = await this.subagents?.assertCanWake?.(userId, id);
     try {
       // The drain that calls this may have been set off from inside another session's transition.
       // Not joined with an ordinary resume: that one answers "waiting" while this start owns the admission.
-      await this.gate.outside(() => this.resumeOnce(userId, profile, id, strict, { since, claim }));
+      await this.gate.outside(() => this.resumeOnce(userId, profile, id, strict, { since, claim, requireInput }));
     } finally {
       releaseWake?.();
     }
@@ -4801,17 +4865,21 @@ export class SessionManager {
     );
     for (const row of found.rows as Array<{ id: string; user_id: string; queued_by_user: boolean; queued_strict: boolean; queued_at: Date | string; claim: string }>) {
       const since = this.gate.epoch(row.id);
-      this.memory.restore({ id: row.id, userId: row.user_id, byUser: row.queued_by_user, queuedAt: new Date(row.queued_at).getTime(), run: async () => this.startQueued(row.user_id, await profileFor(row.user_id), row.id, row.queued_strict, since, row.claim) });
+      this.memory.restore({ id: row.id, userId: row.user_id, byUser: row.queued_by_user, claim: row.claim, queuedAt: new Date(row.queued_at).getTime(), run: async () => this.startQueued(row.user_id, await profileFor(row.user_id), row.id, row.queued_strict, since, row.claim) });
     }
     return found.rows.length;
   }
 
-  private async queuedStartFailed(userId: string, id: string, error: unknown): Promise<void> {
+  private async queuedStartFailed(userId: string, id: string, error: unknown, claim?: string): Promise<void> {
     // A shutdown is not a failure: the row stays queued for the next boot.
     if (this.shuttingDown) return;
     log.warn("session.queued_start_failed", { sessionId: id, userId, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
     try {
-      await this.pool.query("UPDATE agent_sessions SET sleep_reason = 'start-failed', queued_at = NULL, resume_on_boot = FALSE WHERE id = $1 AND user_id = $2 AND state = 'sleeping'", [id, userId]);
+      const updated = await this.pool.query(
+        "UPDATE agent_sessions SET sleep_reason = 'start-failed', queued_at = NULL, resume_on_boot = FALSE WHERE id = $1 AND user_id = $2 AND state = 'sleeping' AND archived_at IS NULL AND ($3::text IS NULL OR queued_at::text = $3) RETURNING id",
+        [id, userId, claim ?? null],
+      );
+      if (!updated.rows.length) return;
       const row = await this.row(id, userId);
       this.notifyUser(userId, { sessionId: id, projectId: row.project_id, title: "An agent could not start", body: "It was waiting for memory and failed to start. Resume it from the canvas." });
     } catch { /* removed meanwhile */ }
