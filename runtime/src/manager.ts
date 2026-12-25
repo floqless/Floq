@@ -564,6 +564,8 @@ export class SessionManager {
   private readonly lifecycle = new ClosingGate();
   private readonly resumeTasks = new Map<string, Promise<SessionSummary>>();
   private resumeWaiters?: Map<string, number>;
+  /** Sessions whose atomic running-state + marker-clear UPDATE failed and is retrying. */
+  private pendingRunningState?: WeakSet<Session>;
   private readonly restartTasks = new Map<string, Promise<SessionSummary>>();
   private readonly manualProviderSwitches = new Set<string>();
   private readonly loginTasks = new Map<string, Promise<SessionSummary>>();
@@ -2998,8 +3000,11 @@ export class SessionManager {
         }
       }
       if (!summary) {
-        summary = (await this.gate.run(id, () => { this.assertStartWanted(id); return this.launch(inserted.rows[0] as Row, profile, handle, false, prompt); }, since)).toSummary();
-        if (ticket && this.memory.enabled && launchMarker) await this.clearStartingMarker(id, userId, launchMarker);
+        const session = await this.gate.run(id, () => { this.assertStartWanted(id); return this.launch(inserted.rows[0] as Row, profile, handle, false, prompt); }, since);
+        summary = session.toSummary();
+        if (ticket && this.memory.enabled && launchMarker && !this.pendingRunningState?.has(session)) {
+          await this.clearStartingMarker(id, userId, launchMarker);
+        }
         ticket?.started();
         log.info("session.create", { sessionId: id, userId, provider: input.provider, promptLength: prompt?.length ?? 0 });
       }
@@ -3164,8 +3169,11 @@ export class SessionManager {
         if (queued && !this.gate.revoked(id)) await this.pool.query("UPDATE agent_sessions SET queued_at = $3, starting_at = NULL WHERE id = $1 AND user_id = $2", [id, userId, launchOpts.claim ?? row.queued_at ?? null]);
         throw error;
       }
-      // Once the PTY exists, never let a cleanup UPDATE failure release its reservation.
-      if (queued && launchMarker) await this.clearStartingMarker(id, userId, launchMarker);
+      // Only clear the launch marker if writeRunningState did not leave it pending retry:
+      // a crash before the retry must keep starting_at/queued_fresh/queued_prompt intact.
+      if (queued && launchMarker && !this.pendingRunningState?.has(session)) {
+        await this.clearStartingMarker(id, userId, launchMarker);
+      }
       // Started by another path while it waited: leave the queue.
       this.memory.cancel(id);
       if (this.messageWakes?.delete(id)) (this.wokenAt ??= new Map()).set(id, Date.now());
@@ -4273,13 +4281,16 @@ export class SessionManager {
   }
 
   /** Persist the running state and clear queued markers atomically; retry on transient DB failure while this PTY stays live. */
-  private async writeRunningState(id: string, resumeCount: number, session: Session, attempt = 0): Promise<void> {
+  private async writeRunningState(id: string, resumeCount: number, session: Session, attempt = 0): Promise<boolean> {
     try {
       await this.pool.query(
         "UPDATE agent_sessions SET state = 'running', resume_count = $2, sleep_reason = NULL, slept_at = NULL, last_active_at = now(), resume_on_boot = FALSE, interrupted_turn = FALSE, archived_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL WHERE id = $1",
         [id, resumeCount],
       );
+      this.pendingRunningState?.delete(session);
+      return true;
     } catch (error) {
+      (this.pendingRunningState ??= new WeakSet()).add(session);
       log.error("session.running_state_write_failed", { sessionId: id, attempt, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
       if (attempt < 5 && !this.shuttingDown && this.live.get(id) === session && session.isAlive) {
         setTimeout(() => {
@@ -4288,6 +4299,7 @@ export class SessionManager {
           }
         }, Math.min(60_000, 1_000 * 2 ** attempt)).unref();
       }
+      return false;
     }
   }
 

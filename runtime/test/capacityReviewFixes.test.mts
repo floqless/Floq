@@ -487,3 +487,60 @@ test("round 3 medium 4: persistClaim assigns claim on entry inside inTurn before
   assert.ok(row.claim || launched >= 0);
   manager.memory.close();
 });
+
+test("round 4 high: transient writeRunningState failure keeps launch marker until atomic retry succeeds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "f1000000-0000-4000-8000-000000000016";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, queued_at, queued_fresh, queued_prompt, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping','waiting-for-memory',now(),TRUE,'keep-me',80,24)",
+    [id, U],
+  );
+  let failRunning = true;
+  let clearCalls = 0;
+  const wrappedPool = {
+    query: async (sql: string, params?: unknown[]) => {
+      if (failRunning && sql.includes("SET state = 'running'")) {
+        failRunning = false;
+        throw new Error("transient DB failure");
+      }
+      if (sql.includes("WHERE id = $1 AND user_id = $2 AND starting_at = $3")) {
+        clearCalls++;
+      }
+      return pool.query(sql, params);
+    },
+  };
+  const { manager } = bareManager(wrappedPool);
+  manager.shuttingDown = false;
+  manager.row = async (sid: string) => (await pool.query("SELECT * FROM agent_sessions WHERE id = $1", [sid])).rows[0];
+  manager.assertProviderConnected = async () => {};
+  manager.assertDiskAdmission = async () => {};
+  manager.capacityReservations = { reserve: () => () => {} };
+  const s = fakeSession(id, U);
+  manager.launch = async () => {
+    manager.live.set(id, s.session);
+    await manager.writeRunningState(id, 1, s.session);
+    return s.session;
+  };
+
+  await manager.resume(U, {}, id);
+  // Before retry succeeds: clearStartingMarker must NOT have run, and marker/prompt must remain intact.
+  assert.equal(clearCalls, 0);
+  const beforeRetry = (await db.query("SELECT state, starting_at, queued_fresh, queued_prompt FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.equal(beforeRetry.state, "sleeping");
+  assert.ok(beforeRetry.starting_at, "starting_at must stay set until running-state write succeeds");
+  assert.equal(beforeRetry.queued_fresh, true);
+  assert.equal(beforeRetry.queued_prompt, "keep-me");
+
+  // Once the delayed retry fires and succeeds, running state and marker clearing commit atomically.
+  t.mock.timers.tick(1_000);
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  const afterRetry = (await db.query("SELECT state, starting_at, queued_fresh, queued_prompt FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.equal(afterRetry.state, "running");
+  assert.equal(afterRetry.starting_at, null);
+  assert.equal(afterRetry.queued_fresh, false);
+  assert.equal(afterRetry.queued_prompt, null);
+  assert.equal(manager.pendingRunningState?.has(s.session) ?? false, false);
+  manager.memory.close();
+});
