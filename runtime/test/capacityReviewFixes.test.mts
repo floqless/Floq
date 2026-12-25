@@ -251,10 +251,114 @@ test("finding 7: restoreQueue preserves exact microsecond claim string and cance
   manager.memory.close();
 });
 
-test("finding 8: sleep-copy.ts has explicit start-interrupted copy mentioning retry/dismiss", () => {
-  const src = fs.readFileSync(new URL("../../src/components/agents/sleep-copy.ts", import.meta.url), "utf8");
-  assert.match(src, /"start-interrupted":/);
-  assert.match(src, /may already have run/i);
-  assert.match(src, /Retry/);
-  assert.match(src, /Dismiss/);
+test("finding 8: sleep-copy.ts and session-terminal.tsx match the Resume control and warn about duplicate first prompt", () => {
+  const copy = fs.readFileSync(new URL("../../src/components/agents/sleep-copy.ts", import.meta.url), "utf8");
+  const term = fs.readFileSync(new URL("../../src/components/agents/session-terminal.tsx", import.meta.url), "utf8");
+  assert.match(copy, /"start-interrupted":/);
+  assert.match(copy, /may already have run/i);
+  assert.doesNotMatch(copy, /Retry|Dismiss/);
+  assert.match(term, /sleepReason === "start-interrupted"/);
+  assert.match(term, /duplicate/i);
+  assert.match(term, /Resume/);
+});
+
+test("round 2 high 1: manual resume of an archived row (Conversations > Restore) succeeds", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "80000000-0000-4000-8000-000000000008";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, archived_at, cols, rows) VALUES ($1,$2,'claude','Archived','proj','sleeping',now(),80,24)",
+    [id, U],
+  );
+  const { manager } = bareManager(pool);
+  manager.row = async (sid: string) => (await pool.query("SELECT * FROM agent_sessions WHERE id = $1", [sid])).rows[0];
+  manager.assertProviderConnected = async () => {};
+  manager.assertDiskAdmission = async () => {};
+  manager.capacityReservations = { reserve: () => () => {} };
+  const s = fakeSession(id, U);
+  manager.launch = async () => {
+    manager.live.set(id, s.session);
+    return s.session;
+  };
+
+  const summary = await manager.resume(U, {}, id);
+  assert.equal(summary.id, id);
+  assert.equal(manager.live.has(id), true);
+  manager.memory.close();
+});
+
+test("round 2 high 2: beginResume fence and sleepUser revoke in-flight resumes during pre-resume waits", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "90000000-0000-4000-8000-000000000009";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, queued_at, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping','waiting-for-memory',now(),80,24)",
+    [id, U],
+  );
+  const { manager } = bareManager(pool);
+  const fence = manager.beginResume(U, id);
+  const wakeGate = deferred<() => void>();
+  manager.subagents = { assertCanWake: () => wakeGate.promise };
+  manager.row = async (sid: string) => (await pool.query("SELECT * FROM agent_sessions WHERE id = $1", [sid])).rows[0];
+  manager.assertProviderConnected = async () => {};
+  manager.assertDiskAdmission = async () => {};
+  manager.capacityReservations = { reserve: () => () => {} };
+  let launched = 0;
+  manager.launch = async () => { launched++; throw new Error("should not launch"); };
+
+  // Cancel while HTTP handler is still before manager.resume (inside fallback/profile wait).
+  assert.equal(await manager.cancelQueued(U, id), true);
+  manager.subagents = undefined;
+  await assert.rejects(() => manager.resume(U, {}, id, { since: fence.since }), (err: any) => err?.code === "start_cancelled");
+  fence.done();
+
+  // sleepUser revokes a resume currently blocked in assertCanWake.
+  manager.subagents = { assertCanWake: () => wakeGate.promise };
+  const id2 = "91000000-0000-4000-8000-000000000091";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, cols, rows) VALUES ($1,$2,'claude','B','proj','sleeping',80,24)",
+    [id2, U],
+  );
+  const resuming = manager.resume(U, {}, id2);
+  await manager.sleepUser(U, "logout");
+  wakeGate.resolve(() => {});
+  await assert.rejects(() => resuming, (err: any) => err?.code === "start_cancelled");
+  assert.equal(launched, 0);
+  manager.memory.close();
+});
+
+test("round 2 high 3: delayed clearStartingMarker does not clear a newer launch's starting_at marker", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "a0000000-0000-4000-8000-000000000010";
+  const oldMarker = new Date("2026-12-24T10:00:00.000Z");
+  const newMarker = new Date("2026-12-24T10:05:00.000Z");
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, starting_at, queued_fresh, queued_prompt, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping',$3,TRUE,'prompt',80,24)",
+    [id, U, newMarker],
+  );
+  const { manager } = bareManager(pool);
+  await manager.clearStartingMarker(id, U, oldMarker);
+  const row = (await db.query("SELECT starting_at, queued_fresh, queued_prompt FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.ok(row.starting_at, "newer starting_at marker must survive stale cleanup");
+  assert.equal(row.queued_fresh, true);
+  assert.equal(row.queued_prompt, "prompt");
+  manager.memory.close();
+});
+
+test("round 2 medium 4: queuedStartFailed ignores missing or mismatched claim strings", async () => {
+  const { db, pool } = await database();
+  await db.query("DELETE FROM agent_sessions");
+  const id = "b0000000-0000-4000-8000-000000000011";
+  await db.query(
+    "INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, sleep_reason, queued_at, cols, rows) VALUES ($1,$2,'claude','A','proj','sleeping','manual','2026-12-24 10:00:00.123456+00',80,24)",
+    [id, U],
+  );
+  const { manager, notices } = bareManager(pool);
+  await manager.queuedStartFailed(U, id, new Error("boom"), undefined);
+  await manager.queuedStartFailed(U, id, new Error("boom"), "2026-12-24 09:00:00.000000+00");
+  const row = (await db.query("SELECT sleep_reason FROM agent_sessions WHERE id = $1", [id])).rows[0] as any;
+  assert.equal(row.sleep_reason, "manual");
+  assert.equal(notices.length, 0);
+  manager.memory.close();
 });

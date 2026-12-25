@@ -2402,9 +2402,16 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         return send(res, 200, { ok: true });
       }
       if (action === "resume" && method === "POST") {
-        await fallback?.userResumed(match[1], userId);
-        const session = await manager.resume(userId, await settings.profile(userId), match[1]);
-        return send(res, 200, { session });
+        const id = match[1];
+        const fence = manager.beginResume?.(userId, id);
+        try {
+          await fallback?.userResumed(id, userId);
+          const profile = await settings.profile(userId);
+          const session = await manager.resume(userId, profile, id, fence ? { since: fence.since } : undefined);
+          return send(res, 200, { session });
+        } finally {
+          fence?.done();
+        }
       }
       if (action === "sleep" && method === "POST") {
         // An agent waiting for memory is not live: sleeping it takes it out of the queue.

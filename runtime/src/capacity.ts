@@ -337,6 +337,12 @@ export class MemoryAdmission {
     this.disarm();
   }
 
+  /** Assign the exact database claim string once the queued row is persisted. */
+  setClaim(id: string, claim: string): void {
+    const queued = this.queue.find((start) => start.id === id);
+    if (queued) queued.claim = claim;
+  }
+
   /** Out of the queue. A start already admitted is stopped by its session's gate (transitions.ts), not here. */
   cancel(id: string): boolean {
     const before = this.queue.length;
