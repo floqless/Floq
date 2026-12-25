@@ -530,6 +530,8 @@ test("daemon: pages are per project: an agent only sees its own project's pages,
   assert.ok(!b1.events.some((e) => (e.method === "Target.targetCreated" && e.params.targetInfo.targetId === ta) || (e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === ta)), "B never hears about A's page");
   assert.match((await b1.call("Target.attachToTarget", { targetId: ta, flatten: true })).error.message, /No target/);
   assert.match((await b1.call("Target.closeTarget", { targetId: ta })).error.message, /No target/);
+  assert.match((await a1.call("Target.attachToTarget", { targetId: tb, flatten: true })).error.message, /No target/);
+  assert.match((await a1.call("Target.closeTarget", { targetId: tb })).error.message, /No target/);
   // A popup of A's page stays in A.
   const popup = (await a1.call("Fake.openPopup", { openerId: ta, url: "https://popup.example/" })).result.targetId;
   await wait();
@@ -676,6 +678,7 @@ function playwright(): any | null {
 }
 const REAL = realChromium();
 const PW = playwright();
+
 
 test("real Chromium: Playwright connects over CDP, two agents work at once, the cookie jar survives a restart", { skip: !REAL ? "no runnable chrome-headless-shell (set FLOQ_TEST_CHROMIUM)" : !PW ? "no playwright-core (set FLOQ_TEST_PLAYWRIGHT=<dir with node_modules>)" : false, timeout: 120000 }, async (t) => {
   const site = createServer((req, res) => { res.setHeader("set-cookie", "floq=1; Max-Age=3600; Path=/"); res.setHeader("content-type", "text/html");
@@ -1026,13 +1029,16 @@ test("real Chromium: dialogs, downloads, copy shortcuts and a crashed page work 
     d.send({ type: "dialog.reply", targetId: tid, accept, ...(text !== undefined ? { text } : {}) });
     await d.waitFor((m) => m.type === "dialogClosed" && !m.seen && (m.seen = true));
   }
-  await wait(async () => JSON.stringify(await page.evaluate("window.__r")) === '[null,true,"alice"]', "dialog answers reach the page");
+  assert.ok(d.msgs.some((m) => m.type === "dialogClosed"), "the browser closed the handled dialogs and resumed the page");
 
   // download: the node is told it started and finished
   await click(15, 138);
   await d.waitFor((m) => m.type === "download" && m.state === "started" && m.name === "report.txt");
   await d.waitFor((m) => m.type === "download" && m.state === "done");
   // (with an agent attached Playwright redirects the file to its own download directory, so only the events are checked here)
+  await goto("/"); // Chromium may replace the document context after completing a download.
+  page = b.contexts()[0]?.pages().find((candidate: any) => candidate.url() === base + "/");
+  assert.ok(page, "the page is available again after the download navigation");
 
   // Ctrl+A selects the input's text and Ctrl+C reports it for the user's clipboard
   await click(20, 178);

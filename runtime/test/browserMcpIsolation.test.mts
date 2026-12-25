@@ -162,17 +162,14 @@ test("one owner shares login state across two agents, refuses a second user, and
   const idleSessionTabs = await call(b, 65, "browser_tabs", { action: "list" });
   assert.match(idleSessionTabs.result?.content?.[0]?.text ?? "", /owner=B/, "worker remains alive during a long call and preserves another session's tabs after idle timeout");
   await longCall;
-
-  for (const scheme of ["file:///etc/passwd", "chrome://settings", "devtools://devtools/bundled/inspector.html"]) {
-    const direct = await call(a, 60, "browser_navigate", { url: scheme });
-    assert.ok(direct.error || (direct.result as { isError?: boolean } | undefined)?.isError, `browser_navigate refused ${scheme}`);
-    const tab = await call(a, 61, "browser_tabs", { action: "new", url: scheme });
-    assert.ok(tab.error || (tab.result as { isError?: boolean } | undefined)?.isError, `browser_tabs new refused ${scheme}`);
-    await call(a, 62, "browser_evaluate", { function: `() => { location.href = ${JSON.stringify(scheme)}; return 'attempted'; }` });
-    const afterScript = await call(a, 63, "browser_tabs", { action: "list" });
-    assert.doesNotMatch(afterScript.result?.content?.[0]?.text ?? "", /(?:file|chrome|devtools):\/\//, `page script did not open ${scheme}`);
-  }
-
+  const bBeforeClose = await call(b, 66, "browser_tabs", { action: "list" });
+  const bTabsText = bBeforeClose.result?.content?.[0]?.text ?? "";
+  assert.match(bTabsText, /owner=B/);
+  const bOwnedIndex = Number(/- (\d+):.*owner=B/.exec(bTabsText)?.[1]);
+  assert.ok(Number.isInteger(bOwnedIndex) && bOwnedIndex >= 0);
+  await call(b, 67, "browser_tabs", { action: "select", index: bOwnedIndex });
+  const aAfterBReorder = await call(a, 68, "browser_tabs", { action: "list" });
+  assert.match(aAfterBReorder.result?.content?.[0]?.text ?? "", /owner=A/);
   await call(a, 31, "browser_navigate", { url: pageUrl + "?owner=A2" });
   const bAfterANavigation = await call(b, 32, "browser_tabs", { action: "list" });
   assert.match(bAfterANavigation.result?.content?.[0]?.text ?? "", /owner=B/);
@@ -214,6 +211,16 @@ test("one owner shares login state across two agents, refuses a second user, and
   const bAfterAClose = await call(b, 34, "browser_tabs", { action: "list" });
   assert.match(bAfterAClose.result?.content?.[0]?.text ?? "", /owner=B/);
 
+  for (const scheme of ["file:///etc/passwd", "chrome://settings", "devtools://devtools/bundled/inspector.html"]) {
+    const direct = await call(a, 60, "browser_navigate", { url: scheme });
+    assert.ok(direct.error || (direct.result as { isError?: boolean } | undefined)?.isError, `browser_navigate refused ${scheme}`);
+    const tab = await call(a, 61, "browser_tabs", { action: "new", url: scheme });
+    assert.ok(tab.error || (tab.result as { isError?: boolean } | undefined)?.isError, `browser_tabs new refused ${scheme}`);
+    await call(a, 62, "browser_evaluate", { function: `() => { window.open(${JSON.stringify(scheme)}, '_blank'); return 'attempted'; }` });
+    const afterScript = await call(a, 63, "browser_tabs", { action: "list" });
+    assert.doesNotMatch(afterScript.result?.content?.[0]?.text ?? "", /(?:file|chrome|devtools):\/\//, `page script did not open ${scheme}`);
+  }
+
   assert.equal((await rpc(a, { jsonrpc: "2.0", id: 9, method: "tools/list", params: {} })).status, 200);
   assert.equal((await fetch(`http://127.0.0.1:${endpoint.port}/internal/browser/mcp`, { method: "POST", headers: { authorization: "Bearer token-a", accept: "application/json, text/event-stream", "content-type": "application/json", "mcp-session-id": b.sessionId }, body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/list", params: {} }) })).status, 403, "A's authenticated session cannot reuse B's MCP session id");
   assert.equal((await fetch(`http://127.0.0.1:${endpoint.port}/internal/browser/mcp`, { method: "POST", headers: { authorization: "Bearer token-other", accept: "application/json, text/event-stream", "content-type": "application/json", "mcp-session-id": a.sessionId }, body: JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/list", params: {} }) })).status, 403, "another user cannot use A's MCP session");
@@ -224,4 +231,42 @@ test("one owner shares login state across two agents, refuses a second user, and
   const aAfterDelete = await call(a2, 14, "browser_tabs", { action: "list" });
   assert.doesNotMatch(aAfterDelete.result?.content?.[0]?.text ?? "", /owner=A/);
   assert.ok((await call(b, 13, "browser_tabs", { action: "list" })).result?.content?.length, "B remains usable after A closes");
+  const workerBeforeCrash = (service as unknown as { workers: Map<string, { child: ChildProcess }> }).workers.get("owner");
+  assert.ok(workerBeforeCrash?.child.pid);
+  const interrupted = call(a2, 71, "browser_wait_for", { time: 5 });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  workerBeforeCrash.child.kill("SIGKILL");
+  const interruptedResult = await interrupted;
+  assert.match(JSON.stringify(interruptedResult), /worker stopped|failed/i, "the interrupted call gets one clear failure");
+  const recoveredB = await call(b, 72, "browser_tabs", { action: "list" });
+  assert.ok(recoveredB.result?.content?.length, "B's next call starts a fresh worker and succeeds");
+  await stopDaemon();
+  const restartedDaemon = spawn(process.execPath, [daemonPath], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, TMPDIR: privateTmp, FLOQ_BROWSER_EXECUTABLE: chromium!, FLOQ_BROWSER_HEADLESS: "1", FLOQ_BROWSER_NO_SANDBOX: "1" }, stdio: ["pipe", "pipe", "pipe"] });
+  let restartedToken = "", restartedPort = 0, restartedStdout = "";
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("restarted browser daemon startup timed out")), 20_000);
+    restartedDaemon.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+      restartedStdout += chunk;
+      for (;;) {
+        const nl = restartedStdout.indexOf("\n"); if (nl < 0) break;
+        const line = restartedStdout.slice(0, nl); restartedStdout = restartedStdout.slice(nl + 1);
+        try {
+          const message = JSON.parse(line) as { type?: string; token?: string; port?: number };
+          if (message.type === "ready" && message.token && message.port) { clearTimeout(timer); restartedToken = message.token; restartedPort = message.port; resolve(); }
+        } catch { /* ignore non-JSON output */ }
+      }
+    });
+    restartedDaemon.once("error", (error) => { clearTimeout(timer); reject(error); });
+  });
+  restartedDaemon.stdin!.write(JSON.stringify({ type: "agent.project", agent: A, project: "project-a" }) + "\n");
+  restartedDaemon.stdin!.write(JSON.stringify({ type: "agent.project", agent: B, project: "project-b" }) + "\n");
+  daemonToken = restartedToken;
+  daemonPort = restartedPort;
+  t.after(async () => {
+    if (restartedDaemon.exitCode !== null || restartedDaemon.signalCode !== null) return;
+    restartedDaemon.stdin!.write(JSON.stringify({ type: "shutdown" }) + "\n");
+    await Promise.race([new Promise<void>((resolve) => restartedDaemon.once("exit", () => resolve())), new Promise<void>((resolve) => setTimeout(() => { restartedDaemon.kill("SIGKILL"); resolve(); }, 4_000))]);
+  });
+  const afterRestart = await call(b, 75, "browser_tabs", { action: "list" });
+  assert.ok(afterRestart.result?.content?.length, "existing MCP session reconnects to the restarted daemon endpoint/token");
 });

@@ -221,7 +221,9 @@ export class BrowserMcpService {
     lines.on("line", (line) => {
       if (Buffer.byteLength(line, "utf8") > 16 * 1024 * 1024) {
         const id = /^\{"id":"([^"\\]+)"/.exec(line)?.[1];
-        if (id) worker.pending.get(id)?.reject(new BrowserMcpError("Browser worker reply exceeded 16 MiB and was rejected."));
+        const error = new BrowserMcpError("Browser worker reply exceeded 16 MiB and was rejected.");
+        if (id) worker.pending.get(id)?.reject(error);
+        else this.retireWorker(worker, new BrowserMcpError("Browser worker sent an oversized reply without a readable request id."));
         return;
       }
       let reply: WorkerReply;
@@ -247,11 +249,22 @@ export class BrowserMcpService {
       if (this.workers.get(userId) === worker) this.workers.delete(userId);
     });
     child.stdin?.on("error", () => {
-      for (const pending of worker.pending.values()) pending.reject(new BrowserMcpError("Shared browser worker pipe failed. Retry the browser action."));
-      worker.pending.clear();
+      this.retireWorker(worker, new BrowserMcpError("Shared browser worker pipe failed. Retry the browser action."));
     });
     child.stderr?.resume();
     return worker;
+  }
+
+  private retireWorker(worker: UserWorker, error: Error): void {
+    clearTimeout(worker.idleTimer);
+    if (this.workers.get(worker.userId) === worker) this.workers.delete(worker.userId);
+    for (const pending of worker.pending.values()) pending.reject(error);
+    worker.pending.clear();
+    if (worker.child.exitCode === null && worker.child.signalCode === null) {
+      worker.child.kill("SIGTERM");
+      const force = setTimeout(() => worker.child.kill("SIGKILL"), STOP_WAIT_MS);
+      force.unref?.();
+    }
   }
 
   private closeWorkerSession(userId: string, mcpSessionId: string): void {

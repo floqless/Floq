@@ -2,7 +2,7 @@
 
 Status: shared browser MCP endpoint implemented in the runtime. Project Playwright integration remains a proposal.
 
-The runtime exposes one authenticated Streamable HTTP MCP endpoint and starts one pinned Playwright MCP worker per user on the first browser tool call. It serves the generated tool list without starting a browser or worker. Each MCP session gets its own Playwright server and project file root while using the same owner's persistent browser context, so login state is intentionally shared across that owner's agents. A second user is refused. The real-browser gate used cached Chromium headless shell r1254; image-pinned r1252 was not tested.
+The runtime exposes one authenticated Streamable HTTP MCP endpoint and starts one pinned Playwright MCP worker per user on the first browser tool call. It serves the generated tool list without starting a browser or worker. Each MCP session gets its own Playwright server and project file root while using the same owner's persistent browser context, so login state is intentionally shared across that owner's agents. A second user is refused. The real-browser MCP gate passed with cached Chromium r1254 and image-pinned r1252; worker PSS samples were captured with r1254.
 
 ## Goals and constraints
 
@@ -41,7 +41,20 @@ The server must not share project contexts with the interactive browser. The pro
 
 ## Measurement plan and current evidence
 
-The shared worker measured 84.8 MiB PSS with 1 MCP session, 100.8–100.9 MiB with 5, and 117.1 MiB with 10 (three samples at each count, real browser sessions). The prior per-agent MCP helper sample was 75.5 MiB PSS for one process; the corresponding 5- and 10-process totals have not been measured. Importing the runtime MCP SDK's low-level server, Streamable HTTP transport and type modules increased a standalone Node process from 8.7–8.8 MiB to 37.8 MiB PSS (three samples); these imports are lazy, so this is not startup cost. This probe is not a full runtime PSS measurement.
+| Scenario | Processes/sessions | PSS samples (MiB) | Chromium included? |
+| --- | ---: | --- | --- |
+| Before: one pinned `@playwright/mcp` CLI per agent, initialized + tools/list | 1 | 78.1, 78.1, 78.1 | No browser launched |
+| Before: one pinned `@playwright/mcp` CLI per agent, initialized + tools/list | 5 | 396.9, 396.9, 396.9 | No browser launched |
+| Before: one pinned `@playwright/mcp` CLI per agent, initialized + tools/list | 10 | 791.5, 792.4, 792.8 | No browser launched |
+| After: one shared worker | 1 MCP session | 84.8, 84.8, 84.8 | No |
+| After: one shared worker | 5 MCP sessions | 100.8, 100.9, 100.8 | No |
+| After: one shared worker | 10 MCP sessions | 117.1, 117.1, 117.1 | No |
+| Full runtime, SDK unloaded | 1 runtime | 61.9, 62.0, 62.0 | No |
+| Full runtime, SDK loaded through the package's CommonJS entries using the inspector | 1 runtime | 75.4, 75.4, 75.3 | No |
+
+The old-process baseline starts one pinned `@playwright/mcp` CLI per agent, initializes MCP and calls tools/list; it does not launch a browser. The 75.5 MiB old live-session sample above was from one prior observation and is separate from this repeatable baseline. The shared-worker rows are real browser sessions; PSS excludes Chromium in both cases. The runtime PSS probe ran with no real agents and a PGlite server in a separate process. The runtime migrated successfully and started, then its app pool received `Connection terminated unexpectedly` and repeated `read ECONNRESET` errors; PGlite did not sustain the runtime's pooled connections. The “SDK loaded” row imports the same pinned SDK's CommonJS entries because Node inspector evaluation cannot perform ESM dynamic import; it is a full-runtime loaded-module probe, but it is not the runtime's exact ESM lazy-import path. The r1252 isolation gate passed; its PSS was not measured.
+
+The real-browser MCP gate passes with the added long-call/idle-peer, worker-crash recovery, daemon restart, tab reorder, and forbidden-scheme cases. The standalone worker session-cache race test passes. The real-daemon test on r1252 reached and passed its alert/confirm/prompt replies and download-start/download-done assertions, then failed later while waiting for the unrelated clipboard-copy event. Cross-agent dialog ownership and per-agent download path isolation remain unverified. The r1254 run also logged a browser version mismatch (actual 158, fixture expects 157).
 
 Use PSS from `/proc/<pid>/smaps_rollup` (plus private dirty and swap) for each process and descendants, with the same script and host conditions. Capture cold start, loaded modules, and synthetic sessions with terminal output. Report each provider's idle/working/sleeping state and browser helper counts at 1, 3 and 6 agents. Record process command lines only after redacting credentials. Separate runtime, provider CLI, MCP helpers, browser/daemon, gocryptfs and database groups.
 

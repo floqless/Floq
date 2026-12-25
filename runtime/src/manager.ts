@@ -2219,7 +2219,7 @@ export class SessionManager {
     session.modelDecision = row.model_decision ?? null;
     if (codexStamp) this.codexCredentialStamps.set(session, codexStamp);
     this.live.set(row.id, session);
-    void session.whenExited().then(() => this.browserMcp?.endAgent(row.user_id, row.id)).catch(() => undefined);
+    this.endBrowserSessionsWhenCurrentSessionExits(session);
     try {
       session.organizationId = await this.sessionOrg(row.user_id, row.project_id);
     } catch (error) {
@@ -2288,6 +2288,13 @@ export class SessionManager {
     if (row.provider === "antigravity") this.trackAgySwarm(row, handle, providerId);
     if (row.provider === "opencode" || row.provider === "antigravity") this.watchActualModel(row, handle);
     return session;
+  }
+
+  private endBrowserSessionsWhenCurrentSessionExits(session: Session): void {
+    void session.whenExited().then(() => {
+      const current = this.live.get(session.id);
+      if (current === session || !current) return this.browserMcp?.endAgent(session.userId, session.id);
+    }).catch(() => undefined);
   }
 
   /** Antigravity's native swarm stays on (its workers are mirrored on the canvas): set plugins.swarm.enabled=true only when the key is missing; an explicit user value is respected. */
@@ -4063,8 +4070,8 @@ export class SessionManager {
   async remove(id: string, userId: string): Promise<void> {
     if (this.logins.get(id)?.userId === userId) return this.endLogin(id);
     const row = await this.row(id, userId);
-    await this.browserMcp?.endAgent(userId, id).catch(() => undefined);
     if (this.manualProviderSwitches?.has(userId + ":" + id)) throw conflict("This agent is switching provider.", "session_busy");
+    await this.browserMcp?.endAgent(userId, id).catch(() => undefined);
     const awake = this.shards.awakeHandle(userId);
     if (awake) { try { removeHomeTree(awake.mountPath, this.secretDir(awake, id)); } catch { /* best effort */ } }
     this.agyMirror?.forget(id);

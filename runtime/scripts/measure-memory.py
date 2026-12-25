@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("database", re.compile(r"(?:^|[/\s])(?:postgres|postmaster|mariadbd|mysqld|redis-server|dragonfly)(?:$|[/\s])", re.I)),
+    ("database", re.compile(r"(?:^|[/\s])(?:postgres|postmaster|mariadbd|mysqld|redis-server|dragonfly)(?:$|[/\s])|pglite-socket|pglite-server", re.I)),
     ("gocryptfs", re.compile(r"(?:^|[/\s])gocryptfs(?:$|[/\s])", re.I)),
     ("browser", re.compile(r"(?:^|[/\s])(?:floq-browserd|chrome|chromium|chromium-browser|Xvfb)(?:$|[/\s])", re.I)),
     ("mcp", re.compile(r"(?:mcp|model-context-protocol)", re.I)),

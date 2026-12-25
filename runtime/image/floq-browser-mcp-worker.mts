@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { getOrCreateSession } from "./browser-mcp-session-cache.mjs";
 
 const require = createRequire("/opt/floq/playwright-mcp/package.json");
 const playwrightMcp = require("@playwright/mcp") as { createConnection(config: unknown, contextGetter: () => Promise<unknown>): Promise<{ connect(transport: unknown): Promise<void>; close(): Promise<void> }> };
@@ -39,6 +40,7 @@ interface McpSession {
   nextRpcId: number;
   pending: Map<string, { resolve(message: Rpc): void; reject(error: Error): void }>;
   inflight: Map<string, string>;
+  callQueue: Promise<void>;
   endpoint: string;
   token: string;
   workspaceRoot: string;
@@ -96,6 +98,7 @@ async function makeSession(request: Request): Promise<McpSession> {
     nextRpcId: 0,
     pending: new Map<string, { resolve(message: Rpc): void; reject(error: Error): void }>(),
     inflight: new Map<string, string>(),
+    callQueue: Promise.resolve(),
     endpoint: request.endpoint!,
     token: request.token!,
     workspaceRoot: request.workspaceRoot!,
@@ -158,16 +161,18 @@ input.on("line", (line) => {
       }
       if (!session) {
         if (!request.endpoint || !request.token || !request.workspaceRoot) throw new Error("Browser connection is unavailable");
-        let create = creating.get(request.mcpSessionId);
-        if (!create) {
-          create = makeSession(request);
-          creating.set(request.mcpSessionId, create);
-          void create.finally(() => { if (creating.get(request.mcpSessionId) === create) creating.delete(request.mcpSessionId); }).catch(() => undefined);
-        }
-        session = await create;
-        sessions.set(request.mcpSessionId, session);
+        session = await getOrCreateSession(request.mcpSessionId, sessions, creating, () => makeSession(request));
       }
-      const message = await rpc(session, "tools/call", { name: request.name, arguments: request.arguments ?? {} }, request.id);
+      const previousCall = session.callQueue;
+      let finishCall!: () => void;
+      session.callQueue = new Promise<void>((resolve) => { finishCall = resolve; });
+      await previousCall;
+      let message: Rpc;
+      try {
+        message = await rpc(session, "tools/call", { name: request.name, arguments: request.arguments ?? {} }, request.id);
+      } finally {
+        finishCall();
+      }
       reply(request.id, { message });
     } catch (error) {
       reply(request.id, { error: error instanceof Error ? error.message.slice(0, 300) : "Browser worker failed" });
