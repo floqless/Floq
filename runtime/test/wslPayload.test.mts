@@ -137,7 +137,7 @@ function setup(t: TestContext) {
     call(["apply", "--sha256", p.sha256, "--health-timeout", "3"], { input: p.bytes, ...options });
   const current = () => readlinkSync(join(dirs.app, "current"));
   const journal = () => existsSync(join(dirs.app, "journal.json"));
-  const backups = () => (existsSync(dirs.backups) ? readdirSync(dirs.backups).sort() : []);
+  const backups = () => (existsSync(dirs.backups) ? readdirSync(dirs.backups).filter((n) => n.endsWith(".dump")).sort() : []);
   const running = () => readFileSync(join(dirs.stub, "state"), "utf8").trim() === "active";
   return { root, dirs, env, db, psql, snapshot, payload, call, apply, current, journal, backups, running };
 }

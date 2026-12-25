@@ -316,13 +316,13 @@ function sweep(keep) {
 }
 /** Database and link go back to the version the journal started from. Repeatable from any point. */
 function undo(journal) {
-  writeJson(journalFile, { ...journal, phase: "restoring" });
+  writeJson(journalFile, { ...journal, phase: "restoring", pid: process.pid });
   step("undo-start");
   restoreBackup(journal.backup);
   step("undo-restored");
   pointTo(journal.from);
+  writeJson(journalFile, { ...journal, phase: "restored", outcome: "rolled-back", pid: process.pid });
   step("undo-linked");
-  writeJson(journalFile, { ...journal, phase: "restored", outcome: "rolled-back" });
 }
 function finishUndone(journal) {
   const state = readJson(stateFile);
@@ -341,7 +341,7 @@ async function settle(journal, online, healthSeconds) {
   if (journal.phase === "prepared") {
     // The runtime may be stopped, but neither the database nor the link changed.
     if (online && !runtimeActive()) {
-      writeJson(journalFile, { ...journal, phase: "restored", outcome: "unchanged" });
+      writeJson(journalFile, { ...journal, phase: "restored", outcome: "unchanged", pid: process.pid });
       await startRuntime(journal.from, healthSeconds);
     }
     finishUndone(journal);
@@ -351,8 +351,15 @@ async function settle(journal, online, healthSeconds) {
   if (journal.phase !== "restored") {
     requirePostgres();
     undo(journal);
+    journal = readJson(journalFile) ?? { ...journal, phase: "restored", outcome: "rolled-back" };
   }
-  if (online) await startRuntime(journal.from, healthSeconds);
+  if (online) {
+    if (journal.pid !== process.pid) {
+      journal = { ...journal, pid: process.pid };
+      writeJson(journalFile, journal);
+    }
+    await startRuntime(journal.from, healthSeconds);
+  }
   finishUndone(journal);
   return journal.outcome === "unchanged" ? "unchanged" : "rolled-back";
 }
