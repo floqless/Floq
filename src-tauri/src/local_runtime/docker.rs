@@ -911,6 +911,8 @@ fn read_secrets(dir: &Path) -> Vec<String> {
         .ok()
         .into_iter()
         .flat_map(|s| s.lines().map(str::to_string).collect::<Vec<_>>())
+        // The version is not a secret, and hiding it makes image errors unreadable.
+        .filter(|l| !l.starts_with("FLOQ_VERSION="))
         .filter_map(|l| {
             l.split_once('=').map(|(_, v)| {
                 let value = v.trim();
