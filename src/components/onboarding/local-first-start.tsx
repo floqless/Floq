@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IconArrowRight, IconDeviceLaptop, IconServer } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -71,16 +71,31 @@ export function LocalFirstStart({ onConnectProvider, onSkip, onConnectServer }: 
  * Runs before AutoApproveNotice; in server mode or after completion/provider connection it immediately reports settled.
  */
 export function LocalFirstStartHost({ onSettled }: { onSettled: (settled: boolean) => void }) {
-    const { info, openSettings, requestServerChange } = useRuntime();
+    const { info, online, connectionState, settingsOpen, openSettings, requestServerChange } = useRuntime();
     const localMode = isLocalMode(info?.server.capabilities);
     const { status, unsupported, failed } = useProviderStatus();
     const [dismissed, setDismissed] = useState(() => isLocalFirstStartDone());
     const [connectingProvider, setConnectingProvider] = useState(false);
+    const sawSettingsOpen = useRef(false);
 
     const providerChecked = unsupported || failed || status !== null;
     const hasProvider = Boolean(status && Object.values(status).some((entry) => entry?.connected));
     const show = !connectingProvider && shouldShowLocalFirstStart({ localMode, hasProvider, dismissed }) && providerChecked;
-    const settled = Boolean(info) && (!localMode || dismissed || connectingProvider || (providerChecked && hasProvider));
+    const infoResolved = Boolean(info) || connectionState === "failed" || !online;
+    const settled = infoResolved && (!localMode || dismissed || (providerChecked && hasProvider));
+
+    useEffect(() => {
+        if (!connectingProvider) {
+            sawSettingsOpen.current = false;
+            return;
+        }
+        if (settingsOpen) {
+            sawSettingsOpen.current = true;
+        } else if (sawSettingsOpen.current) {
+            sawSettingsOpen.current = false;
+            if (!hasProvider) setConnectingProvider(false);
+        }
+    }, [connectingProvider, settingsOpen, hasProvider]);
 
     useEffect(() => {
         if (localMode && !dismissed && providerChecked && hasProvider) {

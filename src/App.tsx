@@ -46,9 +46,10 @@ import { PluginViewsKeepAlive, usePlugins } from "@/plugins/host";
 import { isTerminalHidden } from "@/lib/view-visibility";
 
 function App() {
-  const { ready, user, info, view, pluginViewId } = useRuntime();
+  const { ready, user, info, online, connectionState, view, pluginViewId } = useRuntime();
   const [firstStartSettled, setFirstStartSettled] = useState(() => isLocalFirstStartDone());
   const localMode = isLocalMode(info?.server.capabilities);
+  const infoResolved = Boolean(info) || connectionState === "failed" || !online;
   const pluginViewLabel = usePlugins().views.find((v) => `${v.pluginId}/${v.viewId}` === pluginViewId)?.label;
   const [performancePrefs] = usePerformancePrefs();
   const [material] = useMaterialPreference();
@@ -117,7 +118,7 @@ function App() {
       {user && ready && <AskDialogHost />}
       {user && ready && <AutoApproveConfirmHost />}
       {user && ready && <LocalFirstStartHost onSettled={setFirstStartSettled} />}
-      {user && ready && Boolean(info) && (!localMode || firstStartSettled) && <AutoApproveNotice />}
+      {user && ready && infoResolved && (!localMode || firstStartSettled) && <AutoApproveNotice />}
       {ready && !user && <LoginScreen />}
       {user && (
         <>

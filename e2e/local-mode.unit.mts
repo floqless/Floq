@@ -134,9 +134,12 @@ test("slice 7 gating keeps localMode consistent across command palette, browser 
   assert.match(networkEgress, /if\s*\(localMode\)/, "network egress gates local mode before Use my connection button");
   const app = readFileSync(resolve(root, "src/App.tsx"), "utf8");
   assert.ok(app.indexOf("<LocalFirstStartHost") < app.indexOf("<AutoApproveNotice"), "LocalFirstStartHost renders before AutoApproveNotice in App.tsx");
-  assert.match(app, /Boolean\(info\)\s*&&\s*\(!localMode \|\| firstStartSettled\)\s*&&\s*<AutoApproveNotice/, "AutoApproveNotice waits for /v1/info and LocalFirstStart in local mode");
+  assert.match(app, /const infoResolved = Boolean\(info\) \|\| connectionState === "failed" \|\| !online;/, "App tracks infoResolved with offline/failed fallback");
+  assert.match(app, /infoResolved\s*&&\s*\(!localMode \|\| firstStartSettled\)\s*&&\s*<AutoApproveNotice/, "AutoApproveNotice waits for infoResolved and LocalFirstStart in local mode");
   const firstStart = readFileSync(resolve(root, "src/components/onboarding/local-first-start.tsx"), "utf8");
   assert.match(firstStart, /<DialogTitle/, "LocalFirstStartHost includes DialogTitle");
   assert.match(firstStart, /<DialogDescription/, "LocalFirstStartHost includes DialogDescription");
   assert.doesNotMatch(firstStart, /onConnectProvider=\{\(\) => finish\(/, "Connect a provider must not mark first-start done before connection is confirmed");
+  assert.doesNotMatch(firstStart, /const settled = [^;]*connectingProvider/, "connectingProvider must not permanently settle first-start");
+  assert.match(firstStart, /if \(!hasProvider\) setConnectingProvider\(false\)/, "closing settings without connecting restores the prompt");
 });

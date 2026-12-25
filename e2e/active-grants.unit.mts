@@ -146,13 +146,13 @@ test("only a fresh runtime word after stop acknowledgement ends a stop", async (
   noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "disabled");
   assert.equal(asked(), false, "disabled browser with effective server clears stopAsked");
 
-  // Ambiguous stop timeout enters stopUnconfirmed and stays locked until authoritative server read.
+  // Ambiguous stop timeout enters stopUnconfirmed; stale status cannot clear it, authoritative read reconciles it.
   const stateOf = () => JSON.parse(renderToString(createElement(() => createElement("span", null, JSON.stringify(useBrowserEgress())))) .replace(/^<span>|<\/span>$/g, "").replace(/&quot;/g, '"'));
   await assert.rejects(() => stopRouting(async () => { throw new Error("timeout"); }), /did not save/);
   assert.equal(stateOf().stopAsked, true);
   assert.equal(stateOf().stopUnconfirmed, true);
-  noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "running");
-  assert.equal(stateOf().stopAsked, true, "unacknowledged stop cannot be cleared by status alone");
+  noteRoute({ mode: "server", state: "down", effective: "server" }, beforeAck, "running");
+  assert.equal(stateOf().stopAsked, true, "stale token cannot clear unconfirmed stop");
   reconcileStopUnconfirmed("desktop");
   assert.equal(stateOf().stopUnconfirmed, true, "desktop read does not reconcile unconfirmed stop");
   reconcileStopUnconfirmed("server");
@@ -176,6 +176,34 @@ test("only a fresh runtime word after stop acknowledgement ends a stop", async (
   await stop2;
   noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "running");
   assert.equal(stateOf().stopAsked, false);
+
+  // Fresh authoritative server status settles stopUnconfirmed directly.
+  await assert.rejects(() => stopRouting(async () => { throw new Error("timeout-2"); }), /did not save/);
+  assert.equal(stateOf().stopUnconfirmed, true);
+  noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "running");
+  assert.equal(stateOf().stopUnconfirmed, false, "fresh authoritative server status clears stopUnconfirmed");
+  assert.equal(stateOf().stopAsked, false, "and clears stopAsked");
+
+  // showSavedRoute fenced by stale gen does not dispatch settings event or reconcile newer stop.
+  const dispatched: unknown[] = [];
+  const origDispatch = globalThis.dispatchEvent;
+  globalThis.dispatchEvent = ((e: CustomEvent) => { dispatched.push(e.detail); return true; }) as typeof globalThis.dispatchEvent;
+  try {
+    await assert.rejects(() => stopRouting(async () => { throw new Error("timeout-3"); }), /did not save/);
+    const oldGen = markStopUnconfirmed();
+    let resolveOld!: (v: { agentBrowserEgress: "desktop" }) => void;
+    showSavedRoute({ settings: () => new Promise((r) => { resolveOld = r; }) } as never, oldGen);
+    let releaseNew!: () => void;
+    const stopNew = stopRouting(() => new Promise<void>((r) => { releaseNew = r; }));
+    resolveOld({ agentBrowserEgress: "desktop" });
+    await new Promise(setImmediate);
+    assert.deepEqual(dispatched, [], "stale showSavedRoute must not dispatch event for a newer stop");
+    releaseNew();
+    await stopNew;
+    noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "running");
+  } finally {
+    globalThis.dispatchEvent = origDispatch;
+  }
 });
 
 test("startUsingMyConnection reconciles returned mode before emitting desktop", async () => {

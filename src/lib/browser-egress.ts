@@ -135,11 +135,15 @@ const browserNotRunning = (browserState: BrowserState | undefined, egress: Brows
   return browserState === "stopped" || browserState === "disabled" || browserState === "unavailable";
 };
 
-/** Mark the current unacknowledged stop as unconfirmed before starting a post-write read. Returns the generation token to pass to showSavedRoute. */
-export function markStopUnconfirmed(): number | undefined {
+/** Current stop generation (read synchronously before an async write so its rejection fences only itself). */
+export const currentStopGen = (): number => stopGen;
+
+/** Mark the given (or current) unacknowledged stop as unconfirmed before starting a post-write read. */
+export function markStopUnconfirmed(forGen?: number): number | undefined {
   if (!state.stopAsked || stopAckGen !== null) return undefined;
+  if (forGen !== undefined && forGen !== stopGen) return undefined;
   if (!state.stopUnconfirmed) set({ ...state, stopUnconfirmed: true });
-  return stopGen;
+  return forGen ?? stopGen;
 }
 
 /** Reconcile an unconfirmed stop when an authoritative post-write settings read confirms the runtime is on server mode. */
@@ -152,11 +156,20 @@ export function reconcileStopUnconfirmed(mode: BrowserEgressMode | undefined, st
   }
 }
 
-/** What the runtime says about the route: it ends a stop only after ack, from a fresh status reporting a known server route or a stopped browser (never while effective is desktop). */
+/** What the runtime says about the route: it ends a stop only after ack (or on a fresh authoritative server/stopped status for an unconfirmed stop), never while effective is desktop. */
 export function noteRoute(egress: BrowserEgress | null | undefined, token?: number, browserState?: BrowserState) {
-  if (!state.stopAsked || !isRouteTokenFresh(token)) return;
+  if (!state.stopAsked) return;
   const confirmedServer = !!egress && egress.mode === "server" && egress.effective === "server";
-  if (confirmedServer || browserNotRunning(browserState, egress)) set({ ...state, stopAsked: false, stopUnconfirmed: false });
+  const settled = confirmedServer || browserNotRunning(browserState, egress);
+  if (!settled) return;
+  if (isRouteTokenFresh(token)) {
+    set({ ...state, stopAsked: false, stopUnconfirmed: false });
+    return;
+  }
+  if (state.stopUnconfirmed && token !== undefined && token >= stopGen) {
+    stopAckGen = ++stopGen;
+    set({ ...state, stopAsked: false, stopUnconfirmed: false });
+  }
 }
 
 /** Whether THIS machine is the one egressing. Per machine, in local storage; the mode itself is a runtime setting. */
@@ -198,14 +211,14 @@ export async function stopEgress(): Promise<boolean> {
 let choices = 0;
 
 /** Stops the relay here first, then lets `save` switch the setting off for every computer. Rejects with what is still open. */
-export async function stopRouting(save: () => Promise<unknown>): Promise<void> {
+export async function stopRouting(save: (myStop: number) => Promise<unknown>): Promise<void> {
   choices++;
   const myStop = ++stopGen;
   stopAckGen = null;
   set({ ...state, stopAsked: true, stopUnconfirmed: false });
   setEgressHere(false);
   // Asked for at once: nothing the user chose before may be saved after it.
-  const saved = save().then(
+  const saved = save(myStop).then(
     () => null,
     (error: unknown) => {
       if (stopGen === myStop) set({ ...state, stopUnconfirmed: true });
@@ -241,6 +254,7 @@ export async function refreshEgressStatus(): Promise<EgressStatus | null> {
 /** After a save that failed or has no answer: every screen shows what the runtime has, not what was last on screen. */
 export function showSavedRoute(client: RuntimeClient, stopGenAtRead?: number) {
   void client.settings().then((s) => {
+    if (stopGenAtRead !== undefined && stopGenAtRead !== stopGen) return;
     reconcileStopUnconfirmed(s.agentBrowserEgress, stopGenAtRead);
     window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: s.agentBrowserEgress ?? "server" }));
   }, () => undefined);
@@ -251,8 +265,8 @@ export function showSavedRoute(client: RuntimeClient, stopGenAtRead?: number) {
  * so no other computer of the user's picks it up either. Resolves when the setting is saved: the running browser changes its route later.
  */
 export async function stopUsingMyConnection(client: RuntimeClient): Promise<void> {
-  await stopRouting(async () => {
-    try { await client.updateSettings({ agentBrowserEgress: "server" }); } catch (error) { showSavedRoute(client, markStopUnconfirmed()); throw error; }
+  await stopRouting(async (myStop) => {
+    try { await client.updateSettings({ agentBrowserEgress: "server" }); } catch (error) { showSavedRoute(client, markStopUnconfirmed(myStop)); throw error; }
     window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" }));
   });
 }
