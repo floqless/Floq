@@ -740,7 +740,12 @@ fn operation(app: &AppHandle, action: &str, admin_email: Option<&str>) -> Result
         "Install Docker Desktop or Podman with Compose to manage a local Floq runtime".to_string()
     })?;
     validate_compose(&engine, &dir)?;
-    let existing = service_container(&engine, &dir).ok().flatten();
+    let listed = service_container(&engine, &dir);
+    // With no container yet, setup never finished: a failed first try must not pin its (maybe unpublished) version.
+    if action == "start" && matches!(listed, Ok(None)) {
+        update_version(&dir)?;
+    }
+    let existing = listed.ok().flatten();
     if action == "start"
         && existing
             .as_deref()
