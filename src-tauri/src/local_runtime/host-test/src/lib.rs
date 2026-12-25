@@ -8,3 +8,7 @@ mod docker {
 mod host;
 #[path = "../../secrets.rs"]
 mod secrets;
+
+#[cfg(windows)]
+#[path = "../../commands.rs"]
+mod commands;

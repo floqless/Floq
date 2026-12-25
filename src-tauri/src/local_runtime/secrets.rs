@@ -361,30 +361,34 @@ pub fn is_remote_session() -> bool {
 }
 
 #[cfg(windows)]
-pub async fn request_windows_hello(
-    hwnd: windows::Win32::Foundation::HWND,
-) -> Result<ConsentResult, String> {
+pub async fn request_windows_hello(hwnd_handle: isize) -> Result<ConsentResult, String> {
     use windows::{
         Security::Credentials::UI::UserConsentVerificationResult,
-        Win32::System::WinRT::{IUserConsentVerifierInterop, RoGetActivationFactory},
+        Win32::{
+            Foundation::HWND,
+            System::WinRT::{IUserConsentVerifierInterop, RoGetActivationFactory},
+        },
         core::HSTRING,
     };
     if is_remote_session() {
         return Ok(ConsentResult::Unavailable);
     }
-    let factory: IUserConsentVerifierInterop = unsafe {
-        RoGetActivationFactory(&HSTRING::from(
-            "Windows.Security.Credentials.UI.UserConsentVerifier",
-        ))
-    }
-    .map_err(|_| "Windows Hello is not available in this session".to_string())?;
-    let operation: windows_future::IAsyncOperation<UserConsentVerificationResult> = unsafe {
-        factory.RequestVerificationForWindowAsync(
-            hwnd,
-            &HSTRING::from("Verify to unlock a Floq vault"),
-        )
-    }
-    .map_err(|_| "Windows Hello could not be opened".to_string())?;
+    let operation: windows_future::IAsyncOperation<UserConsentVerificationResult> = {
+        let hwnd = HWND(hwnd_handle as *mut std::ffi::c_void);
+        let factory: IUserConsentVerifierInterop = unsafe {
+            RoGetActivationFactory(&HSTRING::from(
+                "Windows.Security.Credentials.UI.UserConsentVerifier",
+            ))
+        }
+        .map_err(|_| "Windows Hello is not available in this session".to_string())?;
+        unsafe {
+            factory.RequestVerificationForWindowAsync(
+                hwnd,
+                &HSTRING::from("Verify to unlock a Floq vault"),
+            )
+        }
+        .map_err(|_| "Windows Hello could not be opened".to_string())?
+    };
     let result = operation
         .await
         .map_err(|_| "Windows Hello verification failed".to_string())?;

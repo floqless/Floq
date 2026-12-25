@@ -11,11 +11,11 @@ use tauri::{AppHandle, WebviewWindow};
 #[cfg(windows)]
 use tauri::{Emitter, Manager};
 
-#[cfg(windows)]
-use super::host::{RuntimeHost, SystemWslExecutor, WslHost};
 use super::host::HostError;
 #[cfg(windows)]
 use super::host::{Probe, RuntimeState};
+#[cfg(windows)]
+use super::host::{RuntimeHost, SystemWslExecutor, WslHost};
 #[cfg(windows)]
 use super::secrets::{
     ConsentError, ConsentResult, is_remote_session, native_consent_fallback, request_windows_hello,
@@ -313,15 +313,22 @@ pub async fn local_vault_proof(
         })?;
     #[cfg(windows)]
     {
-        let hwnd = window.hwnd().map_err(|e| LocalHostError {
-            code: "failed",
-            message: e.to_string(),
-        })?;
+        let hwnd = window
+            .hwnd()
+            .map_err(|e| LocalHostError {
+                code: "failed",
+                message: e.to_string(),
+            })?
+            .0 as isize;
         let remote = is_remote_session();
         let hello = request_windows_hello(hwnd)
             .await
             .unwrap_or(ConsentResult::Unavailable);
         let fallback = if remote || hello == ConsentResult::Unavailable {
+            let hwnd = window.hwnd().map_err(|e| LocalHostError {
+                code: "failed",
+                message: e.to_string(),
+            })?;
             native_consent_fallback(hwnd)
         } else {
             false

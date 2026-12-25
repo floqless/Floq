@@ -12,5 +12,6 @@ sha2 = "0.10"
 zeroize = { version = "1", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
+tauri = "=2.12.5"
 windows-future = "0.3"
 windows = { version = "0.62", default-features = false, features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_WinRT", "Foundation", "Security_Credentials_UI", "Win32_UI_WindowsAndMessaging", "Win32_System_SystemInformation"] }
