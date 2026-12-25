@@ -458,6 +458,9 @@ fn initialize(dir: &Path, admin_email: &str) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
         set_private_file(&env_file)?;
+    } else {
+        // A setup that failed under an older app keeps that version, whose image may not exist.
+        update_version(dir)?;
     }
     Ok(())
 }
