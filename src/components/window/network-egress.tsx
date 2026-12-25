@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { errorMessage } from "@/lib/runtime/store";
+import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { isLocalMode } from "@/lib/local-mode";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { describeEgress, egressSupported, formatBytes, networkOf, refreshEgressStatus, setEgressPolicy, startUsingMyConnection, topDestinations, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
 
@@ -94,16 +95,30 @@ function Details({ status, upSince }: { status: EgressStatus; upSince: number | 
 
 /** Popover section: is the agent browser using this computer's connection, the numbers, and stop / use it again. */
 export function EgressSection({ client, open }: { client: RuntimeClient | null; open: boolean }) {
+    const { info } = useRuntime();
+    const localMode = isLocalMode(info?.server.capabilities);
     const supported = egressSupported();
     const { here, status, upSince } = useBrowserEgress();
     const [busy, setBusy] = useState(false);
     // Fresh numbers and the recent list while the popover is open (egress://status events carry no list).
     useEffect(() => {
-        if (!supported || !open) return;
+        if (localMode || !supported || !open) return;
         void refreshEgressStatus();
         const t = setInterval(() => { if (document.visibilityState !== "hidden") void refreshEgressStatus(); }, POLL_MS);
         return () => clearInterval(t);
-    }, [supported, open]);
+    }, [localMode, supported, open]);
+
+    if (localMode) {
+        return (
+            <section aria-label="Your connection" data-testid="network-egress" className="flex flex-col gap-2">
+                <div className="space-y-0.5">
+                    <p className="text-xs font-medium">Your connection</p>
+                    <p className="text-[10px] text-muted-foreground">The agent browser uses this computer&apos;s internet connection.</p>
+                </div>
+                <Separator />
+            </section>
+        );
+    }
 
     if (!supported) {
         return (

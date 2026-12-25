@@ -121,3 +121,18 @@ test("RuntimeClient.unlockVaultWithProof posts nonce and proof without password"
     globalThis.fetch = origFetch;
   }
 });
+
+test("slice 7 gating keeps localMode consistent across command palette, browser section, network egress, and first start", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const root = resolve(import.meta.dirname, "..");
+  const palette = readFileSync(resolve(root, "src/components/sidebar/command-palette.tsx"), "utf8");
+  assert.match(palette, /searchSettings\(query,\s*\{[^}]*localMode[^}]*\}\)/, "command palette passes localMode to searchSettings");
+  const browserSection = readFileSync(resolve(root, "src/components/settings/browser-section.tsx"), "utf8");
+  assert.match(browserSection, /!localMode\s*&&\s*\(\s*<SettingRow label="Internet connection"/, "browser section gates Internet connection row in local mode");
+  const networkEgress = readFileSync(resolve(root, "src/components/window/network-egress.tsx"), "utf8");
+  assert.match(networkEgress, /if\s*\(localMode\)/, "network egress gates local mode before Use my connection button");
+  const app = readFileSync(resolve(root, "src/App.tsx"), "utf8");
+  assert.ok(app.indexOf("<LocalFirstStartHost") < app.indexOf("<AutoApproveNotice"), "LocalFirstStartHost renders before AutoApproveNotice in App.tsx");
+  assert.match(app, /\(!localMode \|\| firstStartSettled\) && <AutoApproveNotice/, "AutoApproveNotice waits for LocalFirstStart in local mode");
+});

@@ -1,6 +1,10 @@
+import { useEffect, useState } from "react";
 import { IconArrowRight, IconDeviceLaptop, IconServer } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { CONNECT_TO_SERVER_NOTE, LOCAL_FIRST_START_KEY } from "@/lib/local-mode";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { useProviderStatus } from "@/components/settings/use-provider-status";
+import { CONNECT_TO_SERVER_NOTE, isLocalMode, LOCAL_FIRST_START_KEY, shouldShowLocalFirstStart } from "@/lib/local-mode";
+import { useRuntime } from "@/lib/runtime/store";
 
 export function markLocalFirstStartDone(): void {
     try { localStorage.setItem(LOCAL_FIRST_START_KEY, "1"); } catch { /* ignore */ }
@@ -59,5 +63,52 @@ export function LocalFirstStart({ onConnectProvider, onSkip, onConnectServer }: 
                 </Button>
             </div>
         </section>
+    );
+}
+
+/**
+ * Root-level host for the one-time local-mode first-start dialog.
+ * Runs before AutoApproveNotice; in server mode or after completion/provider connection it immediately reports settled.
+ */
+export function LocalFirstStartHost({ onSettled }: { onSettled: (settled: boolean) => void }) {
+    const { info, openSettings, requestServerChange } = useRuntime();
+    const localMode = isLocalMode(info?.server.capabilities);
+    const { status, unsupported, failed } = useProviderStatus();
+    const [dismissed, setDismissed] = useState(() => isLocalFirstStartDone());
+
+    const providerChecked = unsupported || failed || status !== null;
+    const hasProvider = Boolean(status && Object.values(status).some((entry) => entry?.connected));
+    const show = shouldShowLocalFirstStart({ localMode, hasProvider, dismissed }) && providerChecked;
+    const settled = !localMode || dismissed || (providerChecked && hasProvider);
+
+    useEffect(() => {
+        if (localMode && !dismissed && providerChecked && hasProvider) {
+            markLocalFirstStartDone();
+            setDismissed(true);
+        }
+    }, [localMode, dismissed, providerChecked, hasProvider]);
+
+    useEffect(() => {
+        onSettled(settled);
+    }, [onSettled, settled]);
+
+    function finish(action?: () => void) {
+        markLocalFirstStartDone();
+        setDismissed(true);
+        action?.();
+    }
+
+    if (!show) return null;
+
+    return (
+        <Dialog open onOpenChange={(open) => { if (!open) finish(); }}>
+            <DialogContent showCloseButton={false} className="max-w-lg border-0 bg-transparent p-0 shadow-none">
+                <LocalFirstStart
+                    onConnectProvider={() => finish(() => openSettings("accounts"))}
+                    onSkip={() => finish()}
+                    onConnectServer={() => finish(() => void requestServerChange("remote"))}
+                />
+            </DialogContent>
+        </Dialog>
     );
 }

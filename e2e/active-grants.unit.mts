@@ -14,7 +14,7 @@ Object.assign(globalThis, {
   isTauri: true, window: globalThis, dispatchEvent: () => true, localStorage: { getItem: () => null, setItem: () => undefined },
   __TAURI_INTERNALS__: { invoke: async () => { if (relayFails) throw "busy"; } },
 });
-const { describeRoute, noteRoute, routeCheckToken, useBrowserEgress, routeSwitching, startUsingMyConnection, stopRouting, stopUsingMyConnection } = await import("../src/lib/browser-egress.ts");
+const { describeRoute, noteRoute, reconcileStopUnconfirmed, routeCheckToken, useBrowserEgress, routeSwitching, startUsingMyConnection, stopRouting, stopUsingMyConnection } = await import("../src/lib/browser-egress.ts");
 
 test("the route is what the runtime says, also when another computer relays", () => {
   assert.equal(describeRoute({ mode: "server", state: "down" }, "desktop", false), null);
@@ -138,6 +138,46 @@ test("only a fresh runtime word after stop acknowledgement ends a stop", async (
   // Browser stopped with no egress field also confirms the stop.
   await stopRouting(async () => undefined); assert.equal(asked(), true);
   noteRoute(undefined, routeCheckToken(), "stopped"); assert.equal(asked(), false, "stopped browser clears stopAsked");
+
+  // disabled browser while effective is still desktop must NOT clear stopAsked.
+  await stopRouting(async () => undefined); assert.equal(asked(), true);
+  noteRoute({ mode: "server", state: "down", effective: "desktop" }, routeCheckToken(), "disabled");
+  assert.equal(asked(), true, "disabled browser with effective desktop must not clear stopAsked");
+  noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "disabled");
+  assert.equal(asked(), false, "disabled browser with effective server clears stopAsked");
+
+  // Ambiguous stop timeout enters stopUnconfirmed and stays locked until authoritative server read.
+  const stateOf = () => JSON.parse(renderToString(createElement(() => createElement("span", null, JSON.stringify(useBrowserEgress())))) .replace(/^<span>|<\/span>$/g, "").replace(/&quot;/g, '"'));
+  await assert.rejects(() => stopRouting(async () => { throw new Error("timeout"); }), /did not save/);
+  assert.equal(stateOf().stopAsked, true);
+  assert.equal(stateOf().stopUnconfirmed, true);
+  noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "running");
+  assert.equal(stateOf().stopAsked, true, "unacknowledged stop cannot be cleared by status alone");
+  reconcileStopUnconfirmed("desktop");
+  assert.equal(stateOf().stopUnconfirmed, true, "desktop read does not reconcile unconfirmed stop");
+  reconcileStopUnconfirmed("server");
+  assert.equal(stateOf().stopUnconfirmed, false, "server read reconciles unconfirmed stop");
+  noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "running");
+  assert.equal(stateOf().stopAsked, false, "fresh status after reconciliation clears stopAsked");
+});
+
+test("startUsingMyConnection reconciles returned mode before emitting desktop", async () => {
+  const events: unknown[] = [];
+  const origDispatch = globalThis.dispatchEvent;
+  globalThis.dispatchEvent = ((e: CustomEvent) => { events.push(e.detail); return true; }) as typeof globalThis.dispatchEvent;
+  try {
+    const client = {
+      routeState: () => ({ known: true, revision: 1, stopping: false }),
+      settings: async () => ({ agentBrowserEgress: "server", agentBrowserEgressRevision: 1 }),
+      updateSettings: async () => ({ agentBrowserEgress: "server", agentBrowserEgressRevision: 2 }),
+    } as never;
+    await assert.rejects(() => startUsingMyConnection(client), /stopped since/);
+    assert.deepEqual(events, ["server"], "must not emit desktop when PATCH snapshot returns server");
+    const rendered = renderToString(createElement(() => createElement("span", null, String(useBrowserEgress().here))));
+    assert.equal(rendered, "<span>false</span>", "here must be reset to false");
+  } finally {
+    globalThis.dispatchEvent = origDispatch;
+  }
 });
 
 test("the route in use comes before the setting", () => {

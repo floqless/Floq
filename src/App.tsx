@@ -25,6 +25,8 @@ import { BrowserEgressRelay } from "./components/canvas/browser-egress-relay";
 import { AskDialogHost } from "./components/ui/ask-dialog";
 import { AutoApproveConfirmHost } from "./components/agents/auto-approve-confirm";
 import { AutoApproveNotice } from "./components/onboarding/auto-approve-notice";
+import { isLocalFirstStartDone, LocalFirstStartHost } from "./components/onboarding/local-first-start";
+import { isLocalMode } from "./lib/local-mode";
 import { CrossProjectToaster } from "./components/window/cross-project-toaster";
 import HomeView from "./components/home/home-view";
 import SettingsDialog from "./components/settings/settings-dialog";
@@ -34,7 +36,7 @@ import SecretsPage from "./components/secrets/secrets-page";
 import PermissionsPage from "./components/permissions/permissions-page";
 import AgentCanvasPage from "./components/canvas/agent-canvas-page";
 import ChannelsPage from "./components/channels/channels-page";
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useMaterialPreference } from "@/lib/material-preference";
 import { useNativeMaterial } from "@/lib/native-material";
 import { usePerformancePrefs } from "@/lib/prefs";
@@ -44,7 +46,9 @@ import { PluginViewsKeepAlive, usePlugins } from "@/plugins/host";
 import { isTerminalHidden } from "@/lib/view-visibility";
 
 function App() {
-  const { ready, user, view, pluginViewId } = useRuntime();
+  const { ready, user, info, view, pluginViewId } = useRuntime();
+  const [firstStartSettled, setFirstStartSettled] = useState(() => isLocalFirstStartDone());
+  const localMode = isLocalMode(info?.server.capabilities);
   const pluginViewLabel = usePlugins().views.find((v) => `${v.pluginId}/${v.viewId}` === pluginViewId)?.label;
   const [performancePrefs] = usePerformancePrefs();
   const [material] = useMaterialPreference();
@@ -112,7 +116,8 @@ function App() {
       {user && <ConnectionToast />}
       {user && ready && <AskDialogHost />}
       {user && ready && <AutoApproveConfirmHost />}
-      {user && ready && <AutoApproveNotice />}
+      {user && ready && <LocalFirstStartHost onSettled={setFirstStartSettled} />}
+      {user && ready && (!localMode || firstStartSettled) && <AutoApproveNotice />}
       {ready && !user && <LoginScreen />}
       {user && (
         <>

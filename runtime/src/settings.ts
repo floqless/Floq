@@ -146,13 +146,7 @@ export class SettingsStore {
     return `${userId}:${field}`;
   }
 
-  async get(userId: string): Promise<PublicSettings> {
-    const [settings, github] = await Promise.all([
-      this.pool.query("SELECT * FROM user_settings WHERE user_id = $1", [userId]),
-      this.pool.query("SELECT login, created_at FROM github_credentials WHERE user_id = $1", [userId]),
-    ]);
-    const row = settings.rows[0];
-    const gh = github.rows[0];
+  private toPublicSettings(row: Record<string, any> | undefined, gh: Record<string, any> | undefined): PublicSettings {
     return {
       claudeAutoApprove: row?.claude_auto_approve ?? true,
       codexAutoApprove: row?.codex_auto_approve ?? true,
@@ -178,6 +172,14 @@ export class SettingsStore {
       agentBrowserEgressRevision: row?.agent_browser_egress_revision ?? 0,
       github: gh ? { login: gh.login, connectedAt: new Date(gh.created_at).toISOString() } : null,
     };
+  }
+
+  async get(userId: string): Promise<PublicSettings> {
+    const [settings, github] = await Promise.all([
+      this.pool.query("SELECT * FROM user_settings WHERE user_id = $1", [userId]),
+      this.pool.query("SELECT login, created_at FROM github_credentials WHERE user_id = $1", [userId]),
+    ]);
+    return this.toPublicSettings(settings.rows[0], github.rows[0]);
   }
 
   async update(userId: string, patch: SettingsPatch): Promise<PublicSettings> {
@@ -287,7 +289,6 @@ export class SettingsStore {
       push("git_email", email);
     }
 
-    let updatedEgressRevision: number | undefined;
     if (sets.length > 0) {
       sets.push("updated_at = now()");
       await this.pool.query(
@@ -298,14 +299,16 @@ export class SettingsStore {
       let where = "user_id = $1";
       if (egressSeen !== undefined) { values.push(egressSeen); where += ` AND agent_browser_egress_revision = $${values.length}`; }
       const { rowCount, rows } = await this.pool.query(
-        `UPDATE user_settings SET ${sets.join(", ")} WHERE ${where} RETURNING agent_browser_egress_revision`,
+        `UPDATE user_settings SET ${sets.join(", ")} WHERE ${where} RETURNING *`,
         values,
       );
       if (egressSeen !== undefined && rowCount === 0) throw new HttpError(409, "egress_changed", "Your connection was stopped since. Turn it on again if you still want agents to use it.");
-      if (typeof rows[0]?.agent_browser_egress_revision === "number") updatedEgressRevision = rows[0].agent_browser_egress_revision;
+      if (rows[0]) {
+        const github = await this.pool.query("SELECT login, created_at FROM github_credentials WHERE user_id = $1", [userId]);
+        return this.toPublicSettings(rows[0], github.rows[0]);
+      }
     }
-    const result = await this.get(userId);
-    return updatedEgressRevision !== undefined ? { ...result, agentBrowserEgressRevision: updatedEgressRevision } : result;
+    return this.get(userId);
   }
 
   /** Whether the user's Claude sessions load claude.ai connectors (default true). For manager.launch's promoteUserPlugins({ claudeAiConnectors }). */

@@ -84,6 +84,8 @@ interface State {
   upSince: number | null;
   /** The user pressed Stop, and the runtime has not said yet that the browser left the connection. */
   stopAsked: boolean;
+  /** A Stop save failed or timed out without an authoritative confirmation yet. */
+  stopUnconfirmed: boolean;
 }
 
 function readLocal(): State {
@@ -101,7 +103,7 @@ function readLocal(): State {
       };
     }
   } catch { /* storage unavailable: defaults (off) */ }
-  return { here, policy, status: null, upSince: null, stopAsked: false };
+  return { here, policy, status: null, upSince: null, stopAsked: false, stopUnconfirmed: false };
 }
 
 let state: State = readLocal();
@@ -128,14 +130,25 @@ export const routeCheckToken = (): number => stopGen;
 export const isRouteTokenFresh = (token: number | undefined): boolean =>
   stopAckGen !== null && token !== undefined && token >= stopAckGen;
 
-const browserNotRunning = (browserState: BrowserState | undefined): boolean =>
-  browserState === "stopped" || browserState === "disabled" || browserState === "unavailable";
+const browserNotRunning = (browserState: BrowserState | undefined, egress: BrowserEgress | null | undefined): boolean => {
+  if (egress?.effective === "desktop") return false;
+  return browserState === "stopped" || browserState === "disabled" || browserState === "unavailable";
+};
 
-/** What the runtime says about the route: it ends a stop only after ack, from a fresh status reporting a known server route or a stopped browser. */
+/** Reconcile an unconfirmed stop when an authoritative post-write settings read confirms the runtime is on server mode. */
+export function reconcileStopUnconfirmed(mode: BrowserEgressMode | undefined) {
+  if (!state.stopUnconfirmed) return;
+  if (mode === "server") {
+    stopAckGen = ++stopGen;
+    set({ ...state, stopUnconfirmed: false });
+  }
+}
+
+/** What the runtime says about the route: it ends a stop only after ack, from a fresh status reporting a known server route or a stopped browser (never while effective is desktop). */
 export function noteRoute(egress: BrowserEgress | null | undefined, token?: number, browserState?: BrowserState) {
   if (!state.stopAsked || !isRouteTokenFresh(token)) return;
   const confirmedServer = !!egress && egress.mode === "server" && egress.effective === "server";
-  if (confirmedServer || browserNotRunning(browserState)) set({ ...state, stopAsked: false });
+  if (confirmedServer || browserNotRunning(browserState, egress)) set({ ...state, stopAsked: false, stopUnconfirmed: false });
 }
 
 /** Whether THIS machine is the one egressing. Per machine, in local storage; the mode itself is a runtime setting. */
@@ -181,14 +194,18 @@ export async function stopRouting(save: () => Promise<unknown>): Promise<void> {
   choices++;
   const myStop = ++stopGen;
   stopAckGen = null;
-  set({ ...state, stopAsked: true });
+  set({ ...state, stopAsked: true, stopUnconfirmed: false });
   setEgressHere(false);
   // Asked for at once: nothing the user chose before may be saved after it.
   const saved = save().then(() => null, (error: unknown) => ({ error }));
   const stopped = await stopEgress();
   const failure = await saved;
-  if (!failure && stopGen === myStop) stopAckGen = ++stopGen;
+  if (!failure && stopGen === myStop) {
+    stopAckGen = ++stopGen;
+    set({ ...state, stopUnconfirmed: false });
+  }
   if (failure) {
+    if (stopGen === myStop) set({ ...state, stopUnconfirmed: true });
     const { error } = failure;
     const why = error instanceof Error ? error.message : String(error);
     throw new Error(stopped
@@ -209,7 +226,10 @@ export async function refreshEgressStatus(): Promise<EgressStatus | null> {
 
 /** After a save that failed or has no answer: every screen shows what the runtime has, not what was last on screen. */
 export function showSavedRoute(client: RuntimeClient) {
-  void client.settings().then((s) => { window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: s.agentBrowserEgress ?? "server" })); }, () => undefined);
+  void client.settings().then((s) => {
+    reconcileStopUnconfirmed(s.agentBrowserEgress);
+    window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: s.agentBrowserEgress ?? "server" }));
+  }, () => undefined);
 }
 
 /**
@@ -237,14 +257,22 @@ export async function startUsingMyConnection(client: RuntimeClient): Promise<voi
   const current = await client.settings().then((s) => s.agentBrowserEgress, () => undefined);
   if (mine !== choices) throw new Error("It was stopped in the meantime.");
   const mode: BrowserEgressMode = current === "desktop-fallback" ? "desktop-fallback" : "desktop";
-  set({ ...state, stopAsked: false });
+  set({ ...state, stopAsked: false, stopUnconfirmed: false });
   setEgressHere(true);
   const patch = routeState ? { agentBrowserEgress: mode, agentBrowserEgressRevision: routeState.revision } : { agentBrowserEgress: mode };
+  let saved: { agentBrowserEgress?: BrowserEgressMode } | undefined;
   try {
-    await client.updateSettings(patch);
+    saved = await client.updateSettings(patch);
   } catch (error) { setEgressHere(false); showSavedRoute(client); throw error; }
   if (mine !== choices) throw new Error("It was stopped in the meantime.");
-  window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode }));
+  const actual = saved?.agentBrowserEgress ?? mode;
+  if (actual === "server") {
+    setEgressHere(false);
+    set({ ...state, stopAsked: false, stopUnconfirmed: false });
+    window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" }));
+    throw new Error("Your connection was stopped since. Turn it on again if you still want agents to use it.");
+  }
+  window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: actual }));
 }
 
 /** Destination hosts of the recent connections, most used first (host:port, count, bytes). */

@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/command";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { projectLabel } from "@/lib/runtime/projects";
+import { isLocalMode } from "@/lib/local-mode";
 import { useRuntime } from "@/lib/runtime/store";
 import { openNewStandingApproval, useStandingApprovalsState } from "@/lib/standing-approvals-store";
 import { usePlugins } from "@/plugins/host";
@@ -33,8 +34,9 @@ const SECTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
 
 /** Ctrl/Cmd+K palette to jump to views, sessions and settings. */
 export default function CommandPalette() {
-    const { sessions, projects, searchOpen, setSearchOpen, navigate, openCanvas, openSession, openSettings, setNewAgentOpen } =
+    const { info, sessions, projects, searchOpen, setSearchOpen, navigate, openCanvas, openSession, openSettings, setNewAgentOpen } =
         useRuntime();
+    const localMode = isLocalMode(info?.server.capabilities);
     const [query, setQuery] = useState("");
     const inputRef = useRef<HTMLInputElement>(null);
 
@@ -43,8 +45,8 @@ export default function CommandPalette() {
     const isAdmin = useIsAdmin();
     const settingsHits = useMemo(
         // Permissions is a page: "Go to" has it, and its rows are found here.
-        () => searchSettings(query, { admin: isAdmin, desktopWindows: isTauri() && /Windows/i.test(navigator.userAgent) }).filter((entry) => entry.id || entry.section !== "permissions"),
-        [query, isAdmin],
+        () => searchSettings(query, { admin: isAdmin, desktopWindows: isTauri() && /Windows/i.test(navigator.userAgent), localMode }).filter((entry) => entry.id || entry.section !== "permissions"),
+        [query, isAdmin, localMode],
     );
     const openSetting = (entry: SettingsEntry) => run(() => openSettings(entry.id ?? entry.section));
 
