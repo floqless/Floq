@@ -46,10 +46,10 @@ import { PluginViewsKeepAlive, usePlugins } from "@/plugins/host";
 import { isTerminalHidden } from "@/lib/view-visibility";
 
 function App() {
-  const { ready, user, info, online, connectionState, view, pluginViewId } = useRuntime();
+  const { ready, user, info, infoState, view, pluginViewId } = useRuntime();
   const [firstStartSettled, setFirstStartSettled] = useState(() => isLocalFirstStartDone());
   const localMode = isLocalMode(info?.server.capabilities);
-  const infoResolved = Boolean(info) || connectionState === "failed" || !online;
+  const infoResolved = infoState !== "loading";
   const pluginViewLabel = usePlugins().views.find((v) => `${v.pluginId}/${v.viewId}` === pluginViewId)?.label;
   const [performancePrefs] = usePerformancePrefs();
   const [material] = useMaterialPreference();

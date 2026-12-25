@@ -206,6 +206,39 @@ test("only a fresh runtime word after stop acknowledgement ends a stop", async (
   }
 });
 
+test("superseded failing Stop 1 does not call unfenced showSavedRoute or clear pending Stop 2", async () => {
+  const stateOf = () => JSON.parse(renderToString(createElement(() => createElement("span", null, JSON.stringify(useBrowserEgress())))).replace(/^<span>|<\/span>$/g, "").replace(/&quot;/g, '"'));
+  let rejectStop1!: (e: Error) => void;
+  let resolveStop2!: (v: { agentBrowserEgress: "server" }) => void;
+  let settingsReads = 0;
+  let patchCount = 0;
+  const client = {
+    updateSettings: () => {
+      patchCount++;
+      if (patchCount === 1) return new Promise((_, rej) => { rejectStop1 = rej; });
+      return new Promise((res) => { resolveStop2 = res; });
+    },
+    settings: async () => {
+      settingsReads++;
+      return { agentBrowserEgress: "server" };
+    },
+  } as never;
+  const p1 = stopUsingMyConnection(client);
+  const p2 = stopUsingMyConnection(client);
+  assert.equal(patchCount, 2);
+  // Stop 1 rejects while Stop 2's PATCH is still pending.
+  rejectStop1(new Error("stop1 failed"));
+  await assert.rejects(() => p1, /did not save/);
+  await new Promise(setImmediate);
+  assert.equal(settingsReads, 0, "superseded Stop 1 must not trigger unfenced showSavedRoute");
+  assert.equal(stateOf().stopAsked, true, "Stop 2 remains pending");
+  assert.equal(stateOf().stopUnconfirmed, false, "Stop 1 must not mark Stop 2 unconfirmed");
+  resolveStop2({ agentBrowserEgress: "server" });
+  await p2;
+  noteRoute({ mode: "server", state: "down", effective: "server" }, routeCheckToken(), "running");
+  assert.equal(stateOf().stopAsked, false);
+});
+
 test("startUsingMyConnection reconciles returned mode before emitting desktop", async () => {
   const events: unknown[] = [];
   const origDispatch = globalThis.dispatchEvent;

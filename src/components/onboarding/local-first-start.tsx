@@ -71,7 +71,7 @@ export function LocalFirstStart({ onConnectProvider, onSkip, onConnectServer }: 
  * Runs before AutoApproveNotice; in server mode or after completion/provider connection it immediately reports settled.
  */
 export function LocalFirstStartHost({ onSettled }: { onSettled: (settled: boolean) => void }) {
-    const { info, online, connectionState, settingsOpen, openSettings, requestServerChange } = useRuntime();
+    const { info, infoState, settingsOpen, openSettings, requestServerChange } = useRuntime();
     const localMode = isLocalMode(info?.server.capabilities);
     const { status, unsupported, failed } = useProviderStatus();
     const [dismissed, setDismissed] = useState(() => isLocalFirstStartDone());
@@ -81,7 +81,7 @@ export function LocalFirstStartHost({ onSettled }: { onSettled: (settled: boolea
     const providerChecked = unsupported || failed || status !== null;
     const hasProvider = Boolean(status && Object.values(status).some((entry) => entry?.connected));
     const show = !connectingProvider && shouldShowLocalFirstStart({ localMode, hasProvider, dismissed }) && providerChecked;
-    const infoResolved = Boolean(info) || connectionState === "failed" || !online;
+    const infoResolved = infoState !== "loading";
     const settled = infoResolved && (!localMode || dismissed || (providerChecked && hasProvider));
 
     useEffect(() => {

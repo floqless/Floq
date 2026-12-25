@@ -29,7 +29,7 @@ export function ReachSwitches({ settings, save, patch }: { settings: UserSetting
             </SettingRow>
             {!isLocalMode(info?.server.capabilities) && <BrowserEgressSettings
                 mode={settings.agentBrowserEgress ?? "server"}
-                onMode={async (mode) => { const myStop = currentStopGen(); try { await save({ agentBrowserEgress: mode }); } catch (error) { showSavedRoute(client, markStopUnconfirmed(myStop)); throw error; } window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode })); }}
+                onMode={async (mode) => { const myStop = currentStopGen(); try { await save({ agentBrowserEgress: mode }); } catch (error) { const gen = markStopUnconfirmed(myStop); if (gen !== undefined) showSavedRoute(client, gen); throw error; } window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: mode })); }}
             />}
             <ClaudeConnectorsRows enabled={settings.claudeAiConnectors !== false} onToggle={(v) => void patch({ claudeAiConnectors: v })} />
         </>

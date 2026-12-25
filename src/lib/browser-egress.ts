@@ -266,7 +266,12 @@ export function showSavedRoute(client: RuntimeClient, stopGenAtRead?: number) {
  */
 export async function stopUsingMyConnection(client: RuntimeClient): Promise<void> {
   await stopRouting(async (myStop) => {
-    try { await client.updateSettings({ agentBrowserEgress: "server" }); } catch (error) { showSavedRoute(client, markStopUnconfirmed(myStop)); throw error; }
+    try { await client.updateSettings({ agentBrowserEgress: "server" }); }
+    catch (error) {
+      const gen = markStopUnconfirmed(myStop);
+      if (gen !== undefined) showSavedRoute(client, gen);
+      throw error;
+    }
     window.dispatchEvent(new CustomEvent(EGRESS_SETTINGS_EVENT, { detail: "server" }));
   });
 }

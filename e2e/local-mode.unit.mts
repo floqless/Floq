@@ -134,8 +134,13 @@ test("slice 7 gating keeps localMode consistent across command palette, browser 
   assert.match(networkEgress, /if\s*\(localMode\)/, "network egress gates local mode before Use my connection button");
   const app = readFileSync(resolve(root, "src/App.tsx"), "utf8");
   assert.ok(app.indexOf("<LocalFirstStartHost") < app.indexOf("<AutoApproveNotice"), "LocalFirstStartHost renders before AutoApproveNotice in App.tsx");
-  assert.match(app, /const infoResolved = Boolean\(info\) \|\| connectionState === "failed" \|\| !online;/, "App tracks infoResolved with offline/failed fallback");
+  assert.match(app, /const infoResolved = infoState !== "loading";/, "App derives infoResolved from /v1/info infoState, not sessions polling");
+  assert.doesNotMatch(app, /connectionState === "failed" \|\| !online/, "App does not use sessions online/connectionState for infoResolved");
   assert.match(app, /infoResolved\s*&&\s*\(!localMode \|\| firstStartSettled\)\s*&&\s*<AutoApproveNotice/, "AutoApproveNotice waits for infoResolved and LocalFirstStart in local mode");
+  const store = readFileSync(resolve(root, "src/lib/runtime/store.tsx"), "utf8");
+  assert.match(store, /setInfoState\("loading"\)/, "store resets infoState per client");
+  assert.match(store, /setInfoState\("loaded"\)/, "store marks infoState loaded when /v1/info succeeds");
+  assert.match(store, /prev === "loaded" \? "loaded" : "failed"/, "store marks infoState failed when initial /v1/info fails");
   const firstStart = readFileSync(resolve(root, "src/components/onboarding/local-first-start.tsx"), "utf8");
   assert.match(firstStart, /<DialogTitle/, "LocalFirstStartHost includes DialogTitle");
   assert.match(firstStart, /<DialogDescription/, "LocalFirstStartHost includes DialogDescription");
