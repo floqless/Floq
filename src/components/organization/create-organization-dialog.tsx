@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { IconBuilding, IconCheck, IconX } from "@tabler/icons-react";
+import { IconBuilding, IconCheck, IconX } from "@/components/icons";
 import { toast } from "sonner";
 import { AppDialog, ErrorBanner } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
@@ -90,7 +90,7 @@ export function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean
             footer={
                 <>
                     <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
-                    <Button type="submit" form="create-organization-form" loading={busy} disabled={!canSubmit} shimmer>Create organization</Button>
+                    <Button type="submit" form="create-organization-form" loading={busy} disabled={!canSubmit}>Create organization</Button>
                 </>
             }
         >

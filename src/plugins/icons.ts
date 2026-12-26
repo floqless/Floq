@@ -1,8 +1,8 @@
 import {
-  IconAlertTriangle, IconBell, IconBolt, IconBrandAzure, IconBrandGithub, IconBrandWhatsapp, IconBug, IconCalendar, IconChartBar, IconChecklist, IconClipboardList,
+  IconAlertTriangle, IconBell, IconBolt, IconBrandAzure, IconBrandGithub, IconBug, IconCalendar, IconChartBar, IconChecklist, IconClipboardList,
   IconCloud, IconCode, IconDatabase, IconFileText, IconFolder, IconHeadset, IconInbox, IconLink, IconListDetails, IconMail, IconMessage, IconMessages, IconPlug,
   IconPlugConnected, IconRefresh, IconSearch, IconSend, IconSettings, IconStar, IconTag, IconTicket, IconTrash, IconUsers, IconWorld,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 
 type Icon = typeof IconPlug;
 
@@ -11,7 +11,7 @@ type Icon = typeof IconPlug;
  * Unknown names fall back to the plug icon.
  */
 export const PLUGIN_ICONS: Record<string, Icon> = {
-  IconAlertTriangle, IconBell, IconBolt, IconBrandAzure, IconBrandGithub, IconBrandWhatsapp, IconBug, IconCalendar, IconChartBar, IconChecklist, IconClipboardList,
+  IconAlertTriangle, IconBell, IconBolt, IconBrandAzure, IconBrandGithub, IconBug, IconCalendar, IconChartBar, IconChecklist, IconClipboardList,
   IconCloud, IconCode, IconDatabase, IconFileText, IconFolder, IconHeadset, IconInbox, IconLink, IconListDetails, IconMail, IconMessage, IconMessages, IconPlug,
   IconPlugConnected, IconRefresh, IconSearch, IconSend, IconSettings, IconStar, IconTag, IconTicket, IconTrash, IconUsers, IconWorld,
 };

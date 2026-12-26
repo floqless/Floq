@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { IconPencil, IconTrash } from "@tabler/icons-react";
+import { IconPencil, IconTrash } from "@/components/icons";
 import { toast } from "sonner";
 import {
     AlertDialog,
@@ -247,7 +247,7 @@ export function AcpAgentsGroup({ settings, onChange }: { settings: UserSettings;
                         )}
                     </div>
                     <div className="flex items-center justify-end gap-2 pt-1">
-                        <Button type="button" variant="outline" size="sm" disabled={saving} onClick={cancelEdit}>
+                        <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={cancelEdit}>
                             Cancel
                         </Button>
                         <Button type="submit" size="sm" disabled={saving}>
@@ -266,7 +266,7 @@ export function AcpAgentsGroup({ settings, onChange }: { settings: UserSettings;
                 <Button
                     type="button"
                     size="sm"
-                    variant="outline"
+                    variant="secondary"
                     disabled={customAgents.length >= MAX_ACP_AGENTS || editing !== null || saving}
                     onClick={startAdd}
                 >

@@ -78,7 +78,7 @@ const client = {
 };
 
 // The test Chromium rejects the stylesheet's `woff2-variations` format hint and has no system fonts, so text would be invisible: register Geist through the FontFace API.
-const geist = new FontFace("Geist Variable", "url(/node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2)", { weight: "100 900" });
+const geist = new FontFace("Inter Variable", "url(/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2)", { weight: "100 900" });
 document.fonts.add(geist);
 const geistMono = new FontFace("Geist Mono Variable", "url(/node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2)", { weight: "100 900" });
 document.fonts.add(geistMono);

@@ -11,7 +11,7 @@ test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required']
 
 const voice = (id: string, over: Record<string, unknown> = {}, audio: Record<string, unknown> = { duration: 8, waveform: null }) => ({ id, userId: 'u', projectId: null, sessionId: null, sessionName: null, level: 'info', category: 'message',
   title: 'Marina Duarte', body: 'Voice message', action: null, createdAt: new Date().toISOString(), readAt: null,
-  plugin: { id: 'waha', name: 'WhatsApp', icon: null, kind: 'message', subtitle: 'Shop', avatar: null, tag: 'shop:' + id, actions: [{ id: 'reply', label: 'Reply', input: { placeholder: 'Message' } }, { id: 'read', label: 'Mark read' }],
+  plugin: { id: 'chat', name: 'ChatDemo', icon: null, kind: 'message', subtitle: 'Shop', avatar: null, tag: 'shop:' + id, actions: [{ id: 'reply', label: 'Reply', input: { placeholder: 'Message' } }, { id: 'read', label: 'Mark read' }],
     target: { view: 'inbox', params: { chat: '5511900000001@c.us', session: 'shop' } }, audio }, ...over });
 
 async function boot(page: Page, query = '') {
@@ -287,7 +287,7 @@ test('only one audio plays at a time: starting another note stops the first', as
   expect(await now(page)).toBe(0);
 });
 
-test('a busy WhatsApp server is tried again by itself: one press of play is enough', async ({ page }) => {
+test('a busy ChatDemo server is tried again by itself: one press of play is enough', async ({ page }) => {
   await start(page, '?busy=1');
   await play(page).click();
   await expect(card(page).locator('.fq-audio-play')).toHaveAttribute('aria-busy', 'true');

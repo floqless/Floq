@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { SettingRow } from "@/components/settings/ui";
 import type { PatchSettings } from "@/components/settings/use-settings-patch";
-import type { UserSettings } from "@/lib/runtime/types";
+import { ACP_RELEASED, type UserSettings } from "@/lib/runtime/types";
 import { StateSwitch } from "./permissions-group";
 
 /** The widest permission: which kinds of agent run without a prompt. Rows of the "Without asking" group. */
@@ -26,10 +26,11 @@ export default function AutoApproveRows({ settings, patch }: { settings: UserSet
                 description={<>Starts Antigravity with <code>--dangerously-skip-permissions</code>.</>}>
                 {control("antigravity-auto", settings.antigravityAutoApprove ?? true, (v) => ({ antigravityAutoApprove: v }))}
             </SettingRow>
-            <SettingRow settingId="agents-acp-auto-approve" label="ACP agents run without asking" htmlFor="acp-auto"
+            {/* Also shown when it was turned on before, so it can be turned off. */}
+            {(ACP_RELEASED || settings.acpAutoApprove) && <SettingRow settingId="agents-acp-auto-approve" label="ACP agents run without asking" htmlFor="acp-auto"
                 description="When an ACP agent asks, picks the option that looks like allow. If there is none, the agent still asks you. Off by default.">
                 {control("acp-auto", settings.acpAutoApprove ?? false, (v) => ({ acpAutoApprove: v }))}
-            </SettingRow>
+            </SettingRow>}
         </>
     );
 }

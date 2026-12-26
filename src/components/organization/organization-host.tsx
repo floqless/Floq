@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { IconUsers } from "@tabler/icons-react";
+import { IconUsers } from "@/components/icons";
 import { useRuntime } from "@/lib/runtime/store";
 import { organizationUi, useOrganizationUi } from "@/lib/organizations";
 import { CreateOrganizationDialog } from "./create-organization-dialog";

@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { memo, useMemo, type CSSProperties } from "react";
 import { BaseEdge, EdgeLabelRenderer, Position, useInternalNode, useStore, type Edge, type EdgeProps } from "@xyflow/react";
-import { IconArrowsExchange, IconMessage, IconPlugConnected, IconRoute, IconX } from "@tabler/icons-react";
+import { IconArrowsExchange, IconMessage, IconPlugConnected, IconRoute, IconX } from "@/components/icons";
 import { cn } from "cn";
 import type { CanvasLink, LinkKind } from "./canvas-data";
 import { useCanvasCtx } from "./canvas-context";

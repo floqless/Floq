@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconArchive, IconArchiveOff, IconChevronDown, IconChevronRight, IconX } from "@tabler/icons-react";
+import { IconArchive, IconArchiveOff, IconChevronDown, IconChevronRight, IconX } from "@/components/icons";
 import { toast } from "sonner";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { Button } from "@/components/ui/button";

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconExternalLink, IconSearch, IconX } from "@tabler/icons-react";
+import { IconExternalLink, IconSearch, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -75,11 +75,11 @@ export function ExternalTaskList({ source }: { source: TaskSourceInfo }) {
           : phase === "error" ? <PluginState state="error" title={`Could not load ${source.label}`} description={error} onRetry={() => void load(applied)} />
           : visible.length === 0 ? <PluginState state="empty" title={applied || filter !== "all" ? "No matching items" : `No items in ${source.label}`} description={applied || filter !== "all" ? "Try a different search or status." : "Items you can access will show up here."} />
           : (
-            <div role="list" aria-label={`${source.label} items`} className="settings-group material-content divide-y divide-border rounded-2xl [&>div]:p-0!">
+            <div role="list" aria-label={`${source.label} items`} className="settings-group material-content divide-y divide-(--panel-line) [&>div]:p-0!">
               {visible.map((task) => <div role="listitem" key={task.externalId}><ExternalTaskRow task={task} sourceLabel={source.label} selected={selected?.externalId === task.externalId} onSelect={setSelected} /></div>)}
             </div>
           )}
-        {phase === "ready" && cursor && <div className="mt-3 flex justify-center"><Button variant="outline" size="sm" disabled={more} onClick={() => void load(applied, cursor)}>{more ? "Loading…" : "Load more"}</Button></div>}
+        {phase === "ready" && cursor && <div className="mt-3 flex justify-center"><Button variant="secondary" size="sm" disabled={more} onClick={() => void load(applied, cursor)}>{more ? "Loading…" : "Load more"}</Button></div>}
       </div>
       <Sheet open={!!selected} onOpenChange={(open) => { if (!open) setSelected(null); }}>
         <SheetContent className={cn("w-full gap-0 sm:max-w-md")}>

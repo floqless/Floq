@@ -42,7 +42,7 @@ export async function boot(page: Page, opts: { layoutDelay?: number; items?: Ret
       if (!running) return;
       const el = document.querySelector('.island') as HTMLElement | null;
       if (el) {
-        const hd = el.querySelector('.island-header'), ct = el.querySelector('.island-content');
+        const hd = el.querySelector('.island-bubble-face'), ct = el.querySelector('.island-content');
         frames.push({ t: performance.now(), h: el.getBoundingClientRect().height,
           hp: hd ? +getComputedStyle(hd).opacity : 0, hc: ct ? +getComputedStyle(ct).opacity : 0, cls: el.classList.contains('expanded') ? 'E' : 'C' });
       }

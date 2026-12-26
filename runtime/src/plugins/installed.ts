@@ -5,6 +5,7 @@ import type pg from "pg";
 import { log } from "../logger.js";
 import { parseManifest } from "./manifest.js";
 import { PackageError, type PluginPackage } from "./package.js";
+import { retiredPluginId } from "./retired.js";
 import type { PluginDefinition } from "./sdk.js";
 import type { PluginHost } from "./host.js";
 
@@ -73,7 +74,9 @@ export async function loadInstalledPackages(pool: Pick<pg.Pool, "query">, host: 
   const loaded: string[] = [], broken: string[] = [], superseded: string[] = [];
   for (const r of rows) {
     const row = rowToPackage(r);
-    // A catalog plugin that became part of Floq (WhatsApp, id "waha"): the built-in takes over under the same id, so the plugin's schema,
+    // Left where it is, but never loaded or listed.
+    if (retiredPluginId(row.id)) { log.info("plugin.package_ignored", { plugin: row.id }); continue; }
+    // A catalog plugin that became a built-in one: the built-in takes over under the same id, so the plugin's schema,
     // settings, credentials, webhook tokens, migration ledger and on/off state (all keyed by the id) are adopted in place. The package and its
     // cached code are removed and never imported, so the deprecated plugin and the built-in can never both consume the same webhooks.
     if (host.isBuiltin(row.id)) {

@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { IconAlertTriangle, IconBrain, IconDatabaseOff, IconGraph, IconList, IconPlus, IconRefresh, IconSearch } from "@tabler/icons-react";
+import { IconAlertTriangle, IconBrain, IconDatabaseOff, IconGraph, IconList, IconPlus, IconRefresh, IconSearch } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -228,7 +228,7 @@ export default function MemoryDialog({ projectId, projectName, client, onClose, 
                 <EmptyTitle>Memory is disabled</EmptyTitle>
                 <EmptyDescription>The runtime cannot reach Redis (FLOQ_REDIS_URL is not set or the server is unreachable). It reconnects automatically.</EmptyDescription>
               </EmptyHeader>
-              <Button type="button" size="sm" variant="outline" onClick={refresh}><IconRefresh aria-hidden />Retry</Button>
+              <Button type="button" size="sm" variant="secondary" onClick={refresh}><IconRefresh aria-hidden />Retry</Button>
             </Empty>
           )}
           {!loading && !disabled && error && (
@@ -238,7 +238,7 @@ export default function MemoryDialog({ projectId, projectName, client, onClose, 
                 <p className="text-[13px] font-medium">Memory request failed</p>
                 <p className="truncate text-xs text-destructive" title={error}>{error}</p>
               </div>
-              <Button type="button" size="sm" variant="outline" onClick={refresh}><IconRefresh aria-hidden />Retry</Button>
+              <Button type="button" size="sm" variant="secondary" onClick={refresh}><IconRefresh aria-hidden />Retry</Button>
             </div>
           )}
 
@@ -253,7 +253,7 @@ export default function MemoryDialog({ projectId, projectName, client, onClose, 
                         <EmptyTitle>{filtering ? "No memories match." : "No memories yet."}</EmptyTitle>
                         <EmptyDescription>{filtering ? "Try other words, or clear the type filter." : "Agents save them with floq memory add, or add one here."}</EmptyDescription>
                       </EmptyHeader>
-                      {!filtering && client && <Button type="button" size="sm" variant="outline" onClick={() => setPanel({ kind: "new" })}><IconPlus aria-hidden />New memory</Button>}
+                      {!filtering && client && <Button type="button" size="sm" variant="secondary" onClick={() => setPanel({ kind: "new" })}><IconPlus aria-hidden />New memory</Button>}
                     </Empty>
                   ) : (
                     <MemoryList items={shown} activeId={activeId} openId={openId} searching={q !== ""} onOpen={open} onActive={setActiveId} reduceMotion={reduceMotion} onPlace={onPlaceMemory} />

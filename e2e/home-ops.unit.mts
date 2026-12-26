@@ -7,7 +7,7 @@ const stats: OpsStats = {
   range: "7d", from: "2026-12-10T00:00:00Z", to: "2026-12-17T00:00:00Z", generatedAt: "2026-12-17T00:00:00Z", bucket: "day",
   totals: { inputTokens: 10, outputTokens: 15, cacheReadTokens: 5, cacheWriteTokens: 0, totalTokens: 30, estCostUsd: 1.25, cacheHitRate: 0.5, cacheSavingsUsd: 0.2, turns: 3, toolCalls: 4, toolErrors: 1, sessionsActive: 2 },
   previous: { totalTokens: 20, estCostUsd: 2.5, turns: 0 },
-  series: [{ t: "2026-12-16T00:00:00Z", byProvider: { claude: { tokens: 20, costUsd: 0.75 }, codex: { tokens: 10, costUsd: 0.5 } } }],
+  series: [{ t: "2026-12-16T12:00:00", byProvider: { claude: { tokens: 20, costUsd: 0.75 }, codex: { tokens: 10, costUsd: 0.5 } } }],
   byModel: [{ provider: "claude", model: "opus", inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 20, estCostUsd: 0.75, turns: 2 }],
   byProject: [{ projectId: "p1", projectName: "Floq", totalTokens: 30, estCostUsd: 1.25, sessions: 2 }],
   topSessions: [{ sessionId: "s1", title: "Agent", provider: "claude", model: "opus", projectId: "p1", state: "running", totalTokens: 20, estCostUsd: 0.75, turns: 2, toolCalls: 3, lastActivityAt: "2026-12-17T00:00:00Z" }],

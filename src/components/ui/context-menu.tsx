@@ -1,7 +1,7 @@
 import * as React from "react"
 import { cn } from "cn"
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui"
-import { IconChevronRight, IconCheck } from "@tabler/icons-react"
+import { IconChevronRight, IconCheck } from "@/components/icons"
 
 function ContextMenu({
   ...props

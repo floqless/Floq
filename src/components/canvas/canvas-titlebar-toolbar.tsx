@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import {
   IconActivity, IconArrowsMaximize, IconBrain, IconDots, IconGitCompare, IconHandStop, IconLayoutDistributeHorizontal, IconLink,
   IconNote, IconNotes, IconPlayerPlay, IconPointer,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { ProjectMark } from "@/components/projects/project-identity";
 import { Button } from "@/components/ui/button";
 import {
@@ -104,7 +104,7 @@ export function CanvasTitlebarToolbar(p: CanvasTitlebarToolbarProps) {
         <ShortcutTip label={changeBadge ? `Changes (${changeBadge})` : "Changes"}>
           <Button type="button" variant="ghost" size="icon-sm" className="canvas-titlebar-changes relative shrink-0" aria-label={changesLabel} onClick={p.onOpenChanges}>
             <IconGitCompare size={16} />
-            {changeBadge && <span className="absolute -top-1 -right-2 flex min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-[9px] leading-3.5 font-medium text-primary-foreground tabular-nums">{changeBadge}</span>}
+            {changeBadge && <span className="absolute -top-1 -right-2 flex min-w-3.5 items-center justify-center rounded-full bg-brand px-1 text-[9px] leading-3.5 font-medium text-brand-foreground tabular-nums">{changeBadge}</span>}
           </Button>
         </ShortcutTip>
 
@@ -119,12 +119,12 @@ export function CanvasTitlebarToolbar(p: CanvasTitlebarToolbarProps) {
             <ShortcutTip label="Add note" keys="N">{toolButton(false, "Add note (N)", p.onAddNote, <IconNote size={16} />, "add-note")}</ShortcutTip>
           </div>
           {separator}
-          <div data-tauri-drag-region role="group" aria-label="Agents" className="flex shrink-0 items-center rounded-full border border-border/80 p-0.5">
+          <div data-tauri-drag-region role="group" aria-label="Agents" className="flex shrink-0 items-center gap-0.5">
             <ShortcutTip label={wakeLabel}>
               <span tabIndex={p.sleepingCount === 0 ? 0 : undefined} className="inline-flex">
-                <Button type="button" variant="ghost" size="icon-sm" className="relative rounded-full" aria-label={wakeLabel} disabled={p.sleepingCount === 0} onClick={p.onWakeAll}>
+                <Button type="button" variant="ghost" size="icon-sm" className="relative" aria-label={wakeLabel} disabled={p.sleepingCount === 0} onClick={p.onWakeAll}>
                   <IconPlayerPlay size={16} />
-                  {p.sleepingCount > 0 && <span className="absolute -top-0.5 -right-0.5 flex min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-[9px] leading-3.5 font-medium text-primary-foreground tabular-nums">{p.sleepingCount}</span>}
+                  {p.sleepingCount > 0 && <span className="absolute -top-0.5 -right-0.5 flex min-w-3.5 items-center justify-center rounded-full bg-brand px-1 text-[9px] leading-3.5 font-medium text-brand-foreground tabular-nums">{p.sleepingCount}</span>}
                 </Button>
               </span>
             </ShortcutTip>

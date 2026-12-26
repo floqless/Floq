@@ -1,4 +1,4 @@
-import { IconAlarm, IconCalendarEvent, IconChevronDown, IconChevronUp, IconChevronsUp } from "@tabler/icons-react";
+import { IconAlarm, IconCalendarEvent, IconChevronDown, IconChevronUp, IconChevronsUp } from "@/components/icons";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";

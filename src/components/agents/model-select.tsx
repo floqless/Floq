@@ -1,5 +1,5 @@
 import { PROVIDER_THEMES, providerThemeProps } from "@/lib/provider-theme";
-import { IconCheck, IconChevronDown } from "@tabler/icons-react";
+import { IconCheck, IconChevronDown } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import {
     DropdownMenu,
@@ -8,7 +8,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { ModelOption, ProviderId } from "@/lib/runtime/types";
-import { IconAdjustments, IconBolt, IconBrain, IconEye, IconRoute, IconScale, IconSettings, IconSparkles, IconTerminal2 } from "@tabler/icons-react";
+import { IconAdjustments, IconBolt, IconBrain, IconEye, IconRoute, IconScale, IconSettings, IconSparkles, IconTerminal2 } from "@/components/icons";
 
 export interface ModelChoice {
     /** "" means "use the CLI's default" (nothing is sent). */
@@ -110,7 +110,7 @@ export default function ModelSelect({ options, value, onChange, variant = "field
                     // centred layout are tuned for buttons) and styled like SelectTrigger so it matches
                     // the Role select and Title input.
                     <Button
-                        variant="outline"
+                        variant="secondary"
                         material={false}
                         className="h-8 w-full justify-between rounded-lg border-input bg-transparent pr-2 pl-2.5 font-normal text-foreground transition-colors hover:bg-muted/70 active:bg-muted aria-expanded:border-ring dark:focus-visible:border-ring dark:aria-expanded:border-ring aria-expanded:bg-transparent dark:bg-input/30 dark:hover:bg-input/50 dark:active:bg-input/60 dark:aria-expanded:bg-input/30"
                         aria-label={label}

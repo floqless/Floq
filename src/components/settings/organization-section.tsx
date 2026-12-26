@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { IconLogout, IconMailOpened, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconLogout, IconMailOpened, IconPlus, IconTrash } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -34,16 +34,16 @@ export default function OrganizationSection() {
         <SettingsPage title="Organization" description="Organizations belong to your account and follow you to every device. Switch the active one from the organization switcher at the top of the sidebar.">
             {incoming.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="outline" onClick={organizationUi.openInbox}><IconMailOpened aria-hidden="true" />{incoming.length} pending invitation{incoming.length === 1 ? "" : "s"}</Button>
+                    <Button variant="secondary" onClick={organizationUi.openInbox}><IconMailOpened aria-hidden="true" />{incoming.length} pending invitation{incoming.length === 1 ? "" : "s"}</Button>
                 </div>
             )}
 
             {!org ? (
-                <div className="material-content flex flex-col items-start gap-3 rounded-2xl p-5" aria-busy={organizationsLoading}>
+                <div className="material-content flex flex-col items-start gap-3 rounded-xl p-5" aria-busy={organizationsLoading}>
                     <p className="text-sm text-muted-foreground" role="status">
                         {organizationsLoading ? "Loading your organizations…" : organizationsError ? `Could not load organizations: ${organizationsError}` : "You are not in an organization yet. Create one, or accept an invitation."}
                     </p>
-                    {!organizationsLoading && organizationsError && <Button size="sm" variant="outline" onClick={() => void refreshOrganizations()}>Retry</Button>}
+                    {!organizationsLoading && organizationsError && <Button size="sm" variant="secondary" onClick={() => void refreshOrganizations()}>Retry</Button>}
                 </div>
             ) : (
                 <>
@@ -78,7 +78,7 @@ export default function OrganizationSection() {
                                             {otherMembers.map((member) => <SelectItem key={member.id} value={member.id}>{member.name || member.email}</SelectItem>)}
                                         </SelectContent>
                                     </Select>
-                                    <Button variant="outline" disabled={!transferTo} onClick={() => setTransferOpen(true)}>Transfer</Button>
+                                    <Button variant="secondary" disabled={!transferTo} onClick={() => setTransferOpen(true)}>Transfer</Button>
                                 </SettingRow>
                                 <SettingRow label="Delete organization" description="Permanently deletes the organization, its members list and its task boards. This cannot be undone.">
                                     <Button variant="destructive" onClick={() => setDeleteOpen(true)}>Delete organization</Button>
@@ -120,7 +120,7 @@ export default function OrganizationSection() {
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-                <Button variant="outline" onClick={organizationUi.openCreate}><IconPlus aria-hidden="true" />Create organization</Button>
+                <Button variant="secondary" onClick={organizationUi.openCreate}><IconPlus aria-hidden="true" />Create organization</Button>
             </div>
         </SettingsPage>
     );

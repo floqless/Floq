@@ -336,7 +336,7 @@ test("loop guard, repeated limit after a model step, pause and model-only overri
   const state = (swaps: string[], kind: "model" | "account", model?: string): FallbackState => ({ origin: { provider: "codex", model: "gpt-6.3-astra", codexAccountId: "primary" }, current: { kind, ...(model ? { model } : {}) }, scope: { window: "codex", family: null }, resetsAt: null, since: "", swaps, ineffective: [] });
   const loop = chainFixture(["account", "model"], { state: state(recent(4), "account") });
   await loop.service.inspect(loop.started);
-  assert.deepEqual([loop.log, loop.calls.switches], [[], []]);
+  assert.deepEqual([loop.log, loop.calls.switches], [["parent"], []]);
   const again = chainFixture(["model", "claude"], { state: state(recent(1), "model", "gpt-6.2-sol"), ready: ["claude"] });
   await again.service.inspect(again.started);
   assert.deepEqual(again.log, ["switch:claude", "parent"], "a lower model did not help: move on");
@@ -346,6 +346,25 @@ test("loop guard, repeated limit after a model step, pause and model-only overri
   const modelOnly = chainFixture(["account", "claude", "model"], { override: "model", ready: ["claude"] });
   await modelOnly.service.inspect(modelOnly.started);
   assert.deepEqual(modelOnly.log, ["model:gpt-6.1-terra", "parent"]);
+});
+
+test("the loop guard tells the user once and tries again when the oldest switch is an hour old", async () => {
+  const f = fixture();
+  const said: string[] = [];
+  let clock = now;
+  let swaps = Array.from({ length: 4 }, (_, i) => new Date(now - (i + 1) * 10 * 60_000).toISOString());
+  const service = new CodexAccountFallback(Object.assign(f.host, {
+    context: async () => ({ state: { origin: { provider: "codex", model: null, codexAccountId: "primary" }, current: { kind: "account" }, scope: { window: "codex", family: null }, resetsAt: null, since: "", swaps, ineffective: [] } as FallbackState, model: null, override: "default" as const, conversationId: null, title: "t", parentId: null }),
+    exhausted: async (_s: Session, text: string) => { said.push(text); },
+  }), () => clock);
+  await service.inspect(f.started);
+  clock = now + 10 * 60_000;
+  await service.inspect(f.started);
+  assert.deepEqual([f.calls.switches, said.length], [[], 1], "still inside the hour: nothing moves and it is said once");
+  assert.match(said[0]!, /moved 4 times in an hour/);
+  clock = now + 21 * 60_000;
+  await service.inspect(f.started);
+  assert.deepEqual(f.calls.switches, [second], "the oldest switch no longer counts");
 });
 
 test("a Claude agent limited on Codex rotates logins, then takes only the Claude chain's steps after Codex", async () => {

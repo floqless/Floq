@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from "react";
-import { IconLoader2, IconPlayerPauseFilled, IconPlayerPlayFilled } from "@tabler/icons-react";
+import { IconLoader2, IconPlayerPauseFilled, IconPlayerPlayFilled } from "@/components/icons";
 import { formatClock } from "@/lib/audio-playback";
 import "./voice-player.css";
 
@@ -35,7 +35,7 @@ const Bars = memo(function Bars({ peaks, on }: { peaks: readonly number[]; on?: 
 });
 
 /**
- * WhatsApp-style player: play/pause, a waveform you can seek, the time, the speed. While it plays, progress is painted from a
+ * Voice message player: play/pause, a waveform you can seek, the time, the speed. While it plays, progress is painted from a
  * requestAnimationFrame loop straight onto two elements (the clip of the played bars and the transform of the knob): nothing re-renders.
  * The loop stops when playback stops or the page is hidden; with reduced motion the progress moves once a second.
  */

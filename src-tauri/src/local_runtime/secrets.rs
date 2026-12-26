@@ -267,8 +267,11 @@ mod tests {
         let protector = DpapiProtector;
         let clear = b"floq DPAPI round trip";
         let protected = protector.protect(clear).unwrap();
-        assert_ne!(protected, clear);
-        assert_eq!(protector.unprotect(&protected).unwrap(), clear);
+        assert_ne!(protected.as_slice(), clear.as_slice());
+        assert_eq!(
+            protector.unprotect(&protected).unwrap().as_slice(),
+            clear.as_slice()
+        );
         let mut tampered = protected;
         tampered[0] ^= 0x80;
         assert!(protector.unprotect(&tampered).is_err());

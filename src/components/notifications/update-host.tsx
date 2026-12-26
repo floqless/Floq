@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconDownload } from "@tabler/icons-react";
+import { IconDownload } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -60,7 +60,7 @@ export function UpdateHost() {
         </ScrollArea>
         <DialogFooter>
           <Button variant="ghost" onClick={() => void openExternal(releaseNotesUrl(update.version ?? ""))}>Open on GitHub</Button>
-          <Button variant="outline" onClick={() => setOpen(false)}>Later</Button>
+          <Button variant="secondary" onClick={() => setOpen(false)}>Later</Button>
           <Button onClick={() => void installAndRestart()}>Restart now</Button>
         </DialogFooter>
       </DialogContent>

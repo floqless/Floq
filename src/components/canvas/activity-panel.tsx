@@ -1,4 +1,4 @@
-import { IconArrowRight, IconChevronDown, IconFilterOff, IconMessage, IconRoute, IconSend, IconX } from "@tabler/icons-react";
+import { IconArrowRight, IconChevronDown, IconFilterOff, IconMessage, IconRoute, IconSend, IconX } from "@/components/icons";
 import { formatDistanceToNowStrict } from "date-fns";
 import { Button } from "@/components/ui/button";
 import type { AgentMessageEvent } from "./canvas-data";

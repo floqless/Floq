@@ -1,5 +1,5 @@
 import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
-import { IconAlertTriangle, IconPuzzle } from "@tabler/icons-react";
+import { IconAlertTriangle, IconPuzzle } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { useRuntime } from "@/lib/runtime/store";
@@ -11,8 +11,7 @@ import { UI_PLUGINS } from "./index";
 import { loadRemoteUi } from "./remote-ui";
 import { activeContributions, idsToLoad, isActive, type Contributions } from "./registry";
 import type { UiPluginDefinition } from "./sdk";
-import { useInboxSync } from "@/lib/inbox-store";
-import { WHATSAPP_PLUGIN_ID } from "./integrations";
+import { isRetiredPlugin } from "./retired";
 
 interface PluginsValue extends Contributions {
   /** Every plugin the server lists (any status): used by Settings > Plugins. */
@@ -63,7 +62,7 @@ export function PluginsProvider({ children, loaders = UI_PLUGINS }: { children: 
   const refresh = useCallback(async () => {
     if (!client) { setAll([]); return; }
     setLoading(true);
-    try { setAll(await client.listPlugins()); } catch { setAll([]); } finally { setLoading(false); }
+    try { setAll((await client.listPlugins()).filter((p) => !isRetiredPlugin(p.id))); } catch { setAll([]); } finally { setLoading(false); }
   }, [client]);
 
   useEffect(() => { attempted.current.clear(); remoteSha.current.clear(); setLoaded({}); if (signedIn) void refresh(); else setAll([]); }, [signedIn, refresh]);
@@ -90,8 +89,6 @@ export function PluginsProvider({ children, loaders = UI_PLUGINS }: { children: 
   }, [all, loaders, client]);
 
   const value = useMemo<PluginsValue>(() => ({ ...activeContributions(all, loaded), all, loading, ui: loaded, refresh, openSecrets: () => navigate("secrets"), openSettings: () => openSettings("plugins") }), [all, loaded, loading, refresh, navigate, openSettings]);
-  const wahaActive = useMemo(() => all.some((p) => p.id === WHATSAPP_PLUGIN_ID && isActive(p)), [all]);
-  useInboxSync(signedIn ? client : null, wahaActive);
   return <PluginsContext.Provider value={value}>{children}</PluginsContext.Provider>;
 }
 
@@ -152,7 +149,7 @@ export function PluginViewHost({ viewId, visible = true }: { viewId: string | nu
   if (!visible && !active) return null;
   if (!active) return <div className="absolute inset-0 flex p-6"><PluginBoundaryEmpty onOpenSettings={openSettings} loading={loading} /></div>;
   const { Component } = active;
-  // Hidden with visibility (not display:none) so layout and scroll positions (chat lists, open conversation) survive; inert keeps it out of focus and clicks.
+  // Hidden with visibility (not display:none) so layout and scroll positions survive; inert keeps it out of focus and clicks.
   return <div className={visible ? "absolute inset-0" : "invisible absolute inset-0"} inert={!visible} data-plugin-view={viewId ?? undefined}><PluginBoundary key={active.plugin.ui?.sha256 ?? "builtin"} pluginId={active.pluginId}><Component plugin={active.plugin} view={active.decl} /></PluginBoundary></div>;
 }
 
@@ -166,7 +163,7 @@ export function rememberPluginView(visited: readonly string[], viewId: string | 
 }
 
 /**
- * Plugin screens stay mounted (hidden) once visited, so switching back to e.g. WhatsApp shows its last state at once:
+ * Plugin screens stay mounted (hidden) once visited, so switching back shows the last state at once:
  * no refetch, no remount, no reloaded media. Only the current one is visible; the oldest beyond the cap is unmounted.
  */
 export function PluginViewsKeepAlive({ viewId, showing }: { viewId: string | null; showing: boolean }) {
@@ -184,7 +181,7 @@ function PluginBoundaryEmpty({ onOpenSettings, loading }: { onOpenSettings: () =
         <EmptyTitle>{loading ? "Loading plugin…" : "This plugin is not available"}</EmptyTitle>
         <EmptyDescription>{loading ? "One moment." : "It may be turned off. You can manage plugins in Settings."}</EmptyDescription>
       </EmptyHeader>
-      {!loading && <EmptyContent><Button variant="outline" size="sm" onClick={onOpenSettings}>Plugin settings</Button></EmptyContent>}
+      {!loading && <EmptyContent><Button variant="secondary" size="sm" onClick={onOpenSettings}>Plugin settings</Button></EmptyContent>}
     </Empty>
   );
 }
@@ -210,7 +207,7 @@ export class PluginBoundary extends Component<BoundaryProps, BoundaryState> {
             <EmptyTitle>This plugin ran into a problem</EmptyTitle>
             <EmptyDescription>The rest of Floq is unaffected. Try again, or disable the plugin in Settings.</EmptyDescription>
           </EmptyHeader>
-          <EmptyContent><Button variant="outline" size="sm" onClick={() => this.setState({ error: null })}>Retry</Button></EmptyContent>
+          <EmptyContent><Button variant="secondary" size="sm" onClick={() => this.setState({ error: null })}>Retry</Button></EmptyContent>
         </Empty>
       </div>
     );

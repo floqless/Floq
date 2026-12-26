@@ -1,4 +1,4 @@
-import { IconDeviceLaptop, IconMailOpened, IconPlus, IconRefresh, IconSelector, IconServer, IconSettings } from "@tabler/icons-react";
+import { IconDeviceLaptop, IconMailOpened, IconPlus, IconRefresh, IconSelector, IconServer, IconSettings } from "@/components/icons";
 import {
     DropdownMenu,
     DropdownMenuContent,

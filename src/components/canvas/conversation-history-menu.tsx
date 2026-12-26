@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconHistory } from "@tabler/icons-react";
+import { IconHistory } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";

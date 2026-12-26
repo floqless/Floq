@@ -477,7 +477,7 @@ fn same_origin_url(value: &str, origin: &str) -> Result<reqwest::Url, String> {
 
 /// Signed file/artifact download routes with nothing but a `t` query parameter.
 /// Accepts only the runtime's signed download routes: session or project files, the project Artifacts folder and plugin downloads
-/// (`/v1/plugins/<plugin-id>/download?t=…`, e.g. the WhatsApp chat export).
+/// (`/v1/plugins/<plugin-id>/download?t=…`, a file a plugin offers).
 fn valid_download_url(url: &reqwest::Url) -> bool {
     let parts: Vec<&str> = url.path().split('/').collect();
     let id_ok = |id: &str| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
@@ -665,7 +665,7 @@ async fn download_with_picker(window: WebviewWindow, app: tauri::AppHandle, runt
     Ok(Some(target.to_string_lossy().into_owned()))
 }
 
-/// Saves bytes the page already holds (a WhatsApp photo, a generated file) with the OS save dialog, then shows the file in its folder.
+/// Saves bytes the page already holds (a photo, a generated file) with the OS save dialog, then shows the file in its folder.
 /// The body is the raw file (no JSON array of numbers); the suggested name comes in the `x-file-name` header (URI-encoded).
 /// Ok(None) when the user cancelled the dialog.
 #[tauri::command]
@@ -1225,6 +1225,8 @@ pub fn run() {
             local_runtime::local_runtime_remove,
             local_runtime::local_runtime_logs,
             local_runtime::local_runtime_setup_token,
+            local_runtime::owner::local_runtime_session,
+            local_runtime::owner::local_runtime_vault_unlock,
             get_memory_details,
             inspect_dropped_file,
             read_dropped_image,
@@ -1389,15 +1391,15 @@ mod download_url_tests {
         assert!(ok("https://rt.example/v1/sessions/abc-123/artifacts/download?t=tok"));
         assert!(ok("https://rt.example/v1/projects/abc-123/files/download?t=tok"));
         assert!(ok("https://rt.example/v1/projects/abc-123/artifacts/download?t=tok"));
-        assert!(ok("https://rt.example/v1/plugins/waha/download?t=tok"));
+        assert!(ok("https://rt.example/v1/plugins/example/download?t=tok"));
         assert!(ok("https://rt.example/v1/plugins/storage-sense/download?t=tok"));
     }
     #[test]
     fn rejects_bad_plugin_links() {
-        assert!(!ok("https://rt.example/v1/plugins/waha/download"));
-        assert!(!ok("https://rt.example/v1/plugins/Waha/download?t=a"));
-        assert!(!ok("https://rt.example/v1/plugins/waha/export?t=a"));
-        assert!(!ok("https://rt.example/v1/plugins/waha/download?t=a&x=b"));
+        assert!(!ok("https://rt.example/v1/plugins/example/download"));
+        assert!(!ok("https://rt.example/v1/plugins/Example/download?t=a"));
+        assert!(!ok("https://rt.example/v1/plugins/example/export?t=a"));
+        assert!(!ok("https://rt.example/v1/plugins/example/download?t=a&x=b"));
         assert!(!ok("https://rt.example/v1/plugins/../download?t=a"));
     }
     #[test]

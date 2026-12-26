@@ -17,7 +17,7 @@ import { RECRUIT_PROVIDERS, type ProviderId, type SessionSummary } from "./types
 import { parseRecruitSkills } from "./recruitSkills.js";
 import { descendantsOf, uniqueName } from "./subagents.js";
 import { AgentProgress, WATCH_MAX_WAIT_SEC, cleanPercent, cleanProgressMessage, cleanStatus, pushLine } from "./progress.js";
-import { formatDecision } from "./plugins/modelAdvisor.js";
+import { formatDecision } from "./modelRouting/router.js";
 
 /** How a recruit or spawn that just ran is reported: "queued" is not a failure and must not be waited for. */
 function startState(created: SessionSummary): { state: string; note?: string } {
@@ -213,20 +213,23 @@ export class OrchestratorSpawnGuard {
   }
 }
 
-/** Only an orchestrator may recruit. Pure so it can be tested; `sameProject` scopes the orchestrator list to the caller's project. */
+/**
+ * Any lead (an agent the user started that may recruit) or older "orchestrator" session may recruit; several can work in one
+ * project. Pure so it can be tested; `sameProject` scopes the agents named in the refusal to the caller's project.
+ */
 export function assertCanRecruit(me: RecruitRow, all: RecruitRow[], sameProject: (a: RecruitRow, b: RecruitRow) => boolean): void {
-  if (me.role === ORCHESTRATOR_ROLE_ID) return;
-  const orchestrators = all.filter((r) => r.role === ORCHESTRATOR_ROLE_ID && r.id !== me.id && sameProject(me, r));
-  const base = "Only the orchestrator can recruit agents. ";
-  if (!orchestrators.length) {
-    throw new HttpError(403, "not_orchestrator", base + "This project has no orchestrator yet: ask the user to mark one (right-click an agent > Set as orchestrator), then message it with what you need.");
+  if (me.role === ORCHESTRATOR_ROLE_ID || me.lead) return;
+  const leads = all.filter((r) => (r.role === ORCHESTRATOR_ROLE_ID || r.lead) && r.id !== me.id && sameProject(me, r));
+  const base = "You are not allowed to recruit agents with `floq recruit`. ";
+  if (!leads.length) {
+    throw new HttpError(403, "not_orchestrator", base + "No other agent in this project can do it for you either: tell the user what help you need. They can start another agent or, if you are a bot, allow recruiting in the bot's settings.");
   }
-  const first = orchestrators[0];
-  const others = orchestrators.slice(1).map((o) => o.title + " (" + o.id + ")");
+  const first = leads[0];
+  const others = leads.slice(1, 5).map((o) => o.title + " (" + o.id + ")");
   throw new HttpError(
     403,
     "not_orchestrator",
-    base + "Ask " + first.title + " (" + first.id + ") to recruit for you: floq ask " + first.id + ' "Please recruit a <role> agent to <task>"' + (others.length ? ". Other orchestrators: " + others.join(", ") : "") + ".",
+    base + "Ask " + first.title + " (" + first.id + ") to recruit for you: floq ask " + first.id + ' "Please recruit a <role> agent to <task>"' + (others.length ? ". Others who can: " + others.join(", ") : "") + ".",
   );
 }
 
@@ -376,7 +379,7 @@ export class Orchestrator {
   }
 
   private async rows(userId: string) {
-    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.sleep_reason, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, s.invoked_by_session_id, p.name AS project_name, p.organization_id AS org_id FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL", [userId])).rows as Array<{
+    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.sleep_reason, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, s.invoked_by_session_id, p.name AS project_name, p.organization_id AS org_id, b.organization_id AS bot_org_id FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id LEFT JOIN floq_bots b ON b.id = s.bot_id AND b.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL", [userId])).rows as Array<{
       id: string;
       title: string;
       provider: ProviderId;
@@ -393,12 +396,13 @@ export class Orchestrator {
       parent_session_id?: string | null;
       invoked_by_session_id?: string | null;
       org_id?: string | null;
+      bot_org_id?: string | null;
     }>;
-    // Scratch sessions (no project) live in the owner's personal organization.
+    // Scratch sessions (no project) live in their bot's organization, else in the owner's personal one.
     if (rows.some((r) => !r.project_id)) {
       let personal: string | null = null;
       try { personal = (await this.pool.query("SELECT id AS personal_org_id FROM collaboration.organizations WHERE personal_owner_id = $1", [userId])).rows[0]?.personal_org_id ?? null; } catch { /* organizations unavailable: no org boundary */ }
-      for (const r of rows) if (!r.project_id) r.org_id = personal;
+      for (const r of rows) if (!r.project_id) r.org_id = r.bot_org_id ?? personal;
     }
     return rows;
   }

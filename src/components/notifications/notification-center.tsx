@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { IconBell, IconChecks, IconFilter, IconTrash } from "@tabler/icons-react";
+import { IconBell, IconChecks, IconFilter, IconTrash } from "@/components/icons";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,14 +34,14 @@ function NotificationRow({ n, projectName, onOpen }: { n: AppNotification; proje
           <span className="rounded-full border border-border/70 px-1.5 py-px text-[10px] font-medium tracking-wide text-muted-foreground uppercase">{n.category}</span>
           {from && <span className="min-w-0 truncate text-xs text-muted-foreground">{from}</span>}
           {openLabel && (
-            <Button size="xs" variant="outline" className="ml-auto" onClick={() => onOpen(n)}>{openLabel}</Button>
+            <Button size="xs" variant="secondary" className="ml-auto" onClick={() => onOpen(n)}>{openLabel}</Button>
           )}
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-center gap-1 pt-1">
         {unread ? (
           <button type="button" aria-label="Mark as read" title="Mark as read" onClick={() => markRead([n.id])} className="grid size-4 cursor-pointer place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <span data-testid="unread-dot" className="size-2 rounded-full bg-primary" />
+            <span data-testid="unread-dot" className="size-2 rounded-full bg-brand" />
           </button>
         ) : <span className="size-4" />}
         <button type="button" aria-label="Dismiss" title="Dismiss" onClick={() => clear([n.id])} className="grid size-4 cursor-pointer place-items-center rounded text-muted-foreground opacity-0 transition-opacity outline-none group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring">
@@ -140,7 +140,7 @@ export function NotificationCenterPanel({ onNavigate }: { onNavigate?: () => voi
 }
 
 /** Bell with unread badge for the window chrome; opens the Notification Center panel. */
-export function NotificationBell({ className }: { className?: string }) {
+export function NotificationBell({ className, side = "bottom" }: { className?: string; side?: "bottom" | "right" }) {
   const { unread } = useNotifications();
   const [open, setOpen] = useState(false);
   return (
@@ -149,11 +149,11 @@ export function NotificationBell({ className }: { className?: string }) {
         <Button variant="ghost" size="icon-sm" data-testid="notification-bell" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} title="Notifications" className={cn("relative mr-1 shrink-0 text-muted-foreground! transition-colors hover:text-foreground!", className)}>
           <IconBell />
           {unread > 0 && (
-            <span data-testid="notification-badge" className="pointer-events-none absolute -top-0.5 -right-0.5 grid min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] leading-4 font-semibold text-primary-foreground tabular-nums">{unread > 99 ? "99+" : unread}</span>
+            <span data-testid="notification-badge" className="pointer-events-none absolute -top-0.5 -right-0.5 grid min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] leading-4 font-semibold text-brand-foreground tabular-nums">{unread > 99 ? "99+" : unread}</span>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="h-[min(34rem,calc(100dvh-3.5rem))] w-[min(26rem,calc(100vw-1rem))] gap-0 p-2">
+      <PopoverContent side={side} align="end" sideOffset={6} className="h-[min(34rem,calc(100dvh-3.5rem))] w-[min(26rem,calc(100vw-1rem))] gap-0 p-2">
         <NotificationCenterPanel onNavigate={() => setOpen(false)} />
       </PopoverContent>
     </Popover>

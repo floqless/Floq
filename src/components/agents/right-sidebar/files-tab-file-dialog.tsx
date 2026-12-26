@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { IconCheck, IconChevronRight, IconCopy, IconDownload, IconFiles, IconX } from "@tabler/icons-react";
+import { IconCheck, IconChevronRight, IconCopy, IconDownload, IconFiles, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { FloqSurface } from "@/components/ui/floq-surface";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";

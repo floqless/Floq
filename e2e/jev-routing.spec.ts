@@ -39,21 +39,18 @@ test("formatModelDecision mirrors runtime formatting across advice, fallback, ef
 });
 
 for (const theme of ["light", "dark"] as const) {
-  test(`NewAgentDialog shows auto hint when Jev is enabled and toasts decision after recruit (${theme})`, async ({ page }) => {
+  test(`NewAgentDialog has no role choice and toasts the model decision after create (${theme})`, async ({ page }) => {
     await page.goto(`/e2e/harness/jev-routing.html?view=recruit&theme=${theme}&mode=advised&jev=1`);
     const dialog = page.getByRole("dialog");
-    await dialog.locator("#agent-role").click();
-    await page.getByRole("option", { name: /Implementer/ }).click();
-    await expect(dialog.getByTestId("auto-model-hint")).toContainText("Model: Auto, chosen for this role (code-heavy) · Jev routing active.");
+    await expect(dialog.getByRole("button", { name: /^Create/ })).toBeEnabled();
+    await expect(dialog.getByText(/role|orchestrator/i)).toHaveCount(0);
     await dialog.getByRole("button", { name: /^Create/ }).click();
     await expect(page.getByText("Auto → claude-sonnet-4-5 · strong · effort high (jev-router 0.87)")).toBeVisible();
     const inputs = await page.evaluate(() => (window as unknown as { __createdInputs: Array<{ model?: string; role?: string }> }).__createdInputs);
-    expect(inputs[0]).toMatchObject({ role: "implementer", model: "auto" });
+    expect(inputs[0]).not.toHaveProperty("role");
 
     // Timeout / role-default fallback case
     await page.goto(`/e2e/harness/jev-routing.html?view=recruit&theme=${theme}&mode=timeout&jev=1`);
-    await page.getByRole("dialog").locator("#agent-role").click();
-    await page.getByRole("option", { name: /Implementer/ }).click();
     await page.getByRole("dialog").getByRole("button", { name: /^Create/ }).click();
     await expect(page.getByText("Auto → sonnet (role default; jev-router timeout)")).toBeVisible();
   });
@@ -88,80 +85,37 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByTestId("titlebar").getByTestId("model-decision")).toContainText(advisedText);
   });
 
-  test(`Settings > Plugins shows one-time privacy notice when turning jev-router on (${theme})`, async ({ page }) => {
-    await page.goto(`/e2e/harness/jev-routing.html?view=plugins&theme=${theme}&install=1`);
-    await page.evaluate(() => localStorage.removeItem("floq:jev-router-privacy-ack"));
+  test(`Settings > Model routing says what leaves the computer, saves changes and never shows a key (${theme})`, async ({ page }) => {
+    await page.goto(`/e2e/harness/jev-routing.html?view=settings&theme=${theme}`);
+    const calls = () => page.evaluate(() => (window as unknown as { __calls: Array<{ name: string; args: unknown }> }).__calls);
+    const enabled = page.getByRole("switch", { name: "Pick models with Jev" });
+    await expect(enabled).not.toBeChecked();
+    await expect(enabled).toHaveAccessibleDescription(/its role and up to 4 KB of its task leave your computer.*outside the EU/);
 
-    const row = page.locator('[data-plugin="jev-router"]');
-    const userSwitch = row.getByRole("switch", { name: "Use Jev model routing" });
-    await expect(userSwitch).not.toBeChecked();
+    await enabled.click();
+    await expect(enabled).toBeChecked();
+    await page.getByRole("switch", { name: "Also send the role" }).click();
+    await expect(enabled).not.toHaveAccessibleDescription(/its role and/);
 
-    // First toggle ON -> shows privacy notice; cancelling leaves switch OFF and does not call setPluginEnabled
-    await userSwitch.click();
-    const notice = page.locator('[data-slot="jev-privacy-dialog"]');
-    await expect(notice).toBeVisible();
-    await expect(notice).toContainText("Recruit task text (up to 4 KB, scrubbed) is sent to OpenRouter/TypeSafe to choose a model.");
-    await expect(notice).toContainText("no EU in-region routing");
-    await notice.getByRole("button", { name: "Cancel" }).click();
-    await expect(notice).toBeHidden();
-    await expect(userSwitch).not.toBeChecked();
-    expect(await page.evaluate(() => (window as unknown as { __calls: unknown[] }).__calls)).toEqual([]);
+    await page.getByRole("button", { name: "Add key for TypeSafe" }).click();
+    await page.getByLabel("TypeSafe API key").fill("fixture-key");
+    await page.getByRole("button", { name: "Save key" }).click();
+    await expect(page.getByRole("button", { name: "Replace for TypeSafe" })).toBeVisible();
+    await expect(page.getByText("fixture-key")).toHaveCount(0);
+    await page.getByRole("button", { name: "Remove the key for TypeSafe" }).click();
+    await expect(page.getByRole("button", { name: "Add key for TypeSafe" })).toBeVisible();
 
-    // Second toggle ON -> confirm turns it ON and persists acknowledgment
-    await userSwitch.click();
-    await expect(notice).toBeVisible();
-    await notice.locator('[data-slot="jev-privacy-confirm"]').click();
-    await expect(notice).toBeHidden();
-    await expect(userSwitch).toBeChecked();
-    expect(await page.evaluate(() => localStorage.getItem("floq:jev-router-privacy-ack"))).toBe("1");
-
-    // Toggle OFF then back ON -> no re-prompt
-    await userSwitch.click();
-    await expect(userSwitch).not.toBeChecked();
-    await userSwitch.click();
-    await expect(notice).toHaveCount(0);
-    await expect(userSwitch).toBeChecked();
-
-    const calls = await page.evaluate(() => (window as unknown as { __calls: Array<{ name: string; args: unknown }> }).__calls);
-    expect(calls).toEqual([
-      { name: "setPluginEnabled", args: { id: "jev-router", enabled: true, level: "user" } },
-      { name: "setPluginEnabled", args: { id: "jev-router", enabled: false, level: "user" } },
-      { name: "setPluginEnabled", args: { id: "jev-router", enabled: true, level: "user" } },
+    expect(await calls()).toEqual([
+      { name: "setModelRouting", args: { enabled: true } },
+      { name: "setModelRouting", args: { sendRole: false } },
+      { name: "setModelRouting", args: { keys: { JEV_API_KEY: "set" } } },
+      { name: "setModelRouting", args: { keys: { JEV_API_KEY: null } } },
     ]);
   });
 }
 
-test("Settings > Plugins admin install toggle also prompts once when unacknowledged", async ({ page }) => {
-  await page.goto("/e2e/harness/jev-routing.html?view=plugins&install=0&admin=1");
-  await page.evaluate(() => localStorage.removeItem("floq:jev-router-privacy-ack"));
-
-  const row = page.locator('[data-plugin="jev-router"]');
-  const installSwitch = row.getByRole("switch", { name: /(Enable|Disable) Jev model routing for this runtime/ });
-  await expect(installSwitch).not.toBeChecked();
-
-  await installSwitch.click();
-  const notice = page.locator('[data-slot="jev-privacy-dialog"]');
-  await expect(notice).toBeVisible();
-  await notice.getByRole("button", { name: "Cancel" }).click();
-  await expect(installSwitch).not.toBeChecked();
-
-  await installSwitch.click();
-  await notice.locator('[data-slot="jev-privacy-confirm"]').click();
-  await expect(installSwitch).toBeChecked();
-
-  // Subsequent "On for me" toggle does not re-prompt
-  const userSwitch = row.getByRole("switch", { name: "Use Jev model routing" });
-  await userSwitch.click();
-  await expect(notice).toHaveCount(0);
-  await expect(userSwitch).toBeChecked();
-});
-
-test("NewAgentDialog does not crash when PluginsProvider is absent (roles harness)", async ({ page }) => {
-  await page.goto("/e2e/harness/roles.html");
-  const dialog = page.getByRole("dialog");
-  await dialog.locator("#agent-role").click();
-  await page.getByRole("option", { name: /Reviewer/ }).click();
-  await expect(dialog.getByTestId("auto-model-hint")).toContainText("Model: Auto, chosen for this role (balanced).");
-  await dialog.getByRole("button", { name: /^Create/ }).click();
-  await expect.poll(() => page.title()).toBe("created:reviewer");
+test("Settings > Model routing cannot be turned on without a key", async ({ page }) => {
+  await page.goto("/e2e/harness/jev-routing.html?view=settings&key=0");
+  await expect(page.getByRole("switch", { name: "Pick models with Jev" })).toBeDisabled();
+  await expect(page.getByText("Add an API key below to use it.")).toBeVisible();
 });

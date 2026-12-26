@@ -49,7 +49,7 @@ export function AutoApproveNotice() {
                     </DialogDescription>
                 </DialogHeader>
                 <DialogFooter>
-                    <Button variant="outline" onClick={() => dismiss(true)}>Turn it off in Permissions</Button>
+                    <Button variant="secondary" onClick={() => dismiss(true)}>Turn it off in Permissions</Button>
                     <Button autoFocus onClick={() => dismiss(false)}>Got it</Button>
                 </DialogFooter>
             </DialogContent>

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { IconHistory, IconPlugConnected } from "@tabler/icons-react";
+import { IconHistory, IconPlugConnected } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

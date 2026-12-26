@@ -1,6 +1,6 @@
 #!/bin/sh
-# boot.sh IMAGE: export the wsl stage image, import the archive as `wsl --import` would see it, boot it with systemd in a
-# privileged container and check it. Used by .github/workflows/wsl-rootfs.yml; needs Docker.
+# boot.sh IMAGE [ARCHIVE]: export the wsl stage image (or take the ARCHIVE already exported from it), import the archive as `wsl --import` would see it, boot it with systemd in a
+# privileged container and check it. Used by .github/workflows/build-windows.yml; needs Docker.
 # Every check runs even after one failed (each CI run is expensive); diagnostics and sizes are always printed.
 set -eu
 image=$1
@@ -34,8 +34,9 @@ wait_for() {
 inside() { docker exec "$name" "$@"; }
 
 # Nothing can be checked without the archive and the container, so these abort.
-FLOQ_GZIP_LEVEL=1 sh "$here/../export-rootfs.sh" "$image" "$work/rootfs.tar.gz"
-docker import "$work/rootfs.tar.gz" floq-wsl-rootfs >/dev/null
+archive=${2:-$work/rootfs.tar.gz}
+[ -n "${2:-}" ] || FLOQ_GZIP_LEVEL=1 sh "$here/../export-rootfs.sh" "$image" "$archive"
+docker import "$archive" floq-wsl-rootfs >/dev/null
 rm -f "$work/rootfs.tar.gz"
 echo "PASS: archive exported, verified and imported"
 

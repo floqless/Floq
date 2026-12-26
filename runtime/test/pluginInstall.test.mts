@@ -9,6 +9,7 @@ import { PluginInstaller } from "../dist/plugins/installer.js";
 import { CatalogClient, PACKAGE_PATH_PREFIX } from "../dist/plugins/catalog.js";
 import { loadInstalledPackages, packageDir } from "../dist/plugins/installed.js";
 import { sha256Hex } from "../dist/plugins/package.js";
+import { RETIRED_PLUGIN_IDS } from "../dist/plugins/retired.js";
 import { definePlugin } from "../dist/plugins/sdk.js";
 import { forbidden } from "../dist/errors.js";
 import { fakePool, closeAll } from "./fixtures/plugins/pgPool.mts";
@@ -283,4 +284,37 @@ test("reserved route words cannot be plugin ids, and agents have no install path
   for (const id of ["catalog", "install"]) assert.throws(() => parseManifest({ ...echoManifest({ id }) }), /reserved/);
   const src = readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
   assert.ok(!/plugins\/install|installer/i.test(src.slice(src.indexOf("/internal/")).split("switch (path)")[0]), "no /internal route reaches the installer");
+});
+
+test("retired ids: a stored package is neither loaded nor listed and stays where it is; nothing can be installed under them", async () => {
+  for (const id of RETIRED_PLUGIN_IDS) {
+    const old = build({ id, version: "1.0.0" });
+    const t = await setup([old, build({ version: "1.0.0" })]);
+    assert.deepEqual((await t.call("admin", "GET", "/v1/plugins/catalog")).body.plugins.map((p: any) => p.id), ["echo2"], id);
+    await assert.rejects(t.install(id), (e: any) => e.status === 409, id);
+    await t.db.query("INSERT INTO floq_plugin_packages (id, version, sha256, manifest, runtime, ui, skills, installed_by) VALUES ($1,$2,$3,$4::jsonb,$5,$6,'{}'::jsonb,$7)",
+      [id, "1.0.0", old.sha256, JSON.stringify(echoManifest({ id, version: "1.0.0" })), "throw new Error('imported');", null, "admin"]);
+    const next = t.mkHost();
+    assert.deepEqual(await loadInstalledPackages(t.pool as never, next, t.pluginDir, sha256Hex), { loaded: [], broken: [] }, id);
+    await next.load();
+    assert.ok(!(await next.list("admin")).some((p) => p.id === id), id);
+    assert.equal(await countRows(t.db), 1, id);
+    assert.ok(!existsSync(join(t.pluginDir, id)), id);
+    assert.throws(() => next.addInstalled(definePlugin({ manifest: echoManifest({ id }) })), (e: any) => e.status === 409, id);
+    assert.deepEqual((await t.call("admin", "GET", "/v1/plugins/updates")).body, { updates: [], deprecated: [] }, id);
+  }
+});
+
+test("a package whose id became a built-in is superseded: the package goes, the on/off state and settings stay", async () => {
+  const t = await setup();
+  await t.install();
+  await t.call("admin", "POST", "/v1/plugins/echo2/enable");
+  await t.host.stopAll();
+  const host = new PluginHost(t.pool as never, { plugins: [definePlugin({ manifest: echoManifest({ id: "echo2", version: "2.0.0", contributes: { routes: true, migrations: false } }) })], encryptionKey: Buffer.alloc(32, 9), sink: () => undefined, retryDelaysMs: [0, 0] });
+  assert.deepEqual(await loadInstalledPackages(t.pool as never, host, t.pluginDir, sha256Hex), { loaded: [], broken: [], superseded: ["echo2"] });
+  assert.equal(await countRows(t.db), 0);
+  assert.ok(!existsSync(join(t.pluginDir, "echo2")));
+  await host.load();
+  assert.equal(host.statusOf("echo2"), "enabled");
+  assert.ok(host.isBuiltin("echo2"));
 });

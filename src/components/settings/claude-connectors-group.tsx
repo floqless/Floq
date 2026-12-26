@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { IconExternalLink } from "@tabler/icons-react";
+import { IconExternalLink } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -67,7 +67,7 @@ export default function ClaudeConnectorsRows({ enabled, onToggle }: { enabled: b
                 ))}
                 {needsSignIn && (
                     <div>
-                        <Button size="sm" variant="outline" onClick={() => setSignIn(true)}>
+                        <Button size="sm" variant="secondary" onClick={() => setSignIn(true)}>
                             Sign in to Claude
                         </Button>
                     </div>

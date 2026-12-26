@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { IconTrash } from "@tabler/icons-react";
+import { IconTrash } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,7 +51,7 @@ function CredentialRow({ row, editing, draft, saving, error, onDraft, onEdit, on
                 <span className="text-muted-foreground">{row.required ? "Required" : "Optional"}</span>
                 {row.editable && !editing && (
                     <span className="ml-auto flex items-center gap-1">
-                        <Button variant="outline" size="xs" onClick={onEdit}>{row.present ? "Replace" : "Set"}</Button>
+                        <Button variant="secondary" size="xs" onClick={onEdit}>{row.present ? "Replace" : "Set"}</Button>
                         {row.present && <Button variant="ghost" size="xs" onClick={onRemove}>Remove</Button>}
                     </span>
                 )}
@@ -160,7 +160,7 @@ export function PluginCredentials({ plugin, isAdmin, api, onChanged, initialRows
 export function MigrationNotice({ items, onDismiss }: { items: { pluginName: string; name: string }[]; onDismiss: () => void }) {
     if (!items.length) return null;
     return (
-        <div role="status" data-slot="plugin-migration-notice" className="flex items-start justify-between gap-3 rounded-xl border border-border bg-muted/40 p-3 text-xs">
+        <div role="status" data-slot="plugin-migration-notice" className="flex items-start justify-between gap-3 rounded-xl bg-panel p-3 text-xs">
             <div className="min-w-0 space-y-1">
                 <div className="font-medium">Credentials migrated from Secrets</div>
                 <ul className="space-y-0.5 text-muted-foreground">
@@ -176,7 +176,7 @@ export function MigrationNotice({ items, onDismiss }: { items: { pluginName: str
 export function MovedSecretsNotice({ items, onDismiss }: { items: { pluginName: string; name: string; keptInVault: boolean }[]; onDismiss: () => void }) {
     if (!items.length) return null;
     return (
-        <div role="status" data-slot="secrets-moved-notice" className="flex items-start justify-between gap-3 rounded-xl border border-border bg-muted/40 p-3 text-xs">
+        <div role="status" data-slot="secrets-moved-notice" className="flex items-start justify-between gap-3 rounded-xl bg-panel p-3 text-xs">
             <ul className="min-w-0 space-y-1">
                 {items.map((i) => (
                     <li key={i.pluginName + i.name}>

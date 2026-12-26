@@ -1,36 +1,48 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { IconArrowLeft, IconArrowRight, IconExternalLink, IconRefresh } from "@tabler/icons-react";
+import { IconArrowLeft, IconArrowRight, IconExternalLink, IconRefresh } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { openExternal } from "@/lib/open-external";
-import { RuntimeClient } from "@/lib/runtime/client";
+import { RuntimeClient, normalizeBaseUrl } from "@/lib/runtime/client";
+import { useRuntime } from "@/lib/runtime/store";
 import {
   DOCKER_INSTALL_URL,
   LOCAL_RUNTIME_URL,
+  MAX_OWNER_NAME,
   appendProgressLines,
   deriveLocalRuntimePhase,
   getLocalRuntimeSetupToken,
   getLocalRuntimeStatus,
   listenLocalRuntimeProgress,
   loadPendingSetupEmail,
-  normalizeAdminEmail,
+  openLocalRuntimeSession,
   pullLocalRuntime,
   resolveLocalRuntimeAuthStep,
   savePendingSetupEmail,
+  setOpensLocalRuntime,
   startLocalRuntime,
+  validateMemoryUrl,
   type LocalRuntimeAuthResolution,
   type LocalRuntimeStatus,
 } from "@/lib/local-runtime";
+import { AuthActions } from "./auth-actions";
+import MemoryStoreFields, { type LocalSetupValues } from "./memory-store-fields";
 
-const adminEmailSchema = z.object({
-  adminEmail: z.string().trim().min(1, "Enter the administrator email").email("Enter a valid email"),
-});
-type AdminEmailValues = z.infer<typeof adminEmailSchema>;
+const setupSchema = z
+  .object({
+    name: z.string().trim().max(MAX_OWNER_NAME, `Use ${MAX_OWNER_NAME} characters or fewer`),
+    memoryKind: z.enum(["dragonfly", "external", "off"]),
+    memoryUrl: z.string(),
+  })
+  .superRefine((values, ctx) => {
+    const message = values.memoryKind === "external" ? validateMemoryUrl(values.memoryUrl) : null;
+    if (message) ctx.addIssue({ code: "custom", path: ["memoryUrl"], message });
+  });
 
 export type LocalOnboardingStage = "checking" | "missing_docker" | "needs_install" | "pulling" | "starting" | "error";
 
@@ -52,16 +64,18 @@ export default function LocalRuntimeOnboarding({
   onReady: (resolution: LocalRuntimeAuthResolution) => void;
   onStageChange?: (stage: LocalOnboardingStage) => void;
 }) {
+  const { openWithSession } = useRuntime();
   const [stage, setStage] = useState<LocalOnboardingStage>("checking");
   const [status, setStatus] = useState<LocalRuntimeStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progressLines, setProgressLines] = useState<string[]>([]);
   const mountedRef = useRef(true);
+  const formId = useId();
   const runIdRef = useRef(0);
 
-  const form = useForm<AdminEmailValues>({
-    resolver: zodResolver(adminEmailSchema),
-    defaultValues: { adminEmail: loadPendingSetupEmail() },
+  const form = useForm<LocalSetupValues>({
+    resolver: zodResolver(setupSchema),
+    defaultValues: { name: "", memoryKind: "dragonfly", memoryUrl: "" },
   });
 
   const updateStage = useCallback(
@@ -81,8 +95,16 @@ export default function LocalRuntimeOnboarding({
   }, []);
 
   const finishHealthy = useCallback(
-    async (healthyStatus: LocalRuntimeStatus, candidateEmail: string | undefined, runId: number) => {
-      const email = candidateEmail ? normalizeAdminEmail(candidateEmail) : loadPendingSetupEmail();
+    async (healthyStatus: LocalRuntimeStatus, runId: number) => {
+      const session = await openLocalRuntimeSession();
+      if (!mountedRef.current || runIdRef.current !== runId) return;
+      if (session) {
+        openWithSession({ baseUrl: normalizeBaseUrl(healthyStatus.url || LOCAL_RUNTIME_URL), ...session });
+        return;
+      }
+      // Set up with an email by an older version: that account keeps its password.
+      setOpensLocalRuntime(false);
+      const email = loadPendingSetupEmail();
       const resolution = await resolveLocalRuntimeAuthStep({
         status: healthyStatus,
         email,
@@ -99,18 +121,18 @@ export default function LocalRuntimeOnboarding({
       }
       onReady(resolution);
     },
-    [onReady],
+    [onReady, openWithSession],
   );
 
   const waitForHealthy = useCallback(
-    async (candidateEmail: string | undefined, runId: number) => {
+    async (runId: number) => {
       const deadline = Date.now() + HEALTH_TIMEOUT_MS;
       while (mountedRef.current && runIdRef.current === runId) {
         const nextStatus = await getLocalRuntimeStatus();
         if (!mountedRef.current || runIdRef.current !== runId) return;
         setStatus(nextStatus);
         if (nextStatus.installed && nextStatus.running && nextStatus.healthy) {
-          await finishHealthy(nextStatus, candidateEmail, runId);
+          await finishHealthy(nextStatus, runId);
           return;
         }
         if (Date.now() >= deadline) {
@@ -141,7 +163,7 @@ export default function LocalRuntimeOnboarding({
         return;
       }
       if (phase === "healthy") {
-        await finishHealthy(current, undefined, runId);
+        await finishHealthy(current, runId);
         return;
       }
       updateStage("starting");
@@ -154,7 +176,7 @@ export default function LocalRuntimeOnboarding({
         await startLocalRuntime();
         if (!mountedRef.current || runIdRef.current !== runId) return;
       }
-      await waitForHealthy(undefined, runId);
+      await waitForHealthy(runId);
     } catch (e) {
       if (!mountedRef.current || runIdRef.current !== runId) return;
       setError(messageOf(e));
@@ -168,10 +190,10 @@ export default function LocalRuntimeOnboarding({
     void inspectAndProceed();
   }, [inspectAndProceed]);
 
-  async function onPullSubmit(values: AdminEmailValues) {
+  async function onPullSubmit(values: LocalSetupValues) {
     const runId = ++runIdRef.current;
-    const email = normalizeAdminEmail(values.adminEmail);
-    savePendingSetupEmail(email);
+    // An interrupted setup continues here the next time Floq starts.
+    setOpensLocalRuntime(true);
     setError(null);
     setProgressLines([]);
     updateStage("pulling");
@@ -183,7 +205,10 @@ export default function LocalRuntimeOnboarding({
           setProgressLines((prev) => appendProgressLines(prev, line));
         }
       });
-      await pullLocalRuntime(email);
+      await pullLocalRuntime(
+        values.name,
+        values.memoryKind === "external" ? { kind: "external", url: values.memoryUrl.trim() } : { kind: values.memoryKind },
+      );
       if (!mountedRef.current || runIdRef.current !== runId) return;
 
       const afterPull = await getLocalRuntimeStatus();
@@ -191,7 +216,7 @@ export default function LocalRuntimeOnboarding({
       setStatus(afterPull);
 
       if (afterPull.installed && afterPull.running && afterPull.healthy) {
-        await finishHealthy(afterPull, email, runId);
+        await finishHealthy(afterPull, runId);
         return;
       }
 
@@ -200,11 +225,15 @@ export default function LocalRuntimeOnboarding({
         await startLocalRuntime();
         if (!mountedRef.current || runIdRef.current !== runId) return;
       }
-      await waitForHealthy(email, runId);
+      await waitForHealthy(runId);
     } catch (e) {
       if (!mountedRef.current || runIdRef.current !== runId) return;
+      // Refused before anything was set up (for example the database address): stay on the form, next to what to fix.
+      const installed = await getLocalRuntimeStatus().then((s) => s.installed, () => true);
+      if (!mountedRef.current || runIdRef.current !== runId) return;
+      if (!installed) setOpensLocalRuntime(false);
       setError(messageOf(e));
-      updateStage("error");
+      updateStage(installed ? "error" : "needs_install");
     } finally {
       unlisten?.();
     }
@@ -217,14 +246,16 @@ export default function LocalRuntimeOnboarding({
   if (stage === "checking") {
     return (
       <div className="flex flex-col gap-4" role="status" aria-live="polite">
-        <div className="flex items-center gap-2.5 rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
+        <div className="flex items-center gap-2.5 rounded-xl bg-panel px-4 py-3 text-sm text-muted-foreground">
           <Spinner />
           <span>Checking Docker and local runtime…</span>
         </div>
-        <Button type="button" variant="ghost" onClick={onBack}>
-          <IconArrowLeft aria-hidden="true" className="size-4" />
-          Back
-        </Button>
+        <AuthActions>
+          <Button type="button" size="lg" variant="secondary" onClick={onBack}>
+            <IconArrowLeft aria-hidden="true" className="size-4" />
+            Back
+          </Button>
+        </AuthActions>
       </div>
     );
   }
@@ -232,29 +263,29 @@ export default function LocalRuntimeOnboarding({
   if (stage === "missing_docker") {
     return (
       <div className="flex flex-col gap-4">
-        <div className="space-y-1.5 rounded-xl border border-border bg-muted/30 p-4 text-sm">
+        <div className="space-y-1.5 rounded-xl bg-panel p-4 text-sm">
           <p className="font-medium text-foreground">Docker is not available</p>
           <p className="text-xs leading-relaxed text-muted-foreground">
             Running Floq on this computer requires Docker Desktop or Docker Engine running locally. Install Docker, start it, and check again.
           </p>
         </div>
-        <div className="flex flex-col gap-2">
+        <AuthActions>
           <Button type="button" size="lg" className="w-full" onClick={() => void openExternal(DOCKER_INSTALL_URL)}>
             Install Docker
-            <IconExternalLink aria-hidden="true" className="ml-auto size-4" />
+            <IconExternalLink aria-hidden="true" className="size-4" />
           </Button>
-          <Button type="button" variant="outline" onClick={() => void inspectAndProceed()}>
+          <Button type="button" variant="secondary" onClick={() => void inspectAndProceed()}>
             <IconRefresh aria-hidden="true" className="size-4" />
             Check again
           </Button>
           <Button type="button" variant="ghost" onClick={onConnectRemote}>
             Connect to a server instead
           </Button>
-          <Button type="button" variant="ghost" onClick={onBack}>
+          <Button type="button" size="lg" variant="secondary" onClick={onBack}>
             <IconArrowLeft aria-hidden="true" className="size-4" />
             Back
           </Button>
-        </div>
+        </AuthActions>
       </div>
     );
   }
@@ -262,37 +293,40 @@ export default function LocalRuntimeOnboarding({
   if (stage === "needs_install") {
     return (
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onPullSubmit)} noValidate className="flex flex-col gap-4">
+        <form id={formId} onSubmit={form.handleSubmit(onPullSubmit)} noValidate className="flex flex-col gap-4">
           <p className="text-xs text-muted-foreground">{engineInfo}</p>
           <FormField
             control={form.control}
-            name="adminEmail"
+            name="name"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Administrator email</FormLabel>
+                <FormLabel>Your name (optional)</FormLabel>
                 <FormControl>
-                  <Input type="email" autoComplete="email" placeholder="you@example.com" autoFocus {...field} />
+                  <Input autoComplete="given-name" autoFocus {...field} />
                 </FormControl>
                 <FormDescription>
-                  Sets the initial administrator account for your local runtime (FLOQ_BOOTSTRAP_ADMIN_EMAIL).
+                  No email or password needed. You can change your name later in Settings.
                 </FormDescription>
                 <FormMessage />
               </FormItem>
             )}
           />
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          <Button type="submit" size="lg" className="auth-submit w-full" shimmer disabled={form.formState.isSubmitting}>
-            Download and start
-            <IconArrowRight aria-hidden="true" className="ml-auto size-4" />
-          </Button>
-          <Button type="button" variant="ghost" onClick={onBack}>
-            <IconArrowLeft aria-hidden="true" className="size-4" />
-            Back
-          </Button>
+          <MemoryStoreFields form={form} />
+          <AuthActions>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="button" size="lg" variant="secondary" onClick={onBack}>
+              <IconArrowLeft aria-hidden="true" className="size-4" />
+              Back
+            </Button>
+            <Button type="submit" form={formId} size="lg" className="auth-submit" disabled={form.formState.isSubmitting}>
+              Download and start
+              <IconArrowRight aria-hidden="true" className="size-4" />
+            </Button>
+          </AuthActions>
         </form>
       </Form>
     );
@@ -308,29 +342,32 @@ export default function LocalRuntimeOnboarding({
 
     return (
       <div className="flex flex-col gap-4">
-        <div role="status" aria-live="polite" className="flex items-center gap-2.5 rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm text-foreground">
+        <div role="status" aria-live="polite" className="flex items-center gap-2.5 rounded-xl bg-panel px-4 py-3 text-sm text-foreground">
           <Spinner />
           <span>{label}</span>
         </div>
         {progressLines.length > 0 && (
           <pre
             aria-label="Local runtime progress"
-            className="max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/20 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
+            className="max-h-40 overflow-y-auto rounded-xl bg-panel p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
           >
             {progressLines.join("\n")}
           </pre>
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => {
-            runIdRef.current++;
-            onBack();
-          }}
-        >
-          <IconArrowLeft aria-hidden="true" className="size-4" />
-          Back
-        </Button>
+        <AuthActions>
+          <Button
+            type="button"
+            size="lg"
+            variant="secondary"
+            onClick={() => {
+              runIdRef.current++;
+              onBack();
+            }}
+          >
+            <IconArrowLeft aria-hidden="true" className="size-4" />
+            Back
+          </Button>
+        </AuthActions>
       </div>
     );
   }
@@ -344,24 +381,24 @@ export default function LocalRuntimeOnboarding({
       {progressLines.length > 0 && (
         <pre
           aria-label="Local runtime progress"
-          className="max-h-36 overflow-y-auto rounded-xl border border-border bg-muted/20 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
+          className="max-h-36 overflow-y-auto rounded-xl bg-panel p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
         >
           {progressLines.join("\n")}
         </pre>
       )}
-      <div className="flex flex-col gap-2">
+      <AuthActions>
         <Button type="button" onClick={() => void inspectAndProceed()}>
           <IconRefresh aria-hidden="true" className="size-4" />
           Retry
         </Button>
-        <Button type="button" variant="outline" onClick={onConnectRemote}>
+        <Button type="button" variant="secondary" onClick={onConnectRemote}>
           Connect to a server instead
         </Button>
-        <Button type="button" variant="ghost" onClick={onBack}>
+        <Button type="button" size="lg" variant="secondary" onClick={onBack}>
           <IconArrowLeft aria-hidden="true" className="size-4" />
           Back
         </Button>
-      </div>
+      </AuthActions>
     </div>
   );
 }

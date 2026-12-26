@@ -1,5 +1,5 @@
 import { cn } from "cn"
-import { IconLoader } from "@tabler/icons-react"
+import { IconLoader } from "@/components/icons"
 
 function Spinner({ className, ...props }: React.ComponentProps<"svg">) {
   return (

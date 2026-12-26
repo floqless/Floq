@@ -25,7 +25,7 @@ Manifests are plain objects (the example keeps its manifest inline in `index.ts`
 | `name`, `description`, `version` | Display text; `version` is semver. |
 | `apiVersion` | Must be `1`. The host refuses other majors. |
 | `tier` | Must be `"core"`. |
-| `scope` | `"user"`: each user switches it on and configures it. `"install"`: one admin-wide configuration (for example WAHA). |
+| `scope` | `"user"`: each user switches it on and configures it. `"install"`: one admin-wide configuration (for example one shared account). |
 | `icon` | A Tabler icon name registered in `src/plugins/icons.ts` (add one there if needed; unknown names fall back to a plug). |
 | `secrets[]` | `{ name, description?, required? }`. `name` must match `^[A-Z][A-Z0-9_]{0,63}$`. A plugin can only read secrets it declares. They live in the plugin credential store, never in the user's vault (see [Credentials](#credentials-plugin-secrets)). |
 | `network.allow[]` | Hosts `ctx.fetch` may reach: exact (`api.example.com`) or `*.suffix` with at least two labels after `*.`. No IP addresses. HTTPS only. |
@@ -37,7 +37,7 @@ Manifests are plain objects (the example keeps its manifest inline in `index.ts`
 | `contributes.internalRoutes` | `true` lets agents call the plugin (`floq plugin call`). |
 | `contributes.webhooks[]` | Hook names exposed unauthenticated at `/v1/plugins/<id>/hooks/<name>/<installToken>`. |
 | `contributes.mcpServers[]` | `{ name, type, command/args/env \| url/headers }`. Installed per user as `plugin-<id>-<name>`. **A server that carries a secret (`envSecrets`, `headerSecrets`) is rejected** with "plugin secrets cannot be passed into the agent sandbox": an MCP server runs inside the agent's sandbox, so a value handed to it is a value the agent can read. A runtime MCP gateway that keeps the value server-side is a planned follow-up. |
-| `contributes.skills[]` | Folder names under `<plugin dir>/skills/<name>/` (a `SKILL.md` plus text files). They are listed read-only in the bundled scope with a `plugin:<id>` origin, and **copied into the agent home** (global scope, Claude and Codex) of each user the plugin is on for, so agents can load them. Disabling removes the copies. `runtime/scripts/copy-plugin-assets.mjs` (part of `npm run build`) copies the folders next to the compiled plugin. |
+| `contributes.skills[]` | Folder names under `<plugin dir>/skills/<name>/` (a `SKILL.md` plus text files). They are listed read-only in the bundled scope with a `plugin:<id>` origin, and **copied into the agent home** (global scope, Claude and Codex) of each user the plugin is on for, so agents can load them. Disabling removes the copies. For a compiled-in plugin, `npm run build` copies only code and JSON: its skill folders have to be copied next to `dist/plugins/<id>/` as well (no built-in ships one today). |
 | `contributes.attention` | `true` unlocks `ctx.attention` (install-scoped plugins only): see pending decisions and approvals of the install owner and answer them. See [Attention](#attention-ctxattention). |
 | `contributes.migrations` | `true` if the plugin owns a database schema. |
 | `contributes.settingsPanel` | `true` if the UI half supplies a custom panel below the generic form. |
@@ -102,7 +102,7 @@ Plugin credentials are **not vault secrets.** They have their own table (`plugin
 
 ### Attention (`ctx.attention`)
 
-For plugins that relay the owner's questions to another channel (WhatsApp, a pager). Requires `contributes.attention: true` and `scope: "install"`; the user is always the install owner (`installOwner()`), never an argument.
+For plugins that relay the owner's questions to another channel (a chat app, a pager). Requires `contributes.attention: true` and `scope: "install"`; the user is always the install owner (`installOwner()`), never an argument.
 
 - `onPending(fn) -> off`: `fn(item)` for every pending item of the owner, replayed when you subscribe and live afterwards. `item` is `{ kind: "decision", id, userId, sessionName, sessionId, projectId, questions[{id, question, options[{id,label}], multiSelect, allowText}], allowText, irreversible: false, createdAt }` or `{ kind: "approval", id, userId, sessionName, sessionId, projectId, action, detail, options, allowText: false, irreversible, createdAt }`. Approvals the plugin itself requested are never delivered. The owner is read at subscribe time (re-subscribe after an owner change). Pending items do not expire on their own: keep your own timers (`ctx.schedule`).
 - `onResolved(fn) -> off`: `fn({ kind, id, status, by: "app" | "plugin" })`, once per item that ends (answered, denied, cancelled, expired).
@@ -150,7 +150,7 @@ What is enforced: integrity against the catalog (sha256 of the exact bytes), htt
   "manifest": { /* plugin.json */ },
   "runtime": "<ESM JavaScript, one file, no imports>",
   "ui": "<ESM JavaScript, one file>" | null,
-  "skills": { "waha": { "SKILL.md": "…" } } }
+  "skills": { "my-plugin": { "SKILL.md": "…" } } }
 ```
 
 - **`runtime`** is bundled (esbuild, ESM, platform node) and must not import host modules. It exports `default` like a built-in: `{ migrations?, start(ctx), stop() }`. Use `ctx.httpError(status, code, message)` instead of importing `HttpError`; `definePlugin` is an identity function, so it can be inlined. The manifest always comes from the verified `manifest` field, never from the bundle.
@@ -164,8 +164,9 @@ Verify everything first (sha256, JSON shape, `parseManifest`, id and version equ
 
 - **Update**: only to a strictly newer catalog version (equal is "up to date", older is refused). The new package is verified and loaded as a new file; the old version is stopped and, if the plugin was on, the new one starts (running new migrations). If it cannot start, the previous version is restored and keeps running. Node cannot unload the old module, so it stays in memory until the next restart.
 - **Uninstall**: turns the plugin off (removing its MCP servers and skill copies), then deletes the package row and cache folder. **Data is kept** (schema `plugin_<id>`, settings, kv), so installing it again picks it up. **Delete data** is a separate admin action with a typed confirmation; it drops the schema and the settings rows and is refused while the plugin is running.
-- Built-in plugins (compiled into the runtime: Storage Sense, WhatsApp under the id `waha`, and the dev-only `example`) can be neither installed over nor uninstalled. Movidesk and Azure DevOps each live in their own repository (`victorl1m/floq-plugin-<id>`) and are installed from Settings > Plugins > Browse plugins.
-- **A plugin that became built in** (WhatsApp, formerly the catalog plugin `waha`): the built-in keeps the id, so the plugin's schema, settings, credentials, webhook tokens and on/off state are adopted in place, and an installed package under that id is removed at boot without being imported. Such integrations are managed in Settings > Integrations and are not listed under Plugins.
+- Built-in plugins (compiled into the runtime: Storage Sense and the dev-only `example`) can be neither installed over nor uninstalled. Movidesk and Azure DevOps each live in their own repository (`victorl1m/floq-plugin-<id>`) and are installed from Settings > Plugins > Browse plugins.
+- **A plugin that became built in**: the built-in keeps the id, so the plugin's schema, settings, credentials, webhook tokens and on/off state are adopted in place, and an installed package under that id is removed at boot without being imported.
+- **Retired ids** (`runtime/src/plugins/retired.ts`): `jev-router` is now the core feature [Model routing](../design/jev-model-routing.md), and `waha` no longer exists. Nothing can be installed under them, and a package or row an install still has is left alone: never loaded, never listed.
 - **Deprecated plugins**: a catalog entry may carry `"deprecated": "<what replaces it>"` (or `true`). Floq refuses a new install (`409 deprecated`), hides the entry from Browse unless it is installed, and shows a Deprecated badge with the notice in Settings > Plugins and in Browse. Updates and uninstall of an installed copy keep working.
 
 ### Installing from a GitHub repository (any owner)

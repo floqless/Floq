@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { IconDownload, IconEye, IconPencil, IconPlus, IconRefresh, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconDownload, IconEye, IconLock, IconPencil, IconPlus, IconRefresh, IconTrash, IconUpload } from "@/components/icons";
 import { toast } from "sonner";
 import {
     AlertDialog,
@@ -20,6 +20,7 @@ import { LoadingState } from "@/components/ui/spinner";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { PluginSecretMigration, SecretInfo } from "@/lib/runtime/types";
 import { MovedSecretsNotice } from "../settings/plugin-credentials";
+import { PageTitle } from "@/components/window/page-title";
 import { SettingsGroup } from "../settings/ui";
 import { ExportSecretsDialog } from "./export-secrets-dialog";
 import { ImportSecretsDialog } from "./import-secrets-dialog";
@@ -101,22 +102,14 @@ export default function SecretsPage() {
     }
 
     return (
-        <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-5 p-5 md:gap-6 md:p-8">
-            <header className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                    <h1 className="page-heading font-semibold tracking-tight">Secrets</h1>
-                    <p className="mt-1 text-sm text-muted-foreground">Store encrypted values and choose when agents get them.</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    <Button ref={addButtonRef} shimmer onClick={beginAdd}>
-                        <IconPlus />
-                        Add secret
-                    </Button>
+        <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-6 p-6 md:p-8">
+            <PageTitle icon={<IconLock className="size-5" aria-hidden="true" />} title="Secrets">
                     {canTransfer && (
                         <>
                             <Button
                                 type="button"
-                                variant="outline"
+                                size="sm"
+                                variant="secondary"
                                 disabled={!secrets?.length}
                                 onClick={() => setExportOpen(true)}
                             >
@@ -125,7 +118,8 @@ export default function SecretsPage() {
                             </Button>
                             <Button
                                 type="button"
-                                variant="outline"
+                                size="sm"
+                                variant="secondary"
                                 onClick={() => setImportOpen(true)}
                             >
                                 <IconUpload />
@@ -133,8 +127,12 @@ export default function SecretsPage() {
                             </Button>
                         </>
                     )}
-                </div>
-            </header>
+                    <Button size="sm" ref={addButtonRef} onClick={beginAdd}>
+                        <IconPlus />
+                        Add secret
+                    </Button>
+            </PageTitle>
+            <p className="text-sm text-muted-foreground">Store encrypted values and choose when agents get them.</p>
             <MovedSecretsNotice items={moved} onDismiss={() => { setMoved([]); void client.dismissPluginSecretMigrations().catch(() => undefined); }} />
             <SettingsGroup className="overflow-hidden">
             <FloqReveal className="block" loading={secrets === null && !loadError} revealOnMount={false}>
@@ -143,7 +141,7 @@ export default function SecretsPage() {
             ) : loadError ? (
                 <Empty className="min-h-32 flex-none border-0 bg-transparent p-5">
                     <EmptyHeader><EmptyTitle>Could not load secrets</EmptyTitle><EmptyDescription>{loadError}</EmptyDescription></EmptyHeader>
-                    <EmptyContent><Button type="button" variant="outline" size="sm" onClick={() => void load()}><IconRefresh />Try again</Button></EmptyContent>
+                    <EmptyContent><Button type="button" variant="secondary" size="sm" onClick={() => void load()}><IconRefresh />Try again</Button></EmptyContent>
                 </Empty>
             ) : secrets?.length ? (
                 <Table>

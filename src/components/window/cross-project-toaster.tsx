@@ -1,4 +1,4 @@
-import { IconMessage } from "@tabler/icons-react";
+import { IconMessage } from "@/components/icons";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { useRuntime } from "@/lib/runtime/store";

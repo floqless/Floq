@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
-import { IconCheck, IconPhoto, IconTrash, IconX } from "@tabler/icons-react";
+import { IconCheck, IconPhoto, IconTrash, IconX } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -156,7 +156,7 @@ export function OrganizationIdentity({ org }: { org: Organization }) {
                     <div className="flex items-center gap-2 sm:ml-auto">
                         <input ref={fileRef} type="file" accept={ORG_IMAGE_ACCEPT} className="sr-only" aria-label="Organization image file" data-testid="org-image-input" tabIndex={-1}
                             onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void applyImage(file); }} />
-                        <Button variant="outline" loading={imageBusy} onClick={() => fileRef.current?.click()}><IconPhoto aria-hidden="true" />{org.imageUrl ? "Change image" : "Upload image"}</Button>
+                        <Button variant="secondary" loading={imageBusy} onClick={() => fileRef.current?.click()}><IconPhoto aria-hidden="true" />{org.imageUrl ? "Change image" : "Upload image"}</Button>
                         {org.imageUrl && <Button variant="ghost" disabled={imageBusy} onClick={() => void removeImage()}><IconTrash aria-hidden="true" />Remove</Button>}
                     </div>
                 )}

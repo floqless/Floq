@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approvalCardState, cardStateLabel, decisionCardState, finalStateOf, isGoneError } from "../src/plugins/whatsapp/agent-card-state.ts";
+import { approvalCardState, cardStateLabel, decisionCardState, finalStateOf, isGoneError } from "../src/components/inbox/agent-card-state.ts";
 
 test("status words map to final states", () => {
   assert.equal(finalStateOf("granted"), "approved");

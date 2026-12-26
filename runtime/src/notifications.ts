@@ -61,7 +61,7 @@ export type NotificationInput = {
 };
 /** Host-side only (never from an agent or a request body): the plugin part, already bound to the calling plugin's id and name. */
 export type PluginNotificationInput = { plugin: { id: string; name: string; icon?: string | null; views: string[] }; note: Record<string, unknown> };
-/** A full-size contact photo from WhatsApp. The main window shrinks it to a small thumbnail before the island sees it. */
+/** A full-size contact photo. The main window shrinks it to a small thumbnail before the island sees it. */
 export const PLUGIN_AVATAR_MAX_BYTES = 192 * 1024;
 const PLUGIN_RATE_MAX = 120;
 const AVATAR_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;

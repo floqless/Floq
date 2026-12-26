@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconRefresh } from "@tabler/icons-react";
+import { IconRefresh } from "@/components/icons";
 import { formatDistanceToNowStrict } from "date-fns";
 import { cn } from "cn";
 import IconBrandAntigravity from "@/components/ui/brand/IconBrandAntigravity";
@@ -191,7 +191,7 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, c
                         <PopoverDescription>Usage limits across {NAME[focused]} accounts.</PopoverDescription>
                     </PopoverHeader>
                     <div className="max-h-[min(65vh,34rem)] overflow-y-auto overscroll-contain px-4 py-3">
-                        {loading && accounts === null ? <div role="status" aria-label="Loading account usage" className="py-4 text-xs text-muted-foreground">Loading account usage…</div> : loadError && accounts === null ? <div className="flex items-center justify-between gap-3 py-5 text-sm"><span className="text-muted-foreground">{loadError}</span><Button size="sm" variant="outline" onClick={() => void load(true)}>Retry</Button></div> : <div className="space-y-4">
+                        {loading && accounts === null ? <div role="status" aria-label="Loading account usage" className="py-4 text-xs text-muted-foreground">Loading account usage…</div> : loadError && accounts === null ? <div className="flex items-center justify-between gap-3 py-5 text-sm"><span className="text-muted-foreground">{loadError}</span><Button size="sm" variant="secondary" onClick={() => void load(true)}>Retry</Button></div> : <div className="space-y-4">
                             {legacyFallback && <p className="rounded-lg bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground">This runtime only reports usage for active accounts.</p>}
                             {loadError && <p role="alert" className="text-[11px] text-muted-foreground">Refresh failed: {loadError}</p>}
                             <section aria-label={`${NAME[focused]} accounts`} className="space-y-2">
@@ -201,7 +201,7 @@ export function UsageMetersView({ usage, isRefreshing, refresh, fetchAccounts, c
                     </div>
                     <div className="flex items-center justify-between border-t px-4 py-2.5">
                         <span className="text-[10px] text-muted-foreground tabular-nums">{providerAccounts.length ? `${providerAccounts.length} ${providerAccounts.length === 1 ? "account" : "accounts"}` : ""}</span>
-                        <Button variant="outline" size="sm" disabled={loading} onClick={() => void load(true)}><IconRefresh size={14} aria-hidden="true" className={cn("mr-1.5", loading && "animate-spin motion-reduce:animate-none [.floq-reduced-motion_&]:animate-none")} />Refresh</Button>
+                        <Button variant="secondary" size="sm" disabled={loading} onClick={() => void load(true)}><IconRefresh size={14} aria-hidden="true" className={cn("mr-1.5", loading && "animate-spin motion-reduce:animate-none [.floq-reduced-motion_&]:animate-none")} />Refresh</Button>
                     </div>
             </PopoverContent>
         </Popover>

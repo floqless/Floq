@@ -126,6 +126,6 @@ for (const material of ['mica', 'vibrancy'] as const) {
     await page.waitForTimeout(500);
     expect(await attr(page)).toBe(material);
     const alpha = await page.locator('[role="dialog"]').evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(alpha).toBe('rgba(24, 24, 27, 0.56)');
+    expect(alpha).toBe('rgba(25, 36, 42, 0.56)');
   });
 }

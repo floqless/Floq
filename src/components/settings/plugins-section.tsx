@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { IconChevronDown, IconDownload, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { IconChevronDown, IconDownload, IconRefresh, IconTrash } from "@/components/icons";
 import { toast } from "sonner";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,7 +11,6 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { PluginInfo, PluginSecretMigration, PluginSettingValues, PluginStatus, PluginUpdateNotice } from "@/lib/runtime/types";
-import { isIntegration } from "@/plugins/integrations";
 import { confirmMatches } from "@/plugins/install-ui";
 import { PluginBoundary, usePlugins } from "@/plugins/host";
 import { resolvePluginIcon } from "@/plugins/icons";
@@ -20,17 +19,6 @@ import { useIsAdmin } from "./use-admin";
 import PluginCatalogDialog from "./plugin-catalog-dialog";
 import { MigrationNotice, PluginCredentials } from "./plugin-credentials";
 import { SettingsGroup, SettingsPage } from "./ui";
-
-const JEV_ROUTER_PLUGIN_ID = "jev-router";
-const JEV_PRIVACY_ACK_KEY = "floq:jev-router-privacy-ack";
-
-function hasJevPrivacyAck(): boolean {
-    try { return localStorage.getItem(JEV_PRIVACY_ACK_KEY) === "1"; } catch { return false; }
-}
-
-function saveJevPrivacyAck(): void {
-    try { localStorage.setItem(JEV_PRIVACY_ACK_KEY, "1"); } catch { /* storage blocked */ }
-}
 
 const STATUS: Record<PluginStatus, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
     available: { label: "Off", variant: "outline" },
@@ -59,7 +47,7 @@ function PluginConfig({ plugin, isAdmin }: { plugin: PluginInfo; isAdmin: boolea
         <div className="space-y-5 border-t border-border p-4" data-slot="plugin-config">
             <PluginCredentials plugin={plugin} isAdmin={isAdmin} api={client} onChanged={() => void refresh()} />
             {!readable ? <p className="text-sm text-muted-foreground">This plugin is configured by an administrator.</p>
-                : loadError ? <div role="alert" className="space-y-2"><p className="text-sm text-destructive">{loadError}</p><Button variant="outline" size="sm" onClick={() => void load()}>Retry</Button></div>
+                : loadError ? <div role="alert" className="space-y-2"><p className="text-sm text-destructive">{loadError}</p><Button variant="secondary" size="sm" onClick={() => void load()}>Retry</Button></div>
                 : !values ? <p role="status" className="text-sm text-muted-foreground">Loading settings…</p>
                 : (
                     <PluginSettingsForm
@@ -112,7 +100,7 @@ export function PluginRow({ plugin, isAdmin, busy, onToggleInstall, onToggleUser
                     {isAdmin && update && onUpdate && (
                         <Tooltip>
                             <TooltipTrigger asChild>
-                                <Button variant="outline" size="icon-sm" loading={updating} disabled={updating || busy} aria-label={`Update to ${update.availableVersion}`} data-slot="plugin-update" onClick={onUpdate}>
+                                <Button variant="secondary" size="icon-sm" loading={updating} disabled={updating || busy} aria-label={`Update to ${update.availableVersion}`} data-slot="plugin-update" onClick={onUpdate}>
                                     {!updating && <IconRefresh aria-hidden />}
                                 </Button>
                             </TooltipTrigger>
@@ -168,9 +156,6 @@ export default function PluginsSection() {
     const [typed, setTyped] = useState("");
     const [alsoData, setAlsoData] = useState(false);
     const [uninstalling, setUninstalling] = useState(false);
-    const [jevConfirm, setJevConfirm] = useState<{ plugin: PluginInfo; level: "install" | "user" } | null>(null);
-    // Integrations (WhatsApp) are bundled plugins with their own page: Settings > Integrations.
-    const listed = all.filter((p) => !isIntegration(p));
 
     // A failed check (offline source, older runtime) just shows no update icons.
     const loadUpdates = useCallback(async () => {
@@ -252,35 +237,27 @@ export default function PluginsSection() {
         }
     }
 
-    function requestToggle(plugin: PluginInfo, on: boolean, level: "install" | "user") {
-        if (plugin.id === JEV_ROUTER_PLUGIN_ID && on && !hasJevPrivacyAck()) {
-            setJevConfirm({ plugin, level });
-            return;
-        }
-        void toggle(plugin, on, level);
-    }
-
     return (
-        <SettingsPage title="Plugins" description="Plugins add screens and task sources to Floq. Each plugin keeps its own credentials, separate from Secrets. WhatsApp is built in: see Integrations.">
+        <SettingsPage title="Plugins" description="Plugins add screens and task sources to Floq. Each plugin keeps its own credentials, separate from Secrets.">
             <MigrationNotice items={migrations} onDismiss={() => void dismissMigrations()} />
             {isAdmin && (
                 <div className="flex justify-end">
-                    <Button variant="outline" size="sm" onClick={() => setBrowsing(true)}><IconDownload /> Browse plugins</Button>
+                    <Button variant="secondary" size="sm" onClick={() => setBrowsing(true)}><IconDownload /> Browse plugins</Button>
                 </div>
             )}
             <SettingsGroup>
-                {loading && !listed.length && <div role="status" className="flex min-h-[4.5rem] items-center p-4 text-sm text-muted-foreground">Loading plugins…</div>}
-                {!loading && !listed.length && (
+                {loading && !all.length && <div role="status" className="flex min-h-[4.5rem] items-center p-4 text-sm text-muted-foreground">Loading plugins…</div>}
+                {!loading && !all.length && (
                     <div className="flex min-h-[4.5rem] flex-wrap items-center justify-between gap-3 p-4 text-sm text-muted-foreground">
                         <span>No plugins are installed on this runtime.</span>
-                        {isAdmin && <Button variant="outline" size="sm" onClick={() => setBrowsing(true)}><IconDownload /> Browse plugins</Button>}
+                        {isAdmin && <Button variant="secondary" size="sm" onClick={() => setBrowsing(true)}><IconDownload /> Browse plugins</Button>}
                     </div>
                 )}
-                {listed.map((plugin) => (
+                {all.map((plugin) => (
                     <PluginRow
                         key={plugin.id} plugin={plugin} isAdmin={isAdmin} busy={busyId === plugin.id}
-                        onToggleInstall={(on) => requestToggle(plugin, on, "install")}
-                        onToggleUser={(on) => requestToggle(plugin, on, "user")}
+                        onToggleInstall={(on) => void toggle(plugin, on, "install")}
+                        onToggleUser={(on) => void toggle(plugin, on, "user")}
                         deprecated={deprecated[plugin.id]} update={updates[plugin.id]} updating={updatingId === plugin.id} onUpdate={() => void applyUpdate(plugin, updates[plugin.id])}
                         onUninstall={plugin.source === "installed" ? () => askUninstall(plugin) : undefined}
                     />
@@ -311,36 +288,6 @@ export default function PluginsSection() {
                         <Button variant="destructive" loading={uninstalling} disabled={!removing || !confirmMatches(typed, removing.id) || uninstalling} data-slot="plugin-uninstall-confirm" onClick={() => void uninstall()}>
                             Uninstall
                         </Button>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
-            <AlertDialog open={!!jevConfirm} onOpenChange={(o) => { if (!o) setJevConfirm(null); }}>
-                <AlertDialogContent data-slot="jev-privacy-dialog">
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>Turn on {jevConfirm?.plugin.name}?</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            Recruit task text (up to 4 KB, scrubbed) is sent to OpenRouter/TypeSafe to choose a model.
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
-                        <p>
-                            Secrets, tokens, email addresses, and home paths are scrubbed first. Jev has no EU in-region routing.
-                        </p>
-                    </div>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
-                        <AlertDialogAction
-                            data-slot="jev-privacy-confirm"
-                            onClick={() => {
-                                if (!jevConfirm) return;
-                                const pending = jevConfirm;
-                                saveJevPrivacyAck();
-                                setJevConfirm(null);
-                                void toggle(pending.plugin, true, pending.level);
-                            }}
-                        >
-                            Turn on
-                        </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>

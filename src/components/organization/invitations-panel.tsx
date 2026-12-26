@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
-import { IconCheck, IconCopy, IconMailOff, IconMailPlus, IconRefresh, IconX } from "@tabler/icons-react";
+import { IconCheck, IconCopy, IconMailOff, IconMailPlus, IconRefresh, IconX } from "@/components/icons";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -112,11 +112,11 @@ export function InvitationsPanel({ organization }: { organization: Organization 
             <div aria-live="assertive" id={`${ids.email}-error`}>{formError && <ErrorBanner>{formError}</ErrorBanner>}</div>
 
             {issued && (
-                <div role="status" className="flex flex-col gap-2 rounded-xl border border-border bg-muted/40 p-3">
+                <div role="status" className="flex flex-col gap-2 rounded-xl bg-panel p-3">
                     <p className="text-sm">One-time code for <span className="font-medium">{issued.email}</span>. It is shown only now.</p>
                     <div className="flex items-center gap-2">
                         <code className="min-w-0 flex-1 truncate rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs select-all">{issued.token}</code>
-                        <Button type="button" size="sm" variant="outline" onClick={() => void copy(issued.token)}>
+                        <Button type="button" size="sm" variant="secondary" onClick={() => void copy(issued.token)}>
                             {copied ? <IconCheck aria-hidden="true" /> : <IconCopy aria-hidden="true" />}{copied ? "Copied" : "Copy code"}
                         </Button>
                         <Button type="button" size="icon-sm" variant="ghost" aria-label="Dismiss code" onClick={() => setIssued(null)}><IconX aria-hidden="true" /></Button>
@@ -127,13 +127,13 @@ export function InvitationsPanel({ organization }: { organization: Organization 
             <div className="flex flex-col gap-2">
                 <h3 className="text-sm font-medium">Pending{invitations ? ` · ${invitations.length}` : ""}</h3>
                 {loadError ? (
-                    <div className="flex items-center gap-2"><ErrorBanner>{loadError}</ErrorBanner><Button size="sm" variant="outline" onClick={() => void load()}><IconRefresh aria-hidden="true" />Retry</Button></div>
+                    <div className="flex items-center gap-2"><ErrorBanner>{loadError}</ErrorBanner><Button size="sm" variant="secondary" onClick={() => void load()}><IconRefresh aria-hidden="true" />Retry</Button></div>
                 ) : invitations === null ? (
                     <p className="text-sm text-muted-foreground" aria-busy="true">Loading invitations…</p>
                 ) : invitations.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No pending invitations. Invite someone above.</p>
                 ) : (
-                    <ul className="flex flex-col divide-y divide-border rounded-xl border border-border">
+                    <ul className="flex flex-col divide-y divide-(--panel-line) rounded-xl bg-panel">
                         {invitations.map((invitation) => {
                             const canAct = isOwner || invitation.role === "member";
                             return (

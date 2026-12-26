@@ -96,7 +96,7 @@ export function AutoApproveConfirmHost() {
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <Button variant="ghost" onClick={() => answer("cancel")}>Cancel</Button>
-                    <Button variant="outline" onClick={() => answer("off")}>Turn auto-approve off</Button>
+                    <Button variant="secondary" onClick={() => answer("off")}>Turn auto-approve off</Button>
                     <Button onClick={() => answer("keep")}>Keep it on</Button>
                 </AlertDialogFooter>
             </AlertDialogContent>

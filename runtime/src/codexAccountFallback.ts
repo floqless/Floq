@@ -147,6 +147,7 @@ export class CodexAccountFallback {
       state.retryAt = undefined;
       const outcome = await this.recover(session, failure, lastInput, state);
       if (outcome === "exhausted") state.retryAt = this.now() + RETRY_MS;
+      else if (typeof outcome === "number") state.retryAt = outcome;
       // Interrupted by typing halfway: look again once the user stops.
       else if (session.isAlive && session.lastInputAt !== lastInput) state.retryAt = session.lastInputAt + TYPING_QUIET_MS;
     } finally {
@@ -154,8 +155,8 @@ export class CodexAccountFallback {
     }
   }
 
-  /** Walk the chain in the user's order until one step takes the work over. Nothing available leaves the agent as it is. */
-  private async recover(session: Session, failure: CodexQuotaFailure, lastInput: number, launch: LaunchState): Promise<"done" | "exhausted"> {
+  /** Walk the chain in the user's order until one step takes the work over. Nothing available leaves the agent as it is. A number is when to look again. */
+  private async recover(session: Session, failure: CodexQuotaFailure, lastInput: number, launch: LaunchState): Promise<"done" | "exhausted" | number> {
     const { userId, id } = session;
     const from = session.codexAccountId ?? PRIMARY_CODEX_ACCOUNT;
     const key = (account: string) => `${userId}:${account}`;
@@ -183,7 +184,14 @@ export class CodexAccountFallback {
     const swaps = (state?.swaps ?? []).filter((at) => now - Date.parse(at) < 3_600_000);
     if (swaps.length >= MAX_SWAPS_PER_HOUR) {
       log.warn("fallback.codex_loop", { sessionId: id });
-      return "done";
+      // Not for good: once the oldest switch is an hour old there is room for another one.
+      const again = Math.min(...swaps.map((at) => Date.parse(at))) + 3_600_000;
+      if (!launch.announced) {
+        launch.announced = true;
+        await this.host.exhausted?.(session, `This Codex agent was moved ${swaps.length} times in an hour and hit a usage limit each time, so Floq stopped moving it. It tries again at ${new Date(again).toISOString().slice(11, 16)} UTC.`).catch(() => undefined);
+        this.tellParent(ctx, userId, id, "it was moved too often in an hour and waits before the next try");
+      }
+      return again;
     }
     const ineffective = new Set(state?.ineffective ?? []);
     for (const dead of this.failedDestinations.get(id) ?? []) if (dead.until > now) ineffective.add(dead.key);

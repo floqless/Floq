@@ -14,7 +14,7 @@ test('a small avatar goes through as it is, a big contact photo needs a thumbnai
 });
 
 test('only valid inline images are thumbnailed (no remote URL, SVG or absurd size)', () => {
-  assert.equal(needsThumbnail('https://pps.whatsapp.net/a.jpg'), false);
+  assert.equal(needsThumbnail('https://pictures.example.test/a.jpg'), false);
   assert.equal(needsThumbnail('data:image/svg+xml;base64,' + 'A'.repeat(60_000)), false);
   assert.equal(needsThumbnail(png(5_000_000)), false);
   assert.equal(needsThumbnail(null), false);

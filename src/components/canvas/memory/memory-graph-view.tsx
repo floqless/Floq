@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconArrowsMaximize, IconArrowsMinimize, IconMinus, IconPlus, IconRefresh, IconScan } from "@tabler/icons-react";
+import { IconArrowsMaximize, IconArrowsMinimize, IconMinus, IconPlus, IconRefresh, IconScan } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Slider } from "@/components/ui/slider";

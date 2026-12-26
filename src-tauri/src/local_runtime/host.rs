@@ -237,7 +237,8 @@ impl<E: WslExecutor> WslHost<E> {
     }
 
     fn list(&self) -> Result<HashSet<String>, HostError> {
-        let out = self.call(&["--list", "--verbose"], "list distributions")?;
+        // `--list --verbose` exits with an error when no distribution exists, as on a PC that never used WSL.
+        let out = self.call(&["--list", "--quiet"], "list distributions")?;
         let text = decode_wsl_output(&out.stdout);
         Ok(parse_distribution_names(&text))
     }
@@ -830,6 +831,23 @@ fn http_request_authorized(
     body: Option<&[u8]>,
     bearer: Option<&str>,
 ) -> Result<Vec<u8>, HostError> {
+    let (status, body) = http_send(port, method, path, body, bearer)?;
+    if !(200..300).contains(&status) {
+        return Err(HostError::Runtime(format!(
+            "Local runtime returned HTTP {status}"
+        )));
+    }
+    Ok(body)
+}
+
+/// One request to a runtime on this computer: its status and body, whatever the status is.
+pub(super) fn http_send(
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    bearer: Option<&str>,
+) -> Result<(u16, Vec<u8>), HostError> {
     use std::io::{Read, Write};
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
@@ -861,19 +879,14 @@ fn http_request_authorized(
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse::<u16>().ok())
         .ok_or(HostError::InvalidOutput("HTTP status"))?;
-    if !(200..300).contains(&status) {
-        return Err(HostError::Runtime(format!(
-            "Local runtime returned HTTP {status}"
-        )));
-    }
     let raw_body = &raw[split + 4..];
     if headers.lines().any(|line| {
         line.to_ascii_lowercase().starts_with("transfer-encoding:")
             && line.to_ascii_lowercase().contains("chunked")
     }) {
-        decode_chunked(raw_body)
+        Ok((status, decode_chunked(raw_body)?))
     } else {
-        Ok(raw_body.to_vec())
+        Ok((status, raw_body.to_vec()))
     }
 }
 
@@ -1229,6 +1242,7 @@ pub fn run_disk_monitor_process(root: &Path, distro: &str) {
         wsl: wsl.clone(),
         secrets,
     };
+    let mut unused_checks = 0;
     loop {
         thread::sleep(Duration::from_secs(60));
         let mut active = Command::new(&wsl);
@@ -1261,13 +1275,16 @@ pub fn run_disk_monitor_process(root: &Path, distro: &str) {
             Ok(Some(port)) => port,
             _ => continue,
         };
-        // Unknown and failed counts deliberately keep the holder alive. Only an explicit
-        // successful count of zero is permission to stop unattended work.
-        if let Ok(token) = executor.runtime_token(port)
-            && let Ok(body) =
+        // Unknown and failed answers deliberately keep the holder alive. Only an explicit "no agent works and no
+        // app is connected", several times in a row, is permission to stop: the app may just be reconnecting.
+        let unused = executor
+            .runtime_token(port)
+            .and_then(|token| {
                 http_request_authorized(port, "GET", "/v1/working-agents", None, Some(&token.token))
-            && parse_working_agents(&body) == Some(0)
-        {
+            })
+            .is_ok_and(|body| runtime_is_unused(&body));
+        unused_checks = if unused { unused_checks + 1 } else { 0 };
+        if unused_checks >= UNUSED_CHECKS_BEFORE_STOP {
             let _ = executor.call(
                 &[
                     "--distribution".into(),
@@ -1309,9 +1326,16 @@ pub fn run_disk_monitor_process(root: &Path, distro: &str) {
     }
 }
 
-fn parse_working_agents(body: &[u8]) -> Option<u64> {
-    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    value.get("working")?.as_u64()
+/// One check a minute: the runtime stops after five minutes without the app and without working agents.
+const UNUSED_CHECKS_BEFORE_STOP: u32 = 5;
+
+fn runtime_is_unused(body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    ["working", "clients"]
+        .iter()
+        .all(|key| value.get(key).and_then(|count| count.as_u64()) == Some(0))
 }
 
 #[cfg(windows)]
@@ -1409,17 +1433,109 @@ mod tests {
         assert!(parse_distribution_names(&decode_wsl_output(&output.stdout)).contains("floq-data"));
     }
 
+    fn output(code: i32, stdout: &str) -> Output {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        #[cfg(windows)]
+        let status = std::process::ExitStatus::from_raw(code as u32);
+        #[cfg(unix)]
+        let status = std::process::ExitStatus::from_raw((code & 0xff) << 8);
+        Output {
+            status,
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: vec![],
+        }
+    }
+
+    /// Answers as WSL 3.0.5 does on a PC without any distribution.
+    struct CleanPc(std::sync::Mutex<Vec<String>>);
+    impl WslExecutor for CleanPc {
+        fn call(&self, args: &[OsString], _: Duration) -> Result<Output, HostError> {
+            let line = args
+                .iter()
+                .map(|arg| arg.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" ");
+            self.0.lock().unwrap().push(line.clone());
+            Ok(match line.as_str() {
+                "--status" => output(0, "Default Version: 2"),
+                "--version" => output(0, "WSL version: 3.0.5.0"),
+                "--list --verbose" => output(-1, "There are no installed distributions."),
+                _ => output(0, ""),
+            })
+        }
+        fn call_with_stdin(
+            &self,
+            _: &[OsString],
+            _: &[u8],
+            _: Duration,
+        ) -> Result<Output, HostError> {
+            unreachable!()
+        }
+        fn loader_input(&self, _: u16) -> Zeroizing<Vec<u8>> {
+            unreachable!()
+        }
+        fn redact(&self, _: &str) -> String {
+            unreachable!()
+        }
+        fn spawn_holder(&self, _: &str) -> Result<Box<dyn HolderProcess>, HostError> {
+            unreachable!()
+        }
+        fn localhost_forwarding_enabled(&self) -> Result<bool, HostError> {
+            Ok(true)
+        }
+        fn free_bytes(&self, _: &Path) -> Result<u64, HostError> {
+            Ok(u64::MAX)
+        }
+        fn runtime_health(&self, _: u16) -> Result<bool, HostError> {
+            Ok(false)
+        }
+        fn runtime_token(&self, _: u16) -> Result<RuntimeToken, HostError> {
+            unreachable!()
+        }
+        fn start_disk_monitor(&self, _: &Path, _: &str) -> Result<(), HostError> {
+            unreachable!()
+        }
+        fn stop_disk_monitor(&self) {}
+        fn vault_proof(&self, _: u16, _: &str) -> Result<(String, String), HostError> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn a_pc_without_any_distribution_can_be_probed_and_set_up() {
+        let root = std::env::temp_dir().join(format!("floq-clean-pc-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let archive = root.join("archive.tar.gz");
+        fs::write(&archive, b"archive").unwrap();
+        let sha = sha256_file(&archive).unwrap();
+        let wsl = Arc::new(CleanPc(Default::default()));
+        let host = WslHost::new(wsl.clone(), root.clone(), "abc".into(), sha.clone(), sha);
+        let state = host.probe().map(|probe| probe.state);
+        let installed = host.install(&archive, &archive);
+        let calls = wsl.0.lock().unwrap().clone();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(state.unwrap(), RuntimeState::NotImported);
+        installed.unwrap();
+        for name in ["--import floq-data ", "--import floq-sys-abc "] {
+            assert!(calls.iter().any(|call| call.starts_with(name)), "{name}");
+        }
+    }
+
     #[test]
     fn never_accepts_non_floq_distributions() {
         assert!(!is_floq_name("Ubuntu", "abc"));
     }
 
     #[test]
-    fn only_an_explicit_zero_working_agent_count_allows_idle_stop() {
-        assert_eq!(parse_working_agents(br#"{"working":0}"#), Some(0));
-        assert_eq!(parse_working_agents(br#"{"working":2}"#), Some(2));
-        assert_eq!(parse_working_agents(br#"{"working":"unknown"}"#), None);
-        assert_eq!(parse_working_agents(br#"{}"#), None);
-        assert_eq!(parse_working_agents(b"not json"), None);
+    fn only_explicit_zeros_for_agents_and_clients_allow_idle_stop() {
+        assert!(runtime_is_unused(br#"{"working":0,"clients":0}"#));
+        assert!(!runtime_is_unused(br#"{"working":2,"clients":0}"#));
+        assert!(!runtime_is_unused(br#"{"working":0,"clients":1}"#));
+        assert!(!runtime_is_unused(br#"{"working":"unknown","clients":0}"#));
+        assert!(!runtime_is_unused(br#"{"working":0}"#));
+        assert!(!runtime_is_unused(b"not json"));
     }
 }

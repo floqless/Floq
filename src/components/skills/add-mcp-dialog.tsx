@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { IconAlertTriangle, IconPlus, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconPlus, IconX } from "@/components/icons";
 import { toast } from "sonner";
 import { ProviderIcon } from "@/components/agents/provider";
 import { ProjectMark } from "@/components/projects/project-identity";
@@ -68,7 +68,7 @@ function ValueRows({ label, rows, onChange, secrets, serverName, isHeader, exist
             <Input aria-label={`${label} value ${index + 1}`} id={`${idPrefix}-value-${index}`} type="password" value={row.value} onChange={(event) => update(index, { value: event.target.value })} placeholder="Value" autoComplete="new-password" spellCheck={false} className="font-mono text-xs" />
           </div>
           {taken && <p role="alert" data-testid={`${idPrefix}-conflict-${index}`} className="flex flex-wrap items-center gap-2 text-[11px] text-destructive">A secret named {name} already exists, and it will not be overwritten.
-            <Button type="button" variant="outline" size="xs" onClick={() => update(index, { mode: "existing", secret: name, value: "", touched: true })}>Use the existing one</Button>
+            <Button type="button" variant="secondary" size="xs" onClick={() => update(index, { mode: "existing", secret: name, value: "", touched: true })}>Use the existing one</Button>
             <span className="text-muted-foreground">or edit the name above.</span></p>}
           {!taken && <p className="text-[11px] text-muted-foreground">Saved to your vault as <span className="font-mono">{name}</span> (tool-only, listed on the Secrets page). The config keeps only a reference.</p>}
         </div>}
@@ -193,7 +193,7 @@ export function AddMcpDialog({ open, onOpenChange, initialScopeKey, onInstalled 
         <p className="text-[11px] leading-relaxed text-muted-foreground">Vault secrets (existing or new) stay in your vault; the config only holds a reference and fetches the value when the server starts. Only values you keep as Plain text are written to the config file ({files.join(", ")}).{scopeKey !== "global" && " A project's config can be committed to git: references are safe to commit, plain text values are not."}</p>
         {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>}
       </div> : <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
-        <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2 rounded-lg border border-border bg-muted/20 p-3 text-xs">
+        <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2 rounded-lg bg-panel p-3 text-xs">
           <dt className="text-muted-foreground">Name</dt><dd className="font-medium">{form.name}</dd>
           <dt className="text-muted-foreground">{type === "stdio" ? "Will run" : "Connects to"}</dt><dd><pre data-testid="mcp-review-command" className="whitespace-pre-wrap break-all font-mono text-[11px]">{describeMcpForm(form)}</pre></dd>
           {rows.length > 0 && <><dt className="text-muted-foreground">{type === "stdio" ? "Environment" : "Headers"}</dt><dd className="font-mono text-[11px]" data-testid="mcp-review-values">{rows.map((row) => {
@@ -211,8 +211,8 @@ export function AddMcpDialog({ open, onOpenChange, initialScopeKey, onInstalled 
         {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>}
       </div>}
       <DialogFooter className="shrink-0">
-        {step === "edit" ? <><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" disabled={blocked} onClick={goReview}>Review</Button></>
-          : <><Button variant="outline" disabled={saving} onClick={() => setStep("edit")}>Back</Button><Button type="button" disabled={saving} onClick={() => void install()}>{saving ? "Installing…" : "Install MCP server"}</Button></>}
+        {step === "edit" ? <><Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" disabled={blocked} onClick={goReview}>Review</Button></>
+          : <><Button variant="secondary" disabled={saving} onClick={() => setStep("edit")}>Back</Button><Button type="button" disabled={saving} onClick={() => void install()}>{saving ? "Installing…" : "Install MCP server"}</Button></>}
       </DialogFooter>
     </DialogContent>
   </Dialog>;

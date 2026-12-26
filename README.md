@@ -6,11 +6,11 @@
 
 <h1>Floq</h1>
 
-<h3>A desktop workspace for running Claude Code and Codex agents on a server you host.</h3>
+<h3>A desktop workspace for Claude Code, Codex, Antigravity and OpenCode agents, on your computer or a server you host.</h3>
 
 <p>
-Agents on a canvas · Encrypted per-user sandboxes · Subagent orchestration<br/>
-<b>your subscriptions, your server, one app.</b>
+Bots you talk to · Agents on a canvas · Encrypted per-user sandboxes<br/>
+<b>your subscriptions, your machine, one app.</b>
 </p>
 
 <p>
@@ -32,12 +32,18 @@ Agents on a canvas · Encrypted per-user sandboxes · Subagent orchestration<br/
 <p>
   <a href="#-the-product">Product</a> ·
   <a href="#-install">Install</a> ·
+  <a href="#-on-this-computer">Local</a> ·
   <a href="#-self-hosting-the-runtime">Self-hosting</a> ·
   <a href="#-architecture">Architecture</a> ·
   <a href="#-security-model">Security</a> ·
   <a href="#-documentation">Docs</a> ·
   <a href="#-code-signing-policy">Code signing</a>
 </p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/v2/project-chat-dark.png">
+  <img alt="A project in Floq as a chat with one of its agents" src="images/v2/project-chat-light.png" width="900">
+</picture>
 
 </div>
 
@@ -49,15 +55,17 @@ Agents on a canvas · Encrypted per-user sandboxes · Subagent orchestration<br/
 
 ## ✦ The product
 
-Floq is a Tauri desktop app that connects to a **runtime** you host. The runtime starts [Claude Code](https://docs.claude.com/en/docs/claude-code) and [Codex CLI](https://github.com/openai/codex) sessions inside a container, each behind a PTY and a per-user sandbox, and streams the terminals to the app over WebSocket. Agents sign in with **your own Claude or ChatGPT subscription**, not with API keys.
+Floq is a Tauri desktop app that connects to a **runtime**, on the same computer or on a server you host. The runtime starts [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex), Antigravity and OpenCode sessions inside a container, each behind a PTY and a per-user sandbox, and streams them to the app over WebSocket. Claude, Codex and Antigravity sign in with **your own Claude, ChatGPT or Google account**; OpenCode uses an API key from your vault.
 
 > **Status:** pre-release software. Expect rough edges and breaking changes. The Windows installers are **unsigned** until SignPath signing is enabled, so SmartScreen will warn when you run them. macOS binaries are not published yet (building from source on macOS works). Read the [security model](#-security-model) before you deploy a runtime.
 
 <table>
   <tr>
     <td width="33%" valign="top">
-      <h3>🧭 Canvas</h3>
-      <b>Agents</b>: start Claude Code, Codex or a plain shell in a cloud terminal and arrange them with notes, wires and an app window (marquee selection included).<br/><br/>
+      <h3>💬 Chat and canvas</h3>
+      <b>Bots</b>: teammates that last, with a name, a job, instructions and their own conversations.<br/><br/>
+      <b>Chat</b>: talk to an agent and see what it did: steps, changed files, questions and its plan. The same for every provider.<br/><br/>
+      <b>Canvas</b>: the same project as terminals you arrange with notes, wires and an app window. A switch in the title bar flips between the two.<br/><br/>
       <b>Sleep and resume</b>: idle terminals sleep and resume the same conversation.<br/><br/>
       <b>Notes and wires</b>: sticky notes wired to the agents that should read them.
     </td>
@@ -76,9 +84,23 @@ Floq is a Tauri desktop app that connects to a **runtime** you host. The runtime
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="50%"><img alt="The page of a bot, with a request that waits for approval" src="images/v2/bot-light.png"></td>
+    <td width="50%"><img alt="The agents of a project on the canvas" src="images/v2/project-dark.png"></td>
+  </tr>
+  <tr>
+    <td><img alt="Home: what waits for you, usage limits and work by agent" src="images/v2/home-dark.png"></td>
+    <td><img alt="What happens when an agent hits its usage limit" src="images/v2/usage-limits-light.png"></td>
+  </tr>
+</table>
+
+The screenshots use made-up data.
+
 Also included:
 
-- **Usage meter.** The footer shows your Claude Pro or Max usage (plan label, windows and extra usage), and says so when usage is unavailable.
+- **Usage limits.** When an agent hits its limit, Floq can go on with another account, a smaller model or another provider, in the order you choose, and switch back after the reset. The footer shows how much is left.
+- **Home and Inbox.** What waits for you, what your agents are doing, and what they told you.
 - **Port forwarding, skills and MCP servers.** Forward sandbox ports to your machine, browse and manage skills, and install MCP servers from the app or the `floq` CLI with credentials from your vault.
 - **Look and feel.** Light and dark themes, acrylic surfaces, a command palette and a custom window frame. Agents get robot avatars and role icons.
 
@@ -106,6 +128,10 @@ npm run tauri build  # desktop bundles
 
 The app needs a runtime to talk to. To prefill the runtime URL at build time set `VITE_FLOQ_RUNTIME_URL` (for example `https://floq.example.com`); otherwise the app remembers the last URL you used. The runtime URL is chosen at run time, so the desktop app's Content-Security-Policy (`connect-src` in `src-tauri/tauri.conf.json`) allows any `https:`/`wss:` origin but plain `http:`/`ws:` only for `localhost` and `127.0.0.1`. A runtime on a plain-HTTP LAN address is therefore blocked; put it behind TLS or add its origin to `connect-src` in your own build.
 
+## ✦ On this computer
+
+Choose **Run Floq on this computer** at sign-in. There is no email or password; a name is optional. Floq writes a Compose file, pulls the matching engine image and starts it with PostgreSQL on `127.0.0.1` only. For now this needs Docker with the Compose plugin, and its host must offer what the agent sandboxes need, which Docker Desktop may not: see the limits in [`docs/local-runtime.md`](docs/local-runtime.md).
+
 ## ✦ Self-hosting the runtime
 
 The runtime (`runtime/`) ships a Dockerfile and a Docker Compose file with the runtime and PostgreSQL. Any host that runs Compose behind TLS works.
@@ -118,16 +144,6 @@ The runtime (`runtime/`) ships a Dockerfile and a Docker Compose file with the r
 5. Deploy, then enter the runtime URL in the app and sign in.
 
 Before building the image, sync the bundled orchestration skill (PowerShell, from `runtime/`): `powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/sync-floq-orchestrate-skill.ps1`.
-
-### WhatsApp (Settings > Integrations)
-
-WhatsApp is part of Floq: an inbox in the sidebar (several accounts, chats with their history, media, voice notes, reactions, groups, login by QR code) that agents can read, with free messages to your own number and your approval for anything sent to other people. An administrator sets it up in **Settings > Integrations > WhatsApp**. The card only offers the switch when a WhatsApp (WAHA) server exists: the one compose runs beside the runtime (next section), or a WAHA server of your own that you connect there with its address and API key (Floq tests them before saving). Without a server the card explains both ways. With one it shows the switch, the connection, the linked accounts, whether WhatsApp's events reach Floq (with a repair button), the settings (your own number, what the AI may send, history limits) and **Open WhatsApp**. Incoming messages also show on the island with an inline reply.
-
-WhatsApp used to be the catalog plugin `waha` (`victorl1m/floq-plugin-waha`). That plugin is deprecated: a runtime with the built-in integration adopts an installed copy by itself on its first start (chats, accounts, settings, API key and webhook address stay as they are, the installed package is removed), and Settings > Plugins no longer lists or offers it. Details: [`runtime/README.md`](runtime/README.md#whatsapp-integration).
-
-### WhatsApp server (optional)
-
-Floq's WhatsApp integration talks to a [WAHA](https://github.com/devlikeapro/waha) server. The compose file runs one for you by default: deploy and scan the QR code in the app. Floq wires the address, the key and the webhook by itself, keeps the server on the newest stable release (Settings > Updates and about, automatic by default, with rollback) and keeps its sessions across updates and redeploys. It is WAHA Core (Apache-2.0), the official image in its own container: one WhatsApp account per server, media kept locally. You can point the integration at your own WAHA instead. WAHA is an unofficial WhatsApp client: numbers used for spam or bulk messages can be banned. Details: [`runtime/README.md`](runtime/README.md#built-in-whatsapp-server).
 
 Host requirements (`/dev/fuse`, AppArmor on Ubuntu 25.04+, the seccomp profile, `FLOQ_MOUNT_ROOT`), the HTTP API, sleep and resume, the vault and administration are documented in [`runtime/README.md`](runtime/README.md).
 
@@ -166,7 +182,7 @@ On a fresh checkout run `npx playwright install chromium` once before the Playwr
  runtime (Node.js, better-auth, node-pty) ---- PostgreSQL (state, wrapped keys, encrypted credentials)
         |
         +-- per-user gocryptfs-encrypted home (shards volume)
-        +-- bubblewrap sandbox per user and session  --> claude / codex CLI
+        +-- bubblewrap sandbox per user and session  --> claude / codex / agy / opencode CLI
 ```
 
 | Component | Stack | Responsibility |
@@ -182,8 +198,8 @@ Summary; the full model is in [`runtime/README.md`](runtime/README.md#security-m
 - Accounts use better-auth with scrypt-hashed passwords, rate limits and 7-day sessions. **Signup is closed by default.**
 - Provider logins, GitHub tokens and vault secrets are encrypted with AES-256-GCM using `FLOQ_ENCRYPTION_KEY`. Losing or changing that key makes them unreadable.
 - Each user gets a numeric uid and a gocryptfs-encrypted home, mounted only while the user has a terminal open. Agents run unprivileged inside a bubblewrap sandbox with their own PID/IPC/UTS namespaces, read-only system directories, no capabilities and `no-new-privs`.
-- **Limits.** Auto-approve is on by default for both providers (each user can turn it off), so an agent can run arbitrary commands inside the container. The container itself is not a hardened boundary (its compose file adds `SYS_ADMIN`, `SETUID`, `apparmor:unconfined` and `/dev/fuse`), sandboxes share the container's network, and the Tauri window currently sets `"csp": null`. The isolation has not been independently reviewed; do not host Floq for people you do not trust.
-- Agents use the CLIs' own subscription sign-in flows. Check that this matches the terms of your Claude and ChatGPT plans.
+- **Limits.** Auto-approve is on by default for every provider (each user can turn it off), so an agent can run arbitrary commands inside the container. The container itself is not a hardened boundary (its compose file adds `SYS_ADMIN`, `SETUID`, `apparmor:unconfined` and `/dev/fuse`), sandboxes share the container's network, and the Tauri window currently sets `"csp": null`. The isolation has not been independently reviewed; do not host Floq for people you do not trust.
+- Agents use the CLIs' own subscription sign-in flows. Check that this matches the terms of your plans.
 
 ## ✦ Repository structure
 
@@ -198,6 +214,8 @@ docs/            orchestration, secrets, plugins, release notes and UI notes (se
 
 ## ✦ Documentation
 
+- [`docs/local-runtime.md`](docs/local-runtime.md): running Floq on one computer
+- [`docs/design/bots.md`](docs/design/bots.md): how bots work
 - [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md): how agents recruit and coordinate other agents
 - [`docs/runtime-agents.md`](docs/runtime-agents.md): how Claude Code and Codex run inside the runtime image and sandboxes
 - [`docs/SECRETS.md`](docs/SECRETS.md): the secrets vault
@@ -225,4 +243,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Please follow the [Code of Conduct](CODE
 
 ## ✦ License
 
-Released under the [MIT License](LICENSE). [`NOTICE`](NOTICE) carries the Apache-2.0 attribution for `runtime/seccomp-floq.json` (derived from Docker's default seccomp profile) and notes on third-party skills fetched when the runtime image is built, which keep their own licenses. The optional WhatsApp server is [WAHA Core](https://github.com/devlikeapro/waha) (Apache-2.0), pulled as its official, unmodified image; it is a separate project, not affiliated with Floq or WhatsApp.
+Released under the [MIT License](LICENSE). [`NOTICE`](NOTICE) carries the Apache-2.0 attribution for `runtime/seccomp-floq.json` (derived from Docker's default seccomp profile) and notes on third-party skills fetched when the runtime image is built, which keep their own licenses.

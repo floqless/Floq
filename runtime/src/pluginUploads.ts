@@ -8,7 +8,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "./errors.js";
 
-/** Largest file the host accepts for any plugin (WhatsApp documents: 2 GiB). A plugin applies its own, lower cap per kind. */
+/** Largest file the host accepts for any plugin. A plugin applies its own, lower cap per kind. */
 export const PLUGIN_UPLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 /** A finished upload nobody claimed is deleted after this long. */
 export const PLUGIN_UPLOAD_TTL_MS = 30 * 60 * 1000;

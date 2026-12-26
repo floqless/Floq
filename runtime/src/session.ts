@@ -2,8 +2,8 @@ import type { PtyProcess } from "./pty.js";
 import { log } from "./logger.js";
 import { DebugLinkTracker, type DebugLink } from "./debugLinks.js";
 import type { ProviderId, ServerFrame, SessionState, SessionSummary } from "./types.js";
-import type { ModelDecision } from "./plugins/modelAdvisor.js";
-import type { ReasoningEffort } from "./plugins/sdk.js";
+import type { ModelDecision } from "./modelRouting/router.js";
+import type { ReasoningEffort } from "./modelRouting/types.js";
 
 const PTY_TERM_GRACE_MS = 5_000;
 
@@ -45,6 +45,7 @@ export interface SessionOptions {
   role?: string | null;
   parentSessionId?: string | null;
   invokedBySessionId?: string | null;
+  botId?: string | null;
 }
 
 export class Session {
@@ -69,6 +70,8 @@ export class Session {
   role: string | null;
   readonly parentSessionId: string | null;
   readonly invokedBySessionId: string | null;
+  /** Null for a plain agent, and again once the bot is deleted. */
+  botId: string | null;
 
   private _state: SessionState = "starting";
   private _cols: number;
@@ -122,6 +125,7 @@ export class Session {
     this.role = options.role ?? null;
     this.parentSessionId = options.parentSessionId ?? null;
     this.invokedBySessionId = options.invokedBySessionId ?? null;
+    this.botId = options.botId ?? null;
     this._cols = options.cols;
     this._rows = options.rows;
     this.outputBufferBytes = options.outputBufferBytes;
@@ -486,6 +490,7 @@ export class Session {
       effort: this.effort,
       modelDecision: this.modelDecision,
       role: this.role,
+      botId: this.botId,
       parentSessionId: this.parentSessionId,
       ...(this.invokedBySessionId ? { invokedBySessionId: this.invokedBySessionId } : {}),
     };

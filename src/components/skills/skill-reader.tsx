@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { IconChevronRight, IconFile, IconFolder, IconTextWrap } from "@tabler/icons-react";
+import { IconChevronRight, IconFile, IconFolder, IconTextWrap } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { CodeBlock, CodeBlockContent, CodeBlockCopyButton, CodeBlockLine } from "@/components/ui/code-block";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -165,7 +165,7 @@ function ReaderBody({ source }: { source: SkillReaderSource }) {
       {files && files.length > 1 && <aside className="max-h-36 shrink-0 overflow-hidden border-b border-border bg-sidebar md:max-h-none md:w-60 md:border-b-0 md:border-r"><div className="flex h-full min-h-0 flex-col"><p className="px-3 pb-1 pt-2 text-[10px] font-medium uppercase tracking-[.14em] text-muted-foreground">Explorer</p><Explorer tree={tree} selected={selected} onSelect={setSelected} /></div></aside>}
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label="Editor">
         {!files && !listError && <div role="status" className="flex flex-1 items-center justify-center text-sm text-muted-foreground">Loading files…</div>}
-        {listError && <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground"><p>{listError}</p><Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>Retry</Button></div>}
+        {listError && <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground"><p>{listError}</p><Button variant="secondary" size="sm" onClick={() => setAttempt((value) => value + 1)}>Retry</Button></div>}
         {files && files.length === 0 && <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted-foreground">This skill has no readable files.</div>}
         {current && <>
           <div className="flex h-9 shrink-0 items-stretch border-b border-border bg-muted/30">

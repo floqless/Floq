@@ -3,9 +3,10 @@
  *  `settingId` its SettingRow declares (src/components/settings/ui.tsx); e2e/settings-index.unit.mts
  *  fails when a literal SettingRow label or settingId drifts away from this list. Keep it free of
  *  React so it stays unit-testable. */
-import { isHiddenInLocalMode } from "./local-mode.ts";
+import { isHiddenInLocalMode, LOCAL_OWNER_HIDDEN_ROWS } from "./local-mode.ts";
+import { ACP_RELEASED } from "./runtime/types.ts";
 
-export type SettingsVisibility = { admin: boolean; desktopWindows: boolean; localMode?: boolean };
+export type SettingsVisibility = { admin: boolean; desktopWindows: boolean; localMode?: boolean; localOwner?: boolean; /** False on a runtime without model routing. */ modelRouting?: boolean };
 
 export type SettingsEntry = {
     /** Section id. Rows of "permissions" are on the Permissions page, not in the dialog: open an entry by its row id. */
@@ -27,10 +28,10 @@ const SECTIONS: { section: string; label: string; keywords: string; admin?: bool
     { section: "users", label: "Users", keywords: "administration admin members accounts", admin: true },
     { section: "agents", label: "Agents", keywords: "subagents default agent limits advanced resume" },
     { section: "permissions", label: "Permissions", keywords: "approvals approve allow deny requests standing auto-approve access security revoke" },
-    { section: "accounts", label: "Providers", keywords: "llm claude codex openai anthropic opencode antigravity agy gemini google acp login accounts api key vault connections usage limit fallback" },
+    { section: "accounts", label: "Providers", keywords: "llm claude codex openai anthropic opencode antigravity agy gemini google login accounts api key vault connections usage limit fallback" },
     { section: "browser", label: "Browser", keywords: "chromium cookies proxy egress ip" },
     { section: "git", label: "Git & GitHub", keywords: "github repositories clone push token commits coauthor" },
-    { section: "integrations", label: "Integrations", keywords: "whatsapp waha messages chat phone server connect built-in" },
+    { section: "model-routing", label: "Model routing", keywords: "jev typesafe openrouter auto model router pick choose privacy" },
     { section: "plugins", label: "Plugins", keywords: "extensions install catalog" },
     { section: "agui", label: "External access", keywords: "ag-ui agui openbot copilotkit bot token bearer endpoint api access outside apps" },
     { section: "appearance", label: "Appearance", keywords: "theme dark light material acrylic avatars cursor motion animation" },
@@ -100,7 +101,15 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "runtime", id: "runtime-local-logs", label: "Local runtime logs", description: "View recent redacted output from the local runtime container.", keywords: "logs tail debug docker local" },
     { section: "runtime", id: "runtime-local-update", label: "Local runtime image", description: "Check for and apply updates to the local runtime image.", keywords: "update upgrade docker image local" },
     { section: "runtime", id: "runtime-local-remove", label: "Remove local runtime", description: "Remove the local runtime container and optionally delete its data.", keywords: "remove uninstall delete data docker local" },
-    { section: "about", id: "runtime-whatsapp-auto-update", label: "Update the WhatsApp server automatically", description: "Checks once a day and updates when WhatsApp has been quiet.", keywords: "whatsapp waha server update upgrade auto", admin: true },
+    { section: "model-routing", id: "model-routing-enabled", label: "Pick models with Jev", description: "Sends the role and up to 4 KB of the task to TypeSafe or OpenRouter.", keywords: "jev auto model router privacy" },
+    { section: "model-routing", id: "model-routing-send-role", label: "Also send the role", description: "Helps Jev choose.", keywords: "jev privacy" },
+    { section: "model-routing", id: "model-routing-provider", label: "Send to", description: "The service Floq asks.", keywords: "jev typesafe openrouter provider" },
+    { section: "model-routing", id: "model-routing-key-typesafe", label: "TypeSafe API key", description: "Stored encrypted on your runtime.", keywords: "jev secret credential" },
+    { section: "model-routing", id: "model-routing-key-openrouter", label: "OpenRouter API key", description: "Stored encrypted on your runtime.", keywords: "jev secret credential" },
+    { section: "model-routing", id: "model-routing-model", label: "Jev version", description: "The version that reads the task.", keywords: "typesafe latest" },
+    { section: "model-routing", id: "model-routing-apply-effort", label: "Set the effort too", description: "Jev also picks how long the model thinks.", keywords: "jev reasoning" },
+    { section: "model-routing", id: "model-routing-confidence", label: "How sure Jev must be", description: "Below this, the agent gets the model of its role.", keywords: "confidence floor threshold" },
+    { section: "model-routing", id: "model-routing-timeout", label: "Longest wait", description: "After this, the agent starts with the model of its role.", keywords: "jev timeout" },
     { section: "about", id: "runtime-cli-auto-update", label: "Update Claude Code and Codex automatically", description: "Installs new versions in the background; running agents keep theirs.", keywords: "claude codex cli update upgrade auto", admin: true },
     { section: "voice", id: "voice-enabled", label: "Voice control", description: "Talk to your agents. Speech is recognised on this computer.", keywords: "microphone speech talk" },
     { section: "voice", id: "voice-wake", label: "Wake phrase", description: "Always listening for your phrase.", keywords: "hey olá floq always listening" },
@@ -170,8 +179,10 @@ export function scoreEntry(entry: SettingsEntry, query: string): number {
     return total + (isSection && byName ? 6 : 0);
 }
 
+const ACP_ROWS = new Set(["agents-acp-auto-approve", "accounts-acp", "accounts-acp-custom"]);
+
 export function visibleEntries(vis: SettingsVisibility): SettingsEntry[] {
-    return SETTINGS_INDEX.filter((e) => (vis.admin || !e.admin) && (vis.desktopWindows || !e.windowsDesktop) && (!vis.localMode || !isHiddenInLocalMode(e.section, e.id)));
+    return SETTINGS_INDEX.filter((e) => (ACP_RELEASED || !e.id || !ACP_ROWS.has(e.id)) && (vis.admin || !e.admin) && (vis.desktopWindows || !e.windowsDesktop) && (vis.modelRouting !== false || e.section !== "model-routing") && (!vis.localMode || !isHiddenInLocalMode(e.section, e.id)) && !(vis.localOwner && e.id && LOCAL_OWNER_HIDDEN_ROWS.has(e.id)));
 }
 
 export function searchSettings(query: string, vis: SettingsVisibility, limit = 8): SettingsEntry[] {

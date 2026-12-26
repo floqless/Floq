@@ -6,7 +6,10 @@ export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "opencode
 
 export type AgentProviderId = Exclude<ProviderId, "shell">;
 
-export const RECRUIT_PROVIDERS: readonly AgentProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp"];
+/** ACP agents come with a later release. While false the app does not offer them; agents that already run this way keep working. */
+export const ACP_RELEASED: boolean = false;
+
+export const RECRUIT_PROVIDERS: readonly AgentProviderId[] = ["claude", "codex", "opencode", "antigravity", ...(ACP_RELEASED ? ["acp" as const] : [])];
 
 export interface AcpAgentConfig {
   id: string;
@@ -159,6 +162,8 @@ export interface SessionSummary {
   codexAccountId?: string | null;
   /** Agent role preset id, or null/absent for a generalist. "orchestrator" = the only role that can recruit. */
   role?: string | null;
+  /** The bot this conversation belongs to; null or absent for a plain agent. */
+  botId?: string | null;
   /** Session that recruited this one via the floq CLI, or null. */
   /** True once the agent was removed: its conversation is kept and listed under Conversations, not on the canvas. */
   archived?: boolean;
@@ -231,6 +236,28 @@ export interface AgentRole {
   readOnly: boolean;
   whenToUse: string;
 }
+
+/** A lasting teammate (GET /v1/bots). Its conversations are ordinary agent sessions with this `botId`. */
+export interface Bot {
+  id: string;
+  name: string;
+  job: string;
+  instructions: string;
+  /** Seed of the avatar (lib/robot-avatar.ts), chosen by the user: not the bot's id. */
+  avatarSeed: string;
+  provider: AgentProviderId;
+  model: string | null;
+  effort: ReasoningEffort | null;
+  canRecruit: boolean;
+  projectId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type BotInput = Pick<Bot, "name" | "provider"> & Partial<Omit<Bot, "id" | "createdAt" | "updatedAt">>;
+
+/** Text to start a bot from; copied into the form and freely editable. */
+export interface BotTemplate { id: string; name: string; job: string; instructions: string; summary: string }
 
 export interface ProjectWorkspace {
   id: string;
@@ -446,6 +473,8 @@ export interface CreateSessionInput {
   effort?: ReasoningEffort;
   /** Agent role preset id from /v1/agent-roles. */
   role?: string;
+  /** Start as a conversation of this bot; never together with `role`. Needs the runtime capability "bots". */
+  botId?: string;
   /** Initial prompt passed to the CLI at launch. */
   prompt?: string;
   cols?: number;
@@ -963,8 +992,6 @@ export interface PluginInfo {
   secrets: { name: string; description?: string; required: boolean; present: boolean }[];
   settings: PluginSettingDecl[];
   contributes: PluginContributes;
-  /** Set by the runtime when the plugin can use a server it hosts itself. */
-  integration?: { kind: "builtin-whatsapp"; active: boolean };
 }
 export type PluginSettingValues = Record<string, string | number | boolean>;
 
@@ -1237,4 +1264,20 @@ export interface RoutineInput {
   targetId: string | null;
 }
 
-
+export type ModelRoutingKey = "JEV_API_KEY" | "OPENROUTER_API_KEY";
+/** GET /v1/model-routing: Jev model routing of the signed-in user. `keys` says whether each key is set, never its value. */
+export interface ModelRoutingSettings {
+  enabled: boolean;
+  /** Null: TypeSafe when its key is set, else OpenRouter. */
+  provider: "typesafe" | "openrouter" | null;
+  model: string;
+  /** 0.5 to 0.9 */
+  confidenceFloor: number;
+  /** 200 to 2000 */
+  timeoutMs: number;
+  applyEffort: boolean;
+  sendRole: boolean;
+  keys: Record<ModelRoutingKey, boolean>;
+}
+/** PUT /v1/model-routing: only what changes. For a key, a string sets it and null removes it. */
+export type ModelRoutingUpdate = Partial<Omit<ModelRoutingSettings, "keys">> & { keys?: Partial<Record<ModelRoutingKey, string | null>> };

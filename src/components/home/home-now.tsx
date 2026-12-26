@@ -1,8 +1,11 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { IconMessageQuestion, IconPlus } from "@tabler/icons-react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { IconActivity, IconBolt, IconHandStop, IconMessageQuestion, IconPlus } from "@/components/icons";
 import { formatDistanceToNowStrict } from "date-fns";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
+import { agentName } from "@/lib/bots";
+import { useAvatarSeed, useBots } from "@/lib/bots-store";
+import { avatarSpec } from "@/lib/robot-avatar";
 import { ProviderIcon } from "@/components/agents/provider";
 import { PermissionsGroup, QuietRow } from "@/components/permissions/permissions-group";
 import { RequestRows } from "@/components/permissions/waiting-requests";
@@ -15,12 +18,23 @@ import type { DecisionView, SessionSummary } from "@/lib/runtime/types";
 import { useCachedResource, usageCacheFor } from "@/lib/usage-cache";
 import { useWaitingRequests } from "@/lib/use-waiting-requests";
 import { allKnown } from "@/lib/waiting-requests";
-import { usePlugins } from "@/plugins/host";
+import { agentRowId } from "@/components/inbox/inbox-model";
+import { selectInboxRow } from "@/lib/inbox-store";
 import CloneDialog from "./clone-dialog";
+import { deltaPercent, formatCompact } from "./ops-model";
+import { useOpsStats, type OpsStatsState } from "./use-ops-stats";
 import { agentRows, failedAgents, limitRows, needsSummary, questionPlace } from "./home-now-model";
 
+/** The week's numbers move slowly and cost the runtime a scan: every five minutes is enough here. */
+const WEEK_EVERY_MS = 5 * 60_000;
 const AGENTS_SHOWN = 6;
 const FAILED_SHOWN = 3;
+
+/** The bot's name for its conversations, the title for any other agent. */
+function useAgentName() {
+    const { bots } = useBots();
+    return (session: SessionSummary) => agentName(session, bots);
+}
 
 function useProjectName() {
     const { projects } = useRuntime();
@@ -34,7 +48,7 @@ function useProjectName() {
 function AgentLine({ session, name, project, detail, children }: { session?: SessionSummary; name: string; project: string | null; detail?: ReactNode; children?: ReactNode }) {
     return (
         <li className="flex flex-wrap items-center gap-3 px-[18px] py-3">
-            {session ? <AgentAvatar session={session} size={24} /> : <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><IconMessageQuestion size={14} aria-hidden="true" /></span>}
+            {session ? <AgentAvatar session={session} size={32} /> : <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground"><IconMessageQuestion size={20} aria-hidden="true" /></span>}
             <div className="min-w-0 flex-1 basis-40">
                 <p className="truncate text-sm font-medium" title={name}>{name}{detail && project && <span className="text-xs font-normal text-muted-foreground"> in {project}</span>}</p>
                 <p className="line-clamp-2 text-xs break-words text-muted-foreground">{detail ?? project ?? "No project"}</p>
@@ -53,13 +67,22 @@ function Problem({ children, onRetry }: { children: string; onRetry: () => void 
     return (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 px-[18px] py-3">
             <p className="text-sm text-muted-foreground">{children}</p>
-            <Button type="button" size="sm" variant="outline" onClick={onRetry}>Retry</Button>
+            <Button type="button" size="sm" variant="secondary" onClick={onRetry}>Retry</Button>
         </div>
     );
 }
 
-/** What needs the user, then the agents, then the limits. Lives on the stores the app already keeps: it asks the runtime for no statistics. */
+/** The week at a glance and the agents on the left, what needs the user on the right (first on narrow windows). One request for the week's numbers; the rest comes from the stores the app keeps. */
 export default function HomeNow() {
+    const { client } = useRuntime();
+    const week = useOpsStats(client, "7d", null, WEEK_EVERY_MS);
+    return <Week.Provider value={week}><Now /></Week.Provider>;
+}
+
+const Week = createContext<OpsStatsState>({ data: null, loading: false, error: null, outdated: false, retry: () => {} });
+const useWeek = () => useContext(Week);
+
+function Now() {
     const { requests, known: requestsKnown, review } = useWaitingRequests();
     const { decisions, known: questionsKnown } = useAttentionState();
     const { sessions, loaded, connectionState } = useRuntime();
@@ -71,56 +94,125 @@ export default function HomeNow() {
     const questions = useMemo(() => [...decisions].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [decisions]);
 
     return (
-        <div className="flex flex-col gap-9">
+        <div className="home-now">
             <p role="status" className="sr-only">{summary && `Needs you: ${summary}`}</p>
-            <PermissionsGroup id="home-needs-you" title="Needs you" description={summary || undefined}>
-                {summary && (
-                    <ul className="divide-y divide-border">
-                        <RequestRows requests={requests} review={review} />
-                        {questions.map((decision) => <QuestionRow key={decision.id} decision={decision} />)}
-                        <FailedRows failed={failed} />
-                    </ul>
-                )}
-                {known === false ? <QuietRow>Could not check everything that may need you. Floq keeps trying.</QuietRow>
-                    : !summary && <QuietRow>{known ? "Nothing is waiting for you." : "Checking what needs you…"}</QuietRow>}
-            </PermissionsGroup>
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-9 @[860px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+            <div className="home-main">
+                <Stats waiting={requests.length + decisions.length} failed={failed.length} known={known} />
+                <div className="home-pair">
+                    <Limits />
+                    <WorkByAgent />
+                </div>
                 <Agents waiting={waiting} known={agentsKnown} />
-                <Limits />
+            </div>
+            <div className="home-side">
+                <PermissionsGroup id="home-needs-you" title="Needs you" description={summary || undefined} tone={summary ? "attention" : undefined}>
+                    {summary && (
+                        <ul className="divide-y divide-(--panel-line)">
+                            <RequestRows requests={requests} review={review} />
+                            {questions.map((decision) => <QuestionRow key={decision.id} decision={decision} />)}
+                            <FailedRows failed={failed} />
+                        </ul>
+                    )}
+                    {known === false ? <QuietRow>Could not check everything that may need you. Floq keeps trying.</QuietRow>
+                        : !summary && <QuietRow>{known ? "Nothing is waiting for you." : "Checking what needs you…"}</QuietRow>}
+                </PermissionsGroup>
             </div>
         </div>
     );
 }
 
+/** One number with what it means. An unknown number is a dash, never a zero. */
+function Stat({ label, value, detail, tone, icon }: { label: string; value: string; detail: string; tone?: "attention"; icon: ReactNode }) {
+    return (
+        <li className="home-stat" data-tone={tone}>
+            <p className="home-stat-label">{label}{icon}</p>
+            <p className="home-stat-value">{value}</p>
+            <p className="home-stat-detail">{detail}</p>
+        </li>
+    );
+}
+
+function Stats({ waiting, failed, known }: { waiting: number; failed: number; known: boolean | null }) {
+    const { sessions, loaded } = useRuntime();
+    const { data } = useWeek();
+    const live = sessions.filter((s) => s.provider !== "shell");
+    const working = live.filter((s) => s.state === "running" || s.state === "starting").length;
+    const sleeping = live.filter((s) => s.state === "sleeping").length;
+    const delta = data ? deltaPercent(data.totals.totalTokens, data.previous.totalTokens) : null;
+    return (
+        <ul className="home-stats" aria-label="At a glance">
+            <Stat label="Waiting for you" value={known === null && !waiting ? "–" : String(waiting)} tone={waiting ? "attention" : undefined} icon={<IconHandStop aria-hidden="true" />}
+                detail={failed ? `${failed} stopped with an error` : waiting ? "Approvals and questions" : known ? "Nothing right now" : "Checking"} />
+            <Stat label="Awake agents" value={loaded ? String(working) : "–"} icon={<IconActivity aria-hidden="true" />} detail={sleeping ? `${sleeping} sleeping` : "None sleeping"} />
+            <Stat label="Tokens, last 7 days" value={data ? formatCompact(data.totals.totalTokens) : "–"} icon={<IconBolt aria-hidden="true" />}
+                detail={!data ? "Not known yet" : delta === null ? "No earlier week to compare" : delta === 0 ? "Same as the week before" : `${Math.abs(delta)}% ${delta > 0 ? "more" : "less"} than the week before`} />
+        </ul>
+    );
+}
+
+/** One column, in the colour of the agent's face. */
+function Bar({ session, share }: { session: SessionSummary; share: number }) {
+    const { color } = avatarSpec(useAvatarSeed(session));
+    return <span style={{ height: `${Math.max(8, share * 100)}%`, background: color }} />;
+}
+
+/** Who used most tokens in the last 7 days, as columns. The number is in the column and in the text for screen readers. */
+function WorkByAgent() {
+    const nameOf = useAgentName();
+    const { sessions, focusOnCanvas } = useRuntime();
+    const { data, loading, outdated } = useWeek();
+    const rows = (data?.topSessions ?? []).flatMap((item) => {
+        const session = sessions.find((s) => s.id === item.sessionId);
+        return session && item.totalTokens > 0 ? [{ session, tokens: item.totalTokens }] : [];
+    }).slice(0, 5);
+    const max = Math.max(1, ...rows.map((r) => r.tokens));
+    return (
+        <PermissionsGroup id="home-work" title="Work by agent">
+            {rows.length === 0 ? <QuietRow>{outdated ? "This runtime does not report work by agent." : loading && !data ? "Loading…" : data ? "No work in the last 7 days." : "Could not load work by agent."}</QuietRow> : (
+                <ul className="home-bars" aria-label="Tokens by agent, last 7 days">
+                    {rows.map(({ session, tokens }) => (
+                        <li key={session.id}>
+                            <button type="button" onClick={() => focusOnCanvas(session)} title={nameOf(session)} aria-label={`${nameOf(session)}: ${formatCompact(tokens)} tokens. Open`}>
+                                <span className="home-bar-track" aria-hidden="true"><Bar session={session} share={tokens / max} /></span>
+                                <span className="home-bar-value" aria-hidden="true">{formatCompact(tokens)}</span>
+                                <AgentAvatar session={session} size={22} />
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </PermissionsGroup>
+    );
+}
+
 function QuestionRow({ decision }: { decision: DecisionView }) {
+    const nameOf = useAgentName();
     const { sessions, focusOnCanvas, navigate } = useRuntime();
     const projectName = useProjectName();
-    const inbox = usePlugins().views.find((item) => item.label === "Inbox");
     const session = sessions.find((s) => s.id === decision.sessionId);
-    const place = questionPlace(decision.source, { inbox: !!inbox, session: !!session });
+    const place = questionPlace(decision.source, !!session);
     const more = decision.questions.length - 1;
     return (
-        <AgentLine session={session} name={decision.sessionName} project={projectName(decision.projectId)} detail={<>{decision.questions[0]?.question ?? "Asks you to decide"}{more > 0 && ` (and ${more} more)`}</>}>
+        <AgentLine session={session} name={session ? nameOf(session) : decision.sessionName} project={projectName(decision.projectId)} detail={<>{decision.questions[0]?.question ?? "Asks you to decide"}{more > 0 && ` (and ${more} more)`}</>}>
             <span className="text-xs text-muted-foreground">Question</span>
-            {place ? (
-                <Button type="button" size="sm" variant="outline" onClick={() => { if (place === "inbox" && inbox) navigate("plugin", `${inbox.pluginId}/${inbox.viewId}`); else if (session) focusOnCanvas(session, { dialog: true }); }}>
-                    {place === "inbox" ? "Open Inbox" : "Open agent"}<span className="sr-only"> to answer {decision.sessionName}</span>
-                </Button>
-            ) : <span className="text-xs text-muted-foreground">From another organization</span>}
+            <Button type="button" size="sm" variant="secondary" onClick={() => { if (place === "inbox") { selectInboxRow(agentRowId(decision.sessionId)); navigate("inbox"); } else if (session) focusOnCanvas(session, { dialog: true }); }}>
+                {place === "inbox" ? "Open Inbox" : "Open agent"}<span className="sr-only"> to answer {session ? nameOf(session) : decision.sessionName}</span>
+            </Button>
         </AgentLine>
     );
 }
 
 function FailedRows({ failed }: { failed: SessionSummary[] }) {
+    const nameOf = useAgentName();
     const { focusOnCanvas } = useRuntime();
     const projectName = useProjectName();
     const [all, setAll] = useState(false);
     return (
         <>
             {(all ? failed : failed.slice(0, FAILED_SHOWN)).map((session) => (
-                <AgentLine key={session.id} session={session} name={session.title} project={projectName(session.projectId)} detail={session.endedAt ? `Stopped with an error ${formatDistanceToNowStrict(new Date(session.endedAt), { addSuffix: true })}.` : "Stopped with an error."}>
+                <AgentLine key={session.id} session={session} name={nameOf(session)} project={projectName(session.projectId)} detail={session.endedAt ? `Stopped with an error ${formatDistanceToNowStrict(new Date(session.endedAt), { addSuffix: true })}.` : "Stopped with an error."}>
                     <span className="text-xs font-medium text-destructive">Failed</span>
-                    <Button type="button" size="sm" variant="outline" onClick={() => focusOnCanvas(session)}>Open<span className="sr-only"> {session.title}</span></Button>
+                    <Button type="button" size="sm" variant="secondary" onClick={() => focusOnCanvas(session)}>Open<span className="sr-only"> {nameOf(session)}</span></Button>
                 </AgentLine>
             ))}
             {failed.length > FAILED_SHOWN && <li><More hidden={failed.length - FAILED_SHOWN} open={all} onToggle={() => setAll(!all)} what="failed" /></li>}
@@ -129,6 +221,7 @@ function FailedRows({ failed }: { failed: SessionSummary[] }) {
 }
 
 function Agents({ waiting, known }: { waiting: ReadonlySet<string>; known: boolean | null }) {
+    const nameOf = useAgentName();
     const { sessions, projects, projectsLoading, projectsError, retryProjects, retryConnection, focusOnCanvas, setNewAgentOpen, createProject, selectProject } = useRuntime();
     const projectName = useProjectName();
     const [all, setAll] = useState(false);
@@ -140,11 +233,11 @@ function Agents({ waiting, known }: { waiting: ReadonlySet<string>; known: boole
         <PermissionsGroup id="home-agents" title="Agents">
             {rows.length > 0 ? (
                 <>
-                    <ul className="divide-y divide-border">
+                    <ul className="divide-y divide-(--panel-line)">
                         {(all ? rows : rows.slice(0, AGENTS_SHOWN)).map(({ session, state }) => (
-                            <AgentLine key={session.id} session={session} name={session.title} project={projectName(session.projectId)}>
+                            <AgentLine key={session.id} session={session} name={nameOf(session)} project={projectName(session.projectId)}>
                                 <span className="text-xs text-muted-foreground">{state}</span>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => focusOnCanvas(session)}>Open<span className="sr-only"> {session.title}</span></Button>
+                                <Button type="button" size="sm" variant="ghost" onClick={() => focusOnCanvas(session)}>Open<span className="sr-only"> {nameOf(session)}</span></Button>
                             </AgentLine>
                         ))}
                     </ul>
@@ -156,7 +249,7 @@ function Agents({ waiting, known }: { waiting: ReadonlySet<string>; known: boole
                 : (
                     <div className="flex flex-wrap items-center justify-between gap-3 px-[18px] py-3.5">
                         <p className="text-sm text-muted-foreground">{noProject ? "Add a project, then start an agent in it." : "No agents yet."}</p>
-                        <Button type="button" size="sm" variant="outline" onClick={() => (noProject ? setAdding(true) : setNewAgentOpen(true))}><IconPlus aria-hidden="true" />{noProject ? "Add project" : "Start your first agent"}</Button>
+                        <Button type="button" size="sm" variant="secondary" onClick={() => (noProject ? setAdding(true) : setNewAgentOpen(true))}><IconPlus aria-hidden="true" />{noProject ? "Add project" : "Start your first agent"}</Button>
                     </div>
                 )}
             <CloneDialog open={adding} onOpenChange={setAdding} onClone={async (repo) => {
@@ -177,7 +270,7 @@ function Limits() {
         <PermissionsGroup id="home-limits" title="Usage limits" action={<Button type="button" size="sm" variant="ghost" onClick={() => openSettings("accounts")}>Providers</Button>}>
             {error != null && !unsupported && <Problem onRetry={() => void refresh()}>{usage ? "Could not refresh. This is the last reading." : "Could not load usage limits."}</Problem>}
             {rows.length > 0 ? (
-                <ul className="divide-y divide-border">
+                <ul className="divide-y divide-(--panel-line)">
                     {rows.map((row, i) => (
                         <li key={i} className="flex flex-col gap-1.5 px-[18px] py-3">
                             <p className="flex items-center justify-between gap-3 text-sm">

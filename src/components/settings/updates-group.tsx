@@ -5,16 +5,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
-import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { RuntimeError, type RuntimeClient } from "@/lib/runtime/client";
+import type { RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
-import type { UpdateItem, UpdateLast, UpdateResult, UpdatesStatus, UpdateTarget, WhatsappServerStatus } from "@/lib/runtime/admin-types";
+import type { UpdateItem, UpdateLast, UpdateResult, UpdatesStatus, UpdateTarget } from "@/lib/runtime/admin-types";
 import { formatUpdateLast, markItemInProgress, pollRuntimeUpdate } from "@/lib/runtime/updates-helper";
 import { SettingRow, SettingsGroup } from "./ui";
 import { useIsAdmin } from "./use-admin";
 
-const LABELS: Record<UpdateTarget, string> = { runtime: "Floq Runtime", claude: "Claude Code", codex: "Codex", whatsapp: "WhatsApp server" };
+const LABELS: Record<UpdateTarget, string> = { runtime: "Floq Runtime", claude: "Claude Code", codex: "Codex" };
 const RUNTIME_UPDATE_TOAST_ID = "floq-runtime-update";
 
 let activeRuntimePoll: AbortController | null = null;
@@ -72,12 +71,6 @@ function startRuntimeUpdateWatch(
             );
         }
     });
-}
-
-function formatResult(last: NonNullable<WhatsappServerStatus["autoUpdate"]["last"]>): string {
-    const when = new Date(last.at).toLocaleString();
-    const move = last.from && last.to ? ` ${last.from} to ${last.to}` : "";
-    return `Last update (${when}):${move ? `${move}.` : ""} ${last.rolledBack ? "Rolled back. " : ""}${last.message}`.replace(/\s+/g, " ").trim();
 }
 
 function UpdateLastLine({ target, last }: { target: UpdateTarget; last: UpdateLast }) {
@@ -145,10 +138,6 @@ export default function UpdatesGroup() {
     const [checking, setChecking] = useState(false);
     const [busy, setBusy] = useState<Partial<Record<UpdateTarget, boolean>>>({});
     const [confirm, setConfirm] = useState<UpdateItem | null>(null);
-    const [forcing, setForcing] = useState<{ item: UpdateItem; message: string } | null>(null);
-    const [wa, setWa] = useState<WhatsappServerStatus | null>(null);
-    const [minutes, setMinutes] = useState("");
-    const [savingAuto, setSavingAuto] = useState(false);
     const [savingCliAuto, setSavingCliAuto] = useState(false);
 
     const setTargetBusy = useCallback((target: UpdateTarget, active: boolean) => {
@@ -183,35 +172,6 @@ export default function UpdatesGroup() {
         return () => { runtimePollListeners.delete(onStatus); };
     }, [client]);
 
-    const waItem = status?.items.find((i) => i.target === "whatsapp");
-    const waManaged = !!waItem && waItem.managed !== false;
-    useEffect(() => {
-        if (!client || !isAdmin || !waManaged) return;
-        let live = true;
-        client.whatsappServer().then((s) => { if (live) { setWa(s); setMinutes(String(s.autoUpdate.quietMinutes)); } }, () => undefined);
-        return () => { live = false; };
-    }, [client, isAdmin, waManaged]);
-
-    async function saveAuto(body: { enabled?: boolean; quietMinutes?: number }) {
-        if (!client) return;
-        setSavingAuto(true);
-        try {
-            const next = await client.setWhatsappAutoUpdate(body);
-            setWa(next);
-            setMinutes(String(next.autoUpdate.quietMinutes));
-        } catch (e) {
-            toast.error("Could not save the automatic update setting", { description: errorMessage(e) });
-            if (wa) setMinutes(String(wa.autoUpdate.quietMinutes));
-        } finally {
-            setSavingAuto(false);
-        }
-    }
-    function commitMinutes() {
-        const n = Math.round(Number(minutes));
-        if (!wa || !Number.isFinite(n) || n < 5 || n > 1440) { if (wa) setMinutes(String(wa.autoUpdate.quietMinutes)); return; }
-        if (n !== wa.autoUpdate.quietMinutes) void saveAuto({ quietMinutes: n });
-    }
-
     async function saveCliAuto(enabled: boolean) {
         if (!client) return;
         setSavingCliAuto(true);
@@ -228,21 +188,14 @@ export default function UpdatesGroup() {
 
     const live = status?.activeSessions ?? 0;
 
-    async function apply(item: UpdateItem, forceWhatsapp = false) {
+    async function apply(item: UpdateItem) {
         if (!client) return;
         setTargetBusy(item.target, true);
         let result: UpdateResult;
         try {
             // The confirmation dialog already told the admin how many sessions the restart stops.
-            result = await client.applyUpdate(
-                item.target,
-                item.target === "whatsapp" ? forceWhatsapp : item.target === "runtime" && live > 0,
-            );
+            result = await client.applyUpdate(item.target, item.target === "runtime" && live > 0);
         } catch (e) {
-            if (e instanceof RuntimeError && e.code === "whatsapp_busy") {
-                setForcing({ item, message: e.message });
-                return;
-            }
             toast.error(`Could not update ${LABELS[item.target]}`, { description: errorMessage(e) });
             // Quietly refresh so any newly recorded failure `last` or `inProgress` state appears.
             void client.checkUpdates(false).then(setStatus, () => undefined);
@@ -259,7 +212,7 @@ export default function UpdatesGroup() {
             });
         } else {
             toast.success(`${LABELS[item.target]} updated`, {
-                description: item.target === "whatsapp" ? "The WhatsApp server restarted with the new version." : "New sessions will use the new version.",
+                description: "New sessions will use the new version.",
             });
             void check(true);
         }
@@ -271,12 +224,12 @@ export default function UpdatesGroup() {
                 label="Check for updates"
                 description={status ? `Last checked ${new Date(status.checkedAt).toLocaleTimeString()}` : "Compares installed versions with the latest releases."}
             >
-                <Button variant="outline" size="sm" disabled={checking} onClick={() => void check(true)}>
+                <Button variant="secondary" size="sm" disabled={checking} onClick={() => void check(true)}>
                     {checking && <Spinner />}
                     Check for updates
                 </Button>
             </SettingRow>
-            {status?.items.map((item) => {
+            {status?.items.filter((item) => item.target in LABELS).map((item) => {
                 const rowBusy = Boolean(busy[item.target]);
                 const itemUpdating = Boolean(item.inProgress || status.applying === item.target);
                 return (
@@ -304,10 +257,7 @@ export default function UpdatesGroup() {
                             ) : (
                                 item.latest && !item.error && <Badge variant="secondary">Up to date</Badge>
                             )}
-                            {item.updateAvailable && item.target === "whatsapp" && item.managed === false && (
-                                <span className="max-w-56 text-right text-xs text-muted-foreground">Runs outside Floq: update it where it is hosted</span>
-                            )}
-                            {item.updateAvailable && !(item.target === "whatsapp" && item.managed === false) && (
+                            {item.updateAvailable && (
                                 <Button size="sm" disabled={rowBusy || itemUpdating} onClick={() => setConfirm(item)}>
                                     {rowBusy && <Spinner />}
                                     Update
@@ -334,43 +284,12 @@ export default function UpdatesGroup() {
                     />
                 </SettingRow>
             )}
-            {waManaged && wa && (
-                <>
-                    <SettingRow settingId="runtime-whatsapp-auto-update" label="Update the WhatsApp server automatically"
-                        description={`Checks once a day and updates when no message was sent or received for ${wa.autoUpdate.quietMinutes} minutes, never during a QR login.`}>
-                        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <Input type="number" inputMode="numeric" min={5} max={1440} className="h-8 w-20" aria-label="Quiet minutes before an automatic WhatsApp server update"
-                                value={minutes} disabled={savingAuto} onChange={(e) => setMinutes(e.target.value)} onBlur={commitMinutes}
-                                onKeyDown={(e) => { if (e.key === "Enter") commitMinutes(); }} />
-                            min
-                        </label>
-                        <Switch checked={wa.autoUpdate.enabled} disabled={savingAuto} aria-label="Update the WhatsApp server automatically" onCheckedChange={(on) => void saveAuto({ enabled: on })} />
-                    </SettingRow>
-                    {wa.autoUpdate.last && (
-                        <div data-slot="whatsapp-auto-update-last" className={`px-4 py-3 text-xs ${wa.autoUpdate.last.ok ? "text-muted-foreground" : "text-destructive"}`}>{formatResult(wa.autoUpdate.last)}</div>
-                    )}
-                </>
-            )}
-            <AlertDialog open={forcing !== null} onOpenChange={(open) => !open && setForcing(null)}>
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>WhatsApp is in use</AlertDialogTitle>
-                        <AlertDialogDescription>{forcing?.message || "Messages were sent or received recently."} Updating now interrupts WhatsApp for about a minute.</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>Not now</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => { const item = forcing?.item; setForcing(null); if (item) void apply(item, true); }}>Update anyway</AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
             <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
                         <AlertDialogTitle>Update {confirm ? LABELS[confirm.target] : ""}?</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {confirm?.target === "whatsapp"
-                                ? "WhatsApp disconnects for about a minute while the server restarts. Sessions and media are kept. If the new version does not come up healthy, Floq puts the previous one back."
-                                : confirm?.target === "runtime"
+                            {confirm?.target === "runtime"
                                 ? live > 0
                                     ? `${live} agent session(s) are running and will be stopped when the runtime restarts.`
                                     : "The runtime will restart."
@@ -381,7 +300,7 @@ export default function UpdatesGroup() {
                     <AlertDialogFooter>
                         <AlertDialogCancel>Cancel</AlertDialogCancel>
                         <AlertDialogAction
-                            variant={confirm?.target === "runtime" ? "destructive" : "default"}
+                            variant={confirm?.target === "runtime" ? "destructive" : "primary"}
                             onClick={() => {
                                 const item = confirm;
                                 setConfirm(null);

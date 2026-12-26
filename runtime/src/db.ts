@@ -172,6 +172,24 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     ALTER TABLE floq_project_workspaces ADD COLUMN IF NOT EXISTS available BOOLEAN NOT NULL DEFAULT TRUE;
     ALTER TABLE floq_project_workspaces ADD COLUMN IF NOT EXISTS nav_expanded BOOLEAN NOT NULL DEFAULT TRUE;
     CREATE INDEX IF NOT EXISTS floq_project_workspaces_project_idx ON floq_project_workspaces(project_id);
+    -- The user's bots (bots.ts). organization_id is added by migrateOrganizations. A deleted bot leaves its sessions as plain agents.
+    CREATE TABLE IF NOT EXISTS floq_bots (
+      id UUID PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      job TEXT NOT NULL DEFAULT '',
+      instructions TEXT NOT NULL DEFAULT '',
+      avatar_seed TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT,
+      effort TEXT,
+      can_recruit BOOLEAN NOT NULL DEFAULT TRUE,
+      project_id UUID REFERENCES floq_projects(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS bot_id UUID REFERENCES floq_bots(id) ON DELETE SET NULL;
+    CREATE INDEX IF NOT EXISTS agent_sessions_bot_idx ON agent_sessions (bot_id) WHERE bot_id IS NOT NULL;
     CREATE OR REPLACE FUNCTION floq_normalize_git_url(repo_url TEXT) RETURNS TEXT
     LANGUAGE SQL IMMUTABLE AS $fn$
       WITH parsed AS (
@@ -683,6 +701,7 @@ async function migrateOrganizations(pool: pg.Pool): Promise<void> {
     await pool.query(`
       ALTER TABLE floq_projects ADD COLUMN IF NOT EXISTS organization_id UUID;
       ALTER TABLE user_project_folders ADD COLUMN IF NOT EXISTS organization_id UUID;
+      ALTER TABLE floq_bots ADD COLUMN IF NOT EXISTS organization_id UUID;
     `);
     return;
   }
@@ -774,6 +793,26 @@ async function migrateOrganizations(pool: pg.Pool): Promise<void> {
       END IF;
     END
     $tg$;
+  `);
+  // Bots belong to an organization like projects do; organizations.ts moves them to the personal one before a team goes away.
+  await pool.query(`
+    ALTER TABLE floq_bots ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES collaboration.organizations(id) ON DELETE CASCADE;
+    DO $fk$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'floq_bots'::regclass AND contype = 'f' AND confrelid = 'collaboration.organizations'::regclass) THEN
+        ALTER TABLE floq_bots ADD FOREIGN KEY (organization_id) REFERENCES collaboration.organizations(id) ON DELETE CASCADE;
+      END IF;
+    END
+    $fk$;
+    UPDATE floq_bots SET organization_id = floq_personal_org(user_id) WHERE organization_id IS NULL;
+    DO $nn$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'floq_bots'::regclass AND attname = 'organization_id' AND NOT attnotnull) THEN
+        ALTER TABLE floq_bots ALTER COLUMN organization_id SET NOT NULL;
+      END IF;
+    END
+    $nn$;
+    CREATE INDEX IF NOT EXISTS floq_bots_user_org_idx ON floq_bots(user_id, organization_id, created_at);
   `);
   // Project tasks + automations (additive; org boards in collaboration.* are untouched).
   await pool.query(`

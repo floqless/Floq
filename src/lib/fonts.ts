@@ -1,6 +1,6 @@
 /** Keep in sync with --font-mono in src/index.css. */
 export const MONO_FONT_FAMILY =
-    '"SF Mono", SFMono-Regular, ui-monospace, Menlo, "Geist Mono Variable", monospace';
+    '"Geist Mono Variable", monospace';
 
 /** xterm measures glyphs when opened, so the mono font must be loaded first. */
 export async function loadMonoFont(fontSize = 13): Promise<void> {

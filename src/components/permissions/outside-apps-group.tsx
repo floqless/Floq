@@ -6,9 +6,7 @@ import { Button } from "@/components/ui/button";
 import { formatTokenScope, formatTokenTimestamp, isAgUiUnavailableError } from "@/lib/ag-ui";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { AgUiToken, PluginInfo } from "@/lib/runtime/types";
-import { describeWhatsappGrant, type WhatsappGrantStatus } from "@/lib/whatsapp-grant";
 import { usePlugins } from "@/plugins/host";
-import { WHATSAPP_PLUGIN_ID } from "@/plugins/integrations";
 import { keepFocus } from "./keep-focus";
 import { PermissionsGroup, QuietRow } from "./permissions-group";
 import { LinkRow } from "./reach-group";
@@ -22,13 +20,10 @@ function PluginGrantRow({ plugin, version }: { plugin: PluginInfo; version: numb
     const { openSettings } = useRuntime();
     const { id } = plugin, keys = standingSwitches(plugin).join();
     const load = useCallback(async () => {
-        if (id === WHATSAPP_PLUGIN_ID) return describeWhatsappGrant(await client.pluginFetch<WhatsappGrantStatus>(id, "/settings-status"));
         const values = await client.getPluginSettings(id);
         return keys.split(",").some((key) => values[key] === true) ? "Without asking" : "Asks first";
     }, [client, id, keys]);
-    return id === WHATSAPP_PLUGIN_ID
-        ? <LinkRow label="WhatsApp" description="Whether agents may send messages from your account without asking. Files and reactions in your chat with yourself never ask." load={load} version={version} open={() => openSettings("integrations")} />
-        : <LinkRow label={plugin.name} description="Plugin. Whether it may act without asking you each time." load={load} version={version} open={() => openSettings("plugins")} />;
+    return <LinkRow label={plugin.name} description="Plugin. Whether it may act without asking you each time." load={load} version={version} open={() => openSettings("plugins")} />;
 }
 
 /** Tokens that let something outside Floq control the agents. New tokens and the setup steps stay in Settings > External access. */
@@ -73,17 +68,17 @@ export default function OutsideApps({ headingId, version }: { headingId: string;
                 : problem ? (
                     <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-sm text-destructive">Could not load the tokens: {problem.message}</p>
-                        <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Retry</Button>
+                        <Button type="button" size="sm" variant="secondary" onClick={() => void load()}>Retry</Button>
                     </div>
                 ) : tokens === null ? <QuietRow>Loading tokens…</QuietRow>
                 : tokens.length === 0 ? <QuietRow>No outside app has a token.</QuietRow>
                 : tokens.map((token) => (
                     <SettingRow key={token.id} label={token.name} description={`${formatTokenScope(token.agentIds)}. Last used: ${formatTokenTimestamp(token.lastUsedAt, "never")}.`}>
-                        <Button type="button" size="sm" variant="outline" data-stop="" disabled={busy} onClick={(event) => { opener.current = event.currentTarget; setRevoking(token); }}>Revoke<span className="sr-only"> {token.name}</span></Button>
+                        <Button type="button" size="sm" variant="secondary" data-stop="" disabled={busy} onClick={(event) => { opener.current = event.currentTarget; setRevoking(token); }}>Revoke<span className="sr-only"> {token.name}</span></Button>
                     </SettingRow>
                 ))}
             <SettingRow label="New token and setup" description="Kept with the instructions for connecting an app.">
-                <Button type="button" size="sm" variant="outline" onClick={() => openSettings("agui")}>Open External access</Button>
+                <Button type="button" size="sm" variant="secondary" onClick={() => openSettings("agui")}>Open External access</Button>
             </SettingRow>
             {grantable.map((plugin) => <PluginGrantRow key={plugin.id} plugin={plugin} version={version} />)}
             <AlertDialog open={revoking !== null} onOpenChange={(open) => { if (!open) setRevoking(null); }}>

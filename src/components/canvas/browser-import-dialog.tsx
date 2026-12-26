@@ -93,7 +93,7 @@ export function BrowserImportDialog({ client, open, onOpenChange, onDone }: { cl
         )}
         {error && <p role="alert" data-testid="import-error" className="text-xs text-destructive">{error}</p>}
         <DialogFooter>
-          <Button variant="outline" onClick={() => close(false)}>Cancel</Button>
+          <Button variant="secondary" onClick={() => close(false)}>Cancel</Button>
           {preview && <Button data-testid="import-commit" disabled={busy || nothing} onClick={() => void commit()}>{busy ? "Importing…" : "Import"}</Button>}
         </DialogFooter>
       </DialogContent>

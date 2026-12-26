@@ -16,7 +16,6 @@ const sent = async (page: Page): Promise<Sent> => {
 const claudeList = (page: Page) => page.getByRole('list', { name: 'Claude fallback order' });
 const codexList = (page: Page) => page.getByRole('list', { name: 'Codex fallback order' });
 const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`);
-const WORK = '11111111-1111-1111-1111-111111111111';
 
 test('two chains with cross-provider destinations off by default', async ({ page }) => {
   await open(page);
@@ -55,20 +54,8 @@ test('PATCH payload: reorder and enable keep both chains and mirror codexAccount
   expect(next.codexChain).toEqual(value.codexChain);
 });
 
-test('Codex account order and model ladder', async ({ page }) => {
+test('Codex model ladder', async ({ page }) => {
   await open(page);
-  await page.getByRole('button', { name: 'Move Work account up' }).click();
-  expect((await sent(page)).codexAccounts).toEqual({ enabled: true, slots: [WORK, 'primary'] });
-  await page.getByRole('checkbox', { name: 'Use Primary account' }).click();
-  expect((await sent(page)).codexChain!.steps[0]).toEqual({ kind: 'account', enabled: true, slots: [WORK], excluded: ['primary'] });
-  await expect(page.getByRole('checkbox', { name: 'Use Primary account' })).not.toBeChecked(); // unchecked stays unchecked
-  await expect(page.getByRole('checkbox', { name: 'Use Work account' })).toBeDisabled(); // at least one stays
-  await page.getByRole('checkbox', { name: 'Use Primary account' }).click();
-  expect((await sent(page)).codexChain!.steps[0]).toEqual({ kind: 'account', enabled: true, slots: [WORK, 'primary'], excluded: [] });
-  await page.getByRole('checkbox', { name: 'Use Primary account' }).click();
-  await page.locator('#codex-fallback-account').click();
-  expect((await sent(page)).codexAccounts).toEqual({ enabled: false, slots: [WORK] });
-
   await page.locator('#codex-fallback-model').click();
   const ladder = page.getByRole('list', { name: 'Codex model ladder' });
   await ladder.getByRole('button', { name: 'Move gpt-6.2-sol up' }).click();
@@ -106,4 +93,14 @@ test('the master switch hides both chains', async ({ page }) => {
   await page.getByRole('switch', { name: 'Keep agents working' }).click();
   await expect(claudeList(page)).toHaveCount(0);
   await expect(codexList(page)).toHaveCount(0);
+});
+
+test('the sentence above the steps says what would happen now', async ({ page }) => {
+  await open(page, '?off=opencode');
+  const claude = page.getByTestId('claude-fallback-preview');
+  await expect(claude).toHaveText(/^Agents continue with another account\. If nothing works, the agent waits for the reset\. When only one model/);
+  await page.locator('#usage-fallback-codex').click();
+  await expect(claude).toContainText('another account, then Codex');
+  await page.locator('#codex-fallback-account').click();
+  await expect(page.getByTestId('codex-fallback-preview')).toContainText('Nothing can take over right now');
 });

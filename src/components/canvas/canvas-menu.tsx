@@ -1,8 +1,8 @@
 import {
   IconArrowsExchange, IconArrowsMaximize, IconCopy, IconLayoutDistributeHorizontal, IconLink, IconLinkOff,
   IconMessages, IconPencil, IconPlayerPlay, IconPlus, IconSelectAll, IconSquareArrowUp, IconRefresh, IconWindowMaximize, IconTextResize,
-  IconTrash, IconZoomReset, IconChevronsDown, IconChevronsUp, IconActivity, IconRulerMeasure, IconNote, IconCrown, IconCrownOff, IconWorld, IconSend, IconShieldCheck,
-} from "@tabler/icons-react";
+  IconTrash, IconZoomReset, IconChevronsDown, IconChevronsUp, IconActivity, IconRulerMeasure, IconNote, IconCrownOff, IconWorld, IconSend, IconShieldCheck,
+} from "@/components/icons";
 import {
   ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuSub,
   ContextMenuSubContent, ContextMenuSubTrigger,
@@ -129,9 +129,7 @@ function NodeMenu({ session, api }: { session: SessionSummary; api: MenuApi }) {
         </ContextMenuSubContent>
       </ContextMenuSub>}
       <ContextMenuItem onSelect={() => api.rename(session)}><IconPencil />Rename</ContextMenuItem>
-      {isOrchestrator(session)
-        ? <ContextMenuItem onSelect={() => api.setOrchestrator(session, false)}><IconCrownOff />Remove orchestrator role</ContextMenuItem>
-        : <ContextMenuItem title="Only the orchestrator can recruit agents; other agents must ask it." onSelect={() => api.setOrchestrator(session, true)}><IconCrown />Set as orchestrator</ContextMenuItem>}
+      {isOrchestrator(session) && <ContextMenuItem onSelect={() => api.setOrchestrator(session, false)}><IconCrownOff />Remove orchestrator role</ContextMenuItem>}
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={() => api.copyId(session.id)}><IconCopy />Copy session id</ContextMenuItem>
       {session.provider !== "shell" && <ContextMenuItem onSelect={() => api.copyAgUiEndpoint(session.id)}><IconCopy />Copy AG-UI endpoint</ContextMenuItem>}

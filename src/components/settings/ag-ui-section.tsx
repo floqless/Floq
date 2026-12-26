@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { IconCheck, IconCopy, IconDownload, IconKey } from "@tabler/icons-react";
+import { IconCheck, IconCopy, IconDownload, IconKey } from "@/components/icons";
 import { toast } from "sonner";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { PROVIDER_LABEL } from "@/components/agents/provider";
@@ -216,7 +216,7 @@ export default function AgUiSection() {
                 <SettingsGroup>
                     <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-4">
                         <p className="text-sm text-destructive">{loadError}</p>
-                        <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
+                        <Button type="button" variant="secondary" size="sm" onClick={() => void load()}>
                             Retry
                         </Button>
                     </div>
@@ -235,7 +235,7 @@ export default function AgUiSection() {
                             label="Access tokens"
                             description="Bearer tokens for external AG-UI clients such as CopilotKit OpenBot."
                         >
-                            <Button type="button" size="sm" variant="outline" onClick={openNewDialog}>
+                            <Button type="button" size="sm" variant="secondary" onClick={openNewDialog}>
                                 New token
                             </Button>
                         </SettingRow>
@@ -309,7 +309,7 @@ export default function AgUiSection() {
                                     <Button
                                         type="button"
                                         size="sm"
-                                        variant="outline"
+                                        variant="secondary"
                                         disabled={downloadingAcp}
                                         onClick={() => void downloadAcpScript()}
                                     >
@@ -318,7 +318,7 @@ export default function AgUiSection() {
                                     </Button>
                                 </div>
                                 {agents.length > 0 && (
-                                    <div role="list" aria-label="OpenBot ACP commands" className="divide-y divide-border rounded-xl border border-border">
+                                    <div role="list" aria-label="OpenBot ACP commands" className="divide-y divide-(--panel-line) rounded-xl bg-panel">
                                         {agents.map((agent) => {
                                             const projectLabel = agent.projectId ? projectNames.get(agent.projectId) : null;
                                             const isCopied = copiedAgentId === agent.id;
@@ -341,7 +341,7 @@ export default function AgUiSection() {
                                                     <Button
                                                         type="button"
                                                         size="sm"
-                                                        variant="outline"
+                                                        variant="secondary"
                                                         className="shrink-0 self-start sm:self-center"
                                                         onClick={() => void copyOpenBotCommand(agent.id)}
                                                     >
@@ -376,7 +376,7 @@ export default function AgUiSection() {
                                         Set the header <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">Authorization: Bearer &lt;token&gt;</code> using a token created above.
                                     </li>
                                 </ol>
-                                <div className="space-y-1.5 rounded-xl border border-border bg-muted/40 p-3 font-mono text-xs">
+                                <div className="space-y-1.5 rounded-xl bg-panel p-3 font-mono text-xs">
                                     <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
                                         <span className="shrink-0 text-muted-foreground">Endpoint:</span>
                                         <span className="min-w-0 break-all text-foreground">{endpointExample}</span>
@@ -412,7 +412,7 @@ export default function AgUiSection() {
                         </Button>
                     ) : (
                         <>
-                            <Button type="button" variant="outline" disabled={creating} onClick={closeNewDialog}>
+                            <Button type="button" variant="secondary" disabled={creating} onClick={closeNewDialog}>
                                 Cancel
                             </Button>
                             <Button type="submit" form="agui-new-token-form" loading={creating}>
@@ -437,7 +437,7 @@ export default function AgUiSection() {
                             />
                             <Button
                                 type="button"
-                                variant="outline"
+                                variant="secondary"
                                 size="sm"
                                 onClick={() => void copySecret(created.secret)}
                             >
@@ -510,7 +510,7 @@ export default function AgUiSection() {
                                     Agents ({selectedIds.length} selected)
                                 </span>
                                 {agents.length === 0 ? (
-                                    <p className="rounded-xl border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                                    <p className="rounded-xl bg-panel p-3 text-xs text-muted-foreground">
                                         No agents available yet. Choose &ldquo;All agents&rdquo; or create an agent first.
                                     </p>
                                 ) : (

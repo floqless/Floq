@@ -1,0 +1,103 @@
+/* === Bots (src/components/bots) === */
+
+/* A new face lands with a small turn. */
+.bot-face { animation: bot-face 200ms var(--ease-out-strong); }
+@keyframes bot-face { from { opacity: 0.4; transform: scale(0.88) rotate(-8deg); } }
+
+/* The "More" part of the form opens with its height; closed content is inert. */
+.bot-more { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 200ms var(--ease-out-strong), opacity 140ms ease; }
+.bot-more[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
+.bot-more > div { min-height: 0; overflow: hidden; }
+
+/* What the bot says first. */
+.bot-greeting > * { animation: bot-greeting 200ms var(--ease-out-strong) both; }
+.bot-greeting > :nth-child(2) { animation-delay: 40ms; }
+.bot-greeting > :nth-child(3) { animation-delay: 80ms; }
+@keyframes bot-greeting { from { opacity: 0; transform: translateY(6px); } }
+
+/* One choice out of a few: templates, and the bots in "Who should do it?". */
+.bot-choice { border: 1px solid var(--border); background-color: var(--background); outline: none; transition: background-color 140ms ease, border-color 140ms ease; }
+.bot-choice:hover { background-color: var(--muted); }
+.bot-choice[aria-checked="true"] { border-color: var(--foreground); box-shadow: inset 0 0 0 1px var(--foreground); }
+.bot-choice:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-face, .bot-greeting > * { animation: none; }
+  .bot-more, .bot-choice { transition: none; }
+}
+.floq-reduced-motion :is(.bot-face, .bot-greeting > *) { animation: none; }
+.floq-reduced-motion :is(.bot-more, .bot-choice) { transition: none; }
+@media (forced-colors: active) {
+  .bot-choice { border-color: CanvasText; }
+  .bot-choice[aria-checked="true"] { border-color: Highlight; outline: 2px solid Highlight; }
+}
+
+/* --- The page to make or edit a bot --- */
+.bot-editor { container: bot-editor / inline-size; }
+.bot-editor-grid { display: grid; gap: 32px; width: 100%; max-width: 900px; margin-inline: auto; padding: 24px; }
+.bot-editor-face { display: flex; min-width: 0; flex-direction: column; align-items: center; }
+@container bot-editor (min-width: 720px) {
+  .bot-editor-grid { grid-template-columns: 240px minmax(0, 1fr); gap: 48px; }
+  .bot-editor-face { position: sticky; top: 24px; align-self: start; padding-top: 16px; }
+}
+.bot-stage { display: grid; width: 200px; height: 200px; place-items: center; border-radius: 40px; background-color: var(--panel); }
+.bot-chip { display: inline-flex; height: 34px; align-items: center; gap: 7px; border-radius: 17px; padding-inline: 13px; font-size: 13px; font-weight: 500; }
+.bot-rows { border: 1px solid var(--border); border-radius: 12px; }
+.bot-row-toggle { display: flex; width: 100%; min-height: 46px; align-items: center; gap: 12px; border-top: 1px solid var(--border); border-radius: 0 0 11px 11px; padding: 10px 14px; text-align: left; font-size: 14px; outline: none; transition: background-color 140ms ease; }
+.bot-row-toggle:hover { background-color: var(--muted); }
+.bot-row-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+/* --- The bot page --- */
+.page-title-icon [data-agent-avatar] svg { width: 100%; height: 100%; }
+.bot-page { position: absolute; inset: 0; display: flex; overflow: hidden; }
+.bot-page-main { position: relative; display: flex; min-width: 0; flex: 1; flex-direction: column; }
+.bot-panel { display: flex; width: 320px; max-width: 100%; flex: none; flex-direction: column; border-left: 1px solid var(--border); background-color: var(--background); }
+.bot-panel[data-over="true"] { position: absolute; z-index: 10; inset-block: 0; right: 0; box-shadow: var(--shadow-elev-3); animation: bot-panel 180ms var(--ease-out-strong); }
+@keyframes bot-panel { from { opacity: 0; transform: translateX(16px); } }
+.bot-cover { position: relative; height: 96px; overflow: hidden; border-radius: 12px; }
+.bot-cover svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bot-cover-face { position: relative; width: 76px; height: 76px; margin: -38px 0 0 14px; border: 1px solid var(--border); border-radius: 22px; padding: 8px; background-color: var(--background); }
+.bot-pill { display: inline-flex; height: 22px; flex: none; align-items: center; gap: 6px; border-radius: 11px; padding-inline: 9px; background-color: var(--muted); color: var(--muted-foreground); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.bot-pill::before { width: 6px; height: 6px; border-radius: 3px; background-color: currentColor; content: ""; }
+.bot-pill[data-tone="wait"] { background-color: var(--attention); color: var(--primary-text); }
+.bot-pill[data-tone="wait"]::before { background-color: var(--brand); }
+.bot-pill[data-tone="good"] { background-color: color-mix(in srgb, var(--color-emerald-500) 14%, transparent); color: var(--color-emerald-700); }
+.dark .bot-pill[data-tone="good"] { color: var(--color-emerald-400); }
+.bot-pill[data-tone="bad"] { background-color: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--destructive); }
+.bot-fact { min-width: 0; flex: 1; border-radius: 10px; padding: 10px 12px; background-color: var(--panel); }
+.bot-line { display: flex; width: 100%; min-height: 40px; align-items: center; gap: 10px; border-radius: 9px; padding: 4px 10px; text-align: left; font-size: 13px; outline: none; transition: background-color 140ms ease; }
+.bot-line:hover, .bot-line[aria-current="true"] { background-color: var(--muted); }
+.bot-line:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.bot-dot { width: 8px; height: 8px; flex: none; border-radius: 4px; background-color: var(--brand); }
+.bot-starter { min-height: 38px; border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; text-align: left; font-size: 13px; outline: none; transition: background-color 140ms ease; }
+.bot-starter:hover { background-color: var(--muted); }
+.bot-starter:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* --- Bots in the side panel --- */
+.bot-list-row { display: flex; width: 100%; align-items: center; gap: 10px; border-radius: 10px; padding: 7px 10px; text-align: left; outline: none; transition: background-color 140ms ease; }
+.bot-list-row:hover { background-color: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.bot-list-row[aria-current="page"] { background-color: color-mix(in srgb, var(--foreground) 7%, transparent); }
+.bot-list-row:focus-visible { outline: 2px solid var(--sidebar-ring); outline-offset: -2px; }
+.bot-list-row[data-state="sleeping"] :is([data-agent-avatar], .bot-list-name) { opacity: 0.6; }
+.bot-list-name, .bot-list-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-list-name { font-size: 13px; font-weight: 500; line-height: 18px; }
+.bot-list-line { color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+.bot-list-label { display: flex; height: 28px; align-items: center; justify-content: space-between; padding-inline: 8px; color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
+
+/* --- Meet your first bot --- */
+.first-bot { position: fixed; z-index: 50; inset: var(--shell-top) 0 0; overflow-y: auto; background-color: var(--background); outline: none; }
+.first-bot > div { display: flex; width: min(520px, calc(100% - 32px)); min-height: 100%; flex-direction: column; align-items: center; justify-content: center; gap: 28px; margin-inline: auto; padding-block: 32px; }
+.first-bot-step { width: 8px; height: 8px; border-radius: 4px; background-color: var(--border); }
+.first-bot-step[data-now="true"] { width: 28px; background-color: var(--foreground); }
+.first-bot-choice { display: flex; min-height: 48px; align-items: center; gap: 12px; border-radius: 12px; padding-inline: 14px; text-align: left; font-size: 14px; font-weight: 500; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-panel[data-over="true"] { animation: none; }
+  .bot-row-toggle, .bot-line, .bot-starter, .bot-list-row { transition: none; }
+}
+.floq-reduced-motion .bot-panel[data-over="true"] { animation: none; }
+@media (forced-colors: active) {
+  .bot-dot, .bot-pill::before { background-color: Highlight; forced-color-adjust: none; }
+  .bot-pill { border: 1px solid CanvasText; }
+  .bot-list-row[aria-current="page"], .bot-line[aria-current="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+}

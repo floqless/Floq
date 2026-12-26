@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 // The desktop app (tauri://localhost) is cross-origin: every custom request header it sends must be in the preflight allow-list,
-// or the browser blocks the request before it reaches the runtime (a 14 MB WhatsApp upload failed this way: X-Floq-Filename).
+// or the browser blocks the request before it reaches the runtime (a 14 MB plugin upload failed this way: X-Floq-Filename).
 test("every custom header the frontend sends is allowed by CORS", () => {
   const server = readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
   const allow = /Access-Control-Allow-Headers",\s*"([^"]+)"/.exec(server)?.[1].split(",").map((h) => h.trim().toLowerCase()) ?? [];

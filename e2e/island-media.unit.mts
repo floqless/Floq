@@ -4,7 +4,7 @@ import { fitGeometry, isMediaThumb, MEDIA_BOX } from '../src/lib/avatar-thumb.ts
 import { capAttention, safeMedia, safeThumb, MAX_MEDIA_THUMB_CHARS } from '../src/lib/island-contract.ts';
 
 const jpeg = (chars: number) => 'data:image/jpeg;base64,' + 'A'.repeat(chars);
-const note = (media: unknown) => ({ kind: 'notification', id: 'n1', createdAt: 'x', notification: { id: 'n1', title: 'Maria', body: 'Photo', plugin: { id: 'whatsapp', name: 'WhatsApp', subtitle: null, avatar: null, actions: [], media } } });
+const note = (media: unknown) => ({ kind: 'notification', id: 'n1', createdAt: 'x', notification: { id: 'n1', title: 'Maria', body: 'Photo', plugin: { id: 'chat', name: 'ChatDemo', subtitle: null, avatar: null, actions: [], media } } });
 const mediaOf = (item: unknown) => (capAttention([note((item as { m: unknown }).m) as never])[0] as unknown as { notification: { plugin: { media: unknown } } }).notification.plugin.media;
 
 test('a thumbnail is a strict inline png, jpeg or webp up to the cap', () => {

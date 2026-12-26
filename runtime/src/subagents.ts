@@ -15,6 +15,7 @@ import type { SessionManager } from "./manager.js";
 import type { SettingsStore } from "./settings.js";
 import { HttpError, badRequest, conflict, notFound } from "./errors.js";
 import { getAgentRole, GENERALIST_ID, ORCHESTRATOR_ROLE_ID, parseRoleId } from "./roles.js";
+import { assertBotMayRecruit, botWorksAlone } from "./bots.js";
 import { log } from "./logger.js";
 import { RECRUIT_PROVIDERS, type ProviderId } from "./types.js";
 
@@ -178,6 +179,8 @@ export interface SubagentRow {
   role: string | null;
   cwd: string | null;
   parent_session_id: string | null;
+  lead?: boolean;
+  bot_id?: string | null;
 }
 
 /** Depth of a session = number of ancestors. Cycle-safe. */
@@ -300,7 +303,7 @@ export class SubagentService {
 
   private async rows(userId: string, includeArchived = false): Promise<SubagentRow[]> {
     const archived = includeArchived ? "" : " AND archived_at IS NULL";
-    return (await this.pool.query("SELECT id, title, provider, model, state, role, cwd, parent_session_id FROM agent_sessions WHERE user_id = $1 AND provider <> 'shell'" + archived, [userId])).rows as SubagentRow[];
+    return (await this.pool.query("SELECT id, title, provider, model, state, role, cwd, parent_session_id, lead, bot_id FROM agent_sessions WHERE user_id = $1 AND provider <> 'shell'" + archived, [userId])).rows as SubagentRow[];
   }
 
   /** Effective limits for one user: their saved children/total (Settings > Agents) over the server defaults. Never throws. */
@@ -347,16 +350,19 @@ export class SubagentService {
   async blockFor(userId: string, sessionId: string): Promise<string> {
     let depth = 0;
     let provider: ProviderId | undefined;
+    let alone = false;
     try {
       const rows = await this.rows(userId);
       depth = depthOf(rows, sessionId);
-      provider = rows.find((r) => r.id === sessionId)?.provider;
+      const me = rows.find((r) => r.id === sessionId);
+      provider = me?.provider;
+      alone = me !== undefined && botWorksAlone(me);
     } catch (error) {
       log.warn("subagents.depth_failed", { sessionId, error: error instanceof Error ? error.message.slice(0, 120) : "unknown" });
     }
     let crossProject = true;
     try { crossProject = (await this.settings.get(userId)).allowCrossProjectAgents !== false; } catch { /* default on */ }
-    return buildSubagentInstruction({ enabled: await this.enabled(userId), depth, limits: await this.limitsFor(userId), crossProject, memoryOn: this.memoryOn, provider });
+    return buildSubagentInstruction({ enabled: !alone && (await this.enabled(userId)), depth, limits: await this.limitsFor(userId), crossProject, memoryOn: this.memoryOn, provider });
   }
 
   /** Serialise per user so the limit check and the create cannot race past a cap. */
@@ -380,6 +386,7 @@ export class SubagentService {
       const rows = await this.rows(userId);
       const me = rows.find((r) => r.id === sessionId);
       if (!me) throw notFound("Calling session not found");
+      assertBotMayRecruit(me);
       const depth = assertWithinLimits(rows, me.id, await this.limitsFor(userId));
       assertNoEscalation(me.role, role?.id ?? null);
       const name = uniqueName(cleanName(input.name, (role?.label ?? "Subagent") + " " + task.slice(0, 24)), rows.map((r) => r.title));
@@ -397,7 +404,8 @@ export class SubagentService {
   /** Subagents of the caller (all depths), nearest first. */
   async list(userId: string, sessionId: string): Promise<{ subagents: SubagentView[]; limits: SubagentLimits; depth: number; canRecruit: boolean }> {
     const rows = await this.rows(userId);
-    if (!rows.some((r) => r.id === sessionId)) throw notFound("Calling session not found");
+    const me = rows.find((r) => r.id === sessionId);
+    if (!me) throw notFound("Calling session not found");
     const byId = new Map(rows.map((r) => [r.id, r]));
     const subagents = descendantsOf(rows, sessionId).map((id) => {
       const r = byId.get(id)!;
@@ -406,7 +414,7 @@ export class SubagentService {
     const depth = depthOf(rows, sessionId);
     const direct = awakeChildren(rows, sessionId);
     const limits = await this.limitsFor(userId);
-    return { subagents, limits, depth, canRecruit: depth < limits.maxDepth && direct < limits.maxChildren && (await this.enabled(userId)) };
+    return { subagents, limits, depth, canRecruit: !botWorksAlone(me) && depth < limits.maxDepth && direct < limits.maxChildren && (await this.enabled(userId)) };
   }
 
   /** Only the caller's own descendants can be targeted; the id must be the UUID. */

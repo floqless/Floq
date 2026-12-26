@@ -1,4 +1,4 @@
-import { IconExternalLink } from "@tabler/icons-react";
+import { IconExternalLink } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { openExternal } from "@/lib/open-external";
@@ -9,7 +9,7 @@ import { cn } from "cn";
 export const STATUS_CATEGORY_LABEL: Record<TaskStatusCategory, string> = { todo: "To do", doing: "In progress", done: "Done" };
 const CATEGORY_CLASS: Record<TaskStatusCategory, string> = {
   todo: "border-border bg-transparent text-muted-foreground",
-  doing: "border-transparent bg-primary/15 text-primary-text",
+  doing: "border-transparent bg-brand/15 text-primary-text",
   done: "border-transparent bg-muted text-muted-foreground line-through decoration-muted-foreground/40",
 };
 

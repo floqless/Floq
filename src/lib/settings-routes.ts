@@ -19,6 +19,9 @@ const ALIASES = new Map([
     ["performance", "terminal"],
     // The custom ACP editor used to be in two sections.
     ["agents-acp-agents", "accounts-acp-custom"],
+    // The page of an integration that Floq no longer has, and its update switch.
+    ["integrations", "plugins"],
+    ["runtime-whatsapp-auto-update", "about-updates"],
     ["updates", "about-updates"],
     ["approvals", "agents-approval"],
     ["permissions", "agents-approval"],

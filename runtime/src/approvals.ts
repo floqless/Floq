@@ -73,7 +73,7 @@ export interface ApprovalRecord {
   waiter?: boolean;
   /** In-memory only (a restart expires pending requests anyway): skip typing the decision into the terminal. */
   silent?: boolean;
-  /** Audit: set when a plugin (not the user's app session) answered, e.g. "plugin:waha". */
+  /** Audit: set when a plugin (not the user's app session) answered, e.g. "plugin:<id>". */
   resolvedVia?: string;
 }
 

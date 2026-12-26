@@ -65,7 +65,7 @@ export function BrowserEgressSettings({ mode, onMode }: { mode: BrowserEgressMod
                 <>
                     <SettingRow label="Connection" description={status?.machine ? `This computer: ${status.machine}` : undefined}>
                         <span role="status" data-testid="egress-status" className="text-xs text-muted-foreground">{describeEgress(status)}</span>
-                        <Button type="button" variant="outline" size="sm" data-testid="egress-stop" disabled={busy} onClick={() => void toggle(false)}>Stop using my connection</Button>
+                        <Button type="button" variant="secondary" size="sm" data-testid="egress-stop" disabled={busy} onClick={() => void toggle(false)}>Stop using my connection</Button>
                     </SettingRow>
                     <SettingRow label="If this computer is offline" description="Pausing keeps your IP private: nothing reaches the internet from the server while Floq is closed on your computer.">
                         <RadioGroup aria-label="If this computer is offline" value={mode === "desktop-fallback" ? "desktop-fallback" : "desktop"} disabled={busy} className="gap-2"
@@ -160,7 +160,7 @@ function AllowedNetworks({ networks, onChange }: { networks: string[]; onChange:
             )}
             <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}>
                 <Input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="10.1.32.0/24" aria-label="Private network to allow" aria-invalid={!!draft.trim() && !parsed} className="h-8 max-w-56 font-mono text-xs" />
-                <Button type="submit" size="sm" variant="outline" disabled={!parsed}>Add</Button>
+                <Button type="submit" size="sm" variant="secondary" disabled={!parsed}>Add</Button>
             </form>
             {draft.trim() && !parsed && <p className="text-xs text-destructive">Use an address (10.1.32.254) or a range from /8 to /32 (10.1.32.0/24).</p>}
         </div>

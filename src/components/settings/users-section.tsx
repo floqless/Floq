@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { IconRefresh } from "@tabler/icons-react";
+import { IconRefresh } from "@/components/icons";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -75,7 +75,7 @@ export default function UsersSection() {
                             <EmptyDescription>{loadError}</EmptyDescription>
                         </EmptyHeader>
                         <EmptyContent>
-                            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void load()}>
+                            <Button type="button" variant="secondary" size="sm" disabled={loading} onClick={() => void load()}>
                                 <IconRefresh aria-hidden="true" />
                                 Retry
                             </Button>
@@ -102,7 +102,7 @@ export default function UsersSection() {
                         description={`${user.email} · Joined ${new Date(user.createdAt).toLocaleDateString()}${user.lastActiveAt ? ` · Last active ${new Date(user.lastActiveAt).toLocaleDateString()}` : ""}`}
                     >
                         <Button
-                            variant="outline"
+                            variant="secondary"
                             size="sm"
                             disabled={busyId !== null}
                             onClick={() => setPending({ user, role: user.role === "admin" ? "member" : "admin" })}

@@ -67,10 +67,10 @@ test("local runtime states have clear user-facing text", () => {
 });
 
 test("first start prompt appears once in local mode until provider connected or skipped", () => {
-  assert.equal(shouldShowLocalFirstStart({ localMode: true, hasProvider: false, dismissed: false }), true);
-  assert.equal(shouldShowLocalFirstStart({ localMode: true, hasProvider: true, dismissed: false }), false);
-  assert.equal(shouldShowLocalFirstStart({ localMode: true, hasProvider: false, dismissed: true }), false);
-  assert.equal(shouldShowLocalFirstStart({ localMode: false, hasProvider: false, dismissed: false }), false);
+  assert.equal(shouldShowLocalFirstStart({ onThisComputer: true, hasProvider: false, dismissed: false }), true);
+  assert.equal(shouldShowLocalFirstStart({ onThisComputer: true, hasProvider: true, dismissed: false }), false);
+  assert.equal(shouldShowLocalFirstStart({ onThisComputer: true, hasProvider: false, dismissed: true }), false);
+  assert.equal(shouldShowLocalFirstStart({ onThisComputer: false, hasProvider: false, dismissed: false }), false);
 });
 
 test("localHostToRuntimeState keeps starting until health proof and maps unhealthy to needs_repair", async () => {
@@ -91,6 +91,7 @@ test("vaultUnlockMode uses proof in local mode and password otherwise", () => {
   assert.equal(vaultUnlockMode([]), "password");
   assert.equal(vaultUnlockMode(["vault-view"]), "password");
   assert.equal(vaultUnlockMode(["local-mode", "vault-view"]), "proof");
+  assert.equal(vaultUnlockMode(["vault-view"], true), "proof");
 });
 
 test("RuntimeClient.unlockVaultWithProof posts nonce and proof without password", async () => {
@@ -136,15 +137,12 @@ test("slice 7 gating keeps localMode consistent across command palette, browser 
   assert.ok(app.indexOf("<LocalFirstStartHost") < app.indexOf("<AutoApproveNotice"), "LocalFirstStartHost renders before AutoApproveNotice in App.tsx");
   assert.match(app, /const infoResolved = infoState !== "loading";/, "App derives infoResolved from /v1/info infoState, not sessions polling");
   assert.doesNotMatch(app, /connectionState === "failed" \|\| !online/, "App does not use sessions online/connectionState for infoResolved");
-  assert.match(app, /infoResolved\s*&&\s*\(!localMode \|\| firstStartSettled\)\s*&&\s*<AutoApproveNotice/, "AutoApproveNotice waits for infoResolved and LocalFirstStart in local mode");
+  assert.match(app, /infoResolved\s*&&\s*\(!onThisComputer \|\| firstStartSettled\)\s*&&\s*<AutoApproveNotice/, "AutoApproveNotice waits for infoResolved and LocalFirstStart in local mode");
   const store = readFileSync(resolve(root, "src/lib/runtime/store.tsx"), "utf8");
   assert.match(store, /setInfoState\("loading"\)/, "store resets infoState per client");
   assert.match(store, /setInfoState\("loaded"\)/, "store marks infoState loaded when /v1/info succeeds");
   assert.match(store, /prev === "loaded" \? "loaded" : "failed"/, "store marks infoState failed when initial /v1/info fails");
   const firstStart = readFileSync(resolve(root, "src/components/onboarding/local-first-start.tsx"), "utf8");
-  assert.match(firstStart, /<DialogTitle/, "LocalFirstStartHost includes DialogTitle");
-  assert.match(firstStart, /<DialogDescription/, "LocalFirstStartHost includes DialogDescription");
-  assert.doesNotMatch(firstStart, /onConnectProvider=\{\(\) => finish\(/, "Connect a provider must not mark first-start done before connection is confirmed");
-  assert.doesNotMatch(firstStart, /const settled = [^;]*connectingProvider/, "connectingProvider must not permanently settle first-start");
-  assert.match(firstStart, /if \(!hasProvider\) setConnectingProvider\(false\)/, "closing settings without connecting restores the prompt");
+  assert.match(firstStart, /const settled = [^;]*!show\)/, "connecting one provider does not settle first start while the step is open");
+  for (const label of ["Claude", "Codex", "Gemini", "OpenCode"]) assert.ok(firstStart.includes(`label: "${label}"`) || firstStart.includes(`label="${label}"`), `${label} is offered`);
 });

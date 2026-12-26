@@ -1,5 +1,6 @@
+import { useTitlebarEnd } from "@/lib/titlebar-end";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { IconChevronRight, IconFiles, IconMessages, IconPackage, IconX } from "@tabler/icons-react";
+import { IconChevronRight, IconFiles, IconMessages, IconPackage, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "cn";
 import { useRuntime } from "@/lib/runtime/store";
@@ -15,6 +16,7 @@ import {
   resolveRightSidebarTab,
   type RightSidebarTab,
 } from "@/lib/right-sidebar";
+import { useChangesDialog } from "@/lib/changes-dialog";
 import { usePanelContext } from "./use-panel-context";
 import { ProviderIcon } from "../provider";
 import { providerThemeProps } from "@/lib/provider-theme";
@@ -48,7 +50,10 @@ function useNarrow(): boolean {
 /** Shared project panel for agent workspaces and the selected canvas workspace. Overlays content on narrow windows. */
 export default function RightSidebar() {
   const { client, sessions } = useRuntime();
-  const { open, width, tab: storedTab } = useRightSidebar();
+  const { open: wanted, width, tab: storedTab } = useRightSidebar();
+  // The changes panel uses the same place; this one returns when it is closed.
+  const changesOpen = useChangesDialog().open;
+  const open = wanted && !changesOpen;
   // The core tabs never change; enabled plugin tabs append. A stored tab of a disabled plugin falls back to Files.
   const plugins = usePlugins();
   const pluginTabs = plugins.tabs;
@@ -64,6 +69,7 @@ export default function RightSidebar() {
   const panelRef = useRef<HTMLElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const openFrame = useRef<number | undefined>(undefined);
+  useTitlebarEnd(panelRef, open && present);
   const drag = useRef<{ startX: number; startWidth: number; moved: boolean } | null>(null);
   const hideTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(hideTimer.current), []);
@@ -166,8 +172,7 @@ export default function RightSidebar() {
       data-overlay={narrow ? "true" : undefined}
       style={{ width: narrow ? `min(${width}px, calc(100vw - 2rem))` : width }}
       className={cn(
-        "floq-right-sidebar flex shrink-0 flex-col overflow-hidden border border-border/70 transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
-        "rounded-(--shell-radius)",
+        "floq-right-sidebar flex shrink-0 flex-col overflow-hidden transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
         shown ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-2 opacity-0",
         reducedMotion && "transition-none",
         // The app root is `min-h-svh` (not a fixed height), so a sibling whose height comes from its content stretches

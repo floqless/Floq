@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { IconCopy } from "@tabler/icons-react";
+import { IconCopy } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -8,7 +8,8 @@ import { Label } from "@/components/ui/label";
 import { LoadingState } from "@/components/ui/spinner";
 import { copyText } from "@/lib/clipboard";
 import { vaultUnlockMode } from "@/lib/local-mode";
-import { requestLocalVaultProof } from "@/lib/local-vault";
+import { isLocalOwner } from "@/lib/local-runtime";
+import { confirmVaultUnlock } from "@/lib/local-vault";
 import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 
@@ -21,8 +22,8 @@ const HIDE_AFTER_MS = 60_000;
  */
 export function ViewSecretDialog({ name, onClose }: { name: string | null; onClose: () => void }) {
     const client = useClient();
-    const { info } = useRuntime();
-    const proofMode = vaultUnlockMode(info?.server.capabilities) === "proof";
+    const { info, user } = useRuntime();
+    const proofMode = vaultUnlockMode(info?.server.capabilities, isLocalOwner(user)) === "proof";
     const unlockRef = useRef<string | null>(null);
     const [stage, setStage] = useState<"loading" | "password" | "value">("loading");
     const [password, setPassword] = useState("");
@@ -77,7 +78,7 @@ export function ViewSecretDialog({ name, onClose }: { name: string | null; onClo
         setError(null);
         try {
             const { unlockToken } = proofMode
-                ? await client.unlockVaultWithProof(await requestLocalVaultProof())
+                ? await confirmVaultUnlock(client, info?.server.capabilities)
                 : await client.unlockVault(password);
             unlockRef.current = unlockToken;
             setPassword("");
@@ -139,7 +140,7 @@ export function ViewSecretDialog({ name, onClose }: { name: string | null; onClo
                             </div>
                         )}
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+                            <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
                             <Button type="submit" disabled={busy || (!proofMode && !password)}>
                                 {busy ? (proofMode ? "Confirming…" : "Checking…") : proofMode ? "Confirm to show value" : "Show value"}
                             </Button>
@@ -149,7 +150,7 @@ export function ViewSecretDialog({ name, onClose }: { name: string | null; onClo
                     <>
                         <pre tabIndex={0} aria-label="Secret value" className="max-h-64 overflow-auto rounded-lg bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap select-text">{value}</pre>
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={() => void copy()}><IconCopy />Copy</Button>
+                            <Button type="button" variant="secondary" onClick={() => void copy()}><IconCopy />Copy</Button>
                             <Button type="button" onClick={onClose}>Done</Button>
                         </DialogFooter>
                     </>

@@ -36,7 +36,7 @@ interface UpdatesStatus { /* existing fields */ cliAutoUpdate?: { enabled: boole
 ```
 
 ## App (src/components/settings/updates-group.tsx, src/lib/runtime/admin-types.ts, src/lib/runtime/client.ts)
-- Show each item's `last` under it (like the WhatsApp "Last update" line): green/neutral when ok, destructive when not, with
+- Show each item's `last` under it (a "Last update" line): green/neutral when ok, destructive when not, with
   "automatic" marked; message shown in full on failure (expandable if long).
 - New row "Update Claude Code and Codex automatically" (Switch) bound to cliAutoUpdate, description: "Installs new versions in
   the background; running agents keep their version until they restart. Updates are kept after a runtime update."

@@ -6,7 +6,7 @@ import {
   IconAlertOctagon,
   IconLoader,
   IconX,
-} from "@tabler/icons-react";
+} from "../components/icons.ts";
 import type { ToasterProps } from "sonner";
 
 export type SonnerToastType =

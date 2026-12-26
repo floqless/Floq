@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconArrowsExchange } from "@tabler/icons-react";
+import { IconArrowsExchange } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/app-dialog";
@@ -10,14 +10,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import { acpAgentsToModelChoices } from "@/lib/acp-agents";
-import type { AgentProviderId, ClaudeAccount, CodexAccount, SessionSummary } from "@/lib/runtime/types";
+import { ACP_RELEASED, type AgentProviderId, type ClaudeAccount, type CodexAccount, type SessionSummary } from "@/lib/runtime/types";
 import { cn } from "cn";
 import ModelSelect, { normalizeModels } from "./model-select";
 import { PROVIDER_LABEL, ProviderIcon } from "./provider";
 import { useAcpAgents } from "./use-acp-agents";
 import { useUsableProviders } from "./use-usable-providers";
 
-const PROVIDERS: AgentProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp"];
+const PROVIDERS: AgentProviderId[] = ["claude", "codex", "opencode", "antigravity", ...(ACP_RELEASED ? ["acp" as const] : [])];
 const PRIMARY_CODEX_ACCOUNT = "primary";
 
 export default function SessionProviderSwitch({ session, compact = false }: { session: SessionSummary; compact?: boolean }) {
@@ -256,8 +256,8 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
                     })}
                 </div>
                 {(codexAccountsError || failed) && <div className="flex flex-wrap gap-2">
-                    {codexAccountsError && <Button type="button" size="sm" variant="outline" onClick={retryAccounts} disabled={switching}>Retry loading Codex accounts</Button>}
-                    {failed && <Button type="button" size="sm" variant="outline" onClick={() => void reload()} disabled={switching}>Retry checking sign-in</Button>}
+                    {codexAccountsError && <Button type="button" size="sm" variant="secondary" onClick={retryAccounts} disabled={switching}>Retry loading Codex accounts</Button>}
+                    {failed && <Button type="button" size="sm" variant="secondary" onClick={() => void reload()} disabled={switching}>Retry checking sign-in</Button>}
                 </div>}
                 {provider === "codex" && connectedCodexAccounts.length > 0 && (
                     <div className="grid gap-2">
@@ -301,8 +301,8 @@ function ProviderSwitchForm({ session, currentProvider, switching, setSwitching,
                 {error && <ErrorBanner>{error}</ErrorBanner>}
             </div>
             <DialogFooter>
-                <Button type="button" variant="outline" onClick={close} disabled={switching}>Cancel</Button>
-                <Button type="button" variant={force ? "destructive" : "default"} onClick={() => void submit()} disabled={!canSwitch}>
+                <Button type="button" variant="secondary" onClick={close} disabled={switching}>Cancel</Button>
+                <Button type="button" variant={force ? "destructive" : "primary"} onClick={() => void submit()} disabled={!canSwitch}>
                     {switching ? <Spinner /> : <IconArrowsExchange />}
                     {switching ? "Switching…" : force ? "Force switch" : pendingAction ? "Switch anyway" : "Switch and restart"}
                 </Button>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconAppWindow, IconBug, IconCopy, IconExternalLink, IconNetwork, IconX, IconChevronRight, IconPlugConnected } from "@tabler/icons-react";
+import { IconAppWindow, IconBug, IconCopy, IconExternalLink, IconNetwork, IconX, IconChevronRight, IconPlugConnected } from "@/components/icons";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { cn } from "cn";
 import { toast } from "sonner";
@@ -48,7 +48,7 @@ function Previews({ links, client, sessionId }: { links: SessionDebugLink[]; cli
                         <Icon size={12} stroke={1.5} aria-hidden="true" className="shrink-0 text-muted-foreground" />
                         <span className="min-w-0 flex-1 truncate font-medium" title={link.url}>{link.label} <span className="font-normal text-muted-foreground tabular-nums">:{link.port}</span></span>
                         {portForwardingSupported && client && sessionId && (
-                            <Button type="button" variant="outline" size="xs" aria-label={`${action}: ${link.label} on port ${link.port}`}
+                            <Button type="button" variant="secondary" size="xs" aria-label={`${action}: ${link.label} on port ${link.port}`}
                                 onClick={() => (link.kind === "vm-service" ? forwardLinkPorts(client, sessionId, link) : openLink(client, sessionId, link))}
                             >
                                 {action}
@@ -149,7 +149,7 @@ export function NetworkStatus() {
                                         <span className="min-w-0 flex-1 truncate font-medium tabular-nums">:{port}</span>
                                         <Button
                                             type="button"
-                                            variant="outline"
+                                            variant="secondary"
                                             size="xs"
                                             onClick={() => void startForward(client, sessionId, port).then(() => toast.success(`Forwarding localhost:${port}`, { icon: <IconPlugConnected className="size-4" aria-hidden="true" />, description: "Open it in a browser on this computer." }), (error) => toast.error(`Could not forward port ${port}`, { description: errorMessage(error) }))}
                                         >

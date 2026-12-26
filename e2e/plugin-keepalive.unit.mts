@@ -8,7 +8,7 @@ function rememberPluginView(visited: readonly string[], viewId: string | null, c
 }
 
 test("a revisited view moves to the front without duplicates", () => {
-  assert.deepEqual(rememberPluginView(["whatsapp/inbox", "storage/main"], "storage/main"), ["storage/main", "whatsapp/inbox"]);
+  assert.deepEqual(rememberPluginView(["chat/inbox", "storage/main"], "storage/main"), ["storage/main", "chat/inbox"]);
 });
 test("the oldest view beyond the cap is dropped", () => {
   assert.deepEqual(rememberPluginView(["a", "b", "c"], "d"), ["d", "a", "b"]);

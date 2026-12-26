@@ -266,6 +266,8 @@ export class MemoryService {
   private indexDims = EMBED_DIMS;
   private indexName = INDEX_PREFIX + "v2:d" + EMBED_DIMS;
   private vectorsComplete = true;
+  /** Some memory was stored without its vector (the model could not load): the next pass embeds it. Unknown until the first look. */
+  private vectorsMissing = true;
   private timers: Array<ReturnType<typeof setInterval>> = [];
   private readonly embedder: Embedder;
   private readonly url: string | undefined;
@@ -349,11 +351,18 @@ export class MemoryService {
     }
   }
 
-  /** Warm the embedder, settle the dimensions (a model of unknown size is probed), rebuild the index on a size change, backfill. */
+  /**
+   * Settle the dimensions (a model of unknown size is probed), rebuild the index on a size change, backfill. A local model takes hundreds of
+   * MB, so it is loaded only when there is such work: with every vector in place it stays unloaded until the first search or write needs it.
+   */
   private startEmbedding(): void {
     if (this.embedder.mode === "off") return;
     const attempt = async () => {
       try {
+        if (this.settled()) {
+          if (this.vectorsMissing) this.vectorsMissing = await this.anyWithoutVector();
+          if (!this.vectorsMissing) return;
+        }
         await this.embedder.warmup();
         const dims = await this.embedder.resolveDims();
         if (dims && dims !== this.indexDims && this.available()) { await this.ensureIndex(); await this.checkModel(); }
@@ -362,10 +371,24 @@ export class MemoryService {
     };
     void attempt();
     if (this.timers.length < 2) {
-      const retry = setInterval(() => { if (this.available() && (!this.embedder.isReady() || !this.vectorsComplete)) void attempt(); }, 60_000);
+      const retry = setInterval(() => { if (this.available() && (!this.settled() || this.vectorsMissing)) void attempt(); }, 60_000);
       retry.unref();
       this.timers.push(retry);
     }
+  }
+
+  /** Every vector is of the current model and size, so the model has nothing to do until someone searches or writes. */
+  private settled(): boolean { return this.vectorsComplete && this.embedder.dims === this.indexDims; }
+
+  private async anyWithoutVector(): Promise<boolean> {
+    let cursor = "0";
+    do {
+      const reply = (await this.cmd("SCAN", cursor, "MATCH", "mem:*", "COUNT", 200)) as [string, string[]];
+      cursor = String(reply[0]);
+      const rows = (await Promise.all(reply[1].map((key) => this.cmd("HMGET", key, "embed_model", "text")))) as Array<Array<string | null>>;
+      if (rows.some(([model, text]) => text !== null && model !== this.embedder.model)) return true;
+    } while (cursor !== "0");
+    return false;
   }
 
   /** Vectors of another model or size are stale: vector search waits (full-text meanwhile) until the backfill replaced them. */
@@ -433,7 +456,7 @@ export class MemoryService {
   available(): boolean { return !this.invalidUrl && !!this.client?.isReady && this.indexReady; }
 
   status(): MemoryStatus {
-    return { enabled: this.enabled(), redis: this.available(), backend: this.available() ? this.backend : null, embeddings: this.embedder.mode, model: this.embedder.model, ready: this.available() && this.embedder.isReady(), vectors: this.vectorsComplete && this.embedder.mode !== "off", migration: this.migration };
+    return { enabled: this.enabled(), redis: this.available(), backend: this.available() ? this.backend : null, embeddings: this.embedder.mode, model: this.embedder.model, ready: this.available() && (this.embedder.isReady() || (this.embedder.mode === "local" && this.settled())), vectors: this.vectorsComplete && this.embedder.mode !== "off", migration: this.migration };
   }
 
   /** Marker keys for the notes importer: EXISTS / SET / DEL on `memmig:*` keys only (a deliberately small public API). */
@@ -725,6 +748,7 @@ export class MemoryService {
     if (this.embedder.mode === "off") return;
     void (async () => {
       const vec = (await this.embedder.embed([(title ? title + "\n" : "") + text], "passage", { wait: true }))?.[0];
+      if (!vec) this.vectorsMissing = true;
       if (!vec || vec.length !== this.indexDims || !this.available()) return;
       if ((await this.cmd("HGET", "mem:" + id, "content_hash")) !== hash) return;
       await this.cmd("HSET", "mem:" + id, "embedding", toFloat32Blob(vec), "embed_model", this.embedder.model);
@@ -768,7 +792,7 @@ export class MemoryService {
         }
       } while (cursor !== "0");
       await flush();
-      if (!failed) { await this.cmd("SET", MODEL_KEY, this.embedder.model); this.vectorsComplete = true; }
+      if (!failed) { await this.cmd("SET", MODEL_KEY, this.embedder.model); this.vectorsComplete = true; this.vectorsMissing = false; }
       if (done) log.info("memory.backfilled", { count: done, model: this.embedder.model });
       return done;
     } finally { this.backfilling = false; }

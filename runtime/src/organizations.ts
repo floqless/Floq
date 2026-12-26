@@ -685,7 +685,22 @@ export class OrganizationsService {
       moved += rows.rows.length;
       await moveProjectsInFolders(db, owner, rows.rows.map((r) => r.id), organizationId, personal);
     }
+    await this.reassignBots(db, organizationId, onlyUserId);
     return moved;
+  }
+
+  /** Bots move the same way (they are the user's own, like projects). */
+  private async reassignBots(db: Queryable, organizationId: string, onlyUserId?: string): Promise<void> {
+    const present = await db.query("SELECT to_regclass('public.floq_bots') IS NOT NULL AS ok");
+    if (!present.rows[0]?.ok) return;
+    const owners = await db.query<{ user_id: string }>(
+      "SELECT DISTINCT user_id FROM floq_bots WHERE organization_id = $1::uuid" + (onlyUserId ? " AND user_id = $2" : ""),
+      onlyUserId ? [organizationId, onlyUserId] : [organizationId],
+    );
+    for (const { user_id: owner } of owners.rows) {
+      const personal = await this.ensurePersonal(owner, db);
+      await db.query("UPDATE floq_bots SET organization_id = $3::uuid WHERE organization_id = $1::uuid AND user_id = $2", [organizationId, owner, personal]);
+    }
   }
 
   private async assertNotPersonal(db: Queryable, organizationId: string): Promise<void> {

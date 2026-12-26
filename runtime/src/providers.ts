@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { resolveAcpAgent } from "./acp/agents.js";
 import type { RuntimeProfile } from "./settings.js";
 import type { ProviderId, ProviderInfo } from "./types.js";
-import type { ReasoningEffort } from "./plugins/sdk.js";
+import type { ReasoningEffort } from "./modelRouting/types.js";
 
 /**
  * Environment variables that are safe and useful to forward into an agent PTY.

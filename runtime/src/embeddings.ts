@@ -3,8 +3,9 @@ import { log } from "./logger.js";
 /**
  * Embeddings for agent memory. FLOQ_EMBEDDINGS = local (default) | openai | off.
  *  - local: @huggingface/transformers (ONNX), model FLOQ_EMBEDDINGS_MODEL (default IBM Granite embedding 311M multilingual r2,
- *    q8, CLS pooling, 768 dims cut to 384 (Matryoshka); ~347 MB download, ~+620 MB RSS; Xenova/multilingual-e5-small stays selectable). Loaded lazily in the background; the runtime never waits for it, and until it is ready callers get `null`
- *    and fall back to full-text only. FLOQ_EMBEDDINGS_THREADS (default 4) sets onnxruntime's intraOpNumThreads and
+ *    q8, CLS pooling, 768 dims cut to 384 (Matryoshka); ~347 MB download, ~+620 MB RSS; Xenova/multilingual-e5-small stays selectable). Loaded in the background at first use, never at startup unless memories still need vectors, and until it is ready callers get `null`
+ *    and fall back to full-text only. Unloaded after FLOQ_EMBEDDINGS_IDLE_MS without use (default 10 minutes, 0 = never); the files stay
+ *    in the cache folder, so the next use loads them from disk. FLOQ_EMBEDDINGS_THREADS (default 4) sets onnxruntime's intraOpNumThreads and
  *    FLOQ_EMBEDDINGS_DTYPE (q8 | fp32; per-model default) the weights precision.
  *  - openai: text-embedding-3-small (FLOQ_EMBEDDINGS_MODEL overrides) with `dimensions` = the configured dims.
  *  - off: never embeds.
@@ -139,7 +140,15 @@ class OffEmbedder implements Embedder {
   async embed() { return null; }
 }
 
-type Extractor = (input: string[], options: { pooling: string; normalize: boolean }) => Promise<{ tolist(): number[][] }>;
+const DEFAULT_IDLE_MS = 10 * 60_000;
+/** FLOQ_EMBEDDINGS_IDLE_MS: 0 keeps the model loaded; anything invalid means the default. */
+function idleMs(env: NodeJS.ProcessEnv): number {
+  const raw = env.FLOQ_EMBEDDINGS_IDLE_MS?.trim();
+  const value = raw ? Math.trunc(Number(raw)) : NaN;
+  return Number.isFinite(value) && value >= 0 ? Math.min(value, 2_147_483_647) : DEFAULT_IDLE_MS;
+}
+
+type Extractor = ((input: string[], options: { pooling: string; normalize: boolean }) => Promise<{ tolist(): number[][] }>) & { dispose?: () => Promise<unknown> };
 export type LocalLoader = (settings: EmbedderSettings, cacheDir: string | undefined) => Promise<Extractor>;
 
 async function loadTransformers(settings: EmbedderSettings, cacheDir: string | undefined): Promise<Extractor> {
@@ -157,8 +166,11 @@ class LocalEmbedder implements Embedder {
   private failures = 0;
   private retryAt = 0;
   private knownDims: number | null;
+  /** Calls using the model right now: it is never unloaded under one. */
+  private active = 0;
+  private idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly settings: EmbedderSettings, private readonly cacheDir: string | undefined, private readonly loader: LocalLoader = loadTransformers) {
+  constructor(private readonly settings: EmbedderSettings, private readonly cacheDir: string | undefined, private readonly loader: LocalLoader = loadTransformers, private readonly idleMs = DEFAULT_IDLE_MS) {
     this.knownDims = settings.dims;
   }
 
@@ -174,7 +186,7 @@ class LocalEmbedder implements Embedder {
     if (this.extractor) return Promise.resolve();
     if (!this.loading && Date.now() < this.retryAt) return Promise.resolve();
     this.loading ??= this.loader(this.settings, this.cacheDir).then(
-      (extractor) => { this.extractor = extractor; this.failures = 0; this.loading = null; log.info("memory.embeddings_ready", { model: this.settings.model, dtype: this.settings.dtype, threads: this.settings.threads }); },
+      (extractor) => { this.extractor = extractor; this.failures = 0; this.loading = null; this.armIdle(); log.info("memory.embeddings_ready", { model: this.settings.model, dtype: this.settings.dtype, threads: this.settings.threads }); },
       (error) => {
         this.failures++;
         this.retryAt = Date.now() + Math.min(60_000 * 2 ** (this.failures - 1), 30 * 60_000);
@@ -183,6 +195,22 @@ class LocalEmbedder implements Embedder {
       },
     );
     return this.loading;
+  }
+
+  /** Free the model after a quiet period; every use starts the period again. */
+  private armIdle(): void {
+    clearTimeout(this.idleTimer);
+    if (this.idleMs <= 0) return;
+    this.idleTimer = setTimeout(() => {
+      const extractor = this.extractor;
+      if (!extractor || this.active > 0) return; // the running call arms it again
+      this.extractor = null;
+      void Promise.resolve(extractor.dispose?.()).then(
+        () => log.info("memory.embeddings_unloaded", { model: this.settings.model, idleMs: this.idleMs }),
+        (error) => log.warn("memory.embeddings_unload_failed", { error: error instanceof Error ? error.message.slice(0, 200) : "unknown" }),
+      );
+    }, this.idleMs);
+    this.idleTimer.unref?.();
   }
 
   async resolveDims(): Promise<number | null> {
@@ -198,15 +226,20 @@ class LocalEmbedder implements Embedder {
       if (options.wait) await this.warmup(); else void this.warmup();
       if (!this.extractor) return null;
     }
+    const extractor = this.extractor;
+    this.active++;
     try {
       const prefix = kind === "query" ? this.settings.query : this.settings.passage;
-      const out = await this.extractor(texts.map((t) => prefix + t), { pooling: this.settings.pooling, normalize: true });
+      const out = await extractor(texts.map((t) => prefix + t), { pooling: this.settings.pooling, normalize: true });
       const vectors = out.tolist();
       const dims = this.knownDims;
       return dims ? vectors.map((v) => (v.length === dims ? v : truncateNormalize(v, dims))) : vectors;
     } catch (error) {
       log.warn("memory.embed_failed", { error: error instanceof Error ? error.message.slice(0, 200) : "unknown" });
       return null;
+    } finally {
+      this.active--;
+      this.armIdle();
     }
   }
 }
@@ -250,5 +283,5 @@ export function createEmbedder(env: NodeJS.ProcessEnv = process.env, options: { 
   const mode = parseEmbeddingsMode(env.FLOQ_EMBEDDINGS);
   if (mode === "off") return new OffEmbedder();
   if (mode === "openai") return new OpenAiEmbedder(env, options.fetchImpl);
-  return new LocalEmbedder(localSettings(env), options.cacheDir ?? env.FLOQ_EMBEDDINGS_CACHE?.trim() ?? undefined, options.localLoader);
+  return new LocalEmbedder(localSettings(env), options.cacheDir ?? env.FLOQ_EMBEDDINGS_CACHE?.trim() ?? undefined, options.localLoader, idleMs(env));
 }

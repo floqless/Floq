@@ -157,6 +157,14 @@ test("build output: only CACHEDIR.TAG folders in projects/workspaces, judged by 
   assert.equal(decideFs({ ...old, topMs: now - 2 * DAY_MS }, DEFAULT_CONFIG, now).action, "keep");
   assert.equal(decideFs({ ...old, cacheTag: false }, DEFAULT_CONFIG, now).action, "keep");
   assert.equal(decideFs({ ...old, path: "Artifacts/x/target" }, DEFAULT_CONFIG, now).action, "keep");
+  // In a scratchpad a day without use is enough, also while its session exists; the scratchpad itself stays.
+  const scratch = { ...old, path: ".floq/tmp/claude-20000/p/0b3da341-0000-4000-8000-000000000000/scratchpad/target", topMs: now - 2 * DAY_MS };
+  assert.equal(decideFs(scratch, DEFAULT_CONFIG, now).action, "remove");
+  assert.equal(decideFs({ ...scratch, topMs: now - DAY_MS / 2 }, DEFAULT_CONFIG, now).action, "keep");
+  assert.equal(decideFs({ ...scratch, inUse: true }, DEFAULT_CONFIG, now).action, "keep");
+  assert.equal(decideFs({ ...scratch, cacheTag: false }, DEFAULT_CONFIG, now).action, "keep");
+  assert.equal(decideFs(scratch, { ...DEFAULT_CONFIG, buildDays: 0 }, now).action, "keep");
+  assert.equal(decideFs({ ...scratch, path: scratch.path.replace("/scratchpad/target", "") }, DEFAULT_CONFIG, now).action, "keep");
   const pad = { ...base, category: "scratchpad", path: ".floq/tmp/claude-20000/p/0b3da341-0000-4000-8000-000000000000", topMs: now - 30 * DAY_MS };
   assert.equal(decideFs({ ...pad, session: { state: "ended", lastActiveMs: now - 30 * DAY_MS } }, DEFAULT_CONFIG, now).action, "remove");
   assert.equal(decideFs({ ...pad, session: { state: "live", lastActiveMs: now } }, DEFAULT_CONFIG, now).action, "keep");

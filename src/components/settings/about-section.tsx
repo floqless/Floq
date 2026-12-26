@@ -28,7 +28,7 @@ export default function AboutSection() {
                 </div>
                 <SettingRow label="Website" description="floq.flowless.app">
                     <Button
-                        variant="outline"
+                        variant="secondary"
                         size="sm"
                         onClick={() => {
                             const url = "https://floq.flowless.app";

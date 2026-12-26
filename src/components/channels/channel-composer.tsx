@@ -4,7 +4,7 @@ import StarterKit from "@tiptap/starter-kit";
 import Mention from "@tiptap/extension-mention";
 import Placeholder from "@tiptap/extension-placeholder";
 import type { JSONContent } from "@tiptap/core";
-import { IconArrowUp } from "@tabler/icons-react";
+import { IconArrowUp } from "@/components/icons";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -269,9 +269,9 @@ export default function ChannelComposer({
   if (archived) {
     return (
       <div className="shrink-0 border-t border-border bg-card/60 px-4 py-3 sm:px-6">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-4 py-2.5 text-sm">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 rounded-xl bg-panel px-4 py-2.5 text-sm">
           <span className="text-muted-foreground">This channel is archived. Restore it to continue messaging.</span>
-          <Button type="button" variant="outline" size="sm" onClick={onUnarchive}>
+          <Button type="button" variant="secondary" size="sm" onClick={onUnarchive}>
             Restore
           </Button>
         </div>
@@ -284,7 +284,7 @@ export default function ChannelComposer({
   return (
     <div className="shrink-0 border-t border-border bg-card/50 px-4 py-3 sm:px-6">
       <div className="mx-auto max-w-4xl">
-        <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+        <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 transition-[border-color,box-shadow] focus-within:border-field-focus focus-within:ring-3 focus-within:ring-field-halo">
           <EditorContent editor={editor} />
           <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5 text-xs text-muted-foreground">
             <span className="min-w-0 truncate">

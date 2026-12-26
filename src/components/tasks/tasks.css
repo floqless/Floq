@@ -1,55 +1,31 @@
 /* === Tasks & Automations (src/components/tasks/*) ===
-   Same material as Home and Settings: the canvas dot grid fading out under the header, translucent material-content
-   columns, home-card style task cards, and a settings-group strip for the "Agents work on tasks" switch.
-   Every translucent surface has an opaque fallback for Solid material, reduced transparency and forced colours. */
+   Same planes as Home and Settings: tonal panels for the columns and the "Agents work on tasks" strip, raised cards for
+   the tasks. Everything is opaque; only forced colours needs its own rules. */
 
 .tasks-root { isolation: isolate; }
 
-.tasks-backdrop {
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 260px;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    radial-gradient(ellipse 60% 70% at 18% 0%, var(--tasks-glow), transparent 72%),
-    radial-gradient(circle at center, var(--tasks-dot) 0.8px, transparent 1.3px);
-  background-size: 100% 100%, 22px 22px;
-  background-position: 0 0, 11px 11px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.4) 55%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.4) 55%, transparent 100%);
-  opacity: 0.8;
-}
-:root { --tasks-dot: rgb(170 178 192 / 0.75); --tasks-glow: color-mix(in oklab, var(--primary) 8%, transparent); }
-:root.dark { --tasks-dot: rgb(255 255 255 / 0.13); --tasks-glow: color-mix(in oklab, var(--primary) 10%, transparent); }
-
-/* Board column: the translucent lane. A drop target gets a dashed ring and a faint primary wash. */
+/* Board column: the same tonal panel as every group. A drop target gets a dashed ring and a faint primary wash. */
 .tasks-column {
-  border: 1px solid color-mix(in oklab, var(--foreground) 8%, transparent);
-  background-color: color-mix(in oklab, var(--card) 55%, transparent);
-  background-image: linear-gradient(160deg, color-mix(in oklab, white 7%, transparent), transparent 40%);
-  box-shadow: inset 0 1px 0 var(--glass-highlight);
+  border: 1px solid transparent;
+  background-color: var(--panel);
   transition: border-color 120ms ease-out, background-color 120ms ease-out;
 }
 .tasks-column[data-drop="true"] {
   border-style: dashed;
   border-color: var(--ring);
-  background-color: color-mix(in oklab, var(--primary) 6%, color-mix(in oklab, var(--card) 55%, transparent));
+  background-color: color-mix(in oklab, var(--primary) 6%, var(--panel));
 }
 .tasks-column-head { border-bottom: 1px solid color-mix(in oklab, var(--foreground) 7%, transparent); }
 
-/* Task card: a raised sheet on the lane (same recipe as .home-card). */
+/* Task card: something you can pick up, so it is raised off the lane. */
 .tasks-card {
-  border: 1px solid color-mix(in oklab, var(--foreground) 9%, transparent);
-  background-color: color-mix(in oklab, var(--card) 86%, transparent);
-  box-shadow: var(--shadow-elev-rim);
-  transition: background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out, opacity 120ms ease-out;
-}
-.tasks-card:hover {
-  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+  border: 1px solid transparent;
   background-color: var(--card);
-  box-shadow: var(--shadow-elev-rim), var(--shadow-elev-1);
+  box-shadow: var(--shadow-elev-1);
+  transition: border-color 150ms ease-out, opacity 120ms ease-out;
 }
+.dark .tasks-card { background-color: var(--accent); }
+.tasks-card:hover { border-color: color-mix(in oklab, var(--foreground) 22%, transparent); }
 .tasks-card:has(.tasks-card-open:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
 .tasks-card[data-dragging="true"] { opacity: 0.4; }
 .tasks-card[draggable="true"] { cursor: grab; }
@@ -113,20 +89,7 @@
   background-color: var(--border);
 }
 
-/* Opaque fallbacks. */
-:root[data-material="solid"] .tasks-backdrop { background-image: radial-gradient(circle at center, var(--tasks-dot) 0.8px, transparent 1.3px); background-size: 22px 22px; background-position: 11px 11px; }
-:root[data-material="solid"] :is(.tasks-column, .tasks-card, .tasks-quickadd) { background-color: var(--card); background-image: none; }
-:root[data-material="solid"] .tasks-column { background-color: color-mix(in oklab, var(--muted) 55%, var(--card)); }
-:root[data-material="solid"] .tasks-column[data-drop="true"] { background-color: color-mix(in oklab, var(--primary) 6%, var(--card)); }
-:root[data-material="solid"] .tasks-card:hover { box-shadow: var(--shadow-elev-1); }
-@media (prefers-reduced-transparency: reduce) {
-  :root:not([data-material="solid"]) .tasks-backdrop { background-image: radial-gradient(circle at center, var(--tasks-dot) 0.8px, transparent 1.3px); background-size: 22px 22px; background-position: 11px 11px; }
-  :root:not([data-material="solid"]) :is(.tasks-card, .tasks-quickadd) { background-color: var(--card); }
-  :root:not([data-material="solid"]) .tasks-column { background-color: color-mix(in oklab, var(--muted) 55%, var(--card)); background-image: none; }
-}
-:root[data-native-material] :is(.tasks-card, .tasks-quickadd) { background-color: var(--card); }
 @media (forced-colors: active) {
-  .tasks-backdrop { display: none; }
   .tasks-column, .tasks-card, .tasks-quickadd { border-color: CanvasText; background: Canvas; box-shadow: none; }
   .tasks-column[data-drop="true"] { border-color: Highlight; }
   .tasks-drop-line { background: Highlight; box-shadow: none; }

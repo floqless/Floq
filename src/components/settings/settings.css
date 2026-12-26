@@ -1,0 +1,17 @@
+/* Settings fills the workspace: sections on the left, one flat column on the right. */
+.settings-view { position: absolute; inset: 0; z-index: 30; overflow: hidden; background: var(--background); outline: none; }
+.settings-dialog.settings-view { border-radius: 0 !important; }
+/* Without the app around it (test pages) it fills the window. */
+body > .settings-view { position: fixed; }
+
+/* Its title replaces what the page underneath put in the title bar, and that page's side panel makes room. */
+.titlebar-slot:has(> .settings-title) > :not(.settings-title) { display: none; }
+.workspace-frame:has(> .settings-view) ~ .floq-right-sidebar { display: none; }
+
+.settings-heading { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.022em; line-height: 1.2; text-wrap: balance; }
+
+.settings-view .settings-group-title { padding-inline: 0; color: var(--foreground); font-weight: 600; }
+.settings-view .settings-group:not([data-tone]) { overflow: visible; border: 0; border-block: 1px solid var(--border); border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; }
+.settings-view .settings-group:not([data-tone]) > * + *, .settings-view .settings-group:not([data-tone]) > ul > li + li { border-color: var(--border); }
+.settings-view .settings-group:not([data-tone]) > :is(div, form, p, details), .settings-view .settings-group:not([data-tone]) > ul > li { padding-inline: 0; }
+.settings-view .settings-group:not([data-tone]) > [data-setting-id] { padding-block: 16px; }

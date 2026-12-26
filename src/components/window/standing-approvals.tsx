@@ -7,7 +7,7 @@ import {
   IconShieldCheck,
   IconShieldLock,
   IconShieldOff,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { keepFocus } from "@/components/permissions/keep-focus";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -114,7 +114,7 @@ function StandingApprovalAudit({ standingId, usesCount, version }: { standingId:
       </button>
 
       {open && (
-        <div id={regionId} className="mt-2 rounded-xl border border-border bg-muted/30 p-2.5">
+        <div id={regionId} className="mt-2 rounded-xl bg-panel p-2.5">
           {loading && !uses ? (
             <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
               <Spinner />
@@ -123,7 +123,7 @@ function StandingApprovalAudit({ standingId, usesCount, version }: { standingId:
           ) : error ? (
             <div role="alert" className="flex items-center justify-between gap-2 text-xs text-destructive">
               <span>{error}</span>
-              <Button type="button" variant="outline" size="xs" onClick={() => void loadUses()}>Retry</Button>
+              <Button type="button" variant="secondary" size="xs" onClick={() => void loadUses()}>Retry</Button>
             </div>
           ) : !uses || uses.length === 0 ? (
             <p className="text-xs text-muted-foreground">No automatic grants recorded yet.</p>
@@ -202,7 +202,7 @@ export function StandingApprovalsPanel() {
     return (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <p className="text-xs text-destructive">{error}</p>
-        <Button type="button" variant="outline" size="sm" onClick={() => void refreshStandingApprovals(client)}>
+        <Button type="button" variant="secondary" size="sm" onClick={() => void refreshStandingApprovals(client)}>
           Retry
         </Button>
       </div>
@@ -221,7 +221,7 @@ export function StandingApprovalsPanel() {
   const lastKnown = stale && (
     <div role="alert" data-slot="standing-approvals-stale" className="flex flex-wrap items-center justify-between gap-3 px-[18px] py-3">
       <p className="text-xs text-destructive">Could not refresh. This is the last known list, and a rule may have ended or changed since: {error}</p>
-      <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void refreshStandingApprovals(client)}>Retry</Button>
+      <Button type="button" variant="secondary" size="sm" disabled={loading} onClick={() => void refreshStandingApprovals(client)}>Retry</Button>
     </div>
   );
 
@@ -354,7 +354,7 @@ export function NewStandingApprovalButton({ sessionId }: { sessionId?: string | 
   return (
     <Button
       type="button"
-      variant="outline"
+      variant="secondary"
       size="sm"
       disabled={supported === false}
       onClick={() => openNewStandingApproval(sessionId ?? null)}
@@ -474,7 +474,7 @@ export function NewStandingApprovalDialog() {
       footer={
         step === "edit" ? (
           <>
-            <Button type="button" variant="outline" onClick={closeNewStandingApproval}>
+            <Button type="button" variant="secondary" onClick={closeNewStandingApproval}>
               Cancel
             </Button>
             <Button type="submit" form="standing-approval-form" disabled={agents.length === 0}>
@@ -483,7 +483,7 @@ export function NewStandingApprovalDialog() {
           </>
         ) : (
           <>
-            <Button type="button" variant="outline" disabled={submitting} onClick={() => setStep("edit")}>
+            <Button type="button" variant="secondary" disabled={submitting} onClick={() => setStep("edit")}>
               Back
             </Button>
             <Button type="button" disabled={submitting} onClick={() => void handleGrant()}>
@@ -499,7 +499,7 @@ export function NewStandingApprovalDialog() {
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={agentSelectId}>Agent</Label>
             {agents.length === 0 ? (
-              <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              <p className="rounded-lg bg-panel px-3 py-2 text-xs text-muted-foreground">
                 Create an agent session first before granting a standing approval.
               </p>
             ) : (
@@ -536,7 +536,7 @@ export function NewStandingApprovalDialog() {
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-panel px-3.5 py-2.5">
             <div className="min-w-0 flex-1">
               <Label htmlFor={subagentsId} className="text-sm font-medium">Include subagents</Label>
               <p className="text-xs text-muted-foreground">
@@ -613,7 +613,7 @@ export function NewStandingApprovalDialog() {
               <div className="flex flex-wrap gap-1">
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="xs"
                   onClick={() => applyQuickUntil(defaultNextTenAmLocal())}
                 >
@@ -621,7 +621,7 @@ export function NewStandingApprovalDialog() {
                 </Button>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="xs"
                   onClick={() => applyQuickUntil(new Date(Date.now() + 2 * 60 * 60_000))}
                 >
@@ -629,7 +629,7 @@ export function NewStandingApprovalDialog() {
                 </Button>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="xs"
                   onClick={() => applyQuickUntil(new Date(Date.now() + 8 * 60 * 60_000))}
                 >
@@ -637,7 +637,7 @@ export function NewStandingApprovalDialog() {
                 </Button>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="xs"
                   onClick={() => applyQuickUntil(new Date(Date.now() + 24 * 60 * 60_000 - 60_000))}
                 >
@@ -693,7 +693,7 @@ export function NewStandingApprovalDialog() {
         </form>
       ) : (
         <div className="flex flex-col gap-4" data-slot="standing-approval-summary">
-          <div className="rounded-xl border border-border bg-muted/40 p-4">
+          <div className="rounded-xl bg-panel p-4">
             <p className="text-sm font-medium text-foreground">
               Agent <span className="font-semibold">{selectedAgent?.title ?? "Selected agent"}</span>
               {selectedProjectName ? ` (${selectedProjectName})` : ""}

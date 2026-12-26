@@ -112,7 +112,7 @@ test("badge: model and paused states, no state is no badge", () => {
 
 interface Row { id: string; user_id: string; provider: string; model: string | null; state: string; title: string; fallback_state: FallbackState | null; fallback_override: { mode: string } | null; fallback_last_event: string | null; provider_session_id: string | null; parent_session_id: string | null }
 
-function harness(opts: { parent?: string; blocked?: { window: string; resetsAt: string } | null; codexId?: string; failSwitch?: boolean; failResume?: boolean; failRestart?: boolean; stamp?: () => string | null; transcript: string; model?: string | null; live?: boolean; quiet?: number; idle?: boolean; usedPercent?: number; settings?: ReturnType<typeof defaultUsageFallback>; override?: string }) {
+function harness(opts: { parent?: string; blocked?: { window: string; resetsAt: string } | null; codexId?: string; failSwitch?: boolean; failTo?: string[]; failResume?: boolean; failRestart?: boolean; stamp?: () => string | null; transcript: string; model?: string | null; live?: boolean; quiet?: number; idle?: boolean; usedPercent?: number; settings?: ReturnType<typeof defaultUsageFallback>; override?: string }) {
   const row: Row = { id: "a1", user_id: "u1", provider: "claude", model: opts.model === undefined ? "opus" : opts.model, state: "running", title: "t", fallback_state: null, fallback_override: opts.override ? { mode: opts.override } : null, fallback_last_event: null, provider_session_id: opts.codexId ?? null, parent_session_id: opts.parent ?? null };
   const calls: string[] = [];
   const notices: string[] = [];
@@ -163,7 +163,7 @@ function harness(opts: { parent?: string; blocked?: { window: string; resetsAt: 
     sleep: async (_id, reason) => { calls.push("sleep:" + reason); state.live = false; },
     notifyParent: async (_u, parentId, text) => { calls.push(`parent:${parentId}`); notices.push("PARENT " + text); },
     buildHandoff: async (i) => { calls.push(`handoff:${i.direction}:${i.n}`); return `/home/agent/.floq/handoff/${i.id}-${i.n}.md`; },
-    switchProvider: async (_u, _id, to) => { calls.push(`switch:${to.provider}:${to.model}:${to.prompt ? "prompt" : ""}${to.notice ? "notice" : ""}`); if (opts.failSwitch) throw new Error("switch failed"); row.provider = to.provider; row.model = to.model; if (to.notice) notices.push(to.notice); if (to.prompt) notices.push("PROMPT " + to.prompt); },
+    switchProvider: async (_u, _id, to) => { calls.push(`switch:${to.provider}:${to.model}:${to.prompt ? "prompt" : ""}${to.notice ? "notice" : ""}`); if (opts.failSwitch || opts.failTo?.includes(to.provider)) throw new Error("switch failed"); row.provider = to.provider; row.model = to.model; if (to.notice) notices.push(to.notice); if (to.prompt) notices.push("PROMPT " + to.prompt); },
     resume: async () => { if (opts.failResume) throw new Error("resume failed"); calls.push("resume"); state.live = true; },
   };
   let now = Date.now();
@@ -939,6 +939,24 @@ test("review2-5 failed Codex switch: the agent is paused until the reset (badge 
   assert.equal(fallbackBadge(h.row.fallback_state)?.kind, "paused");
   assert.equal((h.svc as unknown as { timers: Map<string, unknown> }).timers.size, 1, "the reset timer resumes it");
   h.svc.stop();
+});
+
+test("a destination that does not start is skipped: the next step of the chain takes over and the parent hears only that", async () => {
+  const both = codexChain();
+  both.steps.push({ kind: "opencode", enabled: true, model: "auto" });
+  const h = harness({ transcript: jl(limit(fiveHour, "five_hour", "e1")), settings: both, failTo: ["codex"], parent: "p1" });
+  h.svc.codex = codexPort();
+  h.svc.destinations = { ready: async () => ({ model: null }) };
+  await h.svc.evaluate("a1", "u1");
+  assert.deepEqual(h.calls.filter((c) => /^(switch|resume)/.test(c)), ["switch:codex:gpt-auto:prompt", "resume", "switch:opencode:null:prompt"]);
+  assert.equal(h.row.fallback_state?.current.kind, "opencode");
+  assert.deepEqual(h.row.fallback_state?.ineffective, ["codex@five_hour"]);
+  h.svc.stop();
+  const model = harness({ transcript: jl(limit(fiveHour, "seven_day_opus", "e1")), settings: codexChain(), failTo: ["codex"] });
+  model.svc.codex = codexPort();
+  await model.svc.evaluate("a1", "u1");
+  assert.equal(model.row.model, "sonnet", "a step on the same provider can follow too");
+  model.svc.stop();
 });
 
 test("advisor-4 Return now to a limit that is still on is refused (no swap loop); a paused agent can always be resumed by hand", async () => {

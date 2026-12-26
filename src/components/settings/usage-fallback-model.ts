@@ -45,6 +45,20 @@ export function fallbackChains(stored: UsageFallback | undefined): FallbackChain
     };
 }
 
+const STEP_NAME: Record<FallbackStep["kind"] | "claude", string> = { model: "a smaller model", account: "another account", codex: "Codex", claude: "Claude", opencode: "OpenCode", antigravity: "Antigravity" };
+
+/**
+ * What would happen now, in a sentence. `usable` says whether a step that is on can take over (connected, a second account).
+ * A smaller Claude model only helps when one model's own limit is used up, so it is named apart.
+ */
+export function fallbackPreview(provider: "claude" | "codex", steps: ReadonlyArray<{ kind: FallbackStep["kind"] | "claude"; enabled: boolean }>, usable: (kind: FallbackStep["kind"] | "claude") => boolean): string {
+    const on = steps.filter((s) => s.enabled && usable(s.kind));
+    const names = on.filter((s) => provider === "codex" || s.kind !== "model").map((s) => STEP_NAME[s.kind]);
+    const wait = provider === "claude" ? "the agent waits for the reset" : "the agent stops, and Floq tries again every few minutes";
+    const main = names.length ? `Agents continue with ${names.join(", then ")}. If nothing works, ${wait}.` : `Nothing can take over right now: ${wait}.`;
+    return provider === "claude" && on.some((s) => s.kind === "model") ? `${main} When only one model is used up, a smaller one takes over.` : main;
+}
+
 /** The value to save: `codexAccounts` always mirrors the Codex account step. */
 export function fallbackValue({ value, claude, codex, legacy }: FallbackChains): UsageFallback {
     const account = codex.find((s) => s.kind === "account");

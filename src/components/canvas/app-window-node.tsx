@@ -1,7 +1,7 @@
 // App window canvas node: the agent's Linux GUI app (Xpra display) shown on the canvas while its display is running.
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { NodeResizer, type Node, type NodeChange, type NodeProps } from "@xyflow/react";
-import { IconAppWindow, IconGripHorizontal } from "@tabler/icons-react";
+import { IconAppWindow, IconGripHorizontal } from "@/components/icons";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import type { SessionSummary } from "@/lib/runtime/types";
 import { isLive } from "@/components/agents/provider";

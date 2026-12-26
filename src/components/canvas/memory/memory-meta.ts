@@ -1,5 +1,5 @@
-import type { Icon } from "@tabler/icons-react";
-import { IconBulb, IconGitFork, IconListCheck, IconTimeline } from "@tabler/icons-react";
+import type { Icon } from "@/components/icons";
+import { IconBulb, IconGitFork, IconListCheck, IconTimeline } from "@/components/icons";
 import { compareDesc, relativeTime } from "@/lib/memory-dates";
 import type { Memory, MemoryType } from "@/lib/runtime/types";
 

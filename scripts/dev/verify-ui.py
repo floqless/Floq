@@ -215,8 +215,8 @@ def main():
         login.set_viewport_size({"width": 1440, "height": 960})
         login.get_by_role("button", name="Back").click()
         expect(login.get_by_role("heading", name="Sign in to Floq")).to_be_visible()
-        login_radius = login.evaluate("() => Object.fromEntries(['.auth-card','.auth-workflow','input','button.auth-submit'].map(s=>{const e=document.querySelector(s);return [s,e?getComputedStyle(e).borderRadius:null]}))")
-        results.append({"name": "Auth cards, inputs, and primary button expose intended corner radius", "passed": all(v and v != "0px" for v in login_radius.values()), "details": login_radius})
+        login_radius = login.evaluate("() => Object.fromEntries(['input','button.auth-submit'].map(s=>{const e=document.querySelector(s);return [s,e?getComputedStyle(e).borderRadius:null]}))")
+        results.append({"name": "Auth inputs and primary button expose intended corner radius", "passed": all(v and v != "0px" for v in login_radius.values()), "details": login_radius})
         login.get_by_label("Runtime URL").fill("http://synthetic-runtime.invalid")
         email = login.get_by_label("Email")
         email.fill("avery@example.invalid")
@@ -265,18 +265,12 @@ def main():
         task_input.fill("Review the synthetic onboarding and invite flow.")
         start_action = page.get_by_role("button", name="Start agent")
         expect(start_action).to_be_enabled()
-        action_motion = start_action.evaluate("e => {const s=getComputedStyle(e),p=getComputedStyle(e,'::after');return {radius:s.borderRadius,background:s.backgroundColor,image:s.backgroundImage,animation:s.animationName,shimmer:{content:p.content,animation:p.animationName,duration:p.animationDuration,display:p.display},disabled:e.disabled,rect:(()=>{const r=e.getBoundingClientRect();return {w:r.width,h:r.height}})()}}")
+        primary_style = start_action.evaluate("e => ({variant:e.dataset.floqVariant,background:getComputedStyle(e).backgroundColor,animation:getComputedStyle(e,'::after').animationName})")
         screenshot(page, "home-primary-enabled.png")
-        results.append({"name": "Enabled primary CTA exposes the intended visible shimmer", "passed": action_motion["shimmer"]["display"] != "none" and action_motion["shimmer"]["animation"] not in ("none", "initial"), "details": action_motion})
-        page.emulate_media(reduced_motion="reduce")
-        reduced_motion = start_action.evaluate("e => {const s=getComputedStyle(e,'::after');return {animation:s.animationName,duration:s.animationDuration,iterations:s.animationIterationCount,transitions:getComputedStyle(e).transitionDuration}}")
-        reduced_duration = float(reduced_motion["duration"].replace("ms", "").replace("s", ""))
-        if reduced_motion["duration"].endswith("ms"): reduced_duration /= 1000
-        results.append({"name": "Enabled primary action suppresses continuous shimmer under reduced motion", "passed": not start_action.is_disabled() and (reduced_motion["animation"] in ("none", "initial") or reduced_duration <= 0.001 or reduced_motion["iterations"] == "1"), "details": {"normal": action_motion["shimmer"], "reducedMotion": reduced_motion}})
-        page.emulate_media(reduced_motion="no-preference")
+        results.append({"name": "Start agent is a solid primary button without decoration", "passed": primary_style["variant"] == "primary" and primary_style["background"] != "rgba(0, 0, 0, 0)" and primary_style["animation"] == "none", "details": primary_style})
         task_input.fill("")
-        disabled_style = start_action.evaluate("e => {const p=getComputedStyle(e,'::after');return {disabled:e.disabled,opacity:getComputedStyle(e).opacity,shimmerDisplay:p.display,animation:p.animationName}}")
-        results.append({"name": "Primary action disabled state suppresses shimmer", "passed": start_action.is_disabled() and disabled_style["shimmerDisplay"] == "none", "details": disabled_style})
+        disabled_style = start_action.evaluate("e => ({disabled:e.disabled,opacity:getComputedStyle(e).opacity})")
+        results.append({"name": "Primary action is visibly disabled without a task", "passed": start_action.is_disabled() and float(disabled_style["opacity"]) < 1, "details": disabled_style})
         page.mouse.move(1300, 25)
         screenshot(page, "home-selected-nav-pointer-rest.png")
         sidebar_nav = page.locator('[aria-label="Workspace navigation"]')
@@ -330,7 +324,6 @@ def main():
           ['sidebar_container',document.querySelector('[data-slot="sidebar-container"]')],
           ['home_composer',document.querySelector('.glass-key-surface')],
           ['workspace',document.querySelector('.workspace-frame')],
-          ['sidebar_dust',document.querySelector('.sidebar-dust-backdrop')],
           ['sidebar_search_glass',document.querySelector('.sidebar-search-glass')],
         ].map(([key,e])=>{if(!e)return[key,null];const s=getComputedStyle(e),p=getComputedStyle(e,'::before'),a=getComputedStyle(e,'::after'),image=s.backgroundImage;return[key,{classes:e.className,rootClasses:e===document.documentElement?e.className:null,dataTheme:e===document.documentElement?e.getAttribute('data-theme'):null,background:s.backgroundColor,backgroundImagePresent:image!=='none',backdropFilter:s.backdropFilter,webkitBackdropFilter:s.webkitBackdropFilter,filter:s.filter,opacity:s.opacity,shadow:s.boxShadow,border:s.borderColor,borderWidth:s.borderWidth,radius:s.borderRadius,before:{content:p.content,opacity:p.opacity,filter:p.filter}}]}))""")
         # Capture pointer hover and keyboard focus separately; hover must not alter row geometry.

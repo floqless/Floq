@@ -402,6 +402,9 @@ const DB_SHELL = 'ulimit -t 5; ulimit -v 1048576; exec "$0" -e "$@"';
 /** argv for `sh -c`: CPU and address-space ulimits, then `<node> -e script path`. */
 export const dbReaderCommand = (nodeBin: string, dbPath: string): { file: string; args: string[] } => ({ file: "sh", args: ["-c", DB_SHELL, nodeBin, DB_SCRIPT, dbPath] });
 
+/** The same limits for another script of ours; `args` follow the database path. */
+export const dbScriptCommand = (nodeBin: string, script: string, dbPath: string, ...args: string[]): { file: string; args: string[] } => ({ file: "sh", args: ["-c", DB_SHELL, nodeBin, script, dbPath, ...args] });
+
 export type DbSpawn = (command: { file: string; args: string[] }) => ChildProcess;
 const defaultDbSpawn: DbSpawn = ({ file, args }) => spawn(file, args, { stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" } });
 
@@ -413,14 +416,14 @@ const liveReaders = new Set<ChildProcess>();
 /** Kill every summaries reader still alive (runtime shutdown). */
 export function killDbReaders(): void { for (const c of liveReaders) try { c.kill("SIGKILL"); } catch { /* gone */ } }
 
-export interface ReadDbOptions { spawn?: DbSpawn; /** Interpreter name as the child sees it ("node" inside a sandbox; default: the runtime's own). */ nodeBin?: string; timeoutMs?: number }
+export interface ReadDbOptions { spawn?: DbSpawn; /** Interpreter name as the child sees it ("node" inside a sandbox; default: the runtime's own). */ nodeBin?: string; timeoutMs?: number; /** Another reader than the summaries one (dbScriptCommand). */ command?: { file: string; args: string[] } }
 export function readSummariesDb(dbPath: string, options: ReadDbOptions = {}): Promise<DbReadResult> {
   const spawnDb = options.spawn ?? defaultDbSpawn;
   const timeoutMs = options.timeoutMs ?? DB_TIMEOUT_MS;
   const nodeBin = options.nodeBin ?? (options.spawn ? "node" : process.execPath);
   return new Promise((done) => {
     let child: ChildProcess;
-    try { child = spawnDb(dbReaderCommand(nodeBin, dbPath)); } catch { return done({ rows: [], failed: true }); }
+    try { child = spawnDb(options.command ?? dbReaderCommand(nodeBin, dbPath)); } catch { return done({ rows: [], failed: true }); }
     liveReaders.add(child);
     child.unref();
     (child.stdout as unknown as { unref?: () => void } | null)?.unref?.();

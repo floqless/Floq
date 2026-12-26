@@ -2,7 +2,7 @@
  * "Update runtime" inside Docker, with no platform API: the runtime talks to the Docker Engine through the socket that
  * docker-compose.yml mounts at DOCKER_SOCK (under /run, which agent sandboxes replace with a tmpfs, and owned by root, so
  * agents never reach it). The runtime starts a short-lived helper container from its own image; the helper pulls the
- * image published for that release (.github/workflows/release-runtime.yml; nothing is compiled on this server), then
+ * image published for that release (.github/workflows/build-windows.yml; nothing is compiled on this server), then
  * recreates the runtime container with its exact config (env, volumes, networks, labels). If the new container fails to
  * start, the old one is put back.
  */

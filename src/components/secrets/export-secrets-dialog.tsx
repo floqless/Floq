@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { IconAlertTriangle, IconDownload } from "@tabler/icons-react";
+import { IconAlertTriangle, IconDownload } from "@/components/icons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { saveFile } from "@/lib/file-download";
 import { vaultUnlockMode } from "@/lib/local-mode";
-import { requestLocalVaultProof } from "@/lib/local-vault";
+import { isLocalOwner } from "@/lib/local-runtime";
+import { confirmVaultUnlock } from "@/lib/local-vault";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type { SecretInfo } from "@/lib/runtime/types";
 import {
@@ -36,8 +37,8 @@ export function ExportSecretsDialog({
     onClose: () => void;
 }) {
     const client = useClient();
-    const { info } = useRuntime();
-    const proofMode = vaultUnlockMode(info?.server.capabilities) === "proof";
+    const { info, user } = useRuntime();
+    const proofMode = vaultUnlockMode(info?.server.capabilities, isLocalOwner(user)) === "proof";
     const unlockRef = useRef<string | null>(null);
     const [stage, setStage] = useState<Stage>("select");
     const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -85,7 +86,7 @@ export function ExportSecretsDialog({
         setError(null);
         try {
             const { unlockToken } = proofMode
-                ? await client.unlockVaultWithProof(await requestLocalVaultProof())
+                ? await confirmVaultUnlock(client, info?.server.capabilities)
                 : await client.unlockVault(password);
             unlockRef.current = unlockToken;
             setPassword("");
@@ -184,7 +185,7 @@ export function ExportSecretsDialog({
                             })}
                         </div>
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+                            <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
                             <Button type="button" disabled={selectedNames.length === 0} onClick={handleContinueFromSelect}>
                                 Continue
                             </Button>
@@ -226,7 +227,7 @@ export function ExportSecretsDialog({
                             </div>
                         )}
                         <DialogFooter>
-                            <Button type="button" variant="outline" disabled={busy} onClick={() => { setPassword(""); setError(null); setStage("select"); }}>
+                            <Button type="button" variant="secondary" disabled={busy} onClick={() => { setPassword(""); setError(null); setStage("select"); }}>
                                 Back
                             </Button>
                             <Button type="submit" disabled={busy || (!proofMode && !password)}>
@@ -288,7 +289,7 @@ export function ExportSecretsDialog({
                         )}
 
                         <DialogFooter>
-                            <Button type="button" variant="outline" disabled={busy} onClick={() => { setError(null); setStage("select"); }}>
+                            <Button type="button" variant="secondary" disabled={busy} onClick={() => { setError(null); setStage("select"); }}>
                                 Back
                             </Button>
                             <Button type="submit" disabled={busy || !pair.valid}>

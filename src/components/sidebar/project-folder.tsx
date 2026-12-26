@@ -1,7 +1,7 @@
 import { createContext, forwardRef, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type Announcements, type CollisionDetection, type DragMoveEvent, type DragEndEvent, type DragStartEvent, type KeyboardCoordinateGetter, type UniqueIdentifier } from "@dnd-kit/core";
-import { IconGripVertical } from "@tabler/icons-react";
+import { IconGripVertical } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "cn";
 import { applyDrop, layoutEvent, layoutsEqual, parseLayout, readLayoutRaw, type DragKey, type DropEdge, type DropTarget, type ProjectLayout } from "@/lib/project-folders";

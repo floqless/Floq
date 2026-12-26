@@ -1,5 +1,5 @@
 import type { ComponentType, CSSProperties } from "react";
-import { IconPlugConnected, IconTerminal2 } from "@tabler/icons-react";
+import { IconPlugConnected, IconTerminal2 } from "@/components/icons";
 import IconBrandClaude from "@/components/ui/brand/IconBrandClaude";
 import IconBrandCodex from "@/components/ui/brand/IconBrandCodex";
 import IconBrandOpencode from "@/components/ui/brand/IconBrandOpencode";

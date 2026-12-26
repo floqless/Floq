@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { IconArrowRight, IconSend } from "@tabler/icons-react";
+import { IconArrowRight, IconSend } from "@/components/icons";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -119,7 +119,7 @@ export default function ConversationTransferDialog({ open, onOpenChange, source,
               </button>)}
               {targets.length === 0 && <p className="px-3 py-2 text-sm text-muted-foreground">No matching agents in this project.</p>}
             </div>
-            <Button type="button" variant={newAgent ? "secondary" : "outline"} className="justify-start" disabled={providerOptions.length === 0} onClick={() => setTargetId(NEW_AGENT)}><IconArrowRight />New agent</Button>
+            <Button type="button" variant={newAgent ? "secondary" : "secondary"} className="justify-start" disabled={providerOptions.length === 0} onClick={() => setTargetId(NEW_AGENT)}><IconArrowRight />New agent</Button>
             {providerOptions.length === 0 && <p className="text-xs text-muted-foreground">Connect a provider before creating an agent.</p>}
           </section>
           {newAgent && <div className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2">
@@ -142,7 +142,7 @@ export default function ConversationTransferDialog({ open, onOpenChange, source,
           {warnings.length > 0 && <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">{warnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul>}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button type="button" disabled={busy || previewBusy || !token || !targetId || modes.length === 0 || !draft.trim() || !selectedProject} onClick={() => void send()}>{busy ? "Sending…" : "Send"}</Button>
         </DialogFooter>
       </DialogContent>

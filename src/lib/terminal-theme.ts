@@ -5,14 +5,14 @@ import { providerTerminalColors } from "@/lib/provider-theme";
 
 /**
  * xterm palettes. The terminal follows the resolved app theme (light / dark / system via next-themes);
- * the dark palette is the original OLED one, unchanged. Hexes for `background` are mirrored by
+ * the dark palette is the app's dark scheme. Hexes for `background` are mirrored by
  * `--terminal-bg` in src/index.css so the frame around the canvas matches the canvas exactly.
  */
 export const DARK_TERMINAL_THEME = {
-    background: "#0c0c0e",
+    background: "#0b1114",
     foreground: "#e4e4e7",
     cursor: "#e4e4e7",
-    cursorAccent: "#0c0c0e",
+    cursorAccent: "#0b1114",
     selectionBackground: "#3f3f46",
     black: "#18181b",
     red: "#f87171",
@@ -35,13 +35,13 @@ export const DARK_TERMINAL_THEME = {
 /**
  * Light palette: a GitHub-Light-like scheme re-tuned so every text-carrying colour (all 16 except
  * brightBlack/white pairs used as backgrounds) reaches >= 4.5:1 on the surface. Surface is a hair below
- * the app's light card (#fbfcfe) so the terminal reads as a recessed well, not a stark white sheet.
+ * the app's light card (#ffffff) so the terminal reads as a recessed well, not a stark white sheet.
  */
 export const LIGHT_TERMINAL_THEME = {
-    background: "#f6f8fa",
+    background: "#f5f8f9",
     foreground: "#1f2328",
     cursor: "#1f2328",
-    cursorAccent: "#f6f8fa",
+    cursorAccent: "#f5f8f9",
     selectionBackground: "#b6d6fb",
     selectionInactiveBackground: "#d0d7de",
     black: "#24292f",

@@ -7,7 +7,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import type { JSONContent } from "@tiptap/core";
 import {
   IconArrowUp, IconBold, IconBraces, IconCheck, IconCode, IconItalic, IconLink, IconList, IconMessage, IconPaperclip, IconX,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { Panel } from "@xyflow/react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -113,7 +113,7 @@ export default function CanvasComposer({ projectId, client, sessions, selectedId
       StarterKit.configure({ heading: false, horizontalRule: false, link: { openOnClick: false, autolink: true } }),
       Placeholder.configure({ placeholder: "Message your agents…  @ to mention, Enter to send, Shift+Enter for a new line" }),
       Mention.configure({
-        HTMLAttributes: { class: "rounded bg-primary/15 px-1 text-primary-text" },
+        HTMLAttributes: { class: "rounded bg-brand/15 px-1 text-primary-text" },
         suggestion: {
           char: "@",
           items: ({ query }) => latest.current.sessions
@@ -220,7 +220,7 @@ export default function CanvasComposer({ projectId, client, sessions, selectedId
   return (
     <Panel position="bottom-center" className="nodrag nopan nowheel mb-3!">
       {collapsed ? (
-        <Button type="button" variant="outline" size="sm" className="animate-in rounded-full border-border bg-card/95 shadow-md fade-in motion-reduce:animate-none" onClick={() => setCollapsedPersist(false)}>
+        <Button type="button" variant="secondary" size="sm" className="animate-in rounded-full border-border bg-card/95 shadow-md fade-in motion-reduce:animate-none" onClick={() => setCollapsedPersist(false)}>
           <IconMessage size={14} />
           Message agents
         </Button>
@@ -232,13 +232,13 @@ export default function CanvasComposer({ projectId, client, sessions, selectedId
           onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); setDropHover(false); attachments.addFiles(Array.from(event.dataTransfer.files)); } }}
           className={cn(
             "flex w-[min(640px,calc(100vw-470px))] min-w-80 animate-in flex-col gap-1.5 rounded-xl border bg-card/95 p-2 text-[13px] leading-5 shadow-lg duration-300 slide-in-from-bottom-4 fade-in motion-reduce:animate-none",
-            "transition-[border-color,box-shadow] focus-within:border-primary/60 focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--primary)_18%,transparent)]",
+            "transition-[border-color,box-shadow] focus-within:border-field-focus focus-within:shadow-[0_0_0_3px_var(--field-halo)]",
             dropHover ? "border-primary border-dashed bg-primary/5" : "border-border",
           )}
         >
           <div className="flex flex-wrap items-center gap-1 text-[11px]">
             <span className="text-muted-foreground">To:</span>
-            {all && <span className="animate-in rounded-md bg-primary/15 px-1.5 py-0.5 text-primary-text fade-in zoom-in-95">all running ({running.length})</span>}
+            {all && <span className="animate-in rounded-md bg-brand/15 px-1.5 py-0.5 text-primary-text fade-in zoom-in-95">all running ({running.length})</span>}
             {!all && targets.map((session) => (
               <span key={session.id} className="flex animate-in items-center gap-1 rounded-md border border-border bg-muted/60 py-0.5 pr-0.5 pl-1.5 fade-in zoom-in-95 motion-reduce:animate-none">
                 <AgentAvatar session={session} size={18} />

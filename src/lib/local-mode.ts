@@ -17,6 +17,12 @@ export const LOCAL_MODE_HIDDEN_ROWS: ReadonlySet<string> = new Set([
   "browser-egress",
 ]);
 
+/** Settings rows for an email account, hidden for the owner Floq created on this computer. */
+export const LOCAL_OWNER_HIDDEN_ROWS: ReadonlySet<string> = new Set([
+  "account-password",
+  "account-signout",
+]);
+
 /** Shown when an old link targets a section that is hidden in local mode. */
 export const LOCAL_MODE_NO_ACCOUNTS_NOTE = "Floq on this computer has no accounts.";
 
@@ -28,9 +34,9 @@ export function isLocalMode(capabilities: readonly string[] | undefined | null):
   return Boolean(capabilities?.includes(LOCAL_MODE_CAPABILITY));
 }
 
-/** How vault unlock authenticates: native confirmation proof in local mode, account password on a server. */
-export function vaultUnlockMode(capabilities: readonly string[] | undefined | null): "proof" | "password" {
-  return isLocalMode(capabilities) ? "proof" : "password";
+/** How vault unlock authenticates: the desktop asks the person on this computer to confirm, or the account password on a server. */
+export function vaultUnlockMode(capabilities: readonly string[] | undefined | null, localOwner = false): "proof" | "password" {
+  return localOwner || isLocalMode(capabilities) ? "proof" : "password";
 }
 
 /** Whether a settings section or row should be hidden in local mode. */
@@ -70,13 +76,19 @@ export function describeLocalRuntimeState(state: LocalRuntimeState): { title: st
 
 export const LOCAL_FIRST_START_KEY = "floq.localFirstStart.done";
 
-/** Whether the one-time local first-start provider prompt should appear. */
+/** Vault names OpenCode reads model access from (it has no login). Names of Claude's and Codex's own keys are reserved. */
+export const OPENCODE_KEYS = [
+  { name: "OPENROUTER_API_KEY", label: "OpenRouter" },
+  { name: "OPENCODE_API_KEY", label: "OpenCode Zen" },
+] as const;
+
+/** Whether the one-time first-start provider step should appear. */
 export function shouldShowLocalFirstStart(params: {
-  localMode: boolean;
+  onThisComputer: boolean;
   hasProvider: boolean;
   dismissed: boolean;
 }): boolean {
-  return params.localMode && !params.hasProvider && !params.dismissed;
+  return params.onThisComputer && !params.hasProvider && !params.dismissed;
 }
 
 /** Agreed Tauri command names and shapes for the bundled local host (owned by src-tauri). */

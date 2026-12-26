@@ -1,22 +1,23 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { IconCheck, IconRobot } from "@tabler/icons-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { IconCheck, IconPlus, IconRobot } from "@/components/icons";
 import { toast } from "sonner";
 import { AppDialog, ErrorBanner } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Switch } from "@/components/ui/switch";
-import { ORCHESTRATOR_HINT, ORCHESTRATOR_ROLE } from "@/lib/runtime/orchestrator";
+import { Textarea } from "@/components/ui/textarea";
+import { BotAvatar } from "@/components/bots/bot-avatar";
+import { onRadioKeys } from "@/components/bots/radio-keys";
+import { useStartConversation } from "@/components/bots/use-start-conversation";
+import { byLastUsed, NEW_BOT } from "@/lib/bots";
+import { showConversation, useBots } from "@/lib/bots-store";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import { acpAgentsToModelChoices } from "@/lib/acp-agents";
 import { formatModelDecision } from "@/lib/model-decision";
-import { usePlugins } from "@/plugins/host";
-import type { AgentRole, CreateSessionInput, ProviderId } from "@/lib/runtime/types";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { RoleGlyph, roleLabel } from "@/lib/role-icons";
+import type { CreateSessionInput, ProviderId } from "@/lib/runtime/types";
 import ModelSelect, { normalizeModels } from "./model-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { loadComposerPrefs } from "@/lib/prefs";
@@ -28,21 +29,31 @@ import { confirmAutoApprove } from "./auto-approve-confirm";
 import { providerThemeProps } from "@/lib/provider-theme";
 import ProjectPicker from "@/components/projects/project-picker";
 import CloneDialog from "@/components/home/clone-dialog";
+import "@/components/bots/bots.css";
 
 const FORM_ID = "new-agent-form";
-const GENERALIST = "__generalist__";
 
 export default function NewAgentDialog() {
-    const { client, info, newAgentOpen, newAgentOrigin, setNewAgentOpen, upsertSession, openSession, focusOnCanvas, view, refresh, projects, projectsLoading, activeProjectId, activeWorkspaceId, selectProject, createProject } = useRuntime();
-    const { plugins } = usePlugins();
-    const jevActive = plugins.some((p) => p.id === "jev-router");
+    const { client, info, newAgentOpen, newAgentOrigin, setNewAgentOpen, upsertSession, openSession, focusOnCanvas, view, refresh, projects, projectsLoading, activeProjectId, activeWorkspaceId, selectProject, createProject, sessions, navigate } = useRuntime();
     const [chosen, setChosen] = useState<ProviderId>(() => loadComposerPrefs().provider);
     const [modelByProvider, setModelByProvider] = useState<Record<string, string>>(() => loadComposerPrefs().models);
     const [title, setTitle] = useState("");
     const [cloneOpen, setCloneOpen] = useState(false);
     const [isolated, setIsolated] = useState(false);
-    const [roles, setRoles] = useState<AgentRole[]>([]);
-    const [role, setRole] = useState("");
+    const { bots, supported: botsSupported } = useBots();
+    /** Bot that gets the job; null for a quick agent without one. */
+    const [botId, setBotId] = useState<string | null>(null);
+    const [message, setMessage] = useState("");
+    const ordered = useMemo(() => byLastUsed(bots, sessions), [bots, sessions]);
+    const bot = bots.find((b) => b.id === botId) ?? null;
+    const withBots = botsSupported === true;
+    const conversation = useStartConversation((session, request) => {
+        showConversation(request.bot.id, session.id);
+        if (view === "canvas" && session.projectId) focusOnCanvas(session);
+        else navigate("bot", request.bot.id);
+        setNewAgentOpen(false);
+        reset();
+    });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [setupOpen, setSetupOpen] = useState(false);
@@ -61,29 +72,26 @@ export default function NewAgentDialog() {
     const [wasOpen, setWasOpen] = useState(false);
     if (newAgentOpen !== wasOpen) {
         setWasOpen(newAgentOpen);
-        if (newAgentOpen) setAskProject(!activeProjectId);
+        if (newAgentOpen) { setAskProject(!activeProjectId); setBotId(ordered[0]?.id ?? null); }
     }
 
     useEffect(() => {
         if (newAgentOpen) {
             setIsolated(false);
-            setRole("");
         }
     }, [newAgentOpen]);
 
-    useEffect(() => {
-        if (!newAgentOpen || !client || roles.length > 0) return;
-        client.agentRoles().then(setRoles).catch(() => undefined); // Older runtimes: no role picker.
-    }, [newAgentOpen, client, roles.length]);
+    const working = busy || conversation.busy;
 
     function reset() {
-        setRole("");
         setTitle("");
+        setMessage("");
         setError(null);
     }
 
     function onSubmit(event: FormEvent) {
         event.preventDefault();
+        if (bot) { if (activeProjectId) conversation.start({ bot, projectId: activeProjectId, workspaceId: activeWorkspaceId, isolated, message }); return; }
         if (usable.length === 0) return setSetupOpen(true);
         void create();
     }
@@ -99,10 +107,7 @@ export default function NewAgentDialog() {
         if (isolated) input.isolated = true;
         input.specKit = true;
         input.lead = true;
-        // With a role and no explicit model, the runtime picks one from the role's capability hint.
         if (model) input.model = model;
-        else if (role && provider !== "acp") input.model = "auto";
-        if (role) input.role = role;
         setBusy(true);
         setError(null);
         try {
@@ -130,26 +135,45 @@ export default function NewAgentDialog() {
         <>
         <AppDialog
             open={newAgentOpen}
-            onOpenChange={(open) => !busy && setNewAgentOpen(open)}
+            onOpenChange={(open) => !working && setNewAgentOpen(open)}
             icon={<IconRobot />}
             title="New agent"
-            description="Start a coding agent in a cloud terminal."
+            description={withBots && ordered.length > 0 ? "Pick a bot, or start a quick agent without one." : "Start a coding agent in a terminal."}
             footer={
                 <>
-                    <Button type="button" variant="outline" disabled={busy} onClick={() => setNewAgentOpen(false)}>
+                    <Button type="button" variant="secondary" disabled={working} onClick={() => setNewAgentOpen(false)}>
                         Cancel
                     </Button>
-                    <Button type="submit" form={FORM_ID} disabled={busy || loading || projectsLoading || usable.length === 0 || !activeProjectId}>
-                        {busy && <Spinner />}
-                        {busy ? "Creating..." : "Create agent"}
+                    <Button type="submit" form={FORM_ID} disabled={working || loading || projectsLoading || (!bot && usable.length === 0) || !activeProjectId}>
+                        {working && <Spinner />}
+                        {bot ? (message.trim() ? `Send to ${bot.name}` : `Start ${bot.name}`) : "Create agent"}
                     </Button>
                 </>
             }
         >
             <form id={FORM_ID} noValidate onSubmit={onSubmit} className="flex flex-col gap-4">
-                {error && <ErrorBanner>{error}</ErrorBanner>}
+                {(error || conversation.error) && <ErrorBanner>{error ?? conversation.error}</ErrorBanner>}
 
-                {loading ? (
+                {withBots && (
+                    <div className="flex flex-col gap-2">
+                        <span id="new-agent-who" className="text-sm font-medium">Who should do it?</span>
+                        <div className="grid max-h-64 gap-2 overflow-y-auto p-0.5 sm:grid-cols-2" role="radiogroup" aria-labelledby="new-agent-who" onKeyDown={onRadioKeys}>
+                            {ordered.map((b) => (
+                                <button key={b.id} type="button" role="radio" aria-checked={botId === b.id} tabIndex={botId === b.id ? 0 : -1} disabled={working} onClick={() => setBotId(b.id)} className="bot-choice flex min-h-13 items-center gap-2.5 rounded-xl px-3 py-2 text-left">
+                                    <BotAvatar bot={b} size={30} badge={false} />
+                                    <span className="min-w-0"><span className="block truncate text-sm font-medium">{b.name}</span>{b.job && <span className="block truncate text-xs text-muted-foreground">{b.job}</span>}</span>
+                                </button>
+                            ))}
+                            <button type="button" role="radio" aria-checked={!bot} tabIndex={bot ? -1 : 0} disabled={working} onClick={() => setBotId(null)} className="bot-choice flex min-h-13 items-center gap-2.5 rounded-xl px-3 py-2 text-left">
+                                <IconRobot aria-hidden="true" className="mx-1 size-5.5 shrink-0 text-muted-foreground" />
+                                <span className="min-w-0"><span className="block truncate text-sm font-medium">Quick agent</span><span className="block truncate text-xs text-muted-foreground">Without a bot</span></span>
+                            </button>
+                        </div>
+                        <Button type="button" variant="link" size="xs" className="self-start px-0" disabled={working} onClick={() => { setNewAgentOpen(false); navigate("bot", NEW_BOT); }}><IconPlus aria-hidden="true" />New bot</Button>
+                    </div>
+                )}
+
+                {bot ? null : loading ? (
                     <div className="grid grid-cols-2 gap-3">
                         <Skeleton className="h-14 rounded-xl" />
                         <Skeleton className="h-14 rounded-xl" />
@@ -198,7 +222,7 @@ export default function NewAgentDialog() {
                     </div>
                 )}
 
-                {(modelOptions.length > 0 || provider === "acp") && usable.length > 0 && (
+                {!bot && (modelOptions.length > 0 || provider === "acp") && usable.length > 0 && (
                     <div className="flex flex-col gap-2">
                         <Label>{provider === "acp" ? "ACP agent" : "Model"}</Label>
                         <ModelSelect
@@ -212,89 +236,45 @@ export default function NewAgentDialog() {
                     </div>
                 )}
 
-                {!loading && usable.length > 0 && roles.some((item) => item.id === ORCHESTRATOR_ROLE) && (
-                    <div className="flex items-start gap-3 rounded-lg border border-border px-3 py-2.5">
-                        <div className="grid min-w-0 flex-1 gap-1">
-                            <Label htmlFor="agent-orchestrator" className="cursor-pointer text-sm font-medium">Create as orchestrator</Label>
-                            <p id="agent-orchestrator-hint" className="text-xs text-muted-foreground">{ORCHESTRATOR_HINT}</p>
-                        </div>
-                        <Switch
-                            id="agent-orchestrator"
-                            aria-describedby="agent-orchestrator-hint"
-                            checked={role === ORCHESTRATOR_ROLE}
-                            onCheckedChange={(checked) => setRole(checked ? ORCHESTRATOR_ROLE : "")}
-                            disabled={busy}
-                            className="mt-0.5"
-                        />
-                    </div>
-                )}
-
-                {roles.length > 0 && usable.length > 0 && role !== ORCHESTRATOR_ROLE && (
-                    <div className="flex flex-col gap-2">
-                        <Label htmlFor="agent-role">Role</Label>
-                        <Select value={!role || role === ORCHESTRATOR_ROLE ? GENERALIST : role} disabled={busy} onValueChange={(value) => setRole(value === GENERALIST ? "" : value)}>
-                            <SelectTrigger id="agent-role" className="w-full">
-                                <SelectValue>
-                                    {(() => {
-                                        const shown = !role || role === ORCHESTRATOR_ROLE ? "generalist" : role;
-                                        return <span className="flex items-center gap-2"><RoleGlyph roleId={shown} className="text-muted-foreground" />{roleLabel(shown, roles.find((r) => r.id === shown)?.label)}</span>;
-                                    })()}
-                                </SelectValue>
-                            </SelectTrigger>
-                            <SelectContent className="max-w-[min(var(--radix-select-content-available-width),28rem)]">
-                                <SelectItem value={GENERALIST} textValue="Generalist">
-                                    <span className="flex items-center gap-2"><RoleGlyph roleId="generalist" className="text-muted-foreground" />Generalist</span>
-                                </SelectItem>
-                                {roles.filter((r) => r.id !== ORCHESTRATOR_ROLE).map((r) => (
-                                    <SelectItem key={r.id} value={r.id} textValue={r.label}>
-                                        <span className="flex min-w-0 items-start gap-2">
-                                            <RoleGlyph roleId={r.id} className="mt-0.5 shrink-0 text-muted-foreground" />
-                                            <span className="flex min-w-0 flex-col items-start gap-0.5">
-                                                <span>{roleLabel(r.id, r.label)}</span>
-                                                <span className="text-xs font-normal text-muted-foreground">{r.summary}</span>
-                                            </span>
-                                        </span>
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                        {role && !model && provider !== "acp" && (
-                            <p data-testid="auto-model-hint" className="text-xs text-muted-foreground">
-                                Model: Auto, chosen for this role ({roles.find((r) => r.id === role)?.capability}){jevActive ? " · Jev routing active" : ""}.
-                            </p>
-                        )}
-                    </div>
-                )}
-
                 {askProject && (
                     <div className="flex flex-col gap-2">
                         <Label>Project</Label>
                         <ProjectPicker
+                            className="self-start text-muted-foreground"
                             projects={projects}
                             selectedProjectId={activeProjectId}
                             selectedWorkspaceId={activeWorkspaceId}
                             onSelect={(project, workspaceId) => selectProject(project.id, workspaceId)}
                             onAddProject={() => setCloneOpen(true)}
-                            disabled={busy || projectsLoading}
+                            disabled={working || projectsLoading}
                         />
                     </div>
                 )}
 
                 <div className="flex items-start gap-2.5 rounded-lg border border-border px-3 py-2.5">
-                    <Checkbox id="agent-isolated-worktree" checked={isolated} onCheckedChange={(checked) => setIsolated(checked === true)} disabled={busy || !activeProjectId} />
+                    <Checkbox id="agent-isolated-worktree" checked={isolated} onCheckedChange={(checked) => setIsolated(checked === true)} disabled={working || !activeProjectId} />
                     <div className="grid gap-0.5">
                         <Label htmlFor="agent-isolated-worktree" className="cursor-pointer text-sm font-medium">Isolated worktree</Label>
                         <p className="text-xs text-muted-foreground">Starts from the project's latest commit in a separate branch.</p>
                     </div>
                 </div>
 
-                <div className="flex flex-col gap-2">
-                    <Label htmlFor="agent-title">Title</Label>
-                    <Input id="agent-title" placeholder="Optional" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} />
-                </div>
+                {bot ? (
+                    <div className="flex flex-col gap-2">
+                        <Label htmlFor="agent-message">First message</Label>
+                        <Textarea id="agent-message" autoFocus value={message} maxLength={20000} readOnly={working} placeholder={`What should ${bot.name} do?`} className="max-h-48 min-h-20" onChange={(e) => setMessage(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
+                    </div>
+                ) : (
+                    <div className="flex flex-col gap-2">
+                        <Label htmlFor="agent-title">Title</Label>
+                        <Input id="agent-title" placeholder="Optional" autoFocus={!withBots} value={title} onChange={(e) => setTitle(e.target.value)} />
+                    </div>
+                )}
 
             </form>
         </AppDialog>
+        {conversation.setup}
         <SetupAgentsDialog
             open={setupOpen}
             onOpenChange={setSetupOpen}

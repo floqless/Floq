@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { IconChevronDown } from "@tabler/icons-react";
+import { IconChevronDown } from "@/components/icons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { ProviderIcon, PROVIDER_LABEL } from "@/components/agents/provider";
 import { loadComposerPrefs, saveComposerPrefs, useAutoResumeOnClick } from "@/lib/prefs";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
-import type { ProviderId, SettingsPatch, SubagentPolicy, UserSettings } from "@/lib/runtime/types";
+import { ACP_RELEASED, type ProviderId, type SettingsPatch, type SubagentPolicy, type UserSettings } from "@/lib/runtime/types";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import { useSettingsPatch, type SettingsChange } from "./use-settings-patch";
 
@@ -40,7 +40,7 @@ function FixedInstructionPreview() {
     return (
         <div className="flex flex-col gap-3 p-4">
             <div>
-                <Button type="button" variant="outline" size="sm" aria-expanded={open} aria-controls={regionId} onClick={() => void toggle()}>
+                <Button type="button" variant="secondary" size="sm" aria-expanded={open} aria-controls={regionId} onClick={() => void toggle()}>
                     <IconChevronDown aria-hidden="true" className={open ? "" : "-rotate-90"} />
                     {open ? "Hide fixed instruction" : "Show fixed instruction"}
                 </Button>
@@ -116,7 +116,7 @@ function LimitInput({ id, value, max, defaultValue, otherError, onSave }: {
                     onBlur={commit}
                     onKeyDown={(e) => { if (e.key === "Enter") commit(); }}
                 />
-                <Button type="button" variant="outline" size="sm" disabled={value === defaultValue && text === String(defaultValue)} onClick={() => { setText(String(defaultValue)); setError(null); if (value !== defaultValue) onSave(null); }}>
+                <Button type="button" variant="secondary" size="sm" disabled={value === defaultValue && text === String(defaultValue)} onClick={() => { setText(String(defaultValue)); setError(null); if (value !== defaultValue) onSave(null); }}>
                     Reset to {defaultValue}
                 </Button>
             </div>
@@ -160,7 +160,7 @@ export default function AgentsSection({ settings, onChange }: Props) {
                             <SelectItem value="codex"><ProviderIcon provider="codex" />{PROVIDER_LABEL.codex}</SelectItem>
                             <SelectItem value="opencode"><ProviderIcon provider="opencode" />{PROVIDER_LABEL.opencode}</SelectItem>
                             <SelectItem value="antigravity"><ProviderIcon provider="antigravity" />{PROVIDER_LABEL.antigravity}</SelectItem>
-                            <SelectItem value="acp"><ProviderIcon provider="acp" />{PROVIDER_LABEL.acp}</SelectItem>
+                            {(ACP_RELEASED || defaults.provider === "acp") && <SelectItem value="acp"><ProviderIcon provider="acp" />{PROVIDER_LABEL.acp}</SelectItem>}
                         </SelectContent>
                     </Select>
                 </SettingRow>
@@ -217,7 +217,7 @@ export default function AgentsSection({ settings, onChange }: Props) {
 
             <SettingsGroup title="Permissions">
                 <SettingRow label="What agents may do" description="Approvals, running without asking, other projects, the browser and connectors.">
-                    <Button type="button" variant="outline" size="sm" onClick={() => { setSettingsOpen(false); navigate("permissions"); }}>Open Permissions</Button>
+                    <Button type="button" variant="secondary" size="sm" onClick={() => { setSettingsOpen(false); navigate("permissions"); }}>Open Permissions</Button>
                 </SettingRow>
             </SettingsGroup>
         </SettingsPage>

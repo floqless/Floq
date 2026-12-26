@@ -12,9 +12,9 @@
   --mem-row-hover: color-mix(in oklab, var(--foreground) 4.5%, transparent);
   --mem-row-open: color-mix(in oklab, var(--foreground) 8%, transparent);
   --mem-float: color-mix(in oklab, var(--popover) 88%, transparent);
-  --mem-stage: #f4f5f8; /* the agent canvas plane (--canvas-bg) */
-  --mem-stage-dot: #b9c0cc;
-  --mem-link: #8d95a5;
+  --mem-stage: #f1f5f6; /* the agent canvas plane (--canvas-bg) */
+  --mem-stage-dot: #b7c5cb;
+  --mem-link: #82939b;
   --mem-link-supersedes: var(--mem-decision);
 }
 .dark .mem-dialog {
@@ -23,9 +23,9 @@
   --mem-pane-border: color-mix(in oklab, var(--foreground) 10%, transparent);
   --mem-row-hover: color-mix(in oklab, var(--foreground) 5.5%, transparent);
   --mem-row-open: color-mix(in oklab, var(--foreground) 10%, transparent);
-  --mem-stage: #0b0b0d;
-  --mem-stage-dot: #34353b;
-  --mem-link: #6c6f78;
+  --mem-stage: #10181c;
+  --mem-stage-dot: #2f3f47;
+  --mem-link: #5f727c;
 }
 
 .mem-pane { background-color: var(--mem-pane); border: 1px solid var(--mem-pane-border); }
@@ -34,7 +34,7 @@
 .mem-float {
   background-color: var(--mem-float);
   border: 1px solid var(--mem-pane-border);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 16px -6px rgb(0 0 0 / 0.18);
+  box-shadow: var(--shadow-elev-2);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }

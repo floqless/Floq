@@ -64,7 +64,7 @@ export function LinkRow({ label, description, load, version, open, children }: {
             {children}
             {load && <span role="status" className="text-xs text-muted-foreground">{state === "loading" ? "Loading…" : state === "failed" ? "Could not load" : state.text}</span>}
             {load && state === "failed" && <Button type="button" size="sm" variant="ghost" onClick={() => { setState("loading"); setAttempt((n) => n + 1); }}>Retry<span className="sr-only"> loading {label}</span></Button>}
-            <Button type="button" size="sm" variant="outline" onClick={open}>Manage<span className="sr-only"> {label}</span></Button>
+            <Button type="button" size="sm" variant="secondary" onClick={open}>Manage<span className="sr-only"> {label}</span></Button>
         </SettingRow>
     );
 }

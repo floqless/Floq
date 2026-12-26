@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { IconCalendarRepeat } from "@tabler/icons-react";
+import { IconCalendarRepeat } from "@/components/icons";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -220,7 +220,7 @@ function Form({ routine, channel, members, onClose, onSaved }: Omit<Props, "open
 
       <DialogFooter className="items-center border-t px-6 py-3.5 sm:justify-between">
         <p className="text-xs text-destructive" role={errorCount ? "alert" : undefined}>{errorCount ? `Fix ${errorCount === 1 ? "1 field" : `${errorCount} fields`} to save.` : ""}</p>
-        <div className="flex gap-2"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? "Saving…" : routine ? "Save" : "Create routine"}</Button></div>
+        <div className="flex gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? "Saving…" : routine ? "Save" : "Create routine"}</Button></div>
       </DialogFooter>
     </form>
   );

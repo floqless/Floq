@@ -131,7 +131,7 @@ function AskDialog({ request }: { request: AskRequest }) {
         )}
         <AlertDialogFooter>
           <AlertDialogCancel onClick={() => finish(request.kind === "confirm" ? false : null)}>{request.cancelLabel ?? "Cancel"}</AlertDialogCancel>
-          <Button ref={actionRef} variant={request.kind === "confirm" && request.destructive ? "destructive" : "default"} onClick={submit}>
+          <Button ref={actionRef} variant={request.kind === "confirm" && request.destructive ? "destructive" : "primary"} onClick={submit}>
             {request.actionLabel ?? (request.kind === "confirm" ? "Continue" : "Save")}
           </Button>
         </AlertDialogFooter>

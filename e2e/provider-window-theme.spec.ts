@@ -81,7 +81,7 @@ function contrast(a: number[], b: number[]) {
 }
 
 test('accents are readable as text on the card', () => {
-  const card = { light: [255, 255, 255], dark: [28, 28, 30] };
+  const card = { light: [255, 255, 255], dark: [27, 38, 44] };
   for (const provider of PROVIDERS) for (const mode of ['light', 'dark'] as const) {
     const accent = [1, 3, 5].map((i) => parseInt(ACCENT[provider][mode].slice(i, i + 2), 16));
     expect(contrast(accent, card[mode]), `${provider} ${mode} on card`).toBeGreaterThanOrEqual(4.5);

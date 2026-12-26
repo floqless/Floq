@@ -2,7 +2,7 @@
 // Contract: docs/design/agent-browser.md §A.5 / §A.8. Many nodes per canvas, one page each; geometry is stored locally per project.
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Handle, NodeResizer, Position, type Node, type NodeChange, type NodeProps } from "@xyflow/react";
-import { IconUpload, IconArrowLeft, IconArrowRight, IconHandStop, IconGripHorizontal, IconPlus, IconRefresh, IconShieldCheck, IconWorld, IconX } from "@tabler/icons-react";
+import { IconUpload, IconArrowLeft, IconArrowRight, IconHandStop, IconGripHorizontal, IconPlus, IconRefresh, IconShieldCheck, IconWorld, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { CanvasCtx } from "@/components/canvas/canvas-context";
 import { BrowserImportDialog } from "@/components/canvas/browser-import-dialog";
@@ -321,7 +321,7 @@ const BrowserCard = memo(function BrowserCard({ id, selected, data }: NodeProps<
                   <Overlay title="Paused" body="The browser uses your computer's connection and Floq isn't open there. Open Floq on your computer, or switch to the server connection.">
                     <div className="flex gap-2">
                       <Button size="sm" disabled={switching} onClick={useServerNow}>Use server connection this time</Button>
-                      {openSettings && <Button size="sm" variant="outline" onClick={() => openSettings("browser-egress")}>Open Permissions</Button>}
+                      {openSettings && <Button size="sm" variant="secondary" onClick={() => openSettings("browser-egress")}>Open Permissions</Button>}
                     </div>
                   </Overlay>
                 </div>
@@ -330,7 +330,7 @@ const BrowserCard = memo(function BrowserCard({ id, selected, data }: NodeProps<
             </>
           ) : state === "disabled" ? (
             <Overlay title="Browser is turned off" body="Agents cannot use it while it is off.">
-              {openSettings && <Button size="sm" variant="outline" onClick={() => openSettings("browser-agent")}>Open Permissions</Button>}
+              {openSettings && <Button size="sm" variant="secondary" onClick={() => openSettings("browser-agent")}>Open Permissions</Button>}
             </Overlay>
           ) : state === "unavailable" ? (
             <Overlay title="Browser unavailable" body="This server's image has no browser installed." />
@@ -362,7 +362,7 @@ function PageDialog({ dialog, onReply }: { dialog: NonNullable<BrowserStreamStat
             className="mt-2 h-7 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/70" />
         )}
         <div className="mt-3 flex justify-end gap-2">
-          {dialog.kind !== "alert" && <Button size="sm" variant="outline" onClick={() => onReply(false)}>Cancel</Button>}
+          {dialog.kind !== "alert" && <Button size="sm" variant="secondary" onClick={() => onReply(false)}>Cancel</Button>}
           <Button size="sm" autoFocus={dialog.kind !== "prompt"} onClick={submit}>OK</Button>
         </div>
       </div>

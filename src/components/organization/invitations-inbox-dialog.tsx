@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconMailOff, IconMailOpened } from "@tabler/icons-react";
+import { IconMailOff, IconMailOpened } from "@/components/icons";
 import { toast } from "sonner";
 import { AppDialog, ErrorBanner } from "@/components/ui/app-dialog";
 import { Badge } from "@/components/ui/badge";

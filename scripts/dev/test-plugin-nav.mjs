@@ -12,15 +12,15 @@ const info = (over = {}) => ({
 const Main = () => null;
 const ALL_VIEWS = ['home', 'tasks', 'skills', 'secrets', 'canvas', 'terminal', 'session', 'plugin'];
 
-test('core navigation order is fixed: Inbox, Home, Permissions; projects; tools, then plugin views', () => {
-  const src = fs.readFileSync('src/components/app-sidebar.tsx', 'utf8');
+test('rail order is fixed: Home, Inbox, Permissions; projects; tools, then plugin views', () => {
+  const src = fs.readFileSync('src/components/sidebar/app-rail.tsx', 'utf8');
   const labels = (name) => [...src.slice(src.indexOf('const ' + name + ':')).split('];')[0].matchAll(/label: "([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(labels('MAIN'), ['Home', 'Permissions']);
+  assert.deepEqual(labels('MAIN'), ['Home', 'Inbox', 'Permissions']);
   assert.deepEqual(labels('TOOLS'), ['Skills & MCP', 'Secrets', 'Terminal']);
-  const body = src.slice(src.indexOf('export function AppSidebar'));
-  const order = ['renderPluginItem(inboxView)', 'MAIN.map', '<ProjectList />', 'TOOLS.map', 'otherPluginViews.map'].map((s) => body.indexOf(s));
+  const body = src.slice(src.indexOf('export default function AppRail'));
+  const order = ['MAIN.map', 'label="Projects"', 'TOOLS.map', 'shown.map'].map((s) => body.indexOf(s));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), String(order));
-  assert.match(body, /navigate\("plugin", id\)/);
+  assert.match(body, /navigate\("plugin", p\.id\)/);
 });
 
 test('a plugin view appears and disappears with enablement', () => {
@@ -41,12 +41,12 @@ test('the terminal is hidden, never unmounted, behind every non-terminal view in
   const around = app.slice(app.lastIndexOf('<div', i), i); // the wrapper div directly around TerminalPanel
   assert.match(around, /isTerminalHidden\(view\) \? "hidden" : "absolute inset-0"/);
   assert.doesNotMatch(around, /\{view === "[a-z]+" &&/); // not behind a view conditional
-  assert.match(app, /\{view === "plugin" && <PluginViewHost viewId=\{pluginViewId\} \/>\}/);
+  assert.match(app, /<PluginViewsKeepAlive viewId=\{pluginViewId\} showing=\{view === "plugin"\} \/>/);
 });
 
 test('plugin pages cross-fade like other simple pages, the terminal and sessions do not', () => {
   assert.ok(V.canTransitionViewChange('home', 'plugin'));
-  assert.ok(V.canTransitionViewChange('plugin', 'tasks'));
+  assert.ok(V.canTransitionViewChange('plugin', 'skills'));
   assert.ok(!V.canTransitionViewChange('plugin', 'plugin'));
   assert.ok(!V.canTransitionViewChange('plugin', 'terminal'));
   assert.ok(!V.canTransitionViewChange('session', 'plugin'));

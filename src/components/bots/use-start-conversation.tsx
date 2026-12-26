@@ -1,0 +1,60 @@
+import { useRef, useState } from "react";
+import { toast } from "sonner";
+import { confirmAutoApprove } from "@/components/agents/auto-approve-confirm";
+import SetupAgentsDialog from "@/components/agents/setup-agents-dialog";
+import { useUsableProviders } from "@/components/agents/use-usable-providers";
+import { titleFromMessage } from "@/lib/bots";
+import { formatModelDecision } from "@/lib/model-decision";
+import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import type { Bot, CreateSessionInput, SessionSummary } from "@/lib/runtime/types";
+
+export interface StartRequest { bot: Bot; projectId: string; workspaceId?: string | null; isolated?: boolean; message: string }
+
+/**
+ * Starts a conversation with a bot: provider set up first if needed, then the one-time auto-approve question, then the session.
+ * Render `setup` next to the caller's own content. `error` keeps the last failure until the next try.
+ */
+export function useStartConversation(onStarted: (session: SessionSummary, request: StartRequest) => void) {
+    const { client, upsertSession, refresh } = useRuntime();
+    const { usable, loading } = useUsableProviders();
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [waiting, setWaiting] = useState<StartRequest | null>(null);
+    const running = useRef(false);
+
+    async function run(request: StartRequest) {
+        if (!client || running.current) return;
+        running.current = true;
+        setBusy(true);
+        setError(null);
+        const message = request.message.trim();
+        try {
+            if (!(await confirmAutoApprove(client, request.bot.provider))) return;
+            // Model, effort and recruiting come from the bot, read by the runtime.
+            const input: CreateSessionInput = { provider: request.bot.provider, botId: request.bot.id, projectId: request.projectId, specKit: true };
+            if (request.workspaceId) input.workspaceId = request.workspaceId;
+            if (request.isolated) input.isolated = true;
+            if (message) { input.prompt = message; input.title = titleFromMessage(message); }
+            const session = await client.createSession(input);
+            // The first message goes in with the start: the conversation has to record it, as it does for every later one.
+            if (message) await client.recordAgentInboxMessage(session.id, message).catch(() => undefined);
+            upsertSession(session);
+            if (session.modelDecision) toast.info(formatModelDecision(session.modelDecision));
+            onStarted(session, request);
+            void refresh();
+        } catch (reason) {
+            setError(errorMessage(reason));
+        } finally {
+            running.current = false;
+            setBusy(false);
+        }
+    }
+
+    function start(request: StartRequest) {
+        if (!loading && !usable.includes(request.bot.provider)) setWaiting(request);
+        else void run(request);
+    }
+
+    const setup = <SetupAgentsDialog open={waiting !== null} onOpenChange={(open) => { if (!open) setWaiting(null); }} preferred={waiting?.bot.provider ?? "claude"} onContinue={() => { if (waiting) void run(waiting); }} />;
+    return { start, busy, error, setup };
+}

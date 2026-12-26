@@ -6,8 +6,10 @@ import "./font-shim";
 import { Toaster } from "@/components/ui/sonner";
 import { RuntimeContext } from "@/lib/runtime/store";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { UsageFallbackGroup } from "@/components/settings/usage-fallback-group";
+import { InlineUsageFallbackRows } from "@/components/settings/usage-fallback-group";
+import { SettingsGroup } from "@/components/settings/ui";
 import { FallbackBadge } from "@/components/canvas/fallback-badge";
+import { FallbackNotice } from "@/components/inbox/fallback-notice";
 import { FallbackPolicyMenu } from "@/components/canvas/fallback-policy-menu";
 import { ClaudeAccountsGroup } from "@/components/settings/claude-accounts-group";
 import type { SettingsPatch, UserSettings } from "@/lib/runtime/types";
@@ -36,9 +38,10 @@ function App() {
   const kind = (q.get("kind") === "paused" ? "paused" : q.get("kind") === "account" ? "account" : "model") as "paused" | "account" | "model";
   return (
     <div className="bg-background p-4 text-foreground" style={{ maxWidth: 640 }}>
-      <UsageFallbackGroup settings={settings} patch={patch} />
+      <SettingsGroup title="Usage limits"><InlineUsageFallbackRows settings={settings} patch={patch} /></SettingsGroup>
       {q.get("accounts") && <ClaudeAccountsGroup />}
       {q.get("policy") && <div style={{ marginTop: 16 }}><FallbackPolicyMenu sessionId="s1" value={q.get("policy") === "pause" ? "pause" : null} /></div>}
+      {q.get("notice") && <div style={{ marginTop: 16 }}><FallbackNotice sessionId="s1" fallback={{ kind, from: q.get("from") === "codex" ? "codex" : "claude", label: kind === "account" ? "Work" : "Sonnet", originLabel: "Opus", resetsAt: "2026-11-16T09:00:00.000Z", keep: false }} /></div>}
       <div style={{ marginTop: 16 }}><FallbackBadge sessionId="s1" fallback={{ kind, label: kind === "account" ? "Work" : "Sonnet", originLabel: "Opus", resetsAt: "2026-11-16T09:00:00.000Z", keep: false }} /></div>
     </div>
   );

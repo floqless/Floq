@@ -1,19 +1,21 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { IconArrowDown, IconArrowUp } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconInfoCircle, IconStack2, IconUsers } from "@/components/icons";
+import { ProviderIcon } from "@/components/agents/provider";
 import ModelSelect, { normalizeModels } from "@/components/agents/model-select";
 import { keyedProviderReadiness, providerIsAvailable, type AgentProviderId } from "@/components/agents/use-usable-providers";
 import { Button } from "@/components/ui/button";
+import { cn } from "cn";
 import { Switch } from "@/components/ui/switch";
 import { useClient, useRuntime } from "@/lib/runtime/store";
 import type { CodexAccount, CodexStep, FallbackStep, SettingsPatch, UserSettings } from "@/lib/runtime/types";
-import { SettingRow, SettingsGroup } from "./ui";
-import { fallbackChains, fallbackValue, type FallbackChains } from "./usage-fallback-model";
+import { SettingRow } from "./ui";
+import { fallbackChains, fallbackPreview, fallbackValue, type FallbackChains } from "./usage-fallback-model";
 import { useProviderStatus } from "./use-provider-status";
 
 type Text = { label: string; description: string };
 
 const CLAUDE_TEXT: Record<FallbackStep["kind"], Text> = {
-    model: { label: "Smaller Claude model", description: "Opus → Sonnet → Haiku" },
+    model: { label: "Smaller Claude model", description: "Helps only when one model's own limit is used up: Opus, then Sonnet, then Haiku" },
     account: { label: "Another Claude account", description: "The next connected account in the list above" },
     codex: { label: "Codex", description: "Continues the same task in Codex" },
     opencode: { label: "OpenCode", description: "Continues the same task in OpenCode" },
@@ -21,8 +23,8 @@ const CLAUDE_TEXT: Record<FallbackStep["kind"], Text> = {
 };
 
 const CODEX_TEXT: Record<CodexStep["kind"], Text> = {
-    account: { label: "Another Codex account", description: "Linked accounts with available usage, in the order above" },
-    model: { label: "Smaller Codex model", description: "Steps down this list, highest first" },
+    account: { label: "Another Codex account", description: "The next connected account in the list above that has usage left" },
+    model: { label: "Smaller Codex model", description: "The next model in this list, from the top" },
     claude: { label: "Claude", description: "Continues the same task in Claude" },
     opencode: { label: "OpenCode", description: "Continues the same task in OpenCode" },
     antigravity: { label: "Antigravity", description: "Continues the same task in Antigravity" },
@@ -41,21 +43,11 @@ function swapped<T>(list: T[], index: number, by: -1 | 1): T[] {
 
 function MoveButtons({ label, index, count, onMove }: { label: string; index: number; count: number; onMove: (by: -1 | 1) => void }) {
     return (
-        <div className="flex flex-col">
+        <div className="flex">
             <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => onMove(-1)}><IconArrowUp aria-hidden="true" /></Button>
             <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${label} down`} disabled={index >= count - 1} onClick={() => onMove(1)}><IconArrowDown aria-hidden="true" /></Button>
         </div>
     );
-}
-
-/**
- * The Codex accounts the runtime would try, in order: the saved ones, then every other account the user did not uncheck (so a newly
- * linked one is included). An older runtime reads a saved order as the whole list.
- */
-function usedAccounts(step: Extract<CodexStep, { kind: "account" }>, linked: string[], legacy: boolean): string[] {
-    const listed = step.slots.filter((id) => linked.includes(id));
-    if (legacy && step.slots.length) return listed;
-    return [...listed, ...linked.filter((id) => !listed.includes(id) && !step.excluded?.includes(id))];
 }
 
 /**
@@ -116,8 +108,9 @@ function useProviderReadiness() {
     };
 }
 
-function StepRow({ id, index, count, text, enabled, note, switchDisabled, onMove, onToggle, children }: {
+function StepRow({ id, kind, index, count, text, enabled, note, switchDisabled, onMove, onToggle, children }: {
     id: string;
+    kind: FallbackStep["kind"] | "claude";
     index: number;
     count: number;
     text: Text;
@@ -129,15 +122,18 @@ function StepRow({ id, index, count, text, enabled, note, switchDisabled, onMove
     children?: ReactNode;
 }) {
     return (
-        <div role="listitem" data-step={id} className="flex items-start gap-3 p-4">
-            <MoveButtons label={text.label} index={index} count={count} onMove={onMove} />
+        <div role="listitem" data-step={id} className="flex items-start gap-3 px-4 py-3">
+            <span aria-hidden="true" className={cn("grid size-7 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground", !enabled && "opacity-50")}>
+                {kind === "model" ? <IconStack2 className="size-4" /> : kind === "account" ? <IconUsers className="size-4" /> : <ProviderIcon provider={kind} className="size-4" />}
+            </span>
             <div className="min-w-0 flex-1">
-                <label htmlFor={id} className="text-sm font-medium">{index + 1}. {text.label}</label>
+                <label htmlFor={id} className={cn("text-sm font-medium", !enabled && "text-muted-foreground")}>{text.label}</label>
                 <p className="max-w-prose text-xs leading-relaxed text-muted-foreground">{text.description}</p>
                 {note}
                 {children}
             </div>
-            <Switch id={id} checked={enabled} disabled={switchDisabled} onCheckedChange={onToggle} />
+            <MoveButtons label={text.label} index={index} count={count} onMove={onMove} />
+            <Switch id={id} className="mt-1.5" checked={enabled} disabled={switchDisabled} onCheckedChange={onToggle} />
         </div>
     );
 }
@@ -153,7 +149,7 @@ export interface UsageFallbackProps {
     codexAccounts?: CodexAccount[] | null;
     /** Connected Claude account count when already loaded by the parent. */
     claudeAccountCount?: number | null;
-    /** When set, renders only that provider's chain below the shared usage-limit switches. */
+    /** Whose steps are shown below the shared switches; both when absent. */
     provider?: "claude" | "codex";
     /** Optional handler to switch tabs to a provider's screen when "Set up under Providers" is clicked. */
     onJumpToProvider?: (provider: AgentProviderId) => void;
@@ -228,6 +224,8 @@ function useUsageFallbackState({
         codex,
         legacy,
         accountCount,
+        /** Whether a step that is on could take over right now. */
+        usable: (origin: "claude" | "codex") => (kind: FallbackStep["kind"] | "claude") => kind === "model" ? true : kind === "account" ? ((origin === "claude" ? accountCount : codexAccounts?.filter((a) => a.state === "connected").length) ?? 2) > 1 : readiness(kind).ready,
         codexCatalog: models("codex"),
         connectedCodex: codexAccounts?.filter((a) => a.state === "connected").length,
         save,
@@ -241,7 +239,7 @@ function useUsageFallbackState({
  * Inline fallback controls rendered inside the unified Accounts & usage-limit fallback section for a provider.
  * Uses the ordered accounts list above as the account fallback chain instead of repeating accounts.
  */
-export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: "claude" | "codex" }) {
+export function InlineUsageFallbackRows(props: UsageFallbackProps) {
     const { provider } = props;
     const {
         value,
@@ -251,6 +249,7 @@ export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: 
         accountCount,
         codexCatalog,
         connectedCodex,
+        usable,
         save,
         editClaude,
         editCodex,
@@ -259,8 +258,9 @@ export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: 
 
     const claudeRows = (
         <>
-            <div className="px-4 py-2.5 text-xs font-medium text-muted-foreground">
-                When a Claude agent hits its limit
+            <div className="px-4 pt-4 pb-2">
+                <h4 className="text-sm font-medium">When a Claude agent hits its limit</h4>
+                <p data-testid="claude-fallback-preview" className="mt-1 flex max-w-prose items-start gap-1.5 text-xs leading-relaxed text-muted-foreground"><IconInfoCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />{fallbackPreview("claude", claude, usable("claude"))}</p>
             </div>
             <div className="flex flex-col divide-y divide-border" role="list" aria-label="Claude fallback order">
                 {claude.map((step, index) => {
@@ -270,6 +270,7 @@ export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: 
                     return (
                         <StepRow
                             key={step.kind}
+                            kind={step.kind}
                             id={id}
                             index={index}
                             count={claude.length}
@@ -288,15 +289,16 @@ export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: 
                 })}
             </div>
             <p className="p-4 text-xs leading-relaxed text-muted-foreground">
-                Switching to another provider can change what you are billed. If no step works, the agent pauses and waits for the reset.
+                Switching to another provider can change what you are billed.
             </p>
         </>
     );
 
     const codexRows = (
         <>
-            <div className="px-4 py-2.5 text-xs font-medium text-muted-foreground">
-                When a Codex agent hits its limit
+            <div className="px-4 pt-4 pb-2">
+                <h4 className="text-sm font-medium">When a Codex agent hits its limit</h4>
+                <p data-testid="codex-fallback-preview" className="mt-1 flex max-w-prose items-start gap-1.5 text-xs leading-relaxed text-muted-foreground"><IconInfoCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />{fallbackPreview("codex", codex, usable("codex"))}</p>
             </div>
             <div className="flex flex-col divide-y divide-border" role="list" aria-label="Codex fallback order">
                 {codex.map((step, index) => {
@@ -306,6 +308,7 @@ export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: 
                     return (
                         <StepRow
                             key={step.kind}
+                            kind={step.kind}
                             id={id}
                             index={index}
                             count={codex.length}
@@ -334,7 +337,7 @@ export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: 
             </div>
             {!legacy && (
                 <p className="p-4 text-xs leading-relaxed text-muted-foreground">
-                    Switching to another provider can change what you are billed. If no step works, the agent pauses and waits for the reset.
+                    Switching to another provider can change what you are billed.
                 </p>
             )}
         </>
@@ -347,8 +350,8 @@ export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: 
                 label="Keep agents working"
                 htmlFor="usage-fallback-enabled"
                 description={value.enabled
-                    ? "When an agent hits its usage limit, try the steps below in order."
-                    : "Paused on limit: agents wait until the usage limit resets."}
+                    ? "At a usage limit, Floq tries the steps below from the top."
+                    : "At a usage limit, agents wait until it resets."}
             >
                 <Switch
                     id="usage-fallback-enabled"
@@ -370,108 +373,10 @@ export function InlineUsageFallbackRows(props: UsageFallbackProps & { provider: 
                             onCheckedChange={(v) => save({ value: { ...value, swapBack: v } })}
                         />
                     </SettingRow>
-                    {provider === "claude" ? claudeRows : codexRows}
+                    {provider !== "codex" && claudeRows}
+                    {provider !== "claude" && codexRows}
                 </>
             )}
-        </>
-    );
-}
-
-/** Settings > Providers: the usage-limit fallback chains, one per origin provider. Every step is optional and the order can be changed. */
-export function UsageFallbackGroup(props: UsageFallbackProps) {
-    const { codexAccounts, provider } = props;
-    const {
-        value,
-        claude,
-        codex,
-        legacy,
-        accountCount,
-        codexCatalog,
-        connectedCodex,
-        save,
-        editClaude,
-        editCodex,
-        destination,
-    } = useUsageFallbackState(props);
-
-    const showClaude = !provider || provider === "claude";
-    const showCodex = !provider || provider === "codex";
-
-    return (
-        <>
-            <SettingsGroup title="Usage limits">
-                <SettingRow settingId="accounts-fallback"
-                    label="Keep agents working"
-                    htmlFor="usage-fallback-enabled"
-                    description="When an agent hits its usage limit, try the steps below in order."
-                >
-                    <Switch id="usage-fallback-enabled" checked={value.enabled} onCheckedChange={(v) => save({ value: { ...value, enabled: v } })} />
-                </SettingRow>
-                {value.enabled && (
-                    <SettingRow settingId="accounts-swapback" label="Switch back after the reset" htmlFor="usage-fallback-swapback" description="Applies to both Claude and Codex agents, once the agent is idle.">
-                        <Switch id="usage-fallback-swapback" checked={value.swapBack} onCheckedChange={(v) => save({ value: { ...value, swapBack: v } })} />
-                    </SettingRow>
-                )}
-            </SettingsGroup>
-            {value.enabled && <>
-                {showClaude && <SettingsGroup title="When a Claude agent hits its limit">
-                    <div className="flex flex-col divide-y divide-border" role="list" aria-label="Claude fallback order">
-                        {claude.map((step, index) => {
-                            const id = `usage-fallback-${step.kind}`;
-                            const to = step.kind === "codex" || step.kind === "opencode" || step.kind === "antigravity"
-                                ? destination(id, step.kind, step, (model) => editClaude({ ...step, model })) : null;
-                            return (
-                                <StepRow key={step.kind} id={id} index={index} count={claude.length} text={CLAUDE_TEXT[step.kind]} enabled={step.enabled}
-                                    switchDisabled={to?.switchDisabled}
-                                    note={to ? to.note : step.kind === "account" && accountCount !== null && accountCount < 2 && <Skipped id={id}>No second account connected, skipped</Skipped>}
-                                    onMove={(by) => save({ claude: swapped(claude, index, by) })}
-                                    onToggle={(enabled) => editClaude({ ...step, enabled })}
-                                >
-                                    {to?.picker}
-                                </StepRow>
-                            );
-                        })}
-                    </div>
-                    <p className="p-4 text-xs leading-relaxed text-muted-foreground">Switching to another provider can change what you are billed. If no step works, the agent waits for the reset.</p>
-                </SettingsGroup>}
-                {showCodex && <SettingsGroup title="When a Codex agent hits its limit">
-                    <div className="flex flex-col divide-y divide-border" role="list" aria-label="Codex fallback order">
-                        {codex.map((step, index) => {
-                            const id = `codex-fallback-${step.kind}`;
-                            const to = step.kind === "claude" || step.kind === "opencode" || step.kind === "antigravity"
-                                ? destination(id, step.kind, step, (model) => editCodex({ ...step, model })) : null;
-                            return (
-                                <StepRow key={step.kind} id={id} index={index} count={codex.length} text={CODEX_TEXT[step.kind]} enabled={step.enabled}
-                                    switchDisabled={to?.switchDisabled}
-                                    note={to ? to.note : step.kind === "account" && connectedCodex !== undefined && connectedCodex < 2 && <Skipped id={id}>No second Codex account connected, skipped</Skipped>}
-                                    onMove={(by) => save({ codex: swapped(codex, index, by) })}
-                                    onToggle={(enabled) => editCodex({ ...step, enabled })}
-                                >
-                                    {to?.picker}
-                                    {step.kind === "account" && step.enabled && codexAccounts && codexAccounts.length > 1 && (
-                                        <OrderedPick name="Codex account order"
-                                            items={codexAccounts.map((a) => ({ id: a.id, label: a.label, detail: a.state === "connected" ? a.plan ?? undefined : "Sign in again" }))}
-                                            chosen={usedAccounts(step, codexAccounts.map((a) => a.id), legacy)}
-                                            onChange={(slots) => editCodex(legacy ? { ...step, slots } : {
-                                                ...step,
-                                                slots,
-                                                // Exclusions of accounts not listed right now are kept.
-                                                excluded: [...(step.excluded ?? []), ...codexAccounts.map((a) => a.id)].filter((id, i, all) => !slots.includes(id) && all.indexOf(id) === i),
-                                            })} />
-                                    )}
-                                    {step.kind === "model" && step.enabled && (
-                                        <OrderedPick name="Codex model ladder" max={MAX_LADDER}
-                                            items={codexCatalog.map((m) => ({ id: m.value, label: m.label }))}
-                                            chosen={step.ladder}
-                                            onChange={(ladder) => editCodex({ ...step, ladder })} />
-                                    )}
-                                </StepRow>
-                            );
-                        })}
-                    </div>
-                    {!legacy && <p className="p-4 text-xs leading-relaxed text-muted-foreground">Switching to another provider can change what you are billed. If no step works, the agent stays as it is.</p>}
-                </SettingsGroup>}
-            </>}
         </>
     );
 }

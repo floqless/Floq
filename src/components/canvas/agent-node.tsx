@@ -2,7 +2,7 @@ import { memo, useRef } from "react";
 import { Handle, NodeResizer, Position, useConnection, type Node, type NodeProps } from "@xyflow/react";
 import { RoleGlyph, roleLabel, roleThemeProps } from "@/lib/role-icons";
 import { orchestratorLabel } from "@/lib/runtime/orchestrator";
-import { IconChevronDown, IconChevronRight, IconLink, IconNote, IconPlayerPlay, IconRefresh, IconRoute, IconWindowMaximize } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronRight, IconLink, IconNote, IconPlayerPlay, IconRefresh, IconRoute, IconWindowMaximize } from "@/components/icons";
 import { cn } from "cn";
 import { formatModelDecision, modelDecisionVisible, shortModelDecision } from "@/lib/model-decision";
 import { Badge } from "@/components/ui/badge";
@@ -92,18 +92,18 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
       <div
           data-selected={selected ? "true" : undefined}
           className={cn(
-          "canvas-agent-card-material flex size-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-md transition-[border-color,box-shadow]",
+          "canvas-agent-card-material flex size-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground transition-[border-color,box-shadow]",
           selected ? "border-(--provider-accent)" : "border-(--provider-rim)",
           linkPicking && !isLinkSource && "cursor-connect",
           (inactive || sleeping) && "opacity-70",
         )}
       >
-      <div className="provider-header @container/head flex h-10 shrink-0 items-center gap-1 rounded-t-lg border-b bg-muted/40 px-2" style={collapsed ? { borderBottomWidth: 0 } : undefined}>
+      <div className="provider-header @container/head flex h-10 shrink-0 items-center gap-1 rounded-t-lg border-b px-2" style={collapsed ? { borderBottomWidth: 0 } : undefined}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button type="button" variant="ghost" size="icon-xs" className="nodrag nopan size-7 shrink-0" aria-label={collapsed ? "Expand" : "Collapse"} title={collapsed ? "Expand mirror" : "Collapse mirror"} onClick={() => ctx.toggleCollapse(id)}>
             {collapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
           </Button>
-          <span className="inline-flex shrink-0" title={STATE_LABEL[session.state].text}><AgentAvatar session={session} size={20} badge={false} /></span>
+          <span className="inline-flex shrink-0" title={STATE_LABEL[session.state].text}><AgentAvatar session={session} size={24} badge={false} /></span>
           <ProviderMark provider={session.provider} />
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={[session.title, parentNote, decisionHint].filter(Boolean).join(" · ")}>{session.title}</span>
           <ActivityIndicator session={session} />
@@ -150,7 +150,7 @@ export default memo(function AgentNodeCard({ id, data, selected }: NodeProps<Age
           )}
           {session.provider !== "shell" && (selected || session.sleepReason === "resume_failed") && <ConversationHistoryMenu session={session} />}
           {selected && <SessionProviderSwitch session={session} compact />}
-          {session.provider === "claude" && (selected || session.fallbackOverride) && <FallbackPolicyMenu sessionId={session.id} value={session.fallbackOverride} />}
+          {(session.provider === "claude" || session.provider === "codex") && (selected || session.fallbackOverride) && <FallbackPolicyMenu sessionId={session.id} value={session.fallbackOverride} />}
           <Button type="button" variant="ghost" size="icon-xs" className="nodrag nopan size-7" aria-label={`Open ${session.title}`} title="Open terminal" onClick={() => ctx.focus(session)}>
             <IconWindowMaximize size={14} />
           </Button>

@@ -1,7 +1,7 @@
 // Test harness: BOTH halves of the island on one page, joined by the Tauri mock of the spec (island_intent -> "island:intent",
 // island_publish -> "island:snapshot"). The main-window half (useIslandBridge) really fetches and plays the audio of a notification; the
 // island half (IslandRoot) is the real card with its player. The runtime client is a fake that hands out a generated WAV.
-//   ?busy=N   the first N audio fetches fail like a busy WhatsApp server (503)      ?gone=1   the audio is gone (404)
+//   ?busy=N   the first N audio fetches fail like a busy ChatDemo server (503)      ?gone=1   the audio is gone (404)
 //   ?seconds=N  length of the generated audio (default 8)                            ?slow=MS  the fetch takes this long
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -38,8 +38,8 @@ const client = {
   notificationAudio: async (id: string) => {
     w.__client.push({ name: "notificationAudio", args: [id] });
     await new Promise((r) => setTimeout(r, Number(q.get("slow")) || 30));
-    if (q.get("gone")) throw Object.assign(new Error("This file is no longer available from WAHA."), { status: 404, code: "media_unavailable" });
-    if (busy > 0) { busy--; throw Object.assign(new Error("WhatsApp could not hand over this file right now."), { status: 503, code: "media_busy" }); }
+    if (q.get("gone")) throw Object.assign(new Error("This file is no longer available from the server."), { status: 404, code: "media_unavailable" });
+    if (busy > 0) { busy--; throw Object.assign(new Error("ChatDemo could not hand over this file right now."), { status: 503, code: "media_busy" }); }
     return wav(Number(q.get("seconds")) || 8, 220 + (id.charCodeAt(id.length - 1) % 5) * 60);
   },
   notificationAudioPlayed: async (id: string) => { w.__client.push({ name: "notificationAudioPlayed", args: [id] }); return { ok: true }; },

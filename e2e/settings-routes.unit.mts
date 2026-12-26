@@ -41,8 +41,13 @@ test("sections and rows that moved keep their old links", () => {
     assert.deepEqual(resolveSettings("advanced"), { kind: "section", section: "agents" });
     assert.deepEqual(resolveSettings("performance"), { kind: "section", section: "terminal" });
     assert.deepEqual(resolveSettings("agents-acp-agents"), { kind: "section", section: "accounts", row: "accounts-acp-custom" });
-    const moved = { "advanced-coauthor": "git", "advanced-auto-resume": "agents", "performance-reduce-motion": "appearance", "performance-reduce-refresh": "desktop", "appearance-font-size": "terminal", "runtime-cli-auto-update": "about", "runtime-whatsapp-auto-update": "about" };
+    const moved = { "advanced-coauthor": "git", "advanced-auto-resume": "agents", "performance-reduce-motion": "appearance", "performance-reduce-refresh": "desktop", "appearance-font-size": "terminal", "runtime-cli-auto-update": "about" };
     for (const [id, section] of Object.entries(moved)) assert.deepEqual(resolveSettings(id), { kind: "section", section, row: id });
+});
+
+test("links to the removed Integrations page still lead somewhere", () => {
+    assert.deepEqual(resolveSettings("integrations"), { kind: "section", section: "plugins" });
+    assert.deepEqual(resolveSettings("runtime-whatsapp-auto-update"), { kind: "section", section: "about", row: "about-updates" });
 });
 
 test("an unknown id is kept, also when it is a property every object has", () => {

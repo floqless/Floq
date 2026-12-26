@@ -21,7 +21,7 @@ import {
   IconPhoto,
   IconSettings,
   IconTerminal2,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { cn } from "cn";
 
 type Icon = ComponentType<{ className?: string }>;

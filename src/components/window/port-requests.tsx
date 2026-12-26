@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { IconAlertTriangle, IconPlugConnected } from "@tabler/icons-react";
+import { IconAlertTriangle, IconPlugConnected } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -172,10 +172,10 @@ export function PortRequestCard({ item, client, place = "", autoFocusDeny = fals
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       <div className="flex justify-end gap-2">
         {ended ? (
-          <Button type="button" variant="outline" size="sm" data-autofocus={autoFocusDeny ? "" : undefined} onClick={() => removePortRequest(request.id)}>{closeLabel}</Button>
+          <Button type="button" variant="secondary" size="sm" data-autofocus={autoFocusDeny ? "" : undefined} onClick={() => removePortRequest(request.id)}>{closeLabel}</Button>
         ) : (
           <>
-            <Button type="button" variant="outline" size="sm" data-autofocus={autoFocusDeny ? "" : undefined} disabled={!client || !!busy} onClick={() => void answer("deny")}>Deny</Button>
+            <Button type="button" variant="secondary" size="sm" data-autofocus={autoFocusDeny ? "" : undefined} disabled={!client || !!busy} onClick={() => void answer("deny")}>Deny</Button>
             <Button type="button" size="sm" disabled={!canAllow} onClick={() => void answer("allow")}>{busy === "allow" ? "Opening..." : "Allow"}</Button>
           </>
         )}

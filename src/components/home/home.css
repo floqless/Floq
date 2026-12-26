@@ -1,27 +1,6 @@
-/* === Home (src/components/home/home-view.tsx) ===
-   Quiet backdrop: the canvas dot grid (22 px pitch, canvas dot colour) fading out from the top, plus one static
-   soft glow behind the title. No motion. Glow drops for Solid, reduced transparency and forced colours. */
+/* === Home (src/components/home/home-view.tsx) === */
 
 .home-root { isolation: isolate; }
-
-.home-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  min-height: 100%;
-  background-image:
-    radial-gradient(ellipse 52% 38% at 50% 22%, var(--home-glow), transparent 72%),
-    radial-gradient(circle at center, var(--home-dot) 0.8px, transparent 1.3px);
-  background-size: 100% 100%, 22px 22px;
-  background-position: 0 0, 11px 11px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.55) 46%, transparent 88%);
-  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.55) 46%, transparent 88%);
-  opacity: 0.85;
-}
-/* Same dot colour as the light canvas (#aab2c0); dark uses a faint white so the grid reads like the sidebar's pixel dots. */
-:root { --home-dot: rgb(170 178 192 / 0.75); --home-glow: color-mix(in oklab, var(--primary) 10%, transparent); }
-:root.dark { --home-dot: rgb(255 255 255 / 0.13); --home-glow: color-mix(in oklab, var(--primary) 12%, transparent); }
 
 /* Section captions in the Usage tab. */
 .home-caption {
@@ -30,33 +9,44 @@
   color: var(--muted-foreground);
 }
 
-/* Cards in the Usage tab. */
+/* Panels in the Usage tab: the same tonal panel as every other group. Only the ones you can press react. */
 .home-card {
-  border-color: color-mix(in oklab, var(--foreground) 8%, transparent);
-  background-color: color-mix(in oklab, var(--card) 78%, transparent);
-  transition: background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out;
+  border-color: transparent;
+  background-color: var(--panel);
+  transition: background-color 150ms var(--ease-out-strong);
 }
-.home-card:hover {
-  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
-  background-color: var(--card);
-  box-shadow: var(--shadow-elev-1);
-}
+button.home-card:hover { background-color: var(--accent); }
 .home-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.home-card[aria-current="true"] { border-color: color-mix(in oklab, var(--foreground) 22%, transparent); }
+.home-card[aria-current="true"] { background-color: var(--accent); }
 
-/* Opaque fallbacks: Solid material, OS reduced transparency. */
-:root[data-material="solid"] .home-backdrop { background-image: radial-gradient(circle at center, var(--home-dot) 0.8px, transparent 1.3px); background-size: 22px 22px; background-position: 11px 11px; }
-:root[data-material="solid"] .home-card { background-color: var(--card); }
-:root[data-material="solid"] .home-card:hover { box-shadow: none; }
-@media (prefers-reduced-transparency: reduce) {
-  :root:not([data-material="solid"]) .home-backdrop { background-image: radial-gradient(circle at center, var(--home-dot) 0.8px, transparent 1.3px); background-size: 22px 22px; background-position: 11px 11px; }
-  :root:not([data-material="solid"]) .home-card { background-color: var(--card); }
-}
 @media (forced-colors: active) {
-  .home-backdrop { display: none; }
   .home-card { border-color: CanvasText; }
 }
 @media (prefers-reduced-motion: reduce) {
   .home-card { transition: none; }
 }
 .floq-reduced-motion .home-card { transition: none; }
+
+/* Now: the week and the agents, with what needs the user beside them */
+.home-now { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr); }
+.home-side { order: -1; min-width: 0; }
+.home-main { display: flex; min-width: 0; flex-direction: column; gap: 28px; }
+.home-pair { display: grid; gap: 28px 16px; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 700px) { .home-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (min-width: 900px) { .home-now { gap: 20px; grid-template-columns: minmax(0, 1fr) 320px; } .home-side { order: 0; } }
+.home-stats { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.home-stat { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: var(--card); }
+.home-stat-label { display: flex; align-items: center; justify-content: space-between; color: var(--muted-foreground); font-size: 13px; }
+.home-stat-label svg { width: 17px; height: 17px; }
+.home-stat[data-tone="attention"] .home-stat-label svg { color: var(--brand); }
+.home-stat-value { margin-top: 6px; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; line-height: 32px; }
+.home-stat-detail { margin-top: 2px; color: var(--muted-foreground); font-size: 12px; }
+.home-bars { display: flex; gap: 8px; padding: 16px 16px 12px; }
+.home-bars li { min-width: 0; max-width: 88px; flex: 1; }
+.home-bars button { display: flex; width: 100%; flex-direction: column; align-items: center; gap: 6px; border-radius: 10px; outline: none; }
+.home-bars button:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+.home-bar-track { display: flex; width: 100%; height: 104px; align-items: flex-end; overflow: hidden; border-radius: 8px; background: repeating-linear-gradient(-45deg, var(--muted) 0 5px, transparent 5px 9px); }
+.home-bar-track > span { width: 100%; border-radius: 8px; background: color-mix(in srgb, var(--foreground) 78%, transparent); transition: background-color 140ms ease; }
+.home-bars button:hover .home-bar-track > span { background: var(--foreground); }
+.home-bar-value { color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (forced-colors: active) { .home-stat { border-color: CanvasText; } .home-bar-track > span { background: CanvasText; } }

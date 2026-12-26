@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { IconDownload, IconExternalLink, IconFileOff } from "@tabler/icons-react";
+import { IconDownload, IconExternalLink, IconFileOff } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { PanelEmpty, PanelError, RowSkeletons } from "./panel-states";
 
@@ -260,8 +260,8 @@ export function DocumentPreview({ kind, path, getUrl, onDownload, onOpenExternal
     <div className="flex flex-col items-center" data-testid="no-preview">
       <PanelEmpty icon={<IconFileOff />} title="No preview for this file type" hint="Download it or open it in another app." className="pb-3" />
       <div className="flex justify-center gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={onDownload}><IconDownload />Download</Button>
-        <Button type="button" size="sm" variant="outline" onClick={onOpenExternally}><IconExternalLink />Open externally</Button>
+        <Button type="button" size="sm" variant="secondary" onClick={onDownload}><IconDownload />Download</Button>
+        <Button type="button" size="sm" variant="secondary" onClick={onOpenExternally}><IconExternalLink />Open externally</Button>
       </div>
     </div>
   );

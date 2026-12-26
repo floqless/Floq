@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { IconAlertTriangle, IconClockPlay, IconDots, IconPencil, IconPlayerPlay, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconAlertTriangle, IconClockPlay, IconDots, IconPencil, IconPlayerPlay, IconPlus, IconTrash } from "@/components/icons";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
@@ -77,7 +77,7 @@ export default function RoutinesTab({ channel, members, sessionsById, onUnavaila
         <p className="max-w-prose text-sm text-muted-foreground">Each run starts a thread in #{channel.name}. Schedule it once, or every few days, weeks, months or years.</p>
         <Button size="sm" onClick={() => setEditing("new")} disabled={channel.archived}><IconPlus size={14} />New routine</Button>
       </div>
-      {error && <div className="px-4 pb-3 sm:px-6"><ErrorBanner>{error}<Button className="ml-3 h-7" size="sm" variant="outline" onClick={() => void load()}>Retry</Button></ErrorBanner></div>}
+      {error && <div className="px-4 pb-3 sm:px-6"><ErrorBanner>{error}<Button className="ml-3 h-7" size="sm" variant="secondary" onClick={() => void load()}>Retry</Button></ErrorBanner></div>}
       {!loaded ? (
         <LoadingState label="Loading routines…" className="min-h-48 px-6" />
       ) : routines.length === 0 && !error ? (
@@ -91,7 +91,7 @@ export default function RoutinesTab({ channel, members, sessionsById, onUnavaila
         </Empty>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-5 sm:px-6">
-          <ul aria-label="Routines" className="max-w-4xl divide-y divide-border rounded-lg border border-border">
+          <ul aria-label="Routines" className="max-w-4xl divide-y divide-(--panel-line) rounded-xl bg-panel">
             {routines.map((r) => {
               const failed = !!r.lastStatus?.startsWith("error");
               const next = r.enabled && r.nextRunAt;
@@ -118,7 +118,7 @@ export default function RoutinesTab({ channel, members, sessionsById, onUnavaila
                   </div>
                   <div className="ml-auto flex shrink-0 items-center gap-2">
                     <Switch checked={r.enabled} disabled={busy === r.id} aria-label={`${r.enabled ? "Pause" : "Enable"} ${r.title}`} onCheckedChange={(v) => void act(r.id, "", () => client!.updateRoutine(channel.id, r.id, { enabled: v }))} />
-                    <Button variant="outline" size="sm" disabled={busy === r.id || channel.archived} onClick={() => void act(r.id, "Thread started", async () => { await client!.runRoutine(channel.id, r.id); onRan(); })}><IconPlayerPlay />Run now</Button>
+                    <Button variant="secondary" size="sm" disabled={busy === r.id || channel.archived} onClick={() => void act(r.id, "Thread started", async () => { await client!.runRoutine(channel.id, r.id); onRan(); })}><IconPlayerPlay />Run now</Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={`More actions for ${r.title}`}><IconDots /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="min-w-36">

@@ -71,10 +71,10 @@ test('Settings > Plugins rows show version and status, gate admin controls, and 
   } finally { await server.close(); }
 });
 
-const CRED_PLUGIN = (over = {}) => ({ id: 'waha', name: 'WhatsApp', scope: 'install', secrets: [{ name: 'WAHA_API_KEY', required: true, present: false }, { name: 'WAHA_OPT', required: false, present: true }], ...over });
+const CRED_PLUGIN = (over = {}) => ({ id: 'chat', name: 'ChatDemo', scope: 'install', secrets: [{ name: 'CHAT_API_KEY', required: true, present: false }, { name: 'CHAT_OPT', required: false, present: true }], ...over });
 const ROWS = (editable, over = {}) => [
-  { name: 'WAHA_API_KEY', description: 'API key for the gateway.', required: true, present: false, updatedAt: null, scope: 'install', editable, ...over },
-  { name: 'WAHA_OPT', description: '', required: false, present: true, updatedAt: '2026-01-01T00:00:00.000Z', scope: 'install', editable },
+  { name: 'CHAT_API_KEY', description: 'API key for the gateway.', required: true, present: false, updatedAt: null, scope: 'install', editable, ...over },
+  { name: 'CHAT_OPT', description: '', required: false, present: true, updatedAt: '2026-01-01T00:00:00.000Z', scope: 'install', editable },
 ];
 
 test('Credentials group: Present/Missing, required marker, Set/Replace/Remove for editors, no Open Secrets anywhere', async () => {
@@ -83,7 +83,7 @@ test('Credentials group: Present/Missing, required marker, Set/Replace/Remove fo
     const { PluginCredentials } = await server.ssrLoadModule('/src/components/settings/plugin-credentials.tsx');
     const html = (props) => renderToStaticMarkup(React.createElement(PluginCredentials, { plugin: CRED_PLUGIN(), isAdmin: true, api: null, ...props }));
     const admin = html({ initialRows: ROWS(true) });
-    assert.match(admin, /Credentials/); assert.match(admin, /WAHA_API_KEY/); assert.match(admin, /Missing/); assert.match(admin, /Present/);
+    assert.match(admin, /Credentials/); assert.match(admin, /CHAT_API_KEY/); assert.match(admin, /Missing/); assert.match(admin, /Present/);
     assert.match(admin, /Required/); assert.match(admin, /Optional/); assert.match(admin, /API key for the gateway\./);
     assert.match(admin, />Set</); assert.match(admin, />Replace</); assert.match(admin, />Remove</);
     assert.doesNotMatch(admin, /Open Secrets/); assert.doesNotMatch(admin, /Configured by an administrator/);
@@ -104,7 +104,7 @@ test('the value field is a write-only password input that starts empty', async (
   const server = await createTestServer();
   try {
     const { PluginCredentials } = await server.ssrLoadModule('/src/components/settings/plugin-credentials.tsx');
-    const html = renderToStaticMarkup(React.createElement(PluginCredentials, { plugin: CRED_PLUGIN(), isAdmin: true, api: null, initialRows: ROWS(true), initialEditing: 'WAHA_API_KEY' }));
+    const html = renderToStaticMarkup(React.createElement(PluginCredentials, { plugin: CRED_PLUGIN(), isAdmin: true, api: null, initialRows: ROWS(true), initialEditing: 'CHAT_API_KEY' }));
     const input = html.match(/<input[^>]*type="password"[^>]*>/)?.[0];
     assert.ok(input, 'a password input is shown');
     assert.match(input, /autoComplete="off"|autocomplete="off"/i); assert.doesNotMatch(input, /value="[^"]+"/);
@@ -118,10 +118,10 @@ test('after the response the draft is cleared and no value reaches state, markup
     const { submitCredential, PluginCredentials } = await server.ssrLoadModule('/src/components/settings/plugin-credentials.tsx');
     const SECRET = 'sk-live-TOPSECRET-123';
     const sent = []; let cleared = 0;
-    const ok = await submitCredential({ setPluginSecret: async (...a) => { sent.push(a); } }, 'waha', 'WAHA_API_KEY', SECRET, () => { cleared += 1; });
-    assert.equal(ok, ''); assert.deepEqual(sent, [['waha', 'WAHA_API_KEY', SECRET]]); assert.equal(cleared, 1);
+    const ok = await submitCredential({ setPluginSecret: async (...a) => { sent.push(a); } }, 'chat', 'CHAT_API_KEY', SECRET, () => { cleared += 1; });
+    assert.equal(ok, ''); assert.deepEqual(sent, [['chat', 'CHAT_API_KEY', SECRET]]); assert.equal(cleared, 1);
     // failure: the server message is shown, the draft is cleared anyway, the value is not echoed
-    const err = await submitCredential({ setPluginSecret: async () => { throw new Error('Only an administrator can change this'); } }, 'waha', 'WAHA_API_KEY', SECRET, () => { cleared += 1; });
+    const err = await submitCredential({ setPluginSecret: async () => { throw new Error('Only an administrator can change this'); } }, 'chat', 'CHAT_API_KEY', SECRET, () => { cleared += 1; });
     assert.equal(err, 'Only an administrator can change this'); assert.equal(cleared, 2); assert.ok(!err.includes(SECRET));
     // rows come from the status call only: even a value smuggled into a row prop never renders
     const html = renderToStaticMarkup(React.createElement(PluginCredentials, { plugin: CRED_PLUGIN(), isAdmin: true, api: null, initialRows: ROWS(true, { value: SECRET }) }));
@@ -147,7 +147,7 @@ test('migration notices list names only and carry a Dismiss action', async () =>
   const server = await createTestServer();
   try {
     const { MigrationNotice, MovedSecretsNotice } = await server.ssrLoadModule('/src/components/settings/plugin-credentials.tsx');
-    const items = [{ pluginName: 'Movidesk', name: 'MOVIDESK_TOKEN', keptInVault: false }, { pluginName: 'WhatsApp', name: 'WAHA_API_KEY', keptInVault: true }];
+    const items = [{ pluginName: 'Movidesk', name: 'MOVIDESK_TOKEN', keptInVault: false }, { pluginName: 'ChatDemo', name: 'CHAT_API_KEY', keptInVault: true }];
     const a = renderToStaticMarkup(React.createElement(MigrationNotice, { items, onDismiss() {} }));
     assert.match(a, /Credentials migrated from Secrets/); assert.match(a, /MOVIDESK_TOKEN/); assert.match(a, /Movidesk/); assert.match(a, /Dismiss/);
     const b = renderToStaticMarkup(React.createElement(MovedSecretsNotice, { items, onDismiss() {} }));

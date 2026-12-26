@@ -1,5 +1,6 @@
 // Open/section/view state for harnesses that show Settings. Links resolve with the app's own function, as in src/lib/runtime/store.tsx (openSettings).
 import React, { useState } from "react";
+import { setTitlebarSlot } from "@/lib/titlebar-slot";
 import PermissionsPage from "@/components/permissions/permissions-page";
 import { requestSettingFocus } from "@/lib/settings-index";
 import { resolveSettings } from "@/lib/settings-routes";
@@ -22,7 +23,7 @@ export function useSettingsNav({ open = false, section = "account" }: { open?: b
 }
 
 /** The Permissions page when a link leads there; the harnesses have no other view. */
-export const PermissionsView = ({ view }: { view: string }) => (view === "permissions" ? <div className="fixed inset-0 overflow-y-auto"><PermissionsPage /></div> : null);
+export const PermissionsView = ({ view }: { view: string }) => (view === "permissions" ? <div className="fixed inset-0 overflow-y-auto"><div ref={setTitlebarSlot} className="h-10" /><PermissionsPage /></div> : null);
 
 /** What the Permissions page reads, for a harness client. */
 export const permissionsClient = {

@@ -47,20 +47,12 @@ for (const kind of ['paused']) {
     await open(page, `?kind=${kind}&theme=dark`);
     const badge = page.getByTestId('fallback-badge');
     await expect(badge).toHaveAttribute('data-kind', kind);
-    await expect(badge).toContainText(kind === 'paused' ? 'Waiting for limit' : 'Fallback: Sonnet');
+    await expect(badge).toContainText('Waiting for limit');
     await badge.click();
     await expect(page.getByText('resets', { exact: false }).first()).toBeVisible();
-    if (kind === 'model') {
-      await expect(page.getByText('was Opus', { exact: false }).or(page.getByText('to Opus', { exact: false })).first()).toBeVisible();
-      await page.getByRole('button', { name: 'Keep' }).click();
-      await page.getByRole('button', { name: 'Return now' }).click();
-      const c = (await calls(page)).filter((x) => x.name === 'fallbackAction').map((x) => (x.args as unknown[])[1]);
-      expect(c).toEqual(['keep', 'return']);
-    } else {
-      await page.getByRole('button', { name: 'Resume now' }).click();
-      const c = (await calls(page)).filter((x) => x.name === 'fallbackAction').map((x) => (x.args as unknown[])[1]);
-      expect(c).toEqual(['return']);
-    }
+    await page.getByRole('button', { name: 'Resume now' }).click();
+    const c = (await calls(page)).filter((x) => x.name === 'fallbackAction').map((x) => (x.args as unknown[])[1]);
+    expect(c).toEqual(['return']);
   });
 }
 
@@ -116,4 +108,16 @@ test('T-13 per-agent policy: the card menu shows the current choice and saves Mo
   await page.getByRole('menuitemradio', { name: 'Keep going' }).click();
   const sent = (await calls(page)).filter((c) => c.name === 'fallbackAction').map((c) => (c.args as unknown[]).slice(1));
   expect(sent).toEqual([['override', 'model'], ['override', 'default']]);
+});
+
+test('the chat says where a moved agent works, and can keep it there or bring it back', async ({ page }) => {
+  await open(page, '?kind=model&notice=1');
+  const notice = page.getByTestId('fallback-notice');
+  await expect(notice).toContainText('Working on Sonnet. Back to Opus on');
+  await notice.getByRole('button', { name: 'Stay' }).click();
+  await notice.getByRole('button', { name: 'Go back now' }).click();
+  expect((await calls(page)).filter((x) => x.name === 'fallbackAction').map((x) => (x.args as unknown[])[1])).toEqual(['keep', 'return']);
+  await open(page, '?kind=paused&notice=1&from=codex');
+  await expect(notice).toContainText('Waiting for the Codex usage limit until');
+  await expect(notice.getByRole('button', { name: 'Stay' })).toHaveCount(0);
 });

@@ -4,7 +4,7 @@ export const PLUGIN_API_VERSION = 1;
 
 export type PluginTier = "core" | "external";
 export type PluginScope = "user" | "install";
-/** Who can use an install-scope plugin: everyone on the runtime, or only the administrator who enabled it (WAHA: a private inbox). */
+/** Who can use an install-scope plugin: everyone on the runtime, or only the administrator who enabled it (a private inbox, for example). */
 export type PluginAccess = "everyone" | "owner";
 
 export interface PluginSecretDecl { name: string; description?: string; required?: boolean }
@@ -48,8 +48,6 @@ export interface PluginContributes {
   migrations: boolean;
   /** Lets the plugin see the install owner's pending decisions/approvals and answer them (`ctx.attention`). Install-scoped plugins only. */
   attention: boolean;
-  /** Lets the plugin advise the model tier of "auto" recruits (`ctx.modelAdvisor`). */
-  modelAdvisor: boolean;
 }
 
 export interface PluginManifest {
@@ -118,8 +116,8 @@ export interface PluginUploads {
   /** Deletes the temp file. Call it when the send finished or failed. */
   remove(userId: string, uploadId: string): Promise<void>;
   /**
-   * A short-lived (10 min), single-use, signed URL the service you call can GET the file from without any header, on the address that service reaches
-   * (the internal one for a built-in service, the public one otherwise). Null when Floq has no address that service can reach.
+   * A short-lived (10 min), single-use, signed URL the service you call can GET the file from without any header, on the runtime's public
+   * address. Null when Floq has no address the outside can reach.
    */
   url(userId: string, uploadId: string): Promise<string | null>;
 }
@@ -324,7 +322,6 @@ export interface PluginContext {
     set(userId: string, key: string, value: unknown): Promise<void>;
   };
   taskSources: PluginTaskSources;
-  modelAdvisor: PluginModelAdvisor;
   /** User ids that switched this (user-scoped) plugin on. */
   enabledUserIds(): Promise<string[]>;
   /** Only for the bundled `storage-sense` plugin; throws for any other plugin. */
@@ -335,34 +332,6 @@ export interface PluginContext {
   log: PluginLog;
   /** Serialized: a run is skipped while the previous one is still in flight. Returns a cancel function. Cleared on stop. */
   schedule(intervalMs: number, fn: () => void | Promise<void>): () => void;
-}
-
-export type ReasoningEffort = "low" | "medium" | "high";
-
-export interface ModelAdviceRequest {
-  userId: string;
-  provider: "claude" | "codex" | "opencode" | "antigravity";
-  role: string | null;
-  capability: import("../roles.js").RoleCapability | null;
-  /** Already scrubbed and truncated by the core. */
-  task: string;
-  /** What the core would pick without advice. */
-  defaultTier: import("../modelTiers.js").ModelTier;
-  /** Aborted at the deadline. */
-  signal: AbortSignal;
-}
-export interface ModelAdvice {
-  tier: import("../modelTiers.js").ModelTier;
-  effort?: ReasoningEffort;
-  confidence: number;
-  source: string;
-  costUsd?: number;
-  /** Answered from the plugin's cache. */
-  cached?: boolean;
-}
-export interface PluginModelAdvisor {
-  /** Requires `contributes.modelAdvisor`. Called for "auto" recruits of users who switched the plugin on; null = no opinion. */
-  register(advise: (request: ModelAdviceRequest) => Promise<ModelAdvice | null>): void;
 }
 
 export interface PluginMigration { id: string; sql: string }

@@ -1,20 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// Generic plugin host behaviour (toast frames, owner-only nav). The Movidesk / Azure DevOps / WAHA specific tests live in their own repositories.
+// Generic plugin host behaviour (toast frames, owner-only nav). The Movidesk / Azure DevOps / other specific tests live in their own repositories.
 
 test('plugin toasts reach the host on any screen and ignore malformed frames', async () => {
   const { dispatchPluginFrame, subscribePluginToasts } = await import('../../src/plugins/events.ts');
   const got = [];
   const off = subscribePluginToasts((t) => got.push(t));
-  dispatchPluginFrame({ type: 'plugin', pluginId: 'waha', name: 'toast', data: { title: 'WhatsApp: Ana', description: 'Oi' } });
-  dispatchPluginFrame({ type: 'plugin', pluginId: 'waha', name: 'toast', data: { title: 5 } });
-  dispatchPluginFrame({ type: 'plugin', pluginId: 'waha', name: 'toast', data: null });
-  dispatchPluginFrame({ type: 'plugin', pluginId: 'waha', name: 'toast', data: { title: 'x'.repeat(500), description: 'd'.repeat(500) } });
+  dispatchPluginFrame({ type: 'plugin', pluginId: 'chat', name: 'toast', data: { title: 'ChatDemo: Ana', description: 'Oi' } });
+  dispatchPluginFrame({ type: 'plugin', pluginId: 'chat', name: 'toast', data: { title: 5 } });
+  dispatchPluginFrame({ type: 'plugin', pluginId: 'chat', name: 'toast', data: null });
+  dispatchPluginFrame({ type: 'plugin', pluginId: 'chat', name: 'toast', data: { title: 'x'.repeat(500), description: 'd'.repeat(500) } });
   off();
-  dispatchPluginFrame({ type: 'plugin', pluginId: 'waha', name: 'toast', data: { title: 'after off' } });
-  assert.deepEqual(got.map((t) => [t.pluginId, t.title.length, t.description?.length]), [['waha', 13, 2], ['waha', 120, 300]]);
-  assert.equal(got[0].title, 'WhatsApp: Ana');
+  dispatchPluginFrame({ type: 'plugin', pluginId: 'chat', name: 'toast', data: { title: 'after off' } });
+  assert.deepEqual(got.map((t) => [t.pluginId, t.title.length, t.description?.length]), [['chat', 13, 2], ['chat', 120, 300]]);
+  assert.equal(got[0].title, 'ChatDemo: Ana');
 });
 
 test('an owner-only install plugin: its nav entry shows only for the user the server says can use it', async () => {

@@ -7,7 +7,6 @@ import { createLatestPoll } from "../src/lib/latest-poll.ts";
 import { createRouteWriter } from "../src/lib/egress-write.ts";
 import { createSettingsGate, createSettingsSaver } from "../src/lib/settings-save.ts";
 import { nextStandingCheck } from "../src/lib/standing-approvals.ts";
-import { describeWhatsappGrant } from "../src/lib/whatsapp-grant.ts";
 
 let relayFails = false;
 Object.assign(globalThis, {
@@ -295,12 +294,4 @@ test("this computer's clock only decides when to ask the runtime again", () => {
   assert.equal(nextStandingCheck([rule("2026-01-01T12:00:00Z")], now), 60_000, "a slow clock must not hide the end for long");
   assert.equal(nextStandingCheck([rule("2026-01-01T09:00:00Z")], now), 15_000, "past here, still active there: ask again, without hurry");
   assert.equal(nextStandingCheck([rule("2026-01-01T12:00:00Z", "revoked")], now), null);
-});
-
-test("WhatsApp: messages to the user's own number are a grant of their own", () => {
-  const status = { alwaysAllowSend: false, assistantPhoneSet: true, messageMe: true };
-  assert.match(describeWhatsappGrant(status), /^To you: without asking/);
-  assert.equal(describeWhatsappGrant({ ...status, assistantPhoneSet: false }), "Asks first");
-  assert.equal(describeWhatsappGrant({ ...status, messageMe: false }), "Asks first");
-  assert.equal(describeWhatsappGrant({ ...status, alwaysAllowSend: true }), "To anyone: without asking, up to 10 a minute, then asks");
 });

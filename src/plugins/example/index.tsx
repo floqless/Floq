@@ -22,7 +22,7 @@ function ExampleView({ plugin }: PluginViewProps) {
         : message ? <p className="text-sm">{message}</p>
         : <PluginState state="empty" title="Nothing yet" description="Press “Say hello” to call the plugin's route." />}
       <div className="space-y-2">
-        <Button variant="outline" size="sm" onClick={() => void api("/ping", { method: "POST", body: {} }).then(() => toast.success("Pinged"))}><IconSend /> Send a ping event</Button>
+        <Button variant="secondary" size="sm" onClick={() => void api("/ping", { method: "POST", body: {} }).then(() => toast.success("Pinged"))}><IconSend /> Send a ping event</Button>
         {pings.length > 0 && <ul className="font-mono text-xs text-muted-foreground">{pings.map((at) => <li key={at}>ping at {at}</li>)}</ul>}
       </div>
     </PluginPage>

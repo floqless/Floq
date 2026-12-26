@@ -45,7 +45,7 @@ export default function AppUpdatesGroup() {
                 {update.status === "ready" ? (
                     <Button size="sm" onClick={() => void installAndRestart()}>Restart now</Button>
                 ) : (
-                    <Button size="sm" variant="outline" disabled={busy} onClick={() => void checkForUpdates(true)}>
+                    <Button size="sm" variant="secondary" disabled={busy} onClick={() => void checkForUpdates(true)}>
                         Check for updates
                     </Button>
                 )}

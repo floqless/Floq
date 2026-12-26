@@ -16,6 +16,8 @@ commands.allow = [
   "local_runtime_remove",
   "local_runtime_logs",
   "local_runtime_setup_token",
+  "local_runtime_session",
+  "local_runtime_vault_unlock",
   "local_host_status",
   "local_host_install",
   "local_host_start",

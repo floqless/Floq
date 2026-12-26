@@ -85,6 +85,11 @@ export async function setupAvailable(pool: pg.Pool, config: Config, email: strin
   return !existing.rowCount;
 }
 
+/** First run: no administrator yet. Says nothing about which email it is; claiming still takes the one-time token. */
+export async function needsSetup(pool: pg.Pool, config: Config): Promise<boolean> {
+  return config.bootstrapAdminEmail ? setupAvailable(pool, config, config.bootstrapAdminEmail) : false;
+}
+
 /** Setup is claimable only with the one-time setup token: without it the answer is the same as for any other email. */
 export async function setupLookupStep(pool: pg.Pool, config: Config, setupToken: SetupToken, email: string, token: unknown): Promise<"setup" | "password"> {
   if (!(await setupAvailable(pool, config, email))) return "password";

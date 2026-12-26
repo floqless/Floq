@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from "react";
-import { IconNote, IconPin, IconWorld } from "@tabler/icons-react";
+import { IconNote, IconPin, IconWorld } from "@/components/icons";
 import { dateParts } from "@/lib/memory-dates";
 import type { Memory } from "@/lib/runtime/types";
 import { bodyOf, titleOf, TYPE_META, typeColor, typeInk } from "./memory-meta";

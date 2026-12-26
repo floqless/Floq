@@ -1,4 +1,5 @@
 // Run: node --experimental-strip-types --test e2e/llm-providers.unit.mts
+import { ACP_RELEASED } from "../src/lib/runtime/types.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -29,7 +30,7 @@ import type {
 
 test("USAGE_PROVIDERS includes claude, codex, and antigravity", () => {
     assert.deepEqual([...USAGE_PROVIDERS], ["claude", "codex", "antigravity"]);
-    assert.deepEqual([...PROVIDER_TABS], ["claude", "codex", "opencode", "antigravity", "acp"]);
+    assert.deepEqual([...PROVIDER_TABS], ["claude", "codex", "opencode", "antigravity", ...(ACP_RELEASED ? ["acp"] : [])]);
 });
 
 test("providerTabForSettingId maps every provider settingId to its tab", () => {
@@ -41,8 +42,8 @@ test("providerTabForSettingId maps every provider settingId to its tab", () => {
     assert.equal(providerTabForSettingId("accounts-add-codex"), "codex");
     assert.equal(providerTabForSettingId("accounts-opencode"), "opencode");
     assert.equal(providerTabForSettingId("accounts-antigravity-google"), "antigravity");
-    assert.equal(providerTabForSettingId("accounts-acp"), "acp");
-    assert.equal(providerTabForSettingId("accounts-acp-custom"), "acp");
+    assert.equal(providerTabForSettingId("accounts-acp"), ACP_RELEASED ? "acp" : null);
+    assert.equal(providerTabForSettingId("accounts-acp-custom"), ACP_RELEASED ? "acp" : null);
     assert.equal(providerTabForSettingId("browser-agent"), null);
     assert.equal(providerTabForSettingId(null), null);
 });

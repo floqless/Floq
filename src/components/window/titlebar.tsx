@@ -6,15 +6,16 @@ import {
 } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { IconArrowLeft, IconArrowRight, IconCopy, IconLayoutSidebarRight, IconMinus, IconSquare, IconTopologyStar3, IconX } from "@tabler/icons-react";
+import { IconArrowLeft, IconArrowRight, IconCopy, IconLayoutSidebarRight, IconMinus, IconSearch, IconSquare, IconX } from "@/components/icons";
 import { cn } from "cn";
 import { setTitlebarSlot } from "@/lib/titlebar-slot";
 import { SidebarTrigger, useSidebar } from "../ui/sidebar";
 import IconBrandFloq from "@/components/ui/brand/IconBrandFloq";
 import { Button } from "@/components/ui/button"
+import { ViewSwitch } from "@/components/window/view-switch";
 import { useRuntime } from "@/lib/runtime/store";
-import { NotificationBell } from "@/components/notifications/notification-center";
-import { toggleRightSidebar, useRightSidebar } from "@/lib/right-sidebar";
+import { setChangesDialogOpen, useChangesDialog } from "@/lib/changes-dialog";
+import { setRightSidebarOpen, toggleRightSidebar, useRightSidebar } from "@/lib/right-sidebar";
 
 
 const appWindow = isTauri() ? getCurrentWindow() : null;
@@ -36,7 +37,7 @@ function TitlebarButton({
             title={label}
             aria-label={label}
             className={cn(
-                "inline-flex h-full w-[46px] cursor-pointer items-center justify-center text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                "inline-flex h-full w-[46px] cursor-pointer items-center justify-center text-muted-foreground outline-none transition-colors hover:bg-foreground/7 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                 className
             )}
             {...props}
@@ -48,8 +49,9 @@ function TitlebarButton({
 
 export default function Titlebar() {
     const [isMaximized, setIsMaximized] = useState(false);
-    const { user, view, activeProjectId, canvasProjectId, openCanvas, canGoBack, canGoForward, goBack, goForward } = useRuntime();
+    const { user, view, canvasProjectId, canGoBack, canGoForward, goBack, goForward, setSearchOpen } = useRuntime();
     const rightSidebar = useRightSidebar();
+    const changes = useChangesDialog();
     const { open: sidebarOpen, isMobile } = useSidebar();
     const sidebarUsesTitlebarWidth = sidebarOpen && !isMobile;
     const auth = !user;
@@ -78,19 +80,19 @@ export default function Titlebar() {
             data-tauri-drag-region
             data-state={auth ? "auth" : "app"}
             className={cn(
-                "pointer-events-auto fixed inset-x-0 top-0 z-40 flex h-[40px] items-center border-b text-foreground select-none space-between transition-colors duration-200",
-                auth ? "floq-titlebar border-border/30 glass-surface" : "floq-titlebar border-border glass-surface"
+                "pointer-events-auto fixed inset-x-0 top-0 z-40 flex h-[40px] items-center text-foreground select-none",
+                "floq-titlebar glass-surface"
             )}
         >
 
             <div
                 data-tauri-drag-region
                 className={cn(
-                    "flex h-full items-center pl-3 transition-[width] duration-200",
-                    auth ? "flex-1" : sidebarUsesTitlebarWidth ? "w-(--sidebar-width) shrink-0" : "shrink-0"
+                    "flex h-full items-center transition-[width] duration-200",
+                    auth ? "flex-1 pl-3" : sidebarUsesTitlebarWidth ? "titlebar-side shrink-0" : "titlebar-rail shrink-0"
                 )}
             >
-                <IconBrandFloq size={20} className="text-muted-foreground transition-colors hover:text-foreground" />
+                {auth && <IconBrandFloq size={20} className="text-muted-foreground" />}
                 {auth && (
                     <span
                         data-tauri-drag-region
@@ -100,10 +102,11 @@ export default function Titlebar() {
                     </span>
                 )}
                 {!auth && <SidebarTrigger className="animate-in text-muted-foreground! transition-colors fade-in-0 duration-200 hover:text-foreground!" />}
+                {!auth && <ViewSwitch />}
                 {!auth && (
                     <div
                         data-tauri-drag-region
-                        className={cn("flex animate-in items-center fade-in-0 duration-200", sidebarUsesTitlebarWidth ? "ml-auto pr-2" : "ml-1")}
+                        className={cn("flex animate-in items-center fade-in-0 duration-200", sidebarUsesTitlebarWidth ? "ml-auto pr-1.5" : "ml-1")}
                     >
                         <Button variant="ghost" size="icon-sm" aria-label="Back" disabled={!canGoBack} onClick={goBack}>
                             <IconArrowLeft />
@@ -122,22 +125,20 @@ export default function Titlebar() {
             </div>
 
             {/* Views portal tabs/toolbars here; the empty remainder stays draggable. */}
-            {!auth && <div ref={setTitlebarSlot} data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden px-1" />}
-
-            {!auth && (view === "session" || view === "terminal") && activeProjectId && (
-                <Button variant="ghost" size="sm" className="mr-1 shrink-0 text-muted-foreground" aria-label="Back to project canvas" title="Project canvas" onClick={() => openCanvas(activeProjectId)}>
-                    <IconTopologyStar3 />
-                    Canvas
-                </Button>
-            )}
+            {!auth && <div ref={setTitlebarSlot} data-tauri-drag-region className="titlebar-slot flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden px-1" />}
 
             {!auth && ((view === "session" || view === "terminal") || (view === "canvas" && !!canvasProjectId)) && (
-                <Button data-right-sidebar-trigger="true" variant="ghost" size="icon-sm" className="mr-1 shrink-0 text-muted-foreground! transition-colors hover:text-foreground!" aria-label={rightSidebar.open ? "Hide project panel" : "Show project panel"} aria-pressed={rightSidebar.open} title="Project panel" onClick={toggleRightSidebar}>
+                <Button data-right-sidebar-trigger="true" variant="ghost" size="icon-sm" className="mr-1 shrink-0 text-muted-foreground! transition-colors hover:text-foreground!" aria-label={rightSidebar.open ? "Hide project panel" : "Show project panel"} aria-pressed={rightSidebar.open} title="Project panel" onClick={() => { if (changes.open) { setChangesDialogOpen(false); setRightSidebarOpen(true); } else toggleRightSidebar(); }}>
                     <IconLayoutSidebarRight />
                 </Button>
             )}
 
-            {!auth && <NotificationBell />}
+            <div data-tauri-drag-region className={auth ? "flex h-full" : "titlebar-end"}>
+            {!auth && (
+                <button type="button" className="titlebar-search" aria-label="Search" onClick={() => setSearchOpen(true)}>
+                    <IconSearch stroke={1.6} aria-hidden="true" /><span>Search</span><kbd>Ctrl K</kbd>
+                </button>
+            )}
 
             <div className="flex h-full items-stretch">
                 <TitlebarButton
@@ -163,6 +164,7 @@ export default function Titlebar() {
                 >
                     <IconX size={14} stroke={1.5} />
                 </TitlebarButton>
+            </div>
             </div>
         </header>
     );

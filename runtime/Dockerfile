@@ -11,8 +11,6 @@ COPY prisma.config.ts ./
 COPY prisma ./prisma
 COPY src ./src
 COPY image ./image
-# `npm run build` ends with scripts/copy-plugin-assets.mjs (copies plugin skill folders next to the compiled plugins).
-COPY scripts/copy-plugin-assets.mjs ./scripts/copy-plugin-assets.mjs
 COPY scripts/trim-image.sh ./scripts/trim-image.sh
 # Prisma generation reads the config's datasource URL but does not connect, so the build URL carries no credentials.
 # --build-arg WITHOUT_LOCAL_EMBEDDINGS=1 leaves out the optional local embedding stack (@huggingface/transformers + onnxruntime, ~hundreds of MB);

@@ -3,7 +3,7 @@
 import * as React from "react"
 import { cn } from "cn"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
-import { IconCheck, IconChevronRight } from "@tabler/icons-react"
+import { IconCheck, IconChevronRight } from "@/components/icons"
 
 function DropdownMenu({
   ...props

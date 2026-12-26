@@ -26,14 +26,18 @@ const {
   listenLocalRuntimeProgress,
   loadPendingSetupEmail,
   normalizeAdminEmail,
+  isLocalOwner,
+  openLocalRuntimeSession,
+  opensLocalRuntime,
   pullLocalRuntime,
+  setOpensLocalRuntime,
   removeLocalRuntime,
   resolveLocalRuntimeAuthStep,
   savePendingSetupEmail,
   startLocalRuntime,
   stopLocalRuntime,
   updateLocalRuntime,
-  validateAdminEmail,
+  validateMemoryUrl,
 } = await import("../src/lib/local-runtime.ts");
 
 const { RuntimeClient } = await import("../src/lib/runtime/client.ts");
@@ -54,15 +58,17 @@ function makeStatus(overrides: Partial<LocalRuntimeStatus> = {}): LocalRuntimeSt
 test("admin email validation and pending setup email persistence", () => {
   store.clear();
   assert.equal(normalizeAdminEmail("  Alice@Example.COM "), "alice@example.com");
-  assert.deepEqual(validateAdminEmail("  "), { error: "Enter the administrator email" });
-  assert.deepEqual(validateAdminEmail("not-an-email"), { error: "Enter a valid email" });
-  assert.deepEqual(validateAdminEmail("  Alice@Example.COM "), { email: "alice@example.com" });
 
   assert.equal(loadPendingSetupEmail(), "");
   savePendingSetupEmail("  Alice@Example.COM ");
   assert.equal(loadPendingSetupEmail(), "alice@example.com");
   savePendingSetupEmail(null);
   assert.equal(loadPendingSetupEmail(), "");
+});
+
+test("memory database addresses are checked in the form", () => {
+  for (const good of ["redis://localhost:6379", " rediss://user:p%40ss@db.example.com:6380/0 "]) assert.equal(validateMemoryUrl(good), null, good);
+  for (const bad of ["", "localhost:6379", "http://localhost:6379", "redis://", "redis://h:6379/2"]) assert.ok(validateMemoryUrl(bad), bad);
 });
 
 test("clearLastUrlIfLocal clears only matching local runtime URLs", () => {
@@ -133,8 +139,8 @@ test("IPC wrappers pass exact command names and argument contracts", async () =>
   const status = await getLocalRuntimeStatus(invoker);
   assert.equal(status.url, LOCAL_RUNTIME_URL);
 
-  await assert.rejects(() => pullLocalRuntime("bad-email", invoker), /Enter a valid email/);
-  await pullLocalRuntime("  Admin@Floq.Dev ", invoker);
+  await pullLocalRuntime("  Ana ", { kind: "dragonfly" }, invoker);
+  await pullLocalRuntime(" ", { kind: "external", url: "redis://:pw@localhost:6379" }, invoker);
   await startLocalRuntime(invoker);
   await stopLocalRuntime(invoker);
   await updateLocalRuntime(invoker);
@@ -154,7 +160,8 @@ test("IPC wrappers pass exact command names and argument contracts", async () =>
 
   assert.deepEqual(calls, [
     { command: "local_runtime_status", args: undefined },
-    { command: "local_runtime_pull", args: { adminEmail: "admin@floq.dev" } },
+    { command: "local_runtime_pull", args: { name: "Ana", memory: { kind: "dragonfly" } } },
+    { command: "local_runtime_pull", args: { name: null, memory: { kind: "external", url: "redis://:pw@localhost:6379" } } },
     { command: "local_runtime_start", args: undefined },
     { command: "local_runtime_stop", args: undefined },
     { command: "local_runtime_update", args: undefined },
@@ -163,6 +170,20 @@ test("IPC wrappers pass exact command names and argument contracts", async () =>
     { command: "local_runtime_logs", args: undefined },
     { command: "local_runtime_setup_token", args: undefined },
   ]);
+});
+
+test("the runtime on this computer opens with the desktop's session, and an email install does not", async () => {
+  const session = { token: "t", user: { id: "u", name: "Ana", email: "owner@floq.invalid" } };
+  assert.deepEqual(await openLocalRuntimeSession(async () => session as never), session);
+  assert.equal(await openLocalRuntimeSession(async () => null as never), null);
+  assert.equal(isLocalOwner(session.user), true);
+  assert.equal(isLocalOwner({ email: "person@example.test" }), false);
+  assert.equal(isLocalOwner(null), false);
+  store.clear();
+  setOpensLocalRuntime(true);
+  assert.equal(opensLocalRuntime(), true);
+  clearLastUrlIfLocal();
+  assert.equal(opensLocalRuntime(), false);
 });
 
 test("listenLocalRuntimeProgress subscribes to local-runtime-progress event", async () => {

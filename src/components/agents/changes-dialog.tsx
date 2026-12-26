@@ -1,27 +1,23 @@
+import { useTitlebarEnd } from "@/lib/titlebar-end";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { IconGitCompare, IconX } from "@tabler/icons-react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { FloqSurface } from "@/components/ui/floq-surface";
-import { formatChangeCount, setChangesCount, setChangesDialogOpen, takeChangesOpener, useChangesDialog } from "@/lib/changes-dialog";
+import { setChangesCount, setChangesDialogOpen, takeChangesOpener, useChangesDialog } from "@/lib/changes-dialog";
 import { useRuntime } from "@/lib/runtime/store";
-import ChangesTab from "./right-sidebar/changes-tab";
+import { ChangesView } from "./changes-panel";
 import { workspaceRequestTarget } from "./right-sidebar/panel-target";
-import { PanelEmpty } from "./right-sidebar/panel-states";
 import { publishGitChanges, useGitChanges } from "./right-sidebar/git-status";
 import { usePanelContext } from "./right-sidebar/use-panel-context";
 
 const REFRESH_MS = 45_000;
 
 /**
- * Root-level host for the Changes review dialog, opened from the canvas toolbar or an agent terminal.
+ * Root-level host of the changes panel on the right, opened from the canvas toolbar or an agent terminal. It takes the place of the project panel.
  * While closed (canvas only, where the toolbar badge lives) it only fetches the active workspace's change list (no diffs):
  * on workspace change, every 45s while the page is visible, and when one of its agents stops running.
  */
 export default function ChangesDialogHost() {
   const { client, sessions } = useRuntime();
-  const { open, count } = useChangesDialog();
-  const { session, targets, project, view, canvasWorkspace } = usePanelContext();
+  const { open } = useChangesDialog();
+  const { session, targets, view, canvasWorkspace } = usePanelContext();
   const gitChanges = useGitChanges();
   // Workspace ids only: selecting another node of the same workspace must not refetch.
   const signature = targets.map((target) => target.id).join("|");
@@ -66,29 +62,27 @@ export default function ChangesDialogHost() {
 
   // Keep the last known count while the tab reloads (it reports null until its lists are ready).
   const onCount = useCallback((next: number | null) => { if (next !== null) setChangesCount(next); }, []);
-  if (!client) return null;
-  const workspaceName = targets.length === 1 ? targets[0].label : project?.name;
-  const label = count === null ? "Changes" : `Changes (${formatChangeCount(count)})`;
+  const panel = useRef<HTMLElement>(null);
+  const reviewable = view === "canvas" || view === "terminal" || view === "session";
+  const shown = open && reviewable && !!client;
+  const close = useCallback(() => {
+    const node = takeChangesOpener();
+    setChangesDialogOpen(false);
+    node?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => { if (shown) panel.current?.focus({ preventScroll: true }); }, [shown]);
+  useTitlebarEnd(panel, shown);
+  if (!shown) return null;
   return (
-    <Dialog open={open} onOpenChange={setChangesDialogOpen}>
-      <DialogContent
-        showCloseButton={false}
-        onCloseAutoFocus={(event) => { const node = takeChangesOpener(); if (node) { event.preventDefault(); node.focus({ preventScroll: true }); } }}
-        className="flex h-[min(860px,90vh)] w-[min(1100px,94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-none"
-      >
-        <FloqSurface className="flex h-12 shrink-0 items-center gap-2 rounded-t-[inherit] rounded-b-none border-b border-border/70 px-3">
-          <IconGitCompare className="size-4 shrink-0 text-muted-foreground" />
-          <DialogTitle className="min-w-0 flex-1 truncate text-sm font-medium leading-none">{label}</DialogTitle>
-          {workspaceName && <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground" title={workspaceName}>{workspaceName}</span>}
-          <DialogDescription className="sr-only">Review uncommitted changes of {workspaceName ? `the ${workspaceName} workspace` : "this workspace"}</DialogDescription>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" title="Close (Esc)" onClick={() => setChangesDialogOpen(false)}><IconX size={16} /></Button>
-        </FloqSurface>
-        <div className="min-h-0 flex-1">
-          {session
-            ? <ChangesTab client={client} targets={targets} onCount={onCount} />
-            : <PanelEmpty icon={<IconGitCompare />} title={view === "canvas" && !canvasWorkspace ? "No active workspace" : view === "canvas" ? "No agent in this workspace" : "No agent in this project"} hint={view === "canvas" && !canvasWorkspace ? "Choose a workspace for this project to review its changes." : "Start an agent in this workspace to review its changes."} />}
-        </div>
-      </DialogContent>
-    </Dialog>
+    <aside
+      ref={panel}
+      tabIndex={-1}
+      aria-label="Changes"
+      className="floq-right-sidebar changes-panel"
+      onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(); } }}
+    >
+      <ChangesView targets={session ? targets : []} onCount={onCount} onClose={close}
+        emptyTitle={view === "canvas" && !canvasWorkspace ? "No active workspace" : view === "canvas" ? "No agent in this workspace" : "No agent in this project"} />
+    </aside>
   );
 }

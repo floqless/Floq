@@ -1,7 +1,7 @@
 import * as React from "react"
 import { cn } from "cn"
 import { Slot } from "radix-ui"
-import { IconChevronRight, IconDots } from "@tabler/icons-react"
+import { IconChevronRight, IconDots } from "@/components/icons"
 
 function Breadcrumb({ className, ...props }: React.ComponentProps<"nav">) {
   return (

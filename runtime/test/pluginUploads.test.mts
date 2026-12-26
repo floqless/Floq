@@ -15,7 +15,7 @@ async function fixture(t, opts: Record<string, unknown> = {}, user = "u1") {
   await store.start();
   const server = createServer(async (req, res) => {
     try {
-      const meta = await store.receive({ userId: user, pluginId: "waha", req, filename: req.headers["x-floq-filename"], mime: req.headers["content-type"], maxBytes: opts.cap as number | undefined });
+      const meta = await store.receive({ userId: user, pluginId: "chat", req, filename: req.headers["x-floq-filename"], mime: req.headers["content-type"], maxBytes: opts.cap as number | undefined });
       res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(meta));
     } catch (e: any) { res.writeHead(e.status ?? 500, { "Content-Type": "application/json", Connection: "close" }).end(JSON.stringify({ code: e.code })); }
   });
@@ -37,13 +37,13 @@ test("upload: the body is streamed to a temp file and comes back as an id with t
   const r = await f.put(Buffer.from("hello"), { "Content-Type": "image/png", "Content-Length": 5, "X-Floq-Filename": encodeURIComponent("../ação 1.png") });
   assert.equal(r.status, 200);
   assert.deepEqual([r.json.size, r.json.mime, r.json.filename], [5, "image/png", ".._ação 1.png"]);
-  const up = f.store.get("u1", "waha", r.json.id)!;
+  const up = f.store.get("u1", "chat", r.json.id)!;
   assert.equal(statSync(up.path).mode & 0o777, 0o600);
   assert.equal(statSync(up.path).size, 5);
-  assert.equal(f.store.get("u2", "waha", r.json.id), null, "another user cannot see it");
+  assert.equal(f.store.get("u2", "chat", r.json.id), null, "another user cannot see it");
   assert.equal(f.store.get("u1", "other", r.json.id), null, "another plugin cannot see it");
-  assert.equal(await f.store.remove("u2", "waha", r.json.id), false);
-  assert.equal(await f.store.remove("u1", "waha", r.json.id), true);
+  assert.equal(await f.store.remove("u2", "chat", r.json.id), false);
+  assert.equal(await f.store.remove("u1", "chat", r.json.id), true);
   assert.equal(existsSync(up.path), false);
   assert.deepEqual(readdirSync(f.dir), []);
 });
@@ -65,7 +65,7 @@ test("upload: a 200 MB body streams through without being held in memory, and 2 
   const after = process.memoryUsage();
   assert.equal(r.status, 200);
   assert.equal(r.json.size, 200 * 1024 * 1024);
-  assert.equal(statSync(f.store.get("u1", "waha", r.json.id)!.path).size, 200 * 1024 * 1024);
+  assert.equal(statSync(f.store.get("u1", "chat", r.json.id)!.path).size, 200 * 1024 * 1024);
   assert.ok(after.arrayBuffers - before.arrayBuffers < 64 * 1024 * 1024 && after.rss - before.rss < 160 * 1024 * 1024, "memory stays flat: " + JSON.stringify({ ab: after.arrayBuffers - before.arrayBuffers, rss: after.rss - before.rss }));
   const big = await f.put(Buffer.alloc(1), { "Content-Length": 2 * 1024 ** 3 + 1 }).catch(() => ({ status: 413 }));
   assert.equal(big.status, 413);
@@ -109,13 +109,13 @@ test("start empties the directory a previous process left", async (t) => {
 test("upload links are single-use, bound to the plugin and the upload, and expire after their own ttl", () => {
   let now = 5_000;
   const links = new DownloadLinks("secret", () => now);
-  const { token } = links.issue({ userId: "u1", authSessionId: "plugin-upload", sessionId: "waha", path: "a".repeat(32), audience: "upl", ttlMs: 10 * 60_000 });
+  const { token } = links.issue({ userId: "u1", authSessionId: "plugin-upload", sessionId: "chat", path: "a".repeat(32), audience: "upl", ttlMs: 10 * 60_000 });
   assert.equal(links.redeem(token, "plug"), null, "not valid on another route");
   now += 5 * 60_000;
   const claims = links.redeem(token, "upl")!;
-  assert.deepEqual([claims.u, claims.s, claims.p], ["u1", "waha", "a".repeat(32)]);
+  assert.deepEqual([claims.u, claims.s, claims.p], ["u1", "chat", "a".repeat(32)]);
   assert.equal(links.redeem(token, "upl"), null, "single use");
-  const second = links.issue({ userId: "u1", authSessionId: "plugin-upload", sessionId: "waha", path: "b", audience: "upl", ttlMs: 10 * 60_000 });
+  const second = links.issue({ userId: "u1", authSessionId: "plugin-upload", sessionId: "chat", path: "b", audience: "upl", ttlMs: 10 * 60_000 });
   now += 11 * 60_000;
   assert.equal(links.redeem(second.token, "upl"), null, "expired");
 });

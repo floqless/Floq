@@ -52,9 +52,10 @@ import { adaptiveModelFor, recordRecruit } from "./modelOutcomes.js";
 import { codexQuotaFailure, type CodexAccountFallback, type CodexQuotaFailure } from "./codexAccountFallback.js";
 import { agentStatus, analyzeTranscript, claudeTerminalStatus, acpTerminalStatus, endsWithAssistantText, type AgentStatus, type TranscriptTurn } from "./turn.js";
 import { composeRolePrompt, getAgentRole, parseRoleId, requestedModelFor } from "./roles.js";
-import { REASONING_EFFORTS, decideAutoModel, isAutoModel, type AutoModel, type ModelAdvisorRegistry, type ModelDecision } from "./plugins/modelAdvisor.js";
-import type { ReasoningEffort } from "./plugins/sdk.js";
+import { REASONING_EFFORTS, decideAutoModel, isAutoModel, type AutoModel, type ModelDecision, type ModelRouter } from "./modelRouting/router.js";
+import type { ReasoningEffort } from "./modelRouting/types.js";
 import { buildRecruitSkillsBlock, storedRecruitSkills } from "./recruitSkills.js";
+import { botOfSession, buildBotBlock, requireBot, sessionInputForBot } from "./bots.js";
 import { MANAGED_FILE, promoteUserPlugins } from "./claudeManagedPlugins.js";
 import { linkSharedCliCache } from "./sharedCliCache.js";
 
@@ -71,7 +72,8 @@ import type { Vault } from "./vault.js";
 import type { RuntimeProfile } from "./settings.js";
 import { PROVIDER_IDS, RECRUIT_PROVIDERS, type CreateSessionInput, type ProviderId, type RuntimeProject, type ProjectWorkspace, type SessionState, type SessionSummary } from "./types.js";
 import { PASTE_END, PASTE_START, screenOf, serialPerTarget, typeMessage } from "./messageDelivery.js";
-import { AgySwarmMirror } from "./agySwarmMirror.js";
+import { AgySwarmMirror, confinedFile, dbScriptCommand, isConversationId, readConfinedTail, readSummariesDb } from "./agySwarmMirror.js";
+import { OPENCODE_SCRIPT, decodeTranscript, isTranscriptProvider, newestEntries, opencodeEntries, type TranscriptEntry } from "./agentTranscript.js";
 
 const GIT_URL = /^(https:\/\/|ssh:\/\/|git@)[\w.@:/~+-]+$/;
 /** GIT_URL plus: no option-like host or user (`ssh://-oProxyCommand=...`, `git@-host:x`) that ssh could parse as a flag. */
@@ -158,6 +160,7 @@ function findRollout(home: string, sessionsDir: string): string | null {
   return withRollout(home, sessionsDir, (_path, id) => id);
 }
 
+export interface AgentTranscriptAnswer { state: "ok" | "same" | "none" | "asleep"; status: AgentStatus; stamp: string | null; entries: TranscriptEntry[]; /** Older entries were left out. */ cut: boolean }
 const MAX_TRANSCRIPT_TAIL_BYTES = 16 * 1024 * 1024;
 
 interface ManualProviderSwitchInput {
@@ -214,6 +217,7 @@ interface Row {
   parent_session_id?: string | null;
   invoked_by_session_id?: string | null;
   recruit_skills?: string[] | null;
+  bot_id?: string | null;
   archived_at?: Date | null;
   fallback_state?: FallbackState | null;
   fallback_override?: { mode?: string } | null;
@@ -254,6 +258,7 @@ function summaryFromRow(row: Row): SessionSummary {
     effort: row.effort ?? null,
     modelDecision: row.model_decision ?? null,
     role: row.role ?? null,
+    botId: row.bot_id ?? null,
     parentSessionId: row.parent_session_id ?? null,
     ...(row.invoked_by_session_id ? { invokedBySessionId: row.invoked_by_session_id } : {}),
     archived: row.archived_at != null,
@@ -986,6 +991,58 @@ export class SessionManager {
     return { ...turnNow, mtimeMs: tail.mtimeMs, trailingAssistantText: state.provider === "claude" && endsWithAssistantText(tail.text) };
   }
 
+  /**
+   * The conversation as the agent's own CLI recorded it, for the chat. `state`: "ok"; "same" when nothing changed since `since`;
+   * "asleep" when the user's files are not mounted (never woken for this); "none" when there is no record.
+   * `depth` (1-8) reads further back.
+   */
+  async readAgentTranscript(id: string, userId: string, since: string | null, depth: number): Promise<AgentTranscriptAnswer> {
+    const row = await this.row(id, userId);
+    const live = this.live.get(id);
+    const status: AgentStatus = live && live.userId === userId ? this.liveStatus(live) : row.state === "sleeping" ? "asleep" : "exited";
+    const none = (state: "none" | "asleep"): AgentTranscriptAnswer => ({ state, status, stamp: null, entries: [], cut: false });
+    if (!isTranscriptProvider(row.provider)) return none("none");
+    const conversation = row.provider === "claude" ? resolveClaudeConversationId(row) : row.provider_session_id;
+    if (!conversation) return none("none");
+    const handle = this.shards.awakeHandle(userId);
+    if (!handle) return none("asleep");
+    const home = this.hostHome(handle);
+    const uid = handle.uid;
+    const steps = Math.min(8, Math.max(1, Math.trunc(depth) || 1));
+    const max = 400 * steps;
+    const answer = (stamp: string, entries: TranscriptEntry[], cut: boolean): AgentTranscriptAnswer => {
+      const shown = newestEntries(entries, max, 700_000 * Math.min(steps, 3));
+      return { state: "ok", status, stamp, entries: shown.entries, cut: cut || shown.cut };
+    };
+    const key = (...parts: Array<string | number>) => [row.provider, conversation, steps, ...parts].join(":");
+    if (row.provider === "opencode") {
+      const rel = opencodeHomeRel(row.id) + "/opencode.db";
+      if (!/^ses_\w+$/.test(conversation)) return none("none");
+      const path = this.shards.driver.hostPath(handle, rel);
+      const main = confinedFile(path, home);
+      if (!main) return none("none");
+      const wal = confinedFile(path + "-wal", home);
+      const stamp = key(main.mtimeMs, main.size, wal?.mtimeMs ?? 0, wal?.size ?? 0);
+      if (stamp === since) return { state: "same", status, stamp, entries: [], cut: false };
+      const limit = 1_500 * steps;
+      const read = await readSummariesDb(path, {
+        command: dbScriptCommand("node", OPENCODE_SCRIPT, this.shards.driver.homePath(handle) + "/" + rel, conversation, String(limit)),
+        spawn: (command) => this.shards.driver.spawnPipe(handle, { file: command.file, args: command.args, cwd: ".", env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" } }),
+      });
+      if (read.failed) return none("none");
+      return answer(stamp, opencodeEntries(read.rows), read.rows.length >= limit);
+    }
+    const path = row.provider === "claude" ? claudeTranscriptPath(home, conversation)
+      : row.provider === "codex" ? findCodexRolloutPath(home, this.shards.driver.hostPath(handle, codexHomeRel(row.id) + "/sessions"), uid, conversation)
+      : isConversationId(conversation) ? this.shards.driver.hostPath(handle, `.gemini/antigravity-cli/brain/${conversation}/.system_generated/logs/transcript.jsonl`) : null;
+    const file = path ? confinedFile(path, home) : null;
+    if (!path || !file) return none("none");
+    const stamp = key(file.mtimeMs, file.size);
+    if (stamp === since) return { state: "same", status, stamp, entries: [], cut: false };
+    const tail = readConfinedTail(path, home, 2 * 1024 * 1024 * steps);
+    return tail ? answer(stamp, decodeTranscript(row.provider, tail.text), tail.truncated) : none("none");
+  }
+
   /** User-scoped paths for currently attached native transcripts, already resolved through the shard's confinement rules. */
   usageTranscriptSources(userId: string): Array<{ sessionId: string; provider: "claude" | "codex"; path: string; home: string; uid: number }> {
     const sources: Array<{ sessionId: string; provider: "claude" | "codex"; path: string; home: string; uid: number }> = [];
@@ -1318,9 +1375,13 @@ export class SessionManager {
     }));
   }
 
-  /** Organization a session belongs to: its project's, else the owner's personal one. Null when organizations are unavailable. */
-  private async sessionOrg(userId: string, projectId: string | null): Promise<string | null> {
+  /** Organization a session belongs to: its project's, else its bot's, else the owner's personal one. Null when organizations are unavailable. */
+  private async sessionOrg(userId: string, projectId: string | null, botId: string | null = null): Promise<string | null> {
     try {
+      if (!projectId && botId) {
+        const bot = (await this.pool.query("SELECT organization_id AS org FROM floq_bots WHERE id=$1 AND user_id=$2", [botId, userId])).rows[0];
+        if (bot?.org) return String(bot.org);
+      }
       const result = projectId
         ? await this.pool.query("SELECT organization_id AS org FROM floq_projects WHERE id=$1 AND user_id=$2", [projectId, userId])
         : await this.pool.query("SELECT id AS org FROM collaboration.organizations WHERE personal_owner_id=$1", [userId]);
@@ -1791,13 +1852,15 @@ export class SessionManager {
 
   /**
    * The user's sessions. With `orgId`, only sessions of that organization's projects, plus project-less (scratch/home)
-   * sessions when `orgId` is the personal organization; each summary carries its `organizationId`.
+   * sessions when `orgId` is the personal organization; a project-less conversation with a bot belongs to the bot's
+   * organization. Each summary carries its `organizationId`.
    */
   async list(userId: string, orgId?: string): Promise<SessionSummary[]> {
     const result = orgId
       ? await this.pool.query(
         `SELECT s.*, p.organization_id AS org_id FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id
-         WHERE s.user_id = $1 AND (p.organization_id = $2::uuid OR (s.project_id IS NULL AND $2::uuid = (SELECT o.id FROM collaboration.organizations o WHERE o.personal_owner_id = $1)))
+         LEFT JOIN floq_bots b ON b.id = s.bot_id AND b.user_id = s.user_id
+         WHERE s.user_id = $1 AND (p.organization_id = $2::uuid OR (s.project_id IS NULL AND $2::uuid = COALESCE(b.organization_id, (SELECT o.id FROM collaboration.organizations o WHERE o.personal_owner_id = $1))))
          ORDER BY (s.archived_at IS NOT NULL), s.last_active_at DESC LIMIT 500`,
         [userId, orgId],
       )
@@ -2077,7 +2140,15 @@ export class SessionManager {
       ensureArtifactsDir(handle, row.project_id);
       artifactsDir = this.shards.driver.homePath(handle) + "/" + artifactsRel(row.project_id);
     } catch (error) { log.warn("artifacts.dir_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 120) : "unknown" }); }
-    const wiredBlock = row.provider === "shell" ? "" : composeSystemBlocks(this.subagents ? await this.subagents.blockFor(row.user_id, row.id) : "", this.memories?.enabled() ? buildMemoryPolicy() : "", skillsBlock, artifactsDir ? artifactsGuidance(artifactsDir, row.provider) : "", wiredBlock0);
+    // Read from the bot itself, so an edited bot reaches its existing conversations. Its text is the user's: it follows Floq's own rules.
+    let botBlock = "";
+    if (row.bot_id && row.provider !== "shell") {
+      try {
+        const bot = await botOfSession(this.pool, row.user_id, row.bot_id);
+        if (bot) botBlock = buildBotBlock(bot);
+      } catch (error) { log.warn("bot.read_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 120) : "unknown" }); }
+    }
+    const wiredBlock = row.provider === "shell" ? "" : composeSystemBlocks(this.subagents ? await this.subagents.blockFor(row.user_id, row.id) : "", this.memories?.enabled() ? buildMemoryPolicy() : "", skillsBlock, artifactsDir ? artifactsGuidance(artifactsDir, row.provider) : "", botBlock, wiredBlock0);
     if (wiredBlock && row.provider === "claude") args.push("--append-system-prompt", wiredBlock);
     // Initial prompt: fresh starts only, as its own argv element after all flags (no shell involved).
     // Antigravity has no system-prompt flag: the Floq block rides in its first message on every start and resume instead.
@@ -2090,7 +2161,9 @@ export class SessionManager {
     if (row.provider === "acp") {
       env.FLOQ_ACP_AUTO_APPROVE = profile.acpAutoApprove ? "1" : "0";
       env.FLOQ_ACP_SESSION_ID = resume ? providerId ?? "" : "";
-      if (!resume && prompt) env.FLOQ_ACP_INITIAL_PROMPT = prompt;
+      // ACP has no system prompt either: a bot's conversation gets the block in its first message of each start, like Antigravity.
+      const text = botBlock ? antigravityPrompt(wiredBlock, resume ? undefined : prompt, resume) : resume ? null : prompt;
+      if (text) env.FLOQ_ACP_INITIAL_PROMPT = text;
     }
     // ~/.local/bin first: user-installed tools, including the launchers `apt install` (image/floq-apt) writes there.
     if (this.shards.driver.name === "linux") {
@@ -2305,6 +2378,7 @@ export class SessionManager {
       role: row.role ?? null,
       parentSessionId: row.parent_session_id ?? null,
       invokedBySessionId: row.invoked_by_session_id ?? null,
+      botId: row.bot_id ?? null,
     });
     session.effort = row.effort ?? null;
     session.modelDecision = row.model_decision ?? null;
@@ -2313,7 +2387,7 @@ export class SessionManager {
     this.endBrowserSessionsWhenCurrentSessionExits(session);
     if (this.inputs?.has(row.id)) this.holdInput(session);
     try {
-      session.organizationId = await this.sessionOrg(row.user_id, row.project_id);
+      session.organizationId = await this.sessionOrg(row.user_id, row.project_id, row.bot_id ?? null);
     } catch (error) {
       log.warn("agy.gate_released_after_spawn_failure", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 120) : "unknown" });
       this.releaseAgyGate(row.id);
@@ -2791,13 +2865,13 @@ export class SessionManager {
     this.scheduleLock(session.userId);
   }
 
-  /** Plugins that advise "auto" model picks (the plugin host's registry, wired at boot). */
-  modelAdvisors: ModelAdvisorRegistry | null = null;
+  /** Advises "auto" model picks for users who turned model routing on (wired at boot). */
+  modelRouter: ModelRouter | null = null;
 
   private async autoModel(userId: string, provider: string, role: Parameters<typeof decideAutoModel>[0]["role"], task: string | null, catalog: () => Promise<ModelEntry[]>): Promise<AutoModel> {
     let cached: Promise<ModelEntry[]> | undefined;
     const readCatalog = () => (cached ??= catalog());
-    const picked = await decideAutoModel({ registry: this.modelAdvisors, userId, provider, role, task, catalog: readCatalog, secrets: () => this.vault.redactionValues(userId) });
+    const picked = await decideAutoModel({ router: this.modelRouter, userId, provider, role, task, catalog: readCatalog, secrets: () => this.vault.redactionValues(userId) });
     // The user's own outcomes may prefer another model of the same tier than the rules' pick.
     const tier = picked.decision.finalTier;
     const proven = picked.model && tier
@@ -2814,8 +2888,21 @@ export class SessionManager {
     return picked.decision;
   }
 
-  async create(userId: string, profile: RuntimeProfile, input: CreateSessionInput, options: CreateSessionOptions = {}): Promise<SessionSummary> {
+  /** A bot was deleted: its running conversations go on as plain agents (the database cleared bot_id on their rows). */
+  async forgetBot(userId: string, botId: string): Promise<void> {
+    for (const live of this.live.values()) {
+      if (live.userId !== userId || live.botId !== botId.toLowerCase()) continue;
+      live.botId = null;
+      live.organizationId = await this.sessionOrg(userId, live.projectId);
+    }
+  }
+
+  async create(userId: string, profile: RuntimeProfile, requested: CreateSessionInput, options: CreateSessionOptions = {}): Promise<SessionSummary> {
     this.assertLifecycleOpen();
+    // The bot is looked up for this user and organization; an unknown one is a 404.
+    const input = requested.botId === undefined || requested.botId === null
+      ? requested
+      : sessionInputForBot(await requireBot(this.pool, userId, options.orgId ?? "", requested.botId), requested);
     if (input.provider !== "shell") await this.assertDiskAdmission(userId);
     if (!PROVIDER_IDS.includes(input.provider)) {
       throw badRequest("provider must be one of: " + PROVIDER_IDS.join(", "), "invalid_provider");
@@ -2987,9 +3074,9 @@ export class SessionManager {
     const title = input.title?.trim().slice(0, 120) || definition.label;
 
     const inserted = await this.pool.query(
-      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills, codex_account_id, effort, model_decision, invoked_by_session_id)
-       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
-      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId, effort, decision ? JSON.stringify(decision) : null, options.invokedBySessionId ?? null],
+      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills, codex_account_id, effort, model_decision, invoked_by_session_id, bot_id)
+       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,(SELECT id FROM floq_bots WHERE id = $22 AND user_id = $2)) RETURNING *`,
+      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId, effort, decision ? JSON.stringify(decision) : null, options.invokedBySessionId ?? null, input.botId ?? null],
     );
     if (input.provider === "claude") await recordConversation(this.pool, id, "claude", id).catch(() => undefined);
     let ticket: Ticket | undefined;

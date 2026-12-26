@@ -9,6 +9,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Spinner } from "@/components/ui/spinner";
+import { isLocalOwner } from "@/lib/local-runtime";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import { SavedCheck, SettingRow, SettingsGroup, SettingsPage, useSavedFlash } from "./ui";
 
@@ -91,6 +92,8 @@ export default function AccountSection() {
     const [saved, flash] = useSavedFlash();
 
     if (!user) return null;
+    // Floq created this account on this computer: there is no address, password or session to manage.
+    const localOwner = isLocalOwner(user);
     const label = user.name?.trim() || user.email.split("@")[0];
 
     async function saveName() {
@@ -107,7 +110,7 @@ export default function AccountSection() {
     }
 
     return (
-        <SettingsPage title="Account" description="Your profile and sign-in details.">
+        <SettingsPage title="Account" description={localOwner ? "Floq on this computer opens without an email or a password." : "Your profile and sign-in details."}>
             <SettingsGroup>
                 <div className="flex items-center gap-3 p-4">
                     <Avatar className="size-12">
@@ -115,7 +118,7 @@ export default function AccountSection() {
                     </Avatar>
                     <div className="flex min-w-0 flex-col">
                         <span className="truncate font-medium">{label}</span>
-                        <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+                        <span className="truncate text-xs text-muted-foreground">{localOwner ? "On this computer" : user.email}</span>
                     </div>
                 </div>
                 <SettingRow settingId="account-name" label="Name" description="Shown in the app and greetings." htmlFor="account-name">
@@ -129,24 +132,24 @@ export default function AccountSection() {
                         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                     />
                 </SettingRow>
-                <SettingRow label="Email" description="Your sign-in address. It can't be changed here.">
+                {!localOwner && <SettingRow label="Email" description="Your sign-in address. It can't be changed here.">
                     <Input className="w-56" value={user.email} readOnly disabled />
-                </SettingRow>
+                </SettingRow>}
             </SettingsGroup>
 
-            <SettingsGroup title="Password">
+            {!localOwner && <SettingsGroup title="Password">
                 <SettingRow settingId="account-password" label="Change password" description="Use at least 12 characters." stack>
                     <ChangePassword />
                 </SettingRow>
-            </SettingsGroup>
+            </SettingsGroup>}
 
-            <SettingsGroup title="Sessions">
+            {!localOwner && <SettingsGroup title="Sessions">
                 <SettingRow settingId="account-signout" label="Sign out" description="Sign out of this device. Your terminals go to sleep.">
-                    <Button variant="outline" size="sm" onClick={() => void signOut()}>
+                    <Button variant="secondary" size="sm" onClick={() => void signOut()}>
                         Sign out
                     </Button>
                 </SettingRow>
-            </SettingsGroup>
+            </SettingsGroup>}
         </SettingsPage>
     );
 }

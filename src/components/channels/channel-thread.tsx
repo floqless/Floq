@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { IconArrowDown, IconMessageCircle, IconRobot } from "@tabler/icons-react";
+import { IconArrowDown, IconMessageCircle, IconRobot } from "@/components/icons";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { ProviderIcon } from "@/components/agents/provider";
@@ -257,7 +257,7 @@ export default function ChannelThread({
           ) : error && messages.length === 0 ? (
             <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 text-sm">
               <span className="text-destructive">{error}</span>
-              <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+              <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
                 Retry
               </Button>
             </div>

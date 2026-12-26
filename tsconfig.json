@@ -8,8 +8,7 @@
 
     /* Path aliases */
     "paths": {
-      "@/*": ["./src/*"],
-      "@whatsapp-shared/*": ["./runtime/src/plugins/whatsapp/shared/*"]
+      "@/*": ["./src/*"]
     },
 
     /* Bundler mode */

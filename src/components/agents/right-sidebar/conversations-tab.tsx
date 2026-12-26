@@ -1,7 +1,7 @@
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useEffect, useMemo, useState } from "react";
-import { IconMessages, IconRestore, IconSearch, IconSend, IconX } from "@tabler/icons-react";
+import { IconMessages, IconRestore, IconSearch, IconSend, IconX } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { cn } from "cn";
 import { useRuntime } from "@/lib/runtime/store";

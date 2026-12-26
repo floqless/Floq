@@ -1,4 +1,4 @@
-import type { Icon } from "@tabler/icons-react";
+import type { Icon } from "@/components/icons";
 import {
   IconBox,
   IconFolder,
@@ -233,7 +233,7 @@ import {
   IconChess,
   IconCards,
   IconPuzzle2,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 
 export type ProjectIconEntry = { name: string; label: string; category: string; Icon: Icon };
 

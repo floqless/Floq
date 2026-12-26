@@ -1,5 +1,5 @@
 import type { ComponentType, CSSProperties } from "react";
-import { IconCode, IconCrown, IconEyeCheck, IconFileDescription, IconFlask, IconListCheck, IconSparkles, IconSubtask, IconUserCircle } from "@tabler/icons-react";
+import { IconCode, IconCrown, IconEyeCheck, IconFileDescription, IconFlask, IconListCheck, IconSparkles, IconSubtask, IconUserCircle } from "@/components/icons";
 
 type RoleIcon = ComponentType<{ size?: number; className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
 

@@ -26,7 +26,7 @@ export default function RuntimeSection() {
                         {onLocalRuntime ? (
                             <span className="text-xs font-medium text-foreground">{localMode ? "In use" : "Active"}</span>
                         ) : (
-                            <Button variant="outline" size="sm" onClick={() => void requestServerChange("local")}>
+                            <Button variant="secondary" size="sm" onClick={() => void requestServerChange("local")}>
                                 Use this computer
                             </Button>
                         )}
@@ -39,12 +39,12 @@ export default function RuntimeSection() {
                         {!onLocalRuntime ? (
                             <>
                                 <span className="text-xs font-medium text-foreground">Active</span>
-                                <Button variant="outline" size="sm" onClick={() => void requestServerChange("remote")}>
+                                <Button variant="secondary" size="sm" onClick={() => void requestServerChange("remote")}>
                                     Change server
                                 </Button>
                             </>
                         ) : (
-                            <Button variant="outline" size="sm" onClick={() => void requestServerChange("remote")}>
+                            <Button variant="secondary" size="sm" onClick={() => void requestServerChange("remote")}>
                                 Connect to a server
                             </Button>
                         )}
@@ -54,7 +54,7 @@ export default function RuntimeSection() {
 
             <SettingsGroup title="Connection">
                 <SettingRow label="Server" description={<span className="font-mono break-all">{baseUrl}</span>}>
-                    <Button variant="outline" size="sm" onClick={() => void requestServerChange("remote")}>
+                    <Button variant="secondary" size="sm" onClick={() => void requestServerChange("remote")}>
                         Change server
                     </Button>
                 </SettingRow>

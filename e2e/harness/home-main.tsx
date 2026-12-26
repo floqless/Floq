@@ -10,6 +10,7 @@ import { useApprovalSync } from "@/lib/approvals";
 import { usePortRequestSync } from "@/lib/port-requests";
 import { RuntimeContext } from "@/lib/runtime/store";
 import { RuntimeError } from "@/lib/runtime/client";
+import { setTitlebarSlot } from "@/lib/titlebar-slot";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 
@@ -86,7 +87,8 @@ function App() {
   return (
     <RuntimeContext.Provider value={value}>
       <TooltipProvider>
-        <div style={{ position: "fixed", inset: 0, background: "var(--background)" }}><HomeView /></div>
+        <div ref={setTitlebarSlot} style={{ position: "fixed", inset: "0 0 auto", height: 40 }} />
+        <div style={{ position: "fixed", inset: "40px 0 0", background: "var(--background)" }}><HomeView /></div>
         <Toaster />
       </TooltipProvider>
     </RuntimeContext.Provider>

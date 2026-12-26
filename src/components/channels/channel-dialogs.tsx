@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import { IconHash, IconUsers } from "@tabler/icons-react";
+import { IconHash, IconUsers } from "@/components/icons";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { PROVIDER_LABEL, ProviderIcon } from "@/components/agents/provider";
 import { AppDialog, ErrorBanner } from "@/components/ui/app-dialog";
@@ -110,7 +110,7 @@ export function NewChannelDialog({
       }
       footer={
         <>
-          <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="secondary" disabled={saving} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button type="submit" form="new-channel-form" loading={saving} disabled={agents.length === 0}>
@@ -142,7 +142,7 @@ export function NewChannelDialog({
             <span>{memberIds.length} selected</span>
           </div>
           {agents.length === 0 ? (
-            <p className="rounded-xl border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+            <p className="rounded-xl bg-panel p-3 text-xs text-muted-foreground">
               No agents available{projectLabel ? ` in ${projectLabel}` : ""}. Start an agent first.
             </p>
           ) : (
@@ -273,7 +273,7 @@ export function ChannelMembersDialog({
       description="Choose which agents participate in this channel."
       footer={
         <>
-          <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="secondary" disabled={saving} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button type="submit" form="channel-members-form" loading={saving}>
@@ -284,7 +284,7 @@ export function ChannelMembersDialog({
     >
       <form id="channel-members-form" onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4">
         {agents.length === 0 ? (
-          <p className="rounded-xl border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+          <p className="rounded-xl bg-panel p-3 text-xs text-muted-foreground">
             No active agents available for this channel.
           </p>
         ) : (

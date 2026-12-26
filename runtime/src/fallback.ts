@@ -709,22 +709,29 @@ export class FallbackService {
       codexModel = codexStep.model === "auto" ? await this.codex.defaultModel(userId) : codexStep.model;
     }
     const providers = override === "default" ? await this.readyProviders(userId, settings.steps) : {};
-    const plan = planFallback({ settings, override, event, model: row.model, state: base, now, accounts: usable, codex: codexModel, providers });
+    const planNow = () => planFallback({ settings, override, event, model: row.model, state: base, now, accounts: usable, codex: codexModel, providers });
+    let plan = planNow();
     done();
     this.screen.delete(id);
+    // A destination that does not start is marked ineffective by applyProvider: go on with the next step, as the Codex chain does.
+    while (plan.action === "codex" || plan.action === "opencode" || plan.action === "antigravity") {
+      const failed = plan.action;
+      try {
+        await this.applyProvider(row, userId, event, base, plan.action, plan.model);
+        return;
+      } catch (error) {
+        base.ineffective = [...new Set([...base.ineffective, failed + "@" + event.rateLimitType])];
+        plan = planNow();
+        // Nothing else to try: applyProvider left the agent paused with its reset timer.
+        if (plan.action === "park") throw error;
+        await this.host.resume(userId, id);
+        log.info("fallback.next_step", { sessionId: id, failed, next: plan.action });
+      }
+    }
     if (plan.action === "account") {
       await this.applyAccount(row, userId, event, base, plan.slot, false);
       return;
     }
-    if (plan.action === "codex") {
-      await this.applyProvider(row, userId, event, base, "codex", plan.model);
-      return;
-    }
-    if (plan.action === "opencode" || plan.action === "antigravity") {
-      await this.applyProvider(row, userId, event, base, plan.action, plan.model);
-      return;
-    }
-
     if (plan.action === "model") {
       const next: FallbackState = { ...base, current: { kind: "model", model: plan.model }, lowered: plan.model, swaps: [...base.swaps, new Date(now).toISOString()] };
       await this.pool.query("UPDATE agent_sessions SET model = $3, fallback_state = $4, fallback_last_event = $5 WHERE id = $1 AND user_id = $2", [id, userId, plan.model, JSON.stringify(next), event.uuid]);
@@ -816,7 +823,6 @@ export class FallbackService {
     };
     await this.pool.query("UPDATE agent_sessions SET fallback_state = $3, fallback_last_event = $4 WHERE id = $1 AND user_id = $2", [row.id, userId, JSON.stringify(next), event.uuid]);
     log.info(provider === "codex" ? "fallback.codex" : "fallback.provider", { sessionId: row.id, window: event.rateLimitType, to: provider, model });
-    this.tellParent(row, userId, event, `continuing on ${providerName(provider)} (a new conversation from a handoff file), returning to ${providerName(base.origin.provider)} at the reset`);
     // A Codex origin keeps its own (Codex reset) timer.
     if (!codexOrigin) this.schedule(row.id, userId, event.resetsAt);
     const to: ProviderSwitch = provider === "codex"
@@ -832,6 +838,7 @@ export class FallbackService {
       if (codexOrigin) await this.host.resume(userId, row.id).catch(() => undefined);
       throw error;
     }
+    this.tellParent(row, userId, event, `continuing on ${providerName(provider)} (a new conversation from a handoff file), returning to ${providerName(base.origin.provider)} at the reset`);
   }
 
   private withAccountLock<T>(userId: string, task: () => Promise<T>): Promise<T> {

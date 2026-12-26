@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { IconAlertTriangle, IconCheck, IconUpload } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconUpload } from "@/components/icons";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -20,7 +20,8 @@ import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { vaultUnlockMode } from "@/lib/local-mode";
-import { requestLocalVaultProof } from "@/lib/local-vault";
+import { isLocalOwner } from "@/lib/local-runtime";
+import { confirmVaultUnlock } from "@/lib/local-vault";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import type {
     SecretInfo,
@@ -59,8 +60,8 @@ export function ImportSecretsDialog({
     onImported: (secrets: SecretInfo[]) => void;
 }) {
     const client = useClient();
-    const { info } = useRuntime();
-    const proofMode = vaultUnlockMode(info?.server.capabilities) === "proof";
+    const { info, user } = useRuntime();
+    const proofMode = vaultUnlockMode(info?.server.capabilities, isLocalOwner(user)) === "proof";
     const unlockRef = useRef<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [stage, setStage] = useState<Stage>("file");
@@ -140,7 +141,7 @@ export function ImportSecretsDialog({
         setError(null);
         try {
             const { unlockToken } = proofMode
-                ? await client.unlockVaultWithProof(await requestLocalVaultProof())
+                ? await confirmVaultUnlock(client, info?.server.capabilities)
                 : await client.unlockVault(password);
             unlockRef.current = unlockToken;
             setPassword("");
@@ -285,7 +286,7 @@ export function ImportSecretsDialog({
                                 )}
                             </div>
                             <DialogFooter>
-                                <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+                                <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
                                 <Button type="button" disabled={!parsedFile} onClick={handleContinueFromFile}>
                                     Continue
                                 </Button>
@@ -327,7 +328,7 @@ export function ImportSecretsDialog({
                                 </div>
                             )}
                             <DialogFooter>
-                                <Button type="button" variant="outline" disabled={busy} onClick={() => { setPassword(""); setError(null); setStage("file"); }}>
+                                <Button type="button" variant="secondary" disabled={busy} onClick={() => { setPassword(""); setError(null); setStage("file"); }}>
                                     Back
                                 </Button>
                                 <Button type="submit" disabled={busy || (!proofMode && !password)}>
@@ -358,7 +359,7 @@ export function ImportSecretsDialog({
                                 )}
                             </div>
                             <DialogFooter>
-                                <Button type="button" variant="outline" disabled={busy} onClick={() => { setError(null); setStage("file"); }}>
+                                <Button type="button" variant="secondary" disabled={busy} onClick={() => { setError(null); setStage("file"); }}>
                                     Back
                                 </Button>
                                 <Button type="submit" disabled={busy || passphraseValidationError !== null || !passphrase}>
@@ -467,7 +468,7 @@ export function ImportSecretsDialog({
                                     {plan.skipCount > 0 ? `, ${plan.skipCount} to skip` : ""}
                                 </span>
                                 <div className="flex flex-wrap gap-2">
-                                    <Button type="button" variant="outline" disabled={busy} onClick={() => { setError(null); setStage("passphrase"); }}>
+                                    <Button type="button" variant="secondary" disabled={busy} onClick={() => { setError(null); setStage("passphrase"); }}>
                                         Back
                                     </Button>
                                     <Button type="button" disabled={busy || plan.selectedNames.length === 0} onClick={handleImportClick}>

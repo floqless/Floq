@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { IconAlertTriangle, IconArrowRight, IconCheck, IconChevronLeft, IconChevronRight, IconShieldLock, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowRight, IconCheck, IconChevronLeft, IconChevronRight, IconShieldLock, IconX } from "@/components/icons";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -166,14 +166,14 @@ export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy, more 
         <div className="flex items-center gap-2">
           {pending ? (
             <>
-              <Button type="button" variant="outline" data-slot="approval-deny" data-autofocus={autoFocusDeny ? "" : undefined} disabled={!!busy} onClick={() => onAnswer("deny")} className="hover:border-destructive/45 hover:bg-destructive/10 hover:text-destructive active:bg-destructive/15 dark:hover:border-destructive/50 dark:hover:bg-destructive/15 dark:hover:text-destructive dark:active:bg-destructive/20">{busy === "deny" ? "Denying..." : "Deny"}</Button>
+              <Button type="button" variant="secondary" data-slot="approval-deny" data-autofocus={autoFocusDeny ? "" : undefined} disabled={!!busy} onClick={() => onAnswer("deny")} className="hover:border-destructive/45 hover:bg-destructive/10 hover:text-destructive active:bg-destructive/15 dark:hover:border-destructive/50 dark:hover:bg-destructive/15 dark:hover:text-destructive dark:active:bg-destructive/20">{busy === "deny" ? "Denying..." : "Deny"}</Button>
               <Button type="button" data-slot="approval-allow" disabled={!!busy} onClick={() => onAnswer("allow")} className="hover:-translate-y-px hover:shadow-[0_6px_16px_-6px_color-mix(in_oklch,var(--primary)_70%,transparent)] active:translate-y-px active:bg-primary-hover active:shadow-none motion-reduce:hover:translate-y-0">
                 {busy === "allow" ? "Allowing..." : "Allow once"}
                 <Kbd aria-hidden="true" className="ml-1 border-white/45 bg-white/15 text-white shadow-none dark:bg-white/15">{isMac ? "⌘↵" : "Ctrl+↵"}</Kbd>
               </Button>
             </>
           ) : (
-            <Button type="button" variant="outline" data-autofocus="" onClick={() => removeApproval(approval.id)}>{more ? "Next request" : "Close"}</Button>
+            <Button type="button" variant="secondary" data-autofocus="" onClick={() => removeApproval(approval.id)}>{more ? "Next request" : "Close"}</Button>
           )}
         </div>
       </footer>
@@ -182,8 +182,9 @@ export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy, more 
   );
 }
 
-/** Persistent top-centre pill while the prompt is deferred; Permissions lists the requests too. */
+/** Persistent pill in the bottom right corner while the prompt is deferred; Permissions lists the requests too. */
 function WaitingPill({ count }: { count: number }) {
+  const { view } = useRuntime();
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // Radix treats a click outside an open modal (e.g. Settings) as "dismiss". Keep clicks on the pill from doing that.
@@ -191,6 +192,8 @@ function WaitingPill({ count }: { count: number }) {
     for (const type of ["pointerdown", "focusin", "mousedown"]) window.addEventListener(type, stop, true);
     return () => { for (const type of ["pointerdown", "focusin", "mousedown"]) window.removeEventListener(type, stop, true); };
   }, []);
+  // Home and Permissions list the requests; a bot page has them in the chat.
+  if (view === "home" || view === "permissions" || view === "bot" || view === "chat") return null;
   return createPortal(
     <button
       ref={ref}
@@ -198,7 +201,7 @@ function WaitingPill({ count }: { count: number }) {
       data-slot="approval-pill"
       onClick={reopenApprovals}
       style={{ zIndex: Z.pill, pointerEvents: "auto" }}
-      className="fixed top-2 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-popover px-3.5 py-1.5 text-xs font-medium text-popover-foreground shadow-(--shadow-elev-2) outline-none transition-colors hover:border-foreground/25 hover:bg-muted active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring/70 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-2"
+      className="approval-pill fixed flex items-center gap-2 rounded-full border border-border bg-popover px-3.5 py-1.5 text-xs font-medium text-popover-foreground shadow-(--shadow-elev-2) outline-none transition-colors hover:border-foreground/25 hover:bg-muted active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring/70 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2"
     >
       <IconShieldLock size={14} aria-hidden="true" />
       <span className="tabular-nums">{count} {count === 1 ? "approval" : "approvals"} waiting</span>
@@ -287,7 +290,7 @@ export function ApprovalHost({ suppressed = false }: { suppressed?: boolean }) {
       {!open && pending > 0 && <WaitingPill count={pending} />}
       <DialogPrimitive.Root open={open} onOpenChange={(next) => { if (!next) deferApprovals(); }}>
         <DialogPrimitive.Portal container={typeof document !== "undefined" ? document.body : undefined}>
-          <DialogPrimitive.Overlay data-slot="approval-overlay" style={{ zIndex: Z.overlay }} className="fixed inset-0 bg-black/45 duration-150 data-open:animate-in data-open:fade-in-0 motion-reduce:animate-none dark:bg-black/70" />
+          <DialogPrimitive.Overlay data-slot="approval-overlay" style={{ zIndex: Z.overlay }} className="fixed inset-0 duration-150 data-open:animate-in data-open:fade-in-0 motion-reduce:animate-none" />
           <DialogPrimitive.Content
             data-slot="approval-dialog"
             style={{ zIndex: Z.content }}

@@ -1,3 +1,5 @@
+use super::memory_store::{self, MemoryStore};
+use super::owner;
 use serde::Serialize;
 use std::{
     env,
@@ -15,7 +17,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 const COMPOSE: &str = include_str!("../../../runtime/docker-compose.local.yml");
 const SECCOMP: &[u8] = include_bytes!("../../../runtime/seccomp-floq.json");
 const URL: &str = "http://127.0.0.1:8787";
-const PORT: u16 = 8787;
+pub(super) const PORT: u16 = 8787;
 const TAIL_LINES: usize = 200;
 
 #[derive(Clone)]
@@ -79,12 +81,12 @@ pub struct LocalRuntimeStatus {
     version: Option<String>,
     installed: bool,
     running: bool,
-    healthy: bool,
+    pub healthy: bool,
     url: String,
     update_available: bool,
 }
 
-fn main_only(window: &WebviewWindow) -> Result<(), String> {
+pub(super) fn main_only(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == "main" {
         Ok(())
     } else {
@@ -92,7 +94,7 @@ fn main_only(window: &WebviewWindow) -> Result<(), String> {
     }
 }
 
-fn local_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(super) fn local_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let path = app
         .path()
         .app_local_data_dir()
@@ -170,38 +172,6 @@ pub(super) fn random_hex_32() -> Result<String, String> {
     #[cfg(not(any(unix, windows)))]
     return Err("Secure random generation is unsupported on this platform".into());
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-fn validate_admin_email(value: &str) -> Result<String, String> {
-    let email = value.trim();
-    let mut parts = email.split('@');
-    let local = parts.next().unwrap_or_default();
-    let domain = parts.next().unwrap_or_default();
-    if email.len() > 254
-        || local.is_empty()
-        || local.len() > 64
-        || domain.len() < 3
-        || domain.len() > 253
-        || parts.next().is_some()
-        || local.starts_with('.')
-        || local.ends_with('.')
-        || local.contains("..")
-        || !local
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b".!#$%&'*+-/=?^_`{|}~".contains(&c))
-        || !domain.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && label
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                && label.as_bytes()[0] != b'-'
-                && *label.as_bytes().last().unwrap() != b'-'
-        })
-    {
-        return Err("Enter a valid administrator email address".into());
-    }
-    Ok(email.to_string())
 }
 
 fn is_local_engine_endpoint(endpoint: &str) -> bool {
@@ -434,20 +404,29 @@ fn paths(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
     )
 }
 
-fn initialize(dir: &Path, admin_email: &str) -> Result<(), String> {
-    let email = validate_admin_email(admin_email)?;
+/// The compose file belongs to the app version: setup and updates write the current one.
+fn write_compose_files(dir: &Path) -> Result<(), String> {
     fs::write(dir.join("docker-compose.yml"), COMPOSE).map_err(|e| e.to_string())?;
-    fs::write(dir.join("seccomp-floq.json"), SECCOMP).map_err(|e| e.to_string())?;
+    fs::write(dir.join("seccomp-floq.json"), SECCOMP).map_err(|e| e.to_string())
+}
+
+fn initialize(dir: &Path, name: Option<&str>, memory: Option<&MemoryStore>) -> Result<(), String> {
+    let name = owner::display_name(name)?;
+    // Before anything is written, so a wrong database address leaves setup where it was.
+    let memory = memory.map(memory_env).transpose()?;
+    write_compose_files(dir)?;
     let env_file = dir.join(".env");
     if !env_file.exists() {
-        let email_env = email.replace('\\', "\\\\").replace('\'', "\\'");
         let contents = format!(
-            "POSTGRES_PASSWORD={}\nBETTER_AUTH_SECRET={}\nFLOQ_ENCRYPTION_KEY={}\nFLOQ_VERSION={}\nFLOQ_BOOTSTRAP_ADMIN_EMAIL='{}'\n",
+            "POSTGRES_PASSWORD={}\nBETTER_AUTH_SECRET={}\nFLOQ_ENCRYPTION_KEY={}\nFLOQ_VERSION={}\n{}={}\n{}={}\n",
             random_hex_32()?,
             random_hex_32()?,
             random_hex_32()?,
             env!("CARGO_PKG_VERSION"),
-            email_env
+            owner::PASSWORD_KEY,
+            random_hex_32()?,
+            owner::NAME_KEY,
+            quote_env(&name)
         );
         let mut file = OpenOptions::new()
             .write(true)
@@ -461,6 +440,13 @@ fn initialize(dir: &Path, admin_email: &str) -> Result<(), String> {
     } else {
         // A setup that failed under an older app keeps that version, whose image may not exist.
         update_version(dir)?;
+        ensure_owner(dir)?;
+    }
+    if let Some(lines) = memory {
+        write_env(
+            dir,
+            &lines.each_ref().map(|(key, value)| (*key, value.as_str())),
+        )?;
     }
     Ok(())
 }
@@ -478,8 +464,11 @@ fn compose_command(engine: &Engine, dir: &Path, args: &[&str]) -> Command {
         .arg(env_file)
         .arg("-f")
         .arg(compose_file)
-        .args(["-p", "floq-local"])
-        .args(args);
+        .args(["-p", "floq-local"]);
+    if runs_dragonfly(dir) {
+        cmd.args(["--profile", "memory"]);
+    }
+    cmd.args(args);
     cmd
 }
 
@@ -670,7 +659,7 @@ fn endpoint_healthy() -> bool {
     })
 }
 
-fn status(dir: &Path) -> LocalRuntimeStatus {
+pub(super) fn status(dir: &Path) -> LocalRuntimeStatus {
     let Some(engine) = find_engine() else {
         return LocalRuntimeStatus {
             engine: None,
@@ -729,10 +718,18 @@ fn emit(app: &AppHandle, line: &str) {
     let _ = app.emit("local-runtime-progress", line.to_string());
 }
 
-fn operation(app: &AppHandle, action: &str, admin_email: Option<&str>) -> Result<(), String> {
+fn operation(
+    app: &AppHandle,
+    action: &str,
+    setup: Option<(Option<&str>, Option<&MemoryStore>)>,
+) -> Result<(), String> {
     let dir = local_dir(app)?;
     if action == "pull" {
-        initialize(&dir, admin_email.unwrap_or_default())?;
+        let (name, memory) = setup.unwrap_or_default();
+        if matches!(memory, Some(MemoryStore::External { .. })) {
+            emit(app, "Checking the memory database");
+        }
+        initialize(&dir, name, memory)?;
     } else if !paths(&dir).2.exists() {
         return Err("Pull the runtime images and complete first-time setup before managing the local runtime".into());
     }
@@ -743,7 +740,9 @@ fn operation(app: &AppHandle, action: &str, admin_email: Option<&str>) -> Result
     let listed = service_container(&engine, &dir);
     // With no container yet, setup never finished: a failed first try must not pin its (maybe unpublished) version.
     if action == "start" && matches!(listed, Ok(None)) {
+        write_compose_files(&dir)?;
         update_version(&dir)?;
+        ensure_owner(&dir)?;
     }
     let existing = listed.ok().flatten();
     if action == "start"
@@ -769,7 +768,9 @@ fn operation(app: &AppHandle, action: &str, admin_email: Option<&str>) -> Result
             compose_stream(&engine, &dir, &["stop"], app)?;
         }
         "update" => {
+            write_compose_files(&dir)?;
             update_version(&dir)?;
+            ensure_owner(&dir)?;
             validate_compose(&engine, &dir)?;
             emit(app, "Downloading runtime update");
             compose_stream(&engine, &dir, &["pull", "runtime"], app)?;
@@ -782,26 +783,24 @@ fn operation(app: &AppHandle, action: &str, admin_email: Option<&str>) -> Result
     Ok(())
 }
 
+/// The compose file needs the owner's password. Settings written by an older app have none; the runtime ignores it
+/// when its database already has an account.
+fn ensure_owner(dir: &Path) -> Result<(), String> {
+    if env_value(dir, owner::PASSWORD_KEY).is_some() {
+        return Ok(());
+    }
+    write_env(dir, &[(owner::PASSWORD_KEY, &random_hex_32()?)])
+}
+
 fn update_version(dir: &Path) -> Result<(), String> {
+    write_env(dir, &[("FLOQ_VERSION", env!("CARGO_PKG_VERSION"))])
+}
+
+/// Sets these lines of the settings file and keeps every other one. Values must already be quoted where needed.
+fn write_env(dir: &Path, values: &[(&str, &str)]) -> Result<(), String> {
     let env_file = paths(dir).2;
     let input = fs::read_to_string(&env_file).map_err(|e| e.to_string())?;
-    let mut found = false;
-    let mut output = String::new();
-    for line in input.lines() {
-        if line.starts_with("FLOQ_VERSION=") {
-            output.push_str("FLOQ_VERSION=");
-            output.push_str(env!("CARGO_PKG_VERSION"));
-            found = true;
-        } else {
-            output.push_str(line);
-        }
-        output.push('\n');
-    }
-    if !found {
-        output.push_str("FLOQ_VERSION=");
-        output.push_str(env!("CARGO_PKG_VERSION"));
-        output.push('\n');
-    }
+    let output = replace_env_lines(&input, values);
     let temp = env_file.with_extension("env.tmp");
     let mut file = OpenOptions::new()
         .write(true)
@@ -814,6 +813,58 @@ fn update_version(dir: &Path) -> Result<(), String> {
     file.sync_all().map_err(|e| e.to_string())?;
     set_private_file(&temp)?;
     atomic_replace(&temp, &env_file)
+}
+
+fn replace_env_lines(input: &str, values: &[(&str, &str)]) -> String {
+    let key_of = |line: &str| line.split_once('=').map(|(key, _)| key.to_string());
+    let mut output = String::new();
+    for line in input.lines() {
+        if !values
+            .iter()
+            .any(|(key, _)| key_of(line).as_deref() == Some(*key))
+        {
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
+    for (key, value) in values {
+        output.push_str(&format!("{key}={value}\n"));
+    }
+    output
+}
+
+fn quote_env(value: &str) -> String {
+    format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+/// Checks the choice and returns its settings lines: the address for the runtime, and a password only for Floq's own Dragonfly.
+fn memory_env(store: &MemoryStore) -> Result<[(&'static str, String); 2], String> {
+    let (url, password) = match store {
+        MemoryStore::Dragonfly => {
+            let password = random_hex_32()?;
+            (format!("redis://:{password}@dragonfly:6379"), password)
+        }
+        MemoryStore::External { url } => {
+            let url = memory_store::parse_url(url)?;
+            memory_store::check(&url)?;
+            (
+                quote_env(&memory_store::url_for_container(&url)?),
+                String::new(),
+            )
+        }
+        MemoryStore::Off => (String::new(), String::new()),
+    };
+    Ok([("FLOQ_REDIS_URL", url), ("FLOQ_REDIS_PASSWORD", password)])
+}
+
+/// Floq runs Dragonfly itself exactly when it has a password for it.
+fn runs_dragonfly(dir: &Path) -> bool {
+    fs::read_to_string(paths(dir).2).is_ok_and(|env| {
+        env.lines().any(|line| {
+            line.strip_prefix("FLOQ_REDIS_PASSWORD=")
+                .is_some_and(|v| !v.is_empty())
+        })
+    })
 }
 
 #[cfg(unix)]
@@ -898,6 +949,9 @@ fn redact_logs(log: &str, secrets: &[&str]) -> String {
             "BETTER_AUTH_SECRET=",
             "FLOQ_ENCRYPTION_KEY=",
             "FLOQ_BOOTSTRAP_ADMIN_EMAIL=",
+            "FLOQ_REDIS_URL=",
+            "FLOQ_REDIS_PASSWORD=",
+            "FLOQ_LOCAL_OWNER_PASSWORD=",
         ] {
             if let Some(start) = safe.find(key) {
                 let value_start = start + key.len();
@@ -914,25 +968,39 @@ fn redact_logs(log: &str, secrets: &[&str]) -> String {
     out
 }
 
+/// The value as it was before `quote_env`.
+fn unquote_env(value: &str) -> String {
+    let value = value.trim();
+    if value.starts_with('\'') && value.ends_with('\'') && value.len() >= 2 {
+        value[1..value.len() - 1]
+            .replace("\\'", "'")
+            .replace("\\\\", "\\")
+    } else {
+        value.to_string()
+    }
+}
+
+fn find_env(env: &str, key: &str) -> Option<String> {
+    env.lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| *name == key)
+        .map(|(_, value)| unquote_env(value))
+        .filter(|value| !value.is_empty())
+}
+
+/// One value of the settings file; None when it is missing or empty.
+pub(super) fn env_value(dir: &Path, key: &str) -> Option<String> {
+    find_env(&fs::read_to_string(paths(dir).2).ok()?, key)
+}
+
 fn read_secrets(dir: &Path) -> Vec<String> {
     fs::read_to_string(paths(dir).2)
-        .ok()
-        .into_iter()
-        .flat_map(|s| s.lines().map(str::to_string).collect::<Vec<_>>())
-        // The version is not a secret, and hiding it makes image errors unreadable.
-        .filter(|l| !l.starts_with("FLOQ_VERSION="))
-        .filter_map(|l| {
-            l.split_once('=').map(|(_, v)| {
-                let value = v.trim();
-                if value.starts_with('\'') && value.ends_with('\'') && value.len() >= 2 {
-                    value[1..value.len() - 1]
-                        .replace("\\'", "'")
-                        .replace("\\\\", "\\")
-                } else {
-                    value.to_string()
-                }
-            })
-        })
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        // Not secrets, and hiding a version or a short name makes the logs unreadable.
+        .filter(|(key, _)| !["FLOQ_VERSION", owner::NAME_KEY].contains(key))
+        .map(|(_, value)| unquote_env(value))
         .collect()
 }
 
@@ -1000,56 +1068,61 @@ fn extract_setup_token(log: &str) -> Option<String> {
     token
 }
 
+/// The one-time token the runtime printed while it has no account.
+fn setup_token(dir: &Path) -> Result<Option<String>, String> {
+    if !paths(dir).2.exists() {
+        return Ok(None);
+    }
+    let Some(engine) = find_engine() else {
+        return Ok(None);
+    };
+    let mut cmd = engine.command();
+    let (compose_file, _, env_file) = paths(dir);
+    cmd.args(["compose", "--project-directory"])
+        .arg(dir)
+        .arg("--env-file")
+        .arg(env_file)
+        .arg("-f")
+        .arg(compose_file)
+        .args([
+            "-p",
+            "floq-local",
+            "logs",
+            "--tail",
+            "500",
+            "--no-color",
+            "runtime",
+        ]);
+    let output = run(&mut cmd, "runtime setup token")?;
+    Ok(extract_setup_token(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
+}
+
 #[tauri::command]
 pub async fn local_runtime_setup_token(
     window: WebviewWindow,
     app: AppHandle,
 ) -> Result<Option<String>, String> {
     main_only(&window)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let dir = local_dir(&app)?;
-        if !paths(&dir).2.exists() {
-            return Ok(None);
-        }
-        let Some(engine) = find_engine() else {
-            return Ok(None);
-        };
-        let mut cmd = engine.command();
-        let (compose_file, _, env_file) = paths(&dir);
-        cmd.args(["compose", "--project-directory"])
-            .arg(&dir)
-            .arg("--env-file")
-            .arg(env_file)
-            .arg("-f")
-            .arg(compose_file)
-            .args([
-                "-p",
-                "floq-local",
-                "logs",
-                "--tail",
-                "500",
-                "--no-color",
-                "runtime",
-            ]);
-        let output = run(&mut cmd, "runtime setup token")?;
-        Ok(extract_setup_token(&String::from_utf8_lossy(
-            &output.stdout,
-        )))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || setup_token(&local_dir(&app)?))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn local_runtime_pull(
     window: WebviewWindow,
     app: AppHandle,
-    admin_email: String,
+    name: Option<String>,
+    memory: Option<MemoryStore>,
 ) -> Result<(), String> {
     main_only(&window)?;
-    tauri::async_runtime::spawn_blocking(move || operation(&app, "pull", Some(&admin_email)))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        operation(&app, "pull", Some((name.as_deref(), memory.as_ref())))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn local_runtime_start(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
@@ -1131,18 +1204,15 @@ mod tests {
         ));
     }
     #[test]
-    fn admin_email_is_trimmed_and_validated() {
-        assert_eq!(
-            validate_admin_email(" Admin@Example.com ").unwrap(),
-            "Admin@Example.com"
+    fn a_settings_value_is_read_back_as_it_was_written() {
+        let env = format!(
+            "FLOQ_VERSION=1.0.0\nNAME={}\nEMPTY=\n",
+            quote_env(r"Zoë D'Arc \o/")
         );
-        assert!(validate_admin_email("not-an-email").is_err());
-        assert!(validate_admin_email("a@b").is_err());
-        assert!(validate_admin_email("a\nb@example.com").is_err());
-        assert_eq!(
-            validate_admin_email("admin$tag@example.com").unwrap(),
-            "admin$tag@example.com"
-        );
+        assert_eq!(find_env(&env, "NAME").as_deref(), Some(r"Zoë D'Arc \o/"));
+        assert_eq!(find_env(&env, "FLOQ_VERSION").as_deref(), Some("1.0.0"));
+        assert_eq!(find_env(&env, "EMPTY"), None);
+        assert_eq!(find_env(&env, "VERSION"), None);
     }
     #[test]
     fn runtime_secrets_and_one_time_tokens_are_redacted_from_logs() {
@@ -1167,6 +1237,26 @@ mod tests {
         let redacted = redact_logs(tail, &[]);
         assert!(!redacted.contains("AbCdEf0123456789"));
         assert!(redacted.contains("[REDACTED]"));
+    }
+    #[test]
+    fn memory_settings_replace_the_old_ones_and_keep_the_rest() {
+        let env = "POSTGRES_PASSWORD=a\nFLOQ_REDIS_URL=old\nFLOQ_VERSION=1.0.0\n";
+        let lines = memory_env(&MemoryStore::Dragonfly).unwrap();
+        let out = replace_env_lines(env, &lines.each_ref().map(|(k, v)| (*k, v.as_str())));
+        let password = &lines[1].1;
+        assert_eq!(password.len(), 64);
+        assert_eq!(
+            out,
+            format!(
+                "POSTGRES_PASSWORD=a\nFLOQ_VERSION=1.0.0\nFLOQ_REDIS_URL=redis://:{password}@dragonfly:6379\nFLOQ_REDIS_PASSWORD={password}\n"
+            )
+        );
+        let off = memory_env(&MemoryStore::Off).unwrap();
+        assert!(off.iter().all(|(_, value)| value.is_empty()));
+    }
+    #[test]
+    fn env_values_are_quoted_literally() {
+        assert_eq!(quote_env(r"a$b'c\d"), r"'a$b\'c\\d'");
     }
     #[test]
     fn versions_accept_bare_semver_and_compare_numerically() {

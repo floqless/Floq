@@ -219,23 +219,23 @@ test("removal deletes only copies this plugin installed: a user's own skill of t
     async readSkillFiles(_u: string, i: any) { assert.equal(i.path, PLUGIN_MARKER); const m = markers[`${i.provider}:${i.location}`]; if (m === undefined) throw new Error("no such file"); return { content: m }; },
     async deleteSkill(_u: string, i: any) { deleted.push(`${i.provider}:${i.location}`); },
   });
-  const home = (provider: "claude" | "codex", location: string) => ({ name: "waha", source: "home", provider, location });
-  const mine = JSON.stringify({ pluginId: "waha", version: "1.0.0" });
+  const home = (provider: "claude" | "codex", location: string) => ({ name: "chat", source: "home", provider, location });
+  const mine = JSON.stringify({ pluginId: "chat", version: "1.0.0" });
   // both provider copies carry our marker: both go
-  let api = mk([home("claude", ".claude/skills/waha"), home("codex", ".agents/skills/waha")], { "claude:.claude/skills/waha": mine, "codex:.agents/skills/waha": mine });
-  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "waha", "waha"), 2);
-  assert.deepEqual(deleted.splice(0), ["claude:.claude/skills/waha", "codex:.agents/skills/waha"]);
+  let api = mk([home("claude", ".claude/skills/chat"), home("codex", ".agents/skills/chat")], { "claude:.claude/skills/chat": mine, "codex:.agents/skills/chat": mine });
+  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "chat", "chat"), 2);
+  assert.deepEqual(deleted.splice(0), ["claude:.claude/skills/chat", "codex:.agents/skills/chat"]);
   // the user's own skill (no marker) survives; so does another plugin's copy, malformed markers, and anything with a marker for a different plugin
-  api = mk([home("claude", ".claude/skills/waha"), home("codex", ".agents/skills/waha")], { "codex:.agents/skills/waha": JSON.stringify({ pluginId: "other" }) });
-  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "waha", "waha"), 0);
-  api = mk([home("claude", ".claude/skills/waha")], { "claude:.claude/skills/waha": "not json" });
-  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "waha", "waha"), 0);
+  api = mk([home("claude", ".claude/skills/chat"), home("codex", ".agents/skills/chat")], { "codex:.agents/skills/chat": JSON.stringify({ pluginId: "other" }) });
+  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "chat", "chat"), 0);
+  api = mk([home("claude", ".claude/skills/chat")], { "claude:.claude/skills/chat": "not json" });
+  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "chat", "chat"), 0);
   assert.deepEqual(deleted, []);
   // a bundled skill of that name is never touched (deleting it would record a removal), and plugin-published list entries are ignored
-  api = mk([{ name: "waha", source: "bundled", provider: "claude", location: ".claude/skills/waha" }, home("claude", ".claude/skills/waha"), { name: "waha", source: "bundled", provider: "claude", location: "plugin:waha/waha", origin: "plugin:waha" }], { "claude:.claude/skills/waha": mine });
-  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "waha", "waha"), 0);
+  api = mk([{ name: "chat", source: "bundled", provider: "claude", location: ".claude/skills/chat" }, home("claude", ".claude/skills/chat"), { name: "chat", source: "bundled", provider: "claude", location: "plugin:chat/chat", origin: "plugin:chat" }], { "claude:.claude/skills/chat": mine });
+  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "chat", "chat"), 0);
   assert.deepEqual(deleted, []);
   // unrelated names are never considered
   api = mk([{ name: "other", source: "home", provider: "claude", location: ".claude/skills/other" }], { "claude:.claude/skills/other": mine });
-  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "waha", "waha"), 0);
+  assert.equal(await removeOwnedPluginSkill(api as never, "u1", "chat", "chat"), 0);
 });

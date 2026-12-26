@@ -1,9 +1,9 @@
-import type { ProviderId, RuntimeInfo } from "@/lib/runtime/types";
+import { ACP_RELEASED, type ProviderId, type RuntimeInfo } from "@/lib/runtime/types";
 import { useProviderStatus } from "@/components/settings/use-provider-status";
 import { useRuntime } from "@/lib/runtime/store";
 
 export type AgentProviderId = Exclude<ProviderId, "shell">;
-export const AGENT_PROVIDERS: AgentProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp"];
+export const AGENT_PROVIDERS: AgentProviderId[] = ["claude", "codex", "opencode", "antigravity", ...(ACP_RELEASED ? ["acp" as const] : [])];
 
 export function providerIsAvailable(info: RuntimeInfo, id: AgentProviderId) {
     return info.server.providers.includes(id) && info.providers.some((provider) => provider.id === id && provider.available);

@@ -16,7 +16,7 @@ test("package URLs: https, github.com, the floq-plugins release path, nothing el
 
 test("package URLs may also live in a floq-plugin-<id> repo of the same owner, and only there", () => {
   const ok = (repo: string) => `https://github.com/victorl1m/${repo}/releases/download/v1.0.0/x.floqpkg.json`;
-  for (const repo of ["floq-plugin-movidesk", "floq-plugin-azure-devops", "floq-plugin-waha", "floq-plugin-a1"]) assert.ok(packageUrlAllowed(ok(repo)), repo);
+  for (const repo of ["floq-plugin-movidesk", "floq-plugin-azure-devops", "floq-plugin-chat", "floq-plugin-a1"]) assert.ok(packageUrlAllowed(ok(repo)), repo);
   for (const bad of [ok("floq-plugin-"), ok("floq-plugin"), ok("floq-plugins2"), ok("floq-plugin-Movidesk"), ok("floq-plugin--x"), ok("floq-plugin-x-"), ok("floq-plugin-a/b"), ok("floq-pluginx"), ok("xfloq-plugin-a"),
     "https://github.com/evil/floq-plugin-movidesk/releases/download/v1/x", "https://github.com/victorl1m2/floq-plugin-movidesk/releases/download/v1/x", "https://github.com/victorl1m/floq-plugin-movidesk/archive/main.zip",
     "https://github.com/victorl1m/floq-plugin-movidesk/releases/latest/download/x", "https://github.com/victorl1m/floq-plugin-movidesk/releases/download/../../x",
@@ -33,9 +33,9 @@ test("the catalog keeps valid entries and drops malformed, duplicate or off-loca
 });
 
 test("a deprecated entry keeps its notice: text as given (capped), true becomes a generic sentence, anything else is not deprecated", () => {
-  const list = parseCatalog(catalog([entry({ deprecated: "  WhatsApp is now built into Floq: Settings > Integrations.  " }), entry({ id: "b2", deprecated: true }), entry({ id: "c3", deprecated: "x".repeat(900) }), entry({ id: "d4", deprecated: 5 }), entry({ id: "e5", deprecated: "   " }), entry({ id: "f6" })]));
-  assert.deepEqual(list.map((e) => e.deprecated?.length), [57, 26, 300, undefined, undefined, undefined]);
-  assert.equal(list[0].deprecated, "WhatsApp is now built into Floq: Settings > Integrations.");
+  const list = parseCatalog(catalog([entry({ deprecated: "  Team Chat is now built into Floq: Settings > Integrations.  " }), entry({ id: "b2", deprecated: true }), entry({ id: "c3", deprecated: "x".repeat(900) }), entry({ id: "d4", deprecated: 5 }), entry({ id: "e5", deprecated: "   " }), entry({ id: "f6" })]));
+  assert.deepEqual(list.map((e) => e.deprecated?.length), [58, 26, 300, undefined, undefined, undefined]);
+  assert.equal(list[0].deprecated, "Team Chat is now built into Floq: Settings > Integrations.");
   assert.equal(list[1].deprecated, "This plugin is deprecated.");
 });
 

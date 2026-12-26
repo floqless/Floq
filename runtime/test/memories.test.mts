@@ -240,6 +240,37 @@ test("local embedder retries a failed load with backoff", async () => {
   assert.equal(calls, 2, "retries once the window passed");
 });
 
+test("local embedder loads on first use, unloads when idle and loads again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let loads = 0, disposed = 0;
+  let release: (() => void) | undefined;
+  const model = Object.assign(async (input: string[]) => {
+    if (input[0] === "slow") await new Promise<void>((done) => { release = done; });
+    return { tolist: () => input.map(() => [1]) };
+  }, { dispose: async () => { disposed++; } });
+  const make = (idle: string) => createEmbedder({ FLOQ_EMBEDDINGS: "local", FLOQ_EMBEDDINGS_IDLE_MS: idle }, { localLoader: async () => { loads++; return model as never; } });
+  const local = make("1000");
+  assert.equal(loads, 0, "nothing is loaded before the first use");
+  assert.ok(await local.embed(["a"], "query", { wait: true }));
+  t.mock.timers.tick(900);
+  await local.embed(["b"], "query");
+  t.mock.timers.tick(900);
+  assert.equal(local.isReady(), true, "a use starts the idle period again");
+  const slow = local.embed(["slow"], "query");
+  t.mock.timers.tick(5000);
+  assert.equal(disposed, 0, "never unloaded under a running call");
+  release!();
+  assert.ok(await slow);
+  t.mock.timers.tick(1000);
+  assert.deepEqual([local.isReady(), disposed], [false, 1]);
+  assert.ok(await local.embed(["c"], "query", { wait: true }));
+  assert.equal(loads, 2);
+  const kept = make("0");
+  await kept.warmup();
+  t.mock.timers.tick(1e9);
+  assert.equal(kept.isReady(), true, "0 = never unload");
+});
+
 // ---- hardening, against every URL in REDIS_URL ----
 for (const url of URLS) {
   const label = redactRedisUrl(url);

@@ -1,4 +1,4 @@
-import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconInfoCircle } from "@tabler/icons-react";
+import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconInfoCircle } from "@/components/icons";
 import type { NotificationLevel } from "@/lib/notifications";
 
 export const levelMeta: Record<NotificationLevel, { label: string; Icon: typeof IconInfoCircle; tone: string }> = {

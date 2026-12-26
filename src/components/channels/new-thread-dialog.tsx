@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import { IconMessagePlus } from "@tabler/icons-react";
+import { IconMessagePlus } from "@/components/icons";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { AppDialog, ErrorBanner } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
@@ -87,7 +87,7 @@ export default function NewThreadDialog({ open, onOpenChange, channels, initialC
       description={channel ? `Starts a conversation in #${channel.name}. The agent gets the title and details.` : "Create a channel first, then start a thread in it."}
       footer={
         <>
-          <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button type="button" variant="secondary" disabled={saving} onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button type="submit" form="new-thread-form" loading={saving} disabled={!channel}>Start thread</Button>
         </>
       }

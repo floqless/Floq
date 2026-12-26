@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { IconPlugConnected, IconWorldUpload } from "@tabler/icons-react";
+import { IconPlugConnected, IconWorldUpload } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { NewStandingApprovalButton, StandingApprovalsPanel } from "@/components/window/standing-approvals";
 import { stopConnection } from "@/components/window/stop-egress";
@@ -38,16 +38,16 @@ export default function ActiveGrants({ headingId, grants }: { headingId: string;
                 <SettingRow label={<span className="flex items-center gap-2"><IconWorldUpload size={16} aria-hidden="true" className="text-muted-foreground" />Browser uses your internet connection</span>}
                     description={routeUnconfirmed ? `All your computers. Not confirmed: the setting is off, but ${routeKnown ? "the browser still uses" : "Floq cannot check whether the browser still uses"} the connection of a computer of yours. Restarting the browser closes that connection; you may need to log in again on some sites.` : `All your computers. ${route}`}>
                     {routeUnconfirmed
-                        ? <Button type="button" size="sm" variant="outline" data-stop="" disabled={stopping} onClick={(event) => void restartBrowser(event.currentTarget)}>{stopping ? "Restarting…" : "Restart browser"}</Button>
+                        ? <Button type="button" size="sm" variant="secondary" data-stop="" disabled={stopping} onClick={(event) => void restartBrowser(event.currentTarget)}>{stopping ? "Restarting…" : "Restart browser"}</Button>
                         : routeStopping
                         ? <span role="status" className="text-xs text-muted-foreground">Switching…</span>
-                        : <Button type="button" size="sm" variant="outline" data-stop="" disabled={stopping} onClick={(event) => void stopEgress(event.currentTarget)}>Stop<span className="sr-only"> using your internet connection</span></Button>}
+                        : <Button type="button" size="sm" variant="secondary" data-stop="" disabled={stopping} onClick={(event) => void stopEgress(event.currentTarget)}>Stop<span className="sr-only"> using your internet connection</span></Button>}
                 </SettingRow>
             )}
             {ports.map(({ port, sessionId }) => (
                 <SettingRow key={port} label={<span className="flex items-center gap-2 tabular-nums"><IconPlugConnected size={16} aria-hidden="true" className="text-muted-foreground" />Port {port} is open</span>}
                     description={`This computer, from ${sessions.find((s) => s.id === sessionId)?.title ?? "a session that is gone"}. Reachable at localhost:${port}.`}>
-                    <Button type="button" size="sm" variant="outline" data-stop="" onClick={(event) => void stopPort(port).then(keepFocus(event.currentTarget))}>Stop<span className="sr-only"> forwarding port {port}</span></Button>
+                    <Button type="button" size="sm" variant="secondary" data-stop="" onClick={(event) => void stopPort(port).then(keepFocus(event.currentTarget))}>Stop<span className="sr-only"> forwarding port {port}</span></Button>
                 </SettingRow>
             ))}
             <SettingRow settingId="agents-standing-approvals"

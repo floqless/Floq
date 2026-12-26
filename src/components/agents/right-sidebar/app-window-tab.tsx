@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconAppWindow, IconExternalLink, IconKey, IconPlayerStop } from "@tabler/icons-react";
+import { IconAppWindow, IconExternalLink, IconKey, IconPlayerStop } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { copyText } from "@/lib/clipboard";

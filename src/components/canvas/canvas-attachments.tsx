@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { IconX } from "@tabler/icons-react";
+import { IconX } from "@/components/icons";
 import { cn } from "cn";
 import { browserUploadItems, formatBytes, tauriDropItems, type UploadItem } from "@/components/agents/upload-toast";
 import { FileIcon } from "@/components/agents/right-sidebar/file-icons";

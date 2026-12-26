@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconAlertTriangle, IconCheck, IconChevronUp, IconCloud, IconGitBranch, IconLoader2, IconSearch } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconChevronUp, IconCloud, IconGitBranch, IconLoader2, IconSearch } from "@/components/icons";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -128,7 +128,7 @@ export default function BranchSwitcher({ currentBranch, inWorktree, busy, load, 
         {state.status === "error" && (
           <div role="alert" className="flex flex-col items-start gap-2 rounded-lg px-2 py-2 text-xs text-muted-foreground">
             <span className="flex items-start gap-1.5"><IconAlertTriangle size={14} className="mt-px shrink-0 text-destructive" aria-hidden /><span className="min-w-0 break-words">{state.error || "Could not load branches"}</span></span>
-            <Button type="button" size="sm" variant="outline" onClick={() => void fetchBranches()}>Retry</Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => void fetchBranches()}>Retry</Button>
           </div>
         )}
         {state.status === "loading" && state.branches.length === 0 && (

@@ -1,15 +1,15 @@
-// Harness: the Inbox agent conversation (AgentChatDetail) with fake runtime data: messages, notification, answered / pending decisions, pending / expired approvals.
-//   ?theme=dark   ?material=solid
+// Harness: the Inbox agent conversation (AgentChat) with fake runtime data: messages, notification, answered / pending decisions, pending / expired approvals.
+//   ?theme=dark   ?material=solid   ?cli=claude|codex|antigravity|opencode adds what that CLI recorded (e2e/harness/agent-transcript-fixture.ts)   &state=working|idle|waiting-for-input
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "./font-shim";
 import { RuntimeContext } from "@/lib/runtime/store";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
-import { AgentChatDetail } from "@/plugins/whatsapp/floq-detail";
-import { CSS } from "@/plugins/whatsapp/styles";
+import { AgentChat } from "@/components/inbox/agent-chat";
 import { upsertApproval } from "@/lib/approvals";
 import { replaceDecisions } from "@/lib/attention";
+import { TRANSCRIPT_PROMPT, transcriptFixture } from "./agent-transcript-fixture";
 
 const q = new URLSearchParams(location.search);
 if (q.get("theme") === "dark") document.documentElement.classList.add("dark");
@@ -52,22 +52,24 @@ const items = [
   item("approval", "ap-expired", "Delete the staging database 'lembretim-staging' and all its backups", true, 70),
   item("approval", "ap-denied", "Push the migration to the production branch", false, 62), item("approval", "ap-pending", LONG, true, 3),
 ];
+const cli = q.get("cli") as "claude" | null;
+if (cli) session.provider = cli;
 const client = {
   inbox: async () => items,
   decisions: async () => [decision("dec-open", "pending")],
   agentInboxMessages: async () => ({ provider: "claude", messages }),
   resolveDecision: async () => undefined,
+  ...(cli ? { inbox: async () => [], decisions: async () => [], agentInboxMessages: async () => ({ provider: cli, messages: [msg("m-sent", "message", TRANSCRIPT_PROMPT, 9, "user")] }), agentTranscript: async (_id: string, query: { depth?: number }) => transcriptFixture(cli, (q.get("state") ?? "working") as never, query.depth ?? 1) } : {}),
 } as never;
 const runtime = { client, user: { id: "u1" }, sessions: [session], projects: [{ id: "p1", name: "lembretim", displayName: "Lembretim" }], navigate: () => undefined } as unknown as React.ContextType<typeof RuntimeContext>;
 // the answered decision keeps its answer on the stored row
-(client as unknown as { decisions: () => Promise<unknown[]> }).decisions = async () => [decision("dec-open", "pending"), decision("dec-done", "answered", [{ questionId: "q1", optionIds: ["sa"], text: "" }])];
+if (!cli) (client as unknown as { decisions: () => Promise<unknown[]> }).decisions = async () => [decision("dec-open", "pending"), decision("dec-done", "answered", [{ questionId: "q1", optionIds: ["sa"], text: "" }])];
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <RuntimeContext.Provider value={runtime}>
       <main className="bg-background" style={{ position: "relative", height: "100vh" }}>
-        <style>{CSS}</style>
-        <div className="wa-root" data-pane="chat"><AgentChatDetail sessionId={SID} now={new Date()} onBack={() => undefined} /></div>
+        <AgentChat sessionId={SID} />
       </main>
       <Toaster />
     </RuntimeContext.Provider>

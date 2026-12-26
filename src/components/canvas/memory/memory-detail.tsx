@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { IconArrowRight, IconBan, IconPencil, IconPin, IconPinnedOff, IconRestore, IconTrash, IconWorld, IconX } from "@tabler/icons-react";
+import { IconArrowRight, IconBan, IconPencil, IconPin, IconPinnedOff, IconRestore, IconTrash, IconWorld, IconX } from "@/components/icons";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -217,11 +217,11 @@ export function MemoryDetail({ memory: m, client, related, supersededBy, onClose
           </div>
         )}
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button type="button" size="sm" variant="outline" onClick={onEdit}><IconPencil aria-hidden />Edit</Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => void run(() => client.updateMemory(m.id, { pinned: !m.pinned }))}>{m.pinned ? <IconPinnedOff aria-hidden /> : <IconPin aria-hidden />}{m.pinned ? "Unpin" : "Pin"}</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={onEdit}><IconPencil aria-hidden />Edit</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={() => void run(() => client.updateMemory(m.id, { pinned: !m.pinned }))}>{m.pinned ? <IconPinnedOff aria-hidden /> : <IconPin aria-hidden />}{m.pinned ? "Unpin" : "Pin"}</Button>
           {invalid
-            ? <Button type="button" size="sm" variant="outline" onClick={() => void run(() => client.updateMemory(m.id, { invalidated: false }), "Memory restored")}><IconRestore aria-hidden />Restore</Button>
-            : <Button type="button" size="sm" variant="outline" onClick={() => setForgetting((v) => !v)}><IconBan aria-hidden />Forget</Button>}
+            ? <Button type="button" size="sm" variant="secondary" onClick={() => void run(() => client.updateMemory(m.id, { invalidated: false }), "Memory restored")}><IconRestore aria-hidden />Restore</Button>
+            : <Button type="button" size="sm" variant="secondary" onClick={() => setForgetting((v) => !v)}><IconBan aria-hidden />Forget</Button>}
           <span className="flex-1" />
           {confirmDelete
             ? <Button type="button" size="sm" variant="destructive" onClick={() => void run(() => client.deleteMemory(m.id), "Memory deleted", onDeleted)} onBlur={() => setConfirmDelete(false)} autoFocus>Delete permanently?</Button>

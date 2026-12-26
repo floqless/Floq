@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
-import { IconCheck, IconClipboard, IconCopy, IconExternalLink } from "@tabler/icons-react";
+import { IconCheck, IconClipboard, IconCopy, IconExternalLink } from "@/components/icons";
 import { toast } from "sonner";
 import { AppDialog, ErrorBanner, FlowStep } from "@/components/ui/app-dialog";
 import IconBrandClaude from "@/components/ui/brand/IconBrandClaude";
@@ -169,7 +169,7 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
             title="Connect Claude"
             description="Sign in with your Claude subscription. No API key needed."
             footer={
-                <Button variant="outline" onClick={() => close(false)}>
+                <Button variant="secondary" onClick={() => close(false)}>
                     {connected ? "Close" : "Cancel"}
                 </Button>
             }
@@ -202,7 +202,7 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
                                     <IconExternalLink />
                                     Open sign-in page
                                 </Button>
-                                <Button variant="outline" size="icon" aria-label="Copy link" onClick={() => void copyLink()}>
+                                <Button variant="secondary" size="icon" aria-label="Copy link" onClick={() => void copyLink()}>
                                     {copied ? <IconCheck /> : <IconCopy />}
                                 </Button>
                             </div>
@@ -231,7 +231,7 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
                         />
                         {codeError && <p className="text-xs text-destructive">{codeError}</p>}
                         <div className="flex flex-wrap items-center justify-end gap-2">
-                            <Button variant="outline" disabled={!flow} onClick={() => void pasteFromClipboard()}>
+                            <Button variant="secondary" disabled={!flow} onClick={() => void pasteFromClipboard()}>
                                 <IconClipboard />
                                 Paste
                             </Button>

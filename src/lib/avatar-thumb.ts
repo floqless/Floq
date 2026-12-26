@@ -1,5 +1,5 @@
-// Contact photos arrive from WhatsApp at full size (tens of KiB and more); the island only takes a small inline image (see safeAvatar).
-// The main window shrinks any larger photo to a small square JPEG before it goes to the island, so contact and group pictures both show.
+// Pictures of plugin messages can be large (tens of KiB and more); the island only takes a small inline image (see safeAvatar).
+// The main window shrinks any larger photo to a small square JPEG before it goes to the island, so they still show.
 export const AVATAR_THUMB_PX = 96;
 /** Longest data URL the island accepts (island-contract safeAvatar); a thumbnail must fit well inside it. */
 export const AVATAR_ISLAND_MAX_CHARS = 48_000;

@@ -84,10 +84,10 @@ function DestinationFallbackGroup({
                             : `${name} is not enabled as a fallback target yet. Turn it on under Claude or Codex fallback chains if you want agents to continue here when a limit is hit.`}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                    <Button type="button" variant="outline" size="xs" onClick={() => onOpenTab("claude")}>
+                    <Button type="button" variant="secondary" size="xs" onClick={() => onOpenTab("claude")}>
                         Claude fallback
                     </Button>
-                    <Button type="button" variant="outline" size="xs" onClick={() => onOpenTab("codex")}>
+                    <Button type="button" variant="secondary" size="xs" onClick={() => onOpenTab("codex")}>
                         Codex fallback
                     </Button>
                 </div>
@@ -428,7 +428,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                     }
                 >
                     {keyed && installed && (
-                        <Button type="button" variant="outline" size="sm" onClick={() => openSettings("vault")}>
+                        <Button type="button" variant="secondary" size="sm" onClick={() => openSettings("vault")}>
                             Open vault
                         </Button>
                     )}
@@ -447,7 +447,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                             {canDisconnect && (
                                 <Button
                                     type="button"
-                                    variant="outline"
+                                    variant="secondary"
                                     size="sm"
                                     disabled={busyKey !== null}
                                     onClick={() => setConfirmDisconnect(id)}
@@ -474,7 +474,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
             {statusFailed && (
                 <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
                     <span>Could not refresh subscription status.</span>
-                    <Button type="button" variant="outline" size="sm" onClick={() => void reloadStatus()}>
+                    <Button type="button" variant="secondary" size="sm" onClick={() => void reloadStatus()}>
                         Retry
                     </Button>
                 </div>

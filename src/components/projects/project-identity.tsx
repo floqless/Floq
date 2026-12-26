@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { IconBox, type Icon } from "@tabler/icons-react";
+import { IconBox, type Icon } from "@/components/icons";
 import type { RuntimeProject } from "@/lib/runtime/types";
 import { cn } from "cn";
 

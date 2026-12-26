@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type pg from "pg";
-import { createBootstrapAdmin, setupLookupStep } from "../dist/auth.js";
+import { createBootstrapAdmin, needsSetup, setupLookupStep } from "../dist/auth.js";
 import { SetupToken } from "../dist/setupToken.js";
 
 const EMAIL = "owner@example.test";
@@ -75,6 +75,8 @@ test("lookup reveals setup only to a holder of the token", async () => {
   const db = fakeDb();
   const tokens = new SetupToken(db.pool);
   const token = await tokens.issueIfNeeded(EMAIL);
+  assert.equal(await needsSetup(db.pool, config), true);
+  assert.equal(await needsSetup(db.pool, { ...config, bootstrapAdminEmail: undefined }), false);
   assert.equal(await setupLookupStep(db.pool, config, tokens, EMAIL, undefined), "password");
   assert.equal(await setupLookupStep(db.pool, config, tokens, EMAIL, "wrong"), "password");
   assert.equal(await setupLookupStep(db.pool, config, tokens, "other@example.test", token), "password");

@@ -1,4 +1,4 @@
-import { IconGitBranch } from "@tabler/icons-react";
+import { IconGitBranch } from "@/components/icons";
 import {
   createContext,
   useCallback,
@@ -14,7 +14,7 @@ import { clearStartup, readStartup, writeStartup, type CacheScope } from "./star
 import { RuntimeClient, RuntimeError, normalizeBaseUrl } from "./client";
 import { ProjectRefreshCoordinator } from "./project-refresh";
 import { loadAutoResumeOnClick, runtimePollInterval, usePerformancePrefs } from "@/lib/prefs";
-import { savePendingSetupEmail } from "@/lib/local-runtime";
+import { isLocalOwner, savePendingSetupEmail, setOpensLocalRuntime } from "@/lib/local-runtime";
 import { requestSettingFocus } from "@/lib/settings-index";
 import { resolveSettings } from "@/lib/settings-routes";
 import { runViewTransition } from "@/lib/view-transition";
@@ -90,7 +90,7 @@ export type View = AppView;
 
 interface HistoryEntry {
   view: View;
-  /** Session id for the "session" view, project id for the "canvas" view, `<pluginId>/<viewId>` for the "plugin" view. */
+  /** Session id for the "session" view, project id for the "canvas" view, bot id for the "bot" view, `<pluginId>/<viewId>` for the "plugin" view. */
   arg: string | null;
 }
 
@@ -143,7 +143,9 @@ interface RuntimeContextValue {
   loaded: boolean;
   openedIds: string[];
   signIn: (input: SignInInput) => Promise<void>;
-  lookup: (baseUrl: string, email: string) => Promise<"setup" | "password">;
+  /** Open a runtime with a session that already exists (the desktop signs in to the one on this computer). */
+  openWithSession: (session: Connection) => void;
+  lookup: (baseUrl: string, email: string) => Promise<{ step: "setup" | "password"; needsSetup?: boolean }>;
   setupAdmin: (input: SignInInput & { setupToken: string; name?: string; companyName?: string }) => Promise<void>;
   signOut: () => Promise<void>;
   organizations: Organization[];
@@ -200,6 +202,10 @@ interface RuntimeContextValue {
   canvasProjectId: string | null;
   /** `<pluginId>/<viewId>` while a plugin view is showing, otherwise null. */
   pluginViewId: string | null;
+  /** Bot whose page is showing, otherwise null. */
+  botViewId: string | null;
+  /** Project whose agents are shown as a chat (null in every other view). */
+  chatProjectId: string | null;
   /** Select a project and open its Agent Canvas. */
   openCanvas: (projectId: string, workspaceId?: string | null) => void;
   navigate: (view: View | "tasks", arg?: string | null) => void;
@@ -298,18 +304,28 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   /** Project whose canvas is showing (null in every other view). Single source of truth for the canvas's active state. */
   const canvasProjectId = view === "canvas" ? history.stack[history.index].arg : null;
   const pluginViewId = view === "plugin" ? history.stack[history.index].arg : null;
+  const chatProjectId = view === "chat" ? history.stack[history.index].arg : null;
+  const botViewId = view === "bot" ? history.stack[history.index].arg : null;
   const historyRef = useRef(history);
   historyRef.current = history;
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
 
+  // Settings covers the workspace: going anywhere, also to the page underneath, closes it.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsOpenRef = useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
+
   const navigate = useCallback((requested: View | "tasks", arg?: string | null) => {
     const next = normalizeView(requested);
     const h = historyRef.current;
-    if (next === "plugin" && !pluginEntry(arg)) return;
-    const entry: HistoryEntry = {
+    const plugin = next === "plugin" ? pluginEntry(arg) : null;
+    if (next === "plugin" && !plugin) return;
+    if (next === "bot" && !arg) return;
+    setSettingsOpen(false);
+    const entry: HistoryEntry = plugin ?? {
       view: next,
-      arg: next === "session" ? (arg ?? selectedRef.current) : next === "canvas" ? (arg ?? activeProjectIdRef.current) : next === "plugin" ? arg ?? null : null,
+      arg: next === "session" ? (arg ?? selectedRef.current) : next === "canvas" || next === "chat" ? (arg ?? activeProjectIdRef.current) : next === "plugin" || next === "bot" ? arg ?? null : null,
     };
     const current = h.stack[h.index];
     const pushed = pushEntry(h, entry);
@@ -320,20 +336,20 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   }, [performancePrefs.reduceMotion]);
 
   const go = useCallback((delta: number) => {
+    if (settingsOpenRef.current) { setSettingsOpen(false); if (delta < 0) return; }
     const h = historyRef.current;
     const moved = moveEntry(h, delta);
     if (!moved) return;
     const { entry } = moved;
     const update = () => {
       if (entry.view === "session") setSelectedId(entry.arg);
-      if (entry.view === "canvas" && entry.arg) setActiveProjectId(entry.arg);
+      if ((entry.view === "canvas" || entry.view === "chat") && entry.arg) setActiveProjectId(entry.arg);
       setHistory(moved.state);
     };
     const current = h.stack[h.index];
     if (canTransitionViewChange(current.view, entry.view)) runViewTransition(update, performancePrefs.reduceMotion);
     else update();
   }, [performancePrefs.reduceMotion]);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState("account");
   const openSettings = useCallback((section?: string) => {
     if (section) {
@@ -703,7 +719,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     setTerminalTabIds([]);
     setSessions([]);
     setLoaded(false);
-    setHistory((h) => ({ ...h, stack: h.stack.map((entry) => entry.view === "canvas" || entry.view === "session" ? { view: "home" as const, arg: null } : entry) }));
+    setHistory((h) => ({ ...h, stack: h.stack.map((entry) => entry.view === "canvas" || entry.view === "chat" || entry.view === "session" || entry.view === "bot" ? { view: "home" as const, arg: null } : entry) }));
     // The organization the user switches back to opens from what was last known about it, then refreshes.
     const scope = scopeOf(connectionRef.current);
     const cachedProjects = readStartup<RuntimeProject[]>(scope, `projects:${nextId}`);
@@ -838,17 +854,12 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     };
   }, [client, signedIn, refresh, performancePrefs.reduceBackgroundRefresh]);
 
-  const signIn = useCallback(async (input: SignInInput) => {
-    const baseUrl = normalizeBaseUrl(input.baseUrl);
-    if (!baseUrl) throw new Error("Enter the runtime URL");
-    const runtime = new RuntimeClient(baseUrl);
-    const { token, user } = await runtime.signIn(input.email, input.password);
-    if (input.invitationToken) await runtime.withToken(token).acceptOrganizationInvitation(input.invitationToken);
-    const next: Connection = { baseUrl, token, user };
+  const openWithSession = useCallback((next: Connection) => {
     saveConnection(next);
     savePendingSetupEmail(null);
+    setOpensLocalRuntime(isLocalOwner(next.user));
     try {
-      localStorage.setItem(LAST_URL_KEY, baseUrl);
+      localStorage.setItem(LAST_URL_KEY, next.baseUrl);
     } catch {
       /* ignore */
     }
@@ -863,10 +874,19 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     setReady(true);
   }, []);
 
+  const signIn = useCallback(async (input: SignInInput) => {
+    const baseUrl = normalizeBaseUrl(input.baseUrl);
+    if (!baseUrl) throw new Error("Enter the runtime URL");
+    const runtime = new RuntimeClient(baseUrl);
+    const { token, user } = await runtime.signIn(input.email, input.password);
+    if (input.invitationToken) await runtime.withToken(token).acceptOrganizationInvitation(input.invitationToken);
+    openWithSession({ baseUrl, token, user });
+  }, [openWithSession]);
+
   const lookup = useCallback(async (rawUrl: string, email: string) => {
     const baseUrl = normalizeBaseUrl(rawUrl);
     if (!baseUrl) throw new Error("Enter the runtime URL");
-    return (await new RuntimeClient(baseUrl).setupLookup(email)).step;
+    return new RuntimeClient(baseUrl).setupLookup(email);
   }, []);
 
   const setupAdmin = useCallback(
@@ -1076,7 +1096,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     if (activeProjectIdRef.current === id) { setActiveProjectId(null); setActiveWorkspaceId(null); }
     // Leave the deleted project's canvas (also in back/forward history) for Home.
     setHistory((h) => {
-      const stack = h.stack.map((entry): HistoryEntry => (entry.view === "canvas" && entry.arg === id ? { view: "home", arg: null } : entry));
+      const stack = h.stack.map((entry): HistoryEntry => ((entry.view === "canvas" || entry.view === "chat") && entry.arg === id ? { view: "home", arg: null } : entry));
       return { stack, index: h.index };
     });
     const prefs = userPreferencesRef.current;
@@ -1135,6 +1155,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       terminalTabIds: visibleTerminalTabIds,
       selectedTerminalId: visibleShellId,
       signIn,
+      openWithSession,
       lookup,
       setupAdmin,
       signOut,
@@ -1173,6 +1194,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       view,
       canvasProjectId,
       pluginViewId,
+      botViewId,
+      chatProjectId,
       openCanvas,
       navigate,
       openSettings,
@@ -1183,7 +1206,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       changeServer,
       serverChangeTarget,
       requestServerChange,
-      canGoBack: history.index > 0,
+      canGoBack: settingsOpen || history.index > 0,
       canGoForward: history.index < history.stack.length - 1,
       goBack,
       goForward,
@@ -1217,6 +1240,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       visibleAgentTabIds,
       visibleTerminalTabIds,
       signIn,
+      openWithSession,
       lookup,
       setupAdmin,
       signOut,
@@ -1254,6 +1278,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       history,
       canvasProjectId,
       pluginViewId,
+      botViewId,
+      chatProjectId,
       openCanvas,
       navigate,
       openSettings,

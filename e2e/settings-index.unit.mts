@@ -41,7 +41,7 @@ test("every indexed row id is declared by a SettingRow, and its label is the rea
 
 test("every section of the dialog has an entry", () => {
     const dialog = readFileSync(DIR + "settings-dialog.tsx", "utf8");
-    const ids = [...dialog.matchAll(/\{ id: "([a-z]+)", label: "/g)].map((m) => m[1]);
+    const ids = [...dialog.matchAll(/\{ id: "([a-z-]+)", label: "/g)].map((m) => m[1]);
     assert.ok(ids.length >= 14);
     for (const id of ids) assert.ok(SETTINGS_INDEX.some((e) => !e.id && e.section === id), `section ${id}`);
 });
@@ -75,6 +75,12 @@ test("every row is indexed under the section that renders it", () => {
 test("server updates are listed for administrators only", () => {
     assert.ok(top("claude code automatically").includes("runtime-cli-auto-update"));
     assert.ok(!top("claude code automatically", { admin: false, desktopWindows: true }).includes("runtime-cli-auto-update"));
+});
+
+test("model routing is found by its old name, and not on a runtime without it", () => {
+    assert.ok(top("jev").includes("model-routing-enabled"));
+    assert.deepEqual(searchSettings("jev", { ...ALL, modelRouting: false }), []);
+    assert.deepEqual(top("whatsapp"), []);
 });
 
 test("ranking: synonyms find the right row first", () => {

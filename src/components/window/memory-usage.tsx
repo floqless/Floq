@@ -4,7 +4,7 @@ import {
     IconRefresh,
     IconServer,
     IconServerOff,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -145,7 +145,7 @@ function MemoryPopoverContent({
                         </p>
                     </div>
                     <Button
-                        variant="outline"
+                        variant="secondary"
                         size="xs"
                         onClick={() => void refresh()}
                         disabled={isRefreshing}

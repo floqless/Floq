@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconBrandGithub } from "@tabler/icons-react";
+import { IconBrandGithub } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -111,7 +111,7 @@ function GithubRow({ settings, reload }: { settings: UserSettings; reload: () =>
                 </span>
             }
         >
-            <Button variant="outline" size="sm" onClick={() => void disconnect()}>
+            <Button variant="secondary" size="sm" onClick={() => void disconnect()}>
                 Disconnect
             </Button>
         </SettingRow>

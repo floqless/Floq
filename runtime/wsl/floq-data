@@ -9,13 +9,13 @@ case ${1:-} in
   start)
     if [ -n "${FLOQ_DATA_SOURCE:-}" ] && ! mountpoint -q "$target"; then
       tries=60
-      while [ ! -d "$FLOQ_DATA_SOURCE" ]; do
+      # The directory exists on the shared tmpfs shortly before the data disk is mounted on it. An empty directory there
+      # would accept writes and lose them at the next restart, so only a disk counts.
+      while [ ! -d "$FLOQ_DATA_SOURCE" ] || [ "$(findmnt -n -o FSTYPE --target "$FLOQ_DATA_SOURCE")" = tmpfs ]; do
         tries=$((tries - 1))
-        [ "$tries" -gt 0 ] || fail "$FLOQ_DATA_SOURCE did not appear; is the data distribution running?"
+        [ "$tries" -gt 0 ] || fail "$FLOQ_DATA_SOURCE is not a mounted disk; is the data distribution running?"
         sleep 1
       done
-      # An empty directory on the shared tmpfs would accept writes and lose them at the next restart.
-      [ "$(findmnt -n -o FSTYPE --target "$FLOQ_DATA_SOURCE")" != tmpfs ] || fail "$FLOQ_DATA_SOURCE is not on a disk"
       mount --bind "$FLOQ_DATA_SOURCE" "$target"
     fi
     chmod 755 "$target"

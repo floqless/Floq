@@ -1,5 +1,5 @@
-// Test harness: Jev model routing UI (recruit dialog, canvas node, terminal dialog, session titlebar, settings > plugins privacy notice).
-// ?view=recruit|details|terminal|plugins &theme=light|dark &mode=advised|timeout &jev=0|1 &admin=0|1 &install=0|1
+// Test harness: Jev model routing UI (recruit dialog, canvas node, terminal dialog, session titlebar, settings > model routing).
+// ?view=recruit|details|terminal|settings &theme=light|dark &mode=advised|timeout &jev=0|1 &key=0|1
 import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
 import { ReactFlow, ReactFlowProvider, type Node } from "@xyflow/react";
@@ -17,15 +17,14 @@ import TerminalDialog from "@/components/canvas/terminal-dialog";
 import SessionTerminal from "@/components/agents/session-terminal";
 import SettingsDialog from "@/components/settings/settings-dialog";
 import { setTitlebarSlot } from "@/lib/titlebar-slot";
-import type { ModelDecision, PluginInfo, SessionSummary } from "@/lib/runtime/types";
+import type { ModelDecision, ModelRoutingSettings, ModelRoutingUpdate, SessionSummary } from "@/lib/runtime/types";
 
 const q = new URLSearchParams(location.search);
 if (q.get("theme") === "dark") document.documentElement.classList.add("dark");
 const view = q.get("view") ?? "recruit";
 const mode = q.get("mode") ?? "advised";
 const jevOn = q.get("jev") !== "0";
-const isAdmin = q.get("admin") !== "0";
-const startInstalled = q.get("install") !== "0";
+const hasKey = q.get("key") !== "0";
 
 const w = window as unknown as {
   __calls: Array<{ name: string; args: unknown }>;
@@ -114,50 +113,25 @@ const roles = [
   { id: "orchestrator", label: "Orchestrator", summary: "Coordinates other agents", icon: "orchestrator", capability: "reasoning-heavy", readOnly: false, whenToUse: "" },
 ];
 
-let pluginList: PluginInfo[] = [
-  {
-    id: "jev-router",
-    name: "Jev model routing",
-    version: "1.0.0",
-    description: "Picks the model tier and effort of \"auto\" recruits with TypeSafe Jev.",
-    icon: "Route",
-    scope: "user",
-    status: startInstalled ? "available" : "disabled",
-    enabled: startInstalled,
-    userEnabled: false,
-    source: "builtin",
-    ui: null,
-    secrets: [{ name: "OPENROUTER_API_KEY", description: "OpenRouter API key", required: true, present: true }],
-    settings: [],
-    contributes: { views: [], taskSources: [], rightSidebarTabs: [], settingsPanel: false },
-  },
-];
+let routing: ModelRoutingSettings = {
+  enabled: view === "recruit" && jevOn, provider: null, model: "typesafe/jev-1.14", confidenceFloor: 0.6, timeoutMs: 600, applyEffort: true, sendRole: true,
+  keys: { JEV_API_KEY: false, OPENROUTER_API_KEY: hasKey },
+};
 
 function createStubClient() {
   return {
-    myRole: async () => (isAdmin ? "admin" : "member"),
-    listPlugins: async () =>
-      view === "recruit"
-        ? [{ ...pluginList[0], enabled: true, userEnabled: jevOn, status: jevOn ? "enabled" : "available" }]
-        : pluginList,
+    myRole: async () => "admin",
+    listPlugins: async () => [],
     pluginUpdates: async () => [],
     pluginDeprecations: async () => [],
     getPluginSecretMigrations: async () => [],
     getPluginSettings: async () => ({}),
-    setPluginEnabled: async (id: string, enabled: boolean, level: "install" | "user" = "install") => {
-      w.__calls.push({ name: "setPluginEnabled", args: { id, enabled, level } });
-      pluginList = pluginList.map((p) => {
-        if (p.id !== id) return p;
-        const nextEnabled = level === "install" ? enabled : p.enabled;
-        const nextUserEnabled = level === "user" ? enabled : p.userEnabled;
-        return {
-          ...p,
-          enabled: nextEnabled,
-          userEnabled: nextUserEnabled,
-          status: nextEnabled && nextUserEnabled ? "enabled" : nextEnabled ? "available" : "disabled",
-        };
-      });
-      return { plugin: pluginList.find((p) => p.id === id)!, mcpProblems: [] };
+    modelRouting: async () => routing,
+    setModelRouting: async ({ keys, ...update }: ModelRoutingUpdate) => {
+      // Only whether a key was sent is recorded, like the runtime: never its value.
+      w.__calls.push({ name: "setModelRouting", args: { ...update, ...(keys ? { keys: Object.fromEntries(Object.entries(keys).map(([name, value]) => [name, value === null ? null : "set"])) } : {}) } });
+      routing = { ...routing, ...update, keys: { ...routing.keys, ...Object.fromEntries(Object.entries(keys ?? {}).map(([name, value]) => [name, value !== null])) } };
+      return routing;
     },
     agentRoles: async () => roles,
     providersStatus: async () => ({ claude: { connected: true }, codex: { connected: true } }),
@@ -178,7 +152,7 @@ function RecruitHarness() {
     client,
     user: { id: "u1", name: "Ari", email: "ari@example.test" },
     info: {
-      server: { name: "floq-runtime", version: "1.0.0", startedAt: "", providers: ["claude", "codex"], maxSessions: 10, activeSessions: 0 },
+      server: { name: "floq-runtime", version: "1.0.0", startedAt: "", providers: ["claude", "codex"], maxSessions: 10, activeSessions: 0, capabilities: ["model-routing"] },
       providers: [{ id: "claude", label: "Claude", command: "claude", available: true, version: "1.0", args: [], models: [{ id: "default", label: "Default" }, { id: "sonnet", label: "Sonnet" }] }],
       githubConfigured: false,
     },
@@ -304,15 +278,16 @@ function TerminalTitlebarHarness() {
   );
 }
 
-function PluginsHarness() {
+function SettingsHarness() {
   const client = React.useMemo(createStubClient, []);
   const value = {
     client,
-    user: { id: "u1", name: "Ari", email: "ari@example.test", role: isAdmin ? "admin" : "member" },
+    user: { id: "u1", name: "Ari", email: "ari@example.test", role: "admin" },
+    info: { server: { capabilities: ["model-routing"] }, providers: [] },
     sessions: [],
     settingsOpen: true,
     setSettingsOpen: () => {},
-    settingsSection: "plugins",
+    settingsSection: "model-routing",
     openSettings: () => {},
     navigate: () => {},
   };
@@ -331,7 +306,7 @@ function PluginsHarness() {
 const app =
   view === "details" ? <DetailsHarness /> :
   view === "terminal" ? <TerminalTitlebarHarness /> :
-  view === "plugins" ? <PluginsHarness /> :
+  view === "settings" ? <SettingsHarness /> :
   <RecruitHarness />;
 
 ReactDOM.createRoot(document.getElementById("root")!).render(app);

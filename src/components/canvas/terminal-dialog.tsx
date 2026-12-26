@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconArrowsMaximize, IconPlayerPlay, IconRefresh, IconRoute, IconX } from "@tabler/icons-react";
+import { IconArrowsMaximize, IconPlayerPlay, IconRefresh, IconRoute, IconX } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";

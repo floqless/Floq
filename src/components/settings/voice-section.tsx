@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { IconMicrophone, IconPlayerPlay, IconTrash, IconDownload, IconX, IconAlertTriangle, IconCheck } from "@tabler/icons-react";
+import { IconMicrophone, IconPlayerPlay, IconTrash, IconDownload, IconX, IconAlertTriangle, IconCheck } from "@/components/icons";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useVoice } from "@/lib/voice/use-voice";
 import { wakePhrases, type SttModelId, type TtsEngineId, type VoiceLang, type VoiceModelStatus, type VoiceSettings } from "@/lib/voice/contract";
-import { SettingRow, SettingsGroup } from "./ui";
+import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 
 /** Words so common that a wake phrase made of them alone fires on ordinary speech. */
 const COMMON_WORDS = new Set(["the", "and", "you", "yes", "not", "hey", "ok", "okay", "oi", "olá", "ola", "sim", "não", "nao", "que", "uma", "com", "para", "computer", "computador", "assistant", "assistente"]);
@@ -43,7 +43,7 @@ function ShortcutRecorder({ value, onChange }: { value: string | null; onChange:
         <div className="flex items-center gap-2">
             <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 id="voice-ptt"
                 aria-label="Push-to-talk shortcut"
                 className="min-w-44 justify-start"
@@ -84,7 +84,7 @@ function PrefixChips({ prefixes, onChange }: { prefixes: string[]; onChange: (ne
             </div>
             <div className="flex items-center gap-2">
                 <Input value={draft} placeholder="Add a prefix, e.g. olá" aria-label="New prefix" className="max-w-52" onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
-                <Button type="button" variant="outline" size="sm" disabled={!draft.trim()} onClick={add}>Add</Button>
+                <Button type="button" variant="secondary" size="sm" disabled={!draft.trim()} onClick={add}>Add</Button>
                 <Button type="button" variant="ghost" size="sm" disabled={prefixes.includes("")} onClick={() => onChange([...prefixes, ""])}>Allow name alone</Button>
             </div>
         </div>
@@ -123,8 +123,7 @@ export default function VoiceSection() {
     useEffect(() => { if (!testing) return; const t = setTimeout(() => setTesting(false), 2500); return () => clearTimeout(t); }, [testing]);
     const target = settings.target.kind;
     return (
-        <section className="space-y-5">
-            <h2 className="text-lg font-semibold">Voice</h2>
+        <SettingsPage title="Voice" description="Talk to your agents.">
             <SettingsGroup>
                 <SettingRow settingId="voice-enabled" label="Voice control" htmlFor="voice-enabled" description="Talk to your agents through the island. Speech is recognised on this computer: the audio never leaves it. Models download once, on demand, and are not part of the installer.">
                     <Switch id="voice-enabled" checked={settings.enabled} onCheckedChange={(enabled) => patch({ enabled })} />
@@ -179,7 +178,7 @@ export default function VoiceSection() {
                         </div>
                         <div className="flex flex-wrap items-center gap-2 p-4">
                             <Button type="button" size="sm" disabled={downloading || allReady} onClick={() => void voice.downloadModels().catch(() => undefined)}><IconDownload data-icon="inline-start" />{downloading ? "Downloading…" : allReady ? "All downloaded" : anyReady ? "Download missing" : "Download"}</Button>
-                            <Button type="button" variant="outline" size="sm" disabled={downloading || !anyReady} onClick={() => void voice.deleteModels()}><IconTrash data-icon="inline-start" />Delete</Button>
+                            <Button type="button" variant="secondary" size="sm" disabled={downloading || !anyReady} onClick={() => void voice.deleteModels()}><IconTrash data-icon="inline-start" />Delete</Button>
                         </div>
                     </SettingsGroup>
                     <SettingsGroup title="Replies">
@@ -205,7 +204,7 @@ export default function VoiceSection() {
                                         {SUPERTONIC_VOICES.map((v) => <SelectItem key={v.id} value={v.id}>{v.label}</SelectItem>)}
                                     </SelectContent>
                                 </Select>
-                                <Button type="button" variant="outline" size="sm" disabled={testing} onClick={() => { setTesting(true); voice.testVoice(); }}><IconPlayerPlay data-icon="inline-start" />Test</Button>
+                                <Button type="button" variant="secondary" size="sm" disabled={testing} onClick={() => { setTesting(true); voice.testVoice(); }}><IconPlayerPlay data-icon="inline-start" />Test</Button>
                             </SettingRow>
                         )}
                         {settings.speakReplies && settings.ttsEngine === "system" && (
@@ -217,7 +216,7 @@ export default function VoiceSection() {
                                         {voice.voices.map((v) => <SelectItem key={v.uri} value={v.uri}>{v.name}{v.local ? "" : " (online)"}</SelectItem>)}
                                     </SelectContent>
                                 </Select>
-                                <Button type="button" variant="outline" size="sm" disabled={testing} onClick={() => { setTesting(true); voice.testVoice(); }}><IconPlayerPlay data-icon="inline-start" />Test</Button>
+                                <Button type="button" variant="secondary" size="sm" disabled={testing} onClick={() => { setTesting(true); voice.testVoice(); }}><IconPlayerPlay data-icon="inline-start" />Test</Button>
                             </SettingRow>
                         )}
                     </SettingsGroup>
@@ -240,11 +239,11 @@ export default function VoiceSection() {
                             <span className="text-xs text-muted-foreground">s</span>
                         </SettingRow>
                         <SettingRow settingId="voice-try" label="Try it" description={settings.wakeEnabled && phrases[0] ? `Or say “${phrases[0]}”.` : undefined}>
-                            <Button type="button" variant="outline" size="sm" onClick={() => voice.startManual()}><IconMicrophone data-icon="inline-start" />Start listening</Button>
+                            <Button type="button" variant="secondary" size="sm" onClick={() => voice.startManual()}><IconMicrophone data-icon="inline-start" />Start listening</Button>
                         </SettingRow>
                     </SettingsGroup>
                 </>
             )}
-        </section>
+        </SettingsPage>
     );
 }

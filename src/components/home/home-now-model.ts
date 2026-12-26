@@ -35,10 +35,9 @@ export function needsSummary(n: { requests: number; questions: number; failed: n
   return [plural(n.requests, "request", "requests"), plural(n.questions, "question", "questions"), plural(n.failed, "failed agent", "failed agents")].filter(Boolean).join(" · ");
 }
 
-/** Where a question can be answered. One asked in the agent's own terminal: there. Others: the Inbox, or the agent when the Inbox is off. */
-export function questionPlace(source: DecisionView["source"], has: { inbox: boolean; session: boolean }): "agent" | "inbox" | null {
-  if (source === "native" && has.session) return "agent";
-  return has.inbox ? "inbox" : has.session ? "agent" : null;
+/** Where a question can be answered. One asked in the agent's own terminal: there. Others: the Inbox. */
+export function questionPlace(source: DecisionView["source"], hasSession: boolean): "agent" | "inbox" {
+  return source === "native" && hasSession ? "agent" : "inbox";
 }
 
 export interface LimitRow { provider: UsageProviderId; label: string; /** Percent used; null when the provider did not say. Never 0 for unknown. */ used: number | null }

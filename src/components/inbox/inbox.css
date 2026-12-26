@@ -1,0 +1,71 @@
+/* Text an agent wrote: markdown from markdown-lite. */
+.chat-text { min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 1.6; }
+.chat-text > * + * { margin-top: 0.5rem; }
+.chat-text a { text-decoration: underline; text-underline-offset: 2px; }
+.chat-text :is(h1, h2, h3, h4) { font-weight: 600; }
+.chat-text blockquote { border-left: 2px solid var(--border); padding-left: 0.75rem; color: var(--muted-foreground); }
+.chat-text li { margin-left: 1rem; }
+.chat-text ol { list-style: decimal; }
+.chat-text ul { list-style: disc; }
+.chat-text code { border-radius: 5px; background: color-mix(in oklab, var(--foreground) 8%, transparent); padding: 1px 5px; font-family: var(--font-mono); font-size: 0.86em; }
+.chat-text pre { max-width: 100%; overflow-x: auto; border-radius: 10px; background: color-mix(in oklab, var(--foreground) 5%, transparent); padding: 0.75rem; }
+.chat-text pre code { background: transparent; padding: 0; }
+.chat-text .md-table { overflow-x: auto; }
+.chat-text table { width: 100%; font-size: 13px; }
+.chat-text table :is(th, td) { border-bottom: 1px solid var(--border); padding: 9px 12px 9px 0; text-align: left; vertical-align: top; }
+.chat-text table tr:last-child td { border-bottom: 0; }
+.workspace-frame .chat-text tbody tr:hover { background: transparent; }
+
+.chat-bubble { margin-left: auto; width: fit-content; max-width: min(80%, 34rem); border-radius: 18px; background: color-mix(in oklab, var(--foreground) 7%, transparent); padding: 8px 15px; }
+
+.chat-command { overflow-x: auto; border-radius: 9px; background: color-mix(in oklab, var(--foreground) 6%, transparent); padding: 10px 13px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-command[data-prompt]::before { content: "$ " / ""; color: var(--muted-foreground); }
+
+/* A line of the agent's work. It opens to show what was done. */
+.chat-fold { display: flex; width: fit-content; max-width: 100%; min-height: 28px; align-items: center; gap: 8px; border-radius: 6px; color: var(--muted-foreground); font-size: 13px; text-align: left; outline: none; }
+button.chat-fold { cursor: pointer; }
+button.chat-fold:hover { color: var(--foreground); }
+.chat-fold:focus-visible, .chat-more:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+.chat-fold-mark { transition: rotate 150ms; }
+.chat-fold[aria-expanded="true"] > .chat-fold-mark { rotate: 90deg; }
+.chat-steps { margin: 2px 0 4px 7px; border-left: 1px solid var(--border); padding-left: 16px; }
+.chat-detail { display: grid; min-width: 0; gap: 8px; padding: 4px 0 8px 24px; }
+.chat-detail > * { min-width: 0; }
+.chat-output { max-height: 320px; overflow: auto; border-radius: 9px; background: color-mix(in oklab, var(--foreground) 4%, transparent); padding: 10px 13px; font-family: var(--font-mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
+.chat-output:focus-visible, .chat-diff:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.chat-file { overflow: hidden; border: 1px solid var(--border); border-radius: 9px; }
+.chat-diff { max-height: 420px; overflow: auto; border-top: 1px solid var(--border); padding: 6px 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; outline: none; }
+.chat-diff > div { width: max-content; min-width: 100%; padding: 0 12px 0 26px; white-space: pre; }
+.chat-diff > [data-line]::before { content: attr(data-line); float: left; margin-left: -14px; color: var(--muted-foreground); }
+.chat-diff > [data-line="+"] { background: color-mix(in oklab, #10b981 14%, transparent); }
+.chat-diff > [data-line="-"] { background: color-mix(in oklab, #ef4444 13%, transparent); }
+.chat-diff > .chat-diff-gap { color: var(--muted-foreground); }
+.chat-file-row > .chat-fold { width: 100%; min-height: 36px; border-radius: 0; padding: 0 14px; }
+.chat-file-row > .chat-fold:hover { background: color-mix(in oklab, var(--foreground) 4%, transparent); }
+.chat-file-row > .chat-fold:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.chat-more { width: 100%; cursor: pointer; border-top: 1px solid var(--border); padding: 8px 14px; color: var(--muted-foreground); font-size: 13px; text-align: left; outline: none; }
+.chat-more:hover { color: var(--foreground); }
+
+.composer { border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+.composer:has(textarea:focus-visible) { border-color: var(--field-focus); box-shadow: 0 0 0 3px var(--field-halo); }
+.composer[data-drop="true"] { border-color: var(--ring); box-shadow: 0 0 0 2px var(--ring); }
+.workspace-frame .composer textarea, .workspace-frame .composer textarea:focus-visible { border: 0; background: transparent; box-shadow: none; outline: none; }
+.composer-info { display: flex; min-height: 38px; align-items: center; gap: 4px 14px; border-top: 1px solid var(--border); padding: 4px 14px; font-size: 12.5px; color: var(--muted-foreground); }
+
+.request-option { display: flex; cursor: pointer; align-items: center; gap: 12px; border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px; }
+.request-option:hover { background: color-mix(in oklab, var(--foreground) 3%, transparent); }
+.request-option:has(:checked) { border-color: var(--foreground); box-shadow: inset 0 0 0 1px var(--foreground); }
+.request-option:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.request-option input { width: 17px; height: 17px; flex-shrink: 0; accent-color: var(--foreground); outline: none; }
+
+.inbox-row { display: flex; width: 100%; min-height: 48px; cursor: pointer; align-items: center; gap: 12px; border-radius: 9px; padding: 6px 10px 6px 12px; text-align: left; outline: none; }
+.inbox-row:hover { background: color-mix(in oklab, var(--foreground) 4%, transparent); }
+.inbox-row[aria-current="true"] { background: color-mix(in oklab, var(--foreground) 7%, transparent); }
+.inbox-row:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+
+@media (forced-colors: active) {
+  .chat-bubble, .chat-command, .chat-output, .inbox-row[aria-current="true"] { border: 1px solid CanvasText; }
+  .request-option:has(:checked) { outline: 2px solid Highlight; }
+}
+@media (prefers-reduced-motion: reduce) { .chat-fold-mark { transition: none; } }
+.floq-reduced-motion .chat-fold-mark { transition: none; }

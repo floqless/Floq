@@ -32,10 +32,11 @@ test('Now: requests, a question and a failed agent, each with its own number and
   expect(await calls(page)).toContainEqual({ name: 'focusOnCanvas', args: 'c0de0000-0000-4000-8000-00000000f00d' });
 });
 
-test('Now asks for no statistics; Usage does when it opens, and a failure stays in that tab', async ({ page }) => {
+test('Now asks once for the week and works without it; a failure in Usage stays in that tab', async ({ page }) => {
   await open(page, '?data=filled&needs=1&stats=fail');
   await expect(needsYou(page).getByText('git push origin release')).toBeVisible();
-  expect((await calls(page)).filter((c) => c.name === 'opsStats')).toHaveLength(0);
+  expect((await calls(page)).filter((c) => c.name === 'opsStats')).toHaveLength(1);
+  await expect(page.getByRole('region', { name: 'Work by agent' })).toContainText('Could not load work by agent.');
   await page.getByRole('tab', { name: 'Usage' }).click();
   await expect(page.getByRole('alert')).toContainText('Could not load operations data');
   await page.getByRole('tab', { name: 'Now' }).click();
@@ -75,9 +76,10 @@ test('New agent, opening an agent, and the empty states', async ({ page }) => {
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
-test('backdrop is static and decorative', async ({ page }) => {
-  await open(page, '?theme=dark');
-  const bd = page.locator('.home-backdrop');
-  await expect(bd).toHaveAttribute('aria-hidden', 'true');
-  expect(await bd.evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
+test('work by agent opens the agent you press', async ({ page }) => {
+  await open(page, '?data=filled&needs=1');
+  const bars = page.getByRole('list', { name: /^Tokens by agent/ }).getByRole('button');
+  expect(await bars.count()).toBeGreaterThan(0);
+  await bars.first().click();
+  expect((await calls(page)).some((c) => c.name === 'focusOnCanvas')).toBe(true);
 });

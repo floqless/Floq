@@ -1,6 +1,20 @@
 # Bundled desktop runtime
 
-Status: tasks 2 to 4 are written but no image has been built or booted; the rest is design only. Written 2026-12-24. Claims marked **[unverified]** need a test or a real Windows machine; nothing here was run on Windows or WSL.
+Status (2026-12-25): the system image was built and booted in CI at `fe87b99`; later changes to it have not been. The spikes of task 1 passed on one Windows 11 PC (results below). The Rust host exists, but no screen uses it yet and nothing downloads or bundles the archives. Written 2026-12-24. Claims marked **[unverified]** need a test or a real Windows machine, unless the results below settle them.
+
+### Spike results (2026-12-25, Windows build 26300, WSL 3.0.5, kernel 6.18.58.1, NAT)
+
+- S1: a directory of one distribution is usable from another through `/mnt/wsl` (owners, `flock`, `fsync`), also after restarting either or both.
+- S2: a detached hidden `wsl.exe` keeps the instance running after its parent exits. Imitated with PowerShell; to be repeated with the real app.
+- S3: the published runtime image imports without Docker, and gocryptfs, nftables, pasta and bubblewrap work in it, with network access from the sandbox.
+- S4: a server on `127.0.0.1` is reachable from Windows and not from the LAN. Mirrored mode was not tested.
+- S5: `wsl --import` accepts an xz archive on WSL 3.0.5. The minimum version, 2.5.0, was not tested, so the archives stay gzip.
+- Memory: the VM used 0.9 to 1.1 GB, without the Floq services running, and returned all of it within 90 s of stopping.
+- `wsl --list --verbose` fails on a PC without distributions; `wsl --list --quiet` does not, so the host uses that.
+
+### Archives
+
+The `runtime-image` job of `build-windows.yml` (v* tags and manual runs) makes `floq-base.tar.gz` (the `wsl` stage) and `floq-data.tar.gz` (`runtime/wsl/data`: Alpine plus a boot command that shares `/srv/floq-data` as `/mnt/wsl/floq-data`), compiles their SHA-256 into the app and attaches both to the release.
 
 ## Recommendations
 
@@ -229,8 +243,10 @@ POST /v1/vault/unlock                                 (Authorization: Bearer <to
 
 ```text
 GET /v1/working-agents                                (Authorization: Bearer <token>)
-200 {"working": 2}  or  {"working": "unknown"}
+200 {"working": 2, "clients": 1}  or  {"working": "unknown", "clients": 1}
 ```
+
+`clients` is the number of open app connections of the user. The monitor process stops the runtime after five checks in a row, one a minute, that report 0 working agents and 0 clients.
 
 `working` counts the user's live agents that are working, at a permission prompt, or have an approval request open; idle and sleeping agents and plain shells do not count. It is `"unknown"`, never 0, when it cannot be told (unreadable state, or an agent interrupted by the last shutdown is still being resumed). The close dialog and the idle stop must treat `"unknown"` as "agents may be working". A holder that outlives the app signs in with the secret like the app does.
 
@@ -407,7 +423,7 @@ Order: 1 and 2 first; 3 then 4 to 7b in parallel; 9a with 9; 11a with 11; 8, the
 
 ## Handoff
 
-- Status: design accepted; tasks 2 to 4 written, waiting for a first CI build and boot; the spike script is written (`scripts/wsl-spike/`) and spikes S1 to S5 have not been run.
+- Status: spikes S1 to S5 done; the archives are built by `build-windows.yml`, which has not run with that job yet.
 - Artifact: `docs/design/bundled-desktop-runtime.md`.
-- Decisions asked: none.
-- Next role: CI run of `.github/workflows/wsl-rootfs.yml`, plus someone with a real Windows machine for task 1.
+- Decisions asked: whether the app downloads the base on first setup (small installer) instead of the full installer of section 2.
+- Next role: run `build-windows.yml` manually, then connect the UI to the `local_host_*` commands.

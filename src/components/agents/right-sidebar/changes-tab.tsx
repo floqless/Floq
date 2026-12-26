@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconChevronRight, IconChevronsDown, IconChevronsUp, IconFolder, IconGitBranch, IconGitCompare, IconRefresh, IconTextWrap } from "@tabler/icons-react";
+import { IconChevronRight, IconChevronsDown, IconChevronsUp, IconFolder, IconGitBranch, IconGitCompare, IconRefresh, IconTextWrap } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
@@ -46,13 +46,13 @@ function FileCard({ change, entry, open, wrap, onToggle, onRetry }: {
   const diff = entry?.state === "ready" ? entry.diff : null;
   const parsed = useParsedDiff(diff);
   return (
-    <div className="border-b border-border">
+    <div className="changes-file" data-open={open || undefined}>
       <button
         type="button"
         aria-expanded={open}
         title={change.originalPath ? `${change.originalPath} → ${change.path}` : change.path}
         onClick={onToggle}
-        className="floq-sticky-head sticky top-8 z-[1] flex h-7 w-full min-w-0 items-center gap-1.5 px-2 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="changes-file-head flex w-full min-w-0 items-center gap-2 px-2 text-left text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <IconChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-90")} />
         <span aria-label={GROUP_LABEL[group]} className={cn("w-3 shrink-0 text-center font-mono text-[11px] font-semibold", LETTER_TONE[group])}>{GROUP_LETTER[group]}</span>
@@ -69,7 +69,7 @@ function FileCard({ change, entry, open, wrap, onToggle, onRetry }: {
         {!parsed && entry?.state === "loading" && <Spinner className="size-3 shrink-0 text-muted-foreground" />}
       </button>
       {open && (
-        <div className="border-t border-border/60 bg-muted/20">
+        <div className="changes-diff">
           {!entry || entry.state === "loading" ? <div className="h-16"><RowSkeletons count={2} rowClass="h-3.5" /></div>
             : entry.state === "error" ? <PanelError message={entry.message} onRetry={onRetry} className="py-4" />
             : parsed && <FileDiffBody diff={entry.diff} parsed={parsed} wrap={wrap} />}
@@ -93,7 +93,7 @@ function sumDiffs(diffs: Record<string, DiffEntry>, prefix: string): { added: nu
   return { added, removed };
 }
 
-function Counts({ added, removed }: { added: number; removed: number }) {
+export function Counts({ added, removed }: { added: number; removed: number }) {
   if (added === 0 && removed === 0) return null;
   return (
     <span className="flex shrink-0 gap-1.5 font-mono text-[11px] tabular-nums">
@@ -104,7 +104,7 @@ function Counts({ added, removed }: { added: number; removed: number }) {
 }
 
 /** Git changes of every folder / worktree in the active project: a reviewable, per-file collapsible unified diff grouped by folder. */
-export default function ChangesTab({ client, targets, onCount }: { client: RuntimeClient; targets: WorkspaceTarget[]; onCount?: (count: number | null) => void }) {
+export default function ChangesTab({ client, targets, onCount, onTotals }: { client: RuntimeClient; targets: WorkspaceTarget[]; onCount?: (count: number | null) => void; onTotals?: (totals: { added: number; removed: number }) => void }) {
   const [lists, setLists] = useState<Record<string, ListEntry>>({});
   const [version, setVersion] = useState(0);
   const [diffs, setDiffs] = useState<Record<string, DiffEntry>>({});
@@ -177,6 +177,7 @@ export default function ChangesTab({ client, targets, onCount }: { client: Runti
   const truncated = readyFolders.some((folder) => folder.summary!.truncated);
   const anyReady = readyFolders.length > 0;
   useEffect(() => { onCount?.(anyReady ? count : null); }, [onCount, anyReady, count]);
+  useEffect(() => { onTotals?.(totals); }, [onTotals, totals]);
   const allKeys = readyFolders.flatMap((folder) => folder.summary!.changes.map((change) => diffKey(folder.target.id, change.path)));
   const allOpen = count > 0 && allKeys.every((key) => open[key]);
 
@@ -195,13 +196,12 @@ export default function ChangesTab({ client, targets, onCount }: { client: Runti
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border/70 bg-background/20 px-3 py-2">
+      <div className="flex shrink-0 items-center gap-2 px-4 pb-2">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-2 text-xs">
             {anyReady ? (
               <>
                 <span className="shrink-0 font-medium">{count}{truncated ? "+" : ""} {count === 1 ? "file" : "files"} changed</span>
-                <Counts added={totals.added} removed={totals.removed} />
               </>
             ) : <span className="text-muted-foreground">Changes</span>}
           </div>
@@ -216,7 +216,7 @@ export default function ChangesTab({ client, targets, onCount }: { client: Runti
           <Button type="button" variant="ghost" size="icon-xs" aria-label="Refresh changes" title="Refresh changes" disabled={loading} onClick={() => setVersion((value) => value + 1)}>{loading ? <Spinner /> : <IconRefresh />}</Button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="changes-list min-h-0 flex-1 overflow-y-auto">
         {targets.length === 0 ? <PanelEmpty icon={<IconGitCompare />} title="No folders to review" hint="Start an agent in this project to review its changes." />
           : !anyReady && loading ? <RowSkeletons count={7} rowClass="h-7" />
           : anyReady && count === 0 && folders.every((folder) => folder.entry?.state !== "error") ? <PanelEmpty icon={<IconGitCompare />} title="No uncommitted changes" hint="Edits made by agents in this project will show up here." />
@@ -225,8 +225,8 @@ export default function ChangesTab({ client, targets, onCount }: { client: Runti
             const folderTotals = sumDiffs(diffs, `${target.id}\n`);
             const branch = summary?.branch ?? target.branch;
             return (
-              <section key={target.id} aria-label={target.label} className="border-b border-border">
-                <button
+              <section key={target.id} aria-label={target.label}>
+                {targets.length > 1 && <button
                   type="button"
                   data-tone="section"
                   aria-expanded={!closed}
@@ -242,8 +242,8 @@ export default function ChangesTab({ client, targets, onCount }: { client: Runti
                     <Counts added={folderTotals.added} removed={folderTotals.removed} />
                     {(!entry || entry.state === "loading") && <Spinner className="size-3 text-muted-foreground" />}
                   </span>
-                </button>
-                {!closed && (
+                </button>}
+                {(!closed || targets.length === 1) && (
                   entry?.state === "error" ? (
                     /not a git repository/i.test(entry.message)
                       ? <p className="px-3 py-2 text-xs text-muted-foreground">Not a Git repository.</p>
@@ -254,10 +254,6 @@ export default function ChangesTab({ client, targets, onCount }: { client: Runti
                       <>
                         {groups.map(({ group, items }) => (
                           <div key={group} role="group" aria-label={GROUP_LABEL[group]}>
-                            <h3 data-tone="group" className="floq-sticky-head flex h-6 items-center gap-1.5 border-b border-border px-3 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                              {GROUP_LABEL[group]}
-                              <span className="rounded-full bg-muted px-1.5 text-[10px] tabular-nums normal-case">{items.length}</span>
-                            </h3>
                             {items.map((change) => {
                               const key = diffKey(target.id, change.path);
                               return <FileCard key={key} change={change} entry={diffs[key]} open={!!open[key]} wrap={wrap} onToggle={() => toggle(target.id, change.path)} onRetry={() => void loadDiff(target.id, change.path, true)} />;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconCheck, IconRobot } from "@tabler/icons-react";
+import { IconCheck, IconRobot } from "@/components/icons";
 import { AppDialog, StatusPill } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { useRuntime } from "@/lib/runtime/store";
@@ -43,7 +43,7 @@ export default function SetupAgentsDialog({ open, onOpenChange, preferred, onCon
                 footerStart={<Button variant="link" className="px-0" onClick={manageProviders}>Manage providers</Button>}
                 footer={
                     <>
-                        <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+                        <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
                         <Button disabled={!ready} onClick={() => {
                             onOpenChange(false);
                             onContinue();
@@ -55,7 +55,7 @@ export default function SetupAgentsDialog({ open, onOpenChange, preferred, onCon
                 {failed && (
                     <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
                         Could not refresh subscription status.
-                        <Button variant="outline" size="sm" onClick={() => void reload()}>Retry</Button>
+                        <Button variant="secondary" size="sm" onClick={() => void reload()}>Retry</Button>
                     </div>
                 )}
                 <div className="flex flex-col gap-3">
@@ -78,7 +78,7 @@ export default function SetupAgentsDialog({ open, onOpenChange, preferred, onCon
                                         <StatusPill ok={available}>{label}</StatusPill>
                                     </div>
                                     {available ? <IconCheck className="size-4 shrink-0 text-emerald-500" /> : acpSupported && (
-                                        <Button size="sm" variant="outline" onClick={configureAcp}>Configure</Button>
+                                        <Button size="sm" variant="secondary" onClick={configureAcp}>Configure</Button>
                                     )}
                                 </div>
                             );
@@ -99,7 +99,7 @@ export default function SetupAgentsDialog({ open, onOpenChange, preferred, onCon
                                     <StatusPill ok={available}>{label}</StatusPill>
                                 </div>
                                 {available ? <IconCheck className="size-4 shrink-0 text-emerald-500" /> : installed && (
-                                    id === "opencode" ? <Button size="sm" variant="outline" onClick={manageProviders}>Configure</Button> :
+                                    id === "opencode" ? <Button size="sm" variant="secondary" onClick={manageProviders}>Configure</Button> :
                                         <Button size="sm" disabled={!status || unsupported} onClick={() => setConnecting(id)}>
                                             {id === "antigravity" ? "Sign in with Google" : "Connect"}
                                         </Button>

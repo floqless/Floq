@@ -6,13 +6,12 @@ import type { Approvals, ApprovalFrame, ApprovalView } from "../approvals.js";
 import type { Decisions } from "../decisions.js";
 import type { PluginEvents } from "./events.js";
 import type { TaskSourceRegistry } from "./taskSources.js";
-import type { ModelAdvisorRegistry } from "./modelAdvisor.js";
 import { INSTALL_OWNER, type PluginSecrets } from "./secrets.js";
 import type { PluginStorageSense, AttentionPending, AttentionResolved, WebhookHandler, WebhookRequest, PluginContext, PluginFetchInit, PluginFetchResponse, PluginLog, PluginManifest, PluginRouteHandler, PluginRouteMethod } from "./sdk.js";
 
 export const FETCH_TIMEOUT_MS = 15_000;
 export const FETCH_MAX_BYTES = 5 * 1024 * 1024;
-/** `ctx.fetchUserUrl` only: self-hosted services (WAHA media) answer with larger files than public APIs. */
+/** `ctx.fetchUserUrl` only: self-hosted services answer with larger files than public APIs. */
 export const USER_FETCH_MAX_BYTES = 24 * 1024 * 1024;
 /** Longest `timeoutMs` a plugin may ask for. */
 export const FETCH_MAX_TIMEOUT_MS = 2 * 60 * 60 * 1000;
@@ -27,8 +26,6 @@ export interface ContextDeps {
   uploads?: { get(userId: string, id: string): import("./sdk.js").PluginUploadFile | null; remove(userId: string, id: string): Promise<void>; url(userId: string, id: string): Promise<string | null> };
   /** Backs `ctx.webhooks.url` (the host owns the token and the public base). */
   webhookUrl?: (name: string) => Promise<string | null>;
-  /** A built-in service in use for this plugin (see `PluginIntegration` in host.ts): host-provided settings and install secrets, or null. */
-  integration?: () => Promise<{ settings: Record<string, unknown>; secrets: Record<string, string>; onFetch?: (method: string | undefined, url: string) => void } | null>;
   /** Lazy: the server (and its Notifications) is created after plugins are loaded. Backs `ctx.notify`. */
   notifications?: () => Pick<import("../notifications.js").Notifications, "createFromPlugin" | "clearPluginTag"> | undefined;
   /** Schema mode: schema name. Prefix mode: null and `tablePrefix` is used. */
@@ -36,7 +33,6 @@ export interface ContextDeps {
   tablePrefix: string;
   fetchImpl?: typeof fetch;
   taskSources?: TaskSourceRegistry;
-  modelAdvisors?: ModelAdvisorRegistry;
   events?: PluginEvents;
   /** Lazy: the server (and its Approvals) is created after plugins are loaded. */
   approvals?: () => Pick<Approvals, "askAsPlugin"> | undefined;
@@ -261,9 +257,6 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
       async getInstall(name) {
         if (manifest.scope !== "install") throw new Error("getInstall is only available to install-scoped plugins; use get(userId, name)");
         if (!declared.has(name)) throw new Error(`secret ${JSON.stringify(String(name).slice(0, 64))} is not declared in the plugin manifest`);
-        // A built-in service in use: the host owns the key. It is scrubbed from everything the plugin returns or logs, like a stored one.
-        const provided = (await deps.integration?.())?.secrets[name];
-        if (provided !== undefined) { revealed.set(name + "\0" + INSTALL_OWNER, provided); return provided; }
         const value = await deps.secrets.resolve(id, INSTALL_OWNER, name);
         if (value !== undefined) revealed.set(name + "\0" + INSTALL_OWNER, value);
         return value;
@@ -284,7 +277,7 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
       return limitedFetch(u, init);
     },
     /**
-     * For self-hosted services whose address the admin or user entered in a `url` setting (WAHA). Only the origin of a saved `url`
+     * For self-hosted services whose address the admin or user entered in a `url` setting. Only the origin of a saved `url`
      * setting is reachable (http or https, private networks included because the owner chose it); everything else is refused.
      */
     async fetchUserUrl(userId: string, url: string, init: PluginFetchInit = {}) {
@@ -296,7 +289,6 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
       const saved = await ctx.settings.get(userId);
       const origins = keys.flatMap((k) => { try { return typeof saved[k] === "string" ? [new URL(saved[k] as string).origin] : []; } catch { return []; } });
       if (!origins.includes(u.origin)) throw new Error("plugin fetch: address is not one the owner configured in the plugin settings");
-      try { (await deps.integration?.())?.onFetch?.(init.method, url); } catch { /* activity tracking never fails a request */ }
       return limitedFetch(u, init, USER_FETCH_MAX_BYTES, Math.min(Math.max(Number(init.timeoutMs) || FETCH_TIMEOUT_MS, 1000), FETCH_MAX_TIMEOUT_MS));
     },
     uploads: {
@@ -314,8 +306,7 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
           ? (await deps.pool.query("SELECT config AS v FROM floq_plugins WHERE id = $1", [id])).rows[0]
           : (await deps.pool.query("SELECT settings AS v FROM floq_plugin_user_settings WHERE plugin_id = $1 AND user_id = $2", [id, userId])).rows[0];
         const { __kv: _kv, ...rest } = (row?.v ?? {}) as Record<string, unknown>;
-        if (manifest.scope !== "install") return rest;
-        return { ...rest, ...((await deps.integration?.())?.settings ?? {}) };
+        return rest;
       },
     },
     kv: {
@@ -342,13 +333,6 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
         if (!manifest.contributes.taskSources.some((d) => d.id === sourceId)) throw new Error("task source is not declared in the plugin manifest");
         if (!deps.taskSources) throw new Error("task sources are not available");
         deps.taskSources.register(id, sourceId, provider);
-      },
-    },
-    modelAdvisor: {
-      register(advise) {
-        if (!manifest.contributes.modelAdvisor) throw new Error("plugin did not declare contributes.modelAdvisor");
-        if (!deps.modelAdvisors) throw new Error("model advice is not available");
-        deps.modelAdvisors.register(id, advise);
       },
     },
     enabledUserIds: () => deps.enabledUserIds?.() ?? Promise.resolve([]),
@@ -422,5 +406,5 @@ export function buildContext(manifest: PluginManifest, deps: ContextDeps): Built
       return cancel;
     },
   };
-  return { ctx, routes, internalRoutes, webhooks, scrub, scrubText, dispose: () => { abort.abort(); for (const c of [...cancels]) c(); routes.length = 0; internalRoutes.length = 0; webhooks.clear(); deps.taskSources?.unregisterPlugin(id); deps.modelAdvisors?.unregisterPlugin(id); } };
+  return { ctx, routes, internalRoutes, webhooks, scrub, scrubText, dispose: () => { abort.abort(); for (const c of [...cancels]) c(); routes.length = 0; internalRoutes.length = 0; webhooks.clear(); deps.taskSources?.unregisterPlugin(id); } };
 }

@@ -10,7 +10,7 @@ import {
 } from "react-day-picker"
 
 import { Button, buttonVariants } from "@/components/ui/button"
-import { IconChevronLeft, IconChevronRight, IconChevronDown } from "@tabler/icons-react"
+import { IconChevronLeft, IconChevronRight, IconChevronDown } from "@/components/icons"
 
 function Calendar({
   className,

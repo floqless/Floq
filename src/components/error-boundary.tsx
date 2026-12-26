@@ -20,10 +20,10 @@ export default class ErrorBoundary extends Component<{ children: ReactNode }, St
     render() {
         if (!this.state.error) return this.props.children;
         return (
-            <div className="fixed inset-x-0 top-[40px] bottom-(--app-footer-height) z-50 flex flex-col items-center justify-center gap-3 bg-background p-6 text-center">
-                <p className="text-sm font-medium">Something went wrong</p>
-                <p className="max-w-md text-xs text-muted-foreground">{this.state.error.message}</p>
-                <Button onClick={() => window.location.reload()}>Reload</Button>
+            <div role="alert" className="fixed inset-x-0 top-[40px] bottom-(--app-footer-height) z-50 flex flex-col items-center justify-center gap-3 border-t border-border bg-background p-6 text-center">
+                <p className="text-base font-semibold">Something went wrong</p>
+                <p className="max-w-md text-sm break-words text-muted-foreground">{this.state.error.message}</p>
+                <Button className="mt-2" onClick={() => window.location.reload()}>Reload</Button>
             </div>
         );
     }

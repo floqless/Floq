@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import { badRequest } from './errors.js';
+import { LEGACY_WHATSAPP_PLUGIN_ID } from './plugins/retired.js';
 
 export type InboxItem = {
   id: string; kind: 'agent-message' | 'decision' | 'approval' | 'notification'; title: string; body: string | null;
@@ -15,7 +16,7 @@ export async function listInbox(pool: Pick<pg.Pool, 'query'>, userId: string, li
   const params: unknown[] = [userId];
   const timeFilter = (alias: string) => { if (!before) return ''; params.push(before); return ` AND ${alias}.created_at < $${params.length}`; };
   const [notifications, decisions, approvals, progress] = await Promise.all([
-    pool.query(`SELECT n.*, (rs.read_at IS NOT NULL) AS inbox_read FROM agent_notifications n LEFT JOIN inbox_read_state rs ON rs.user_id=n.user_id AND rs.kind='notification' AND rs.ref_id=n.id WHERE n.user_id=$1 AND COALESCE(n.extra->'plugin'->>'id','') <> 'waha'${timeFilter('n')}`, params.slice(0, before ? 2 : 1)),
+    pool.query(`SELECT n.*, (rs.read_at IS NOT NULL) AS inbox_read FROM agent_notifications n LEFT JOIN inbox_read_state rs ON rs.user_id=n.user_id AND rs.kind='notification' AND rs.ref_id=n.id WHERE n.user_id=$1 AND COALESCE(n.extra->'plugin'->>'id','') <> '${LEGACY_WHATSAPP_PLUGIN_ID}'${timeFilter('n')}`, params.slice(0, before ? 2 : 1)),
     pool.query(`SELECT d.*, s.title AS session_title, s.provider AS session_provider, (rs.read_at IS NOT NULL) AS inbox_read FROM agent_decisions d LEFT JOIN agent_sessions s ON s.id=d.requester_session_id LEFT JOIN inbox_read_state rs ON rs.user_id=d.user_id AND rs.kind='decision' AND rs.ref_id=d.id WHERE d.user_id=$1${timeFilter('d')}`, params.slice(0, before ? 2 : 1)),
     pool.query(`SELECT a.*, s.title AS session_title, s.provider AS session_provider, (rs.read_at IS NOT NULL) AS inbox_read FROM agent_approvals a LEFT JOIN agent_sessions s ON s.id=a.requester_session_id LEFT JOIN inbox_read_state rs ON rs.user_id=a.user_id AND rs.kind='approval' AND rs.ref_id=a.id WHERE a.user_id=$1${timeFilter('a')}`, params.slice(0, before ? 2 : 1)),
     pool.query(`SELECT p.*, s.title AS session_title, s.provider AS session_provider, s.project_id, (rs.read_at IS NOT NULL) AS inbox_read FROM agent_progress p JOIN agent_sessions s ON s.id=p.session_id LEFT JOIN inbox_read_state rs ON rs.user_id=p.user_id AND rs.kind='agent-message' AND rs.ref_id=p.seq::text WHERE p.user_id=$1 AND (p.kind='question' OR p.status IN ('blocked','done'))${timeFilter('p')}`, params.slice(0, before ? 2 : 1)),

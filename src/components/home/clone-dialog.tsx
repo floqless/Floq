@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconGitBranch, IconLock, IconSearch } from "@tabler/icons-react";
+import { IconGitBranch, IconLock, IconSearch } from "@/components/icons";
 import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -137,7 +137,7 @@ function RepoPicker({ onSelect, selected }: { onSelect: (repo: GithubRepo) => vo
                     {!loading && !error && repos.length === 0 && <li className="p-3 text-sm text-muted-foreground">No repositories found.</li>}
                     {nextPage && <li ref={sentinelRef} aria-hidden="true" className="h-px" />}
                     {loading && repos.length > 0 && <li className="flex justify-center py-2" role="status"><Spinner /><span className="sr-only">Loading more repositories</span></li>}
-                    {error && <li className="flex items-center justify-between gap-2 p-2" role="alert"><ErrorBanner>{error}</ErrorBanner><Button variant="outline" size="sm" onClick={() => failedRequest && void load(failedRequest.query, failedRequest.page, failedRequest.append)}>Retry</Button></li>}
+                    {error && <li className="flex items-center justify-between gap-2 p-2" role="alert"><ErrorBanner>{error}</ErrorBanner><Button variant="secondary" size="sm" onClick={() => failedRequest && void load(failedRequest.query, failedRequest.page, failedRequest.append)}>Retry</Button></li>}
                 </ul>
             {loading && repos.length === 0 && (
                 <LoadingState label="Loading repositories…" className="min-h-44" />
@@ -240,7 +240,7 @@ export default function CloneDialog({ open, onOpenChange, onClone }: Props) {
             footerStart={tab === "github" ? <Button variant="link" size="xs" type="button" className="h-auto px-0" onClick={() => setTab("url")}>Use URL instead</Button> : null}
             footer={
                 <>
-                    <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+                    <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
                     <Button disabled={busy || (tab === "github" ? !repo : !url.trim())} onClick={() => void submit()}>

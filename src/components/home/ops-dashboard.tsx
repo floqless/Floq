@@ -2,7 +2,7 @@ import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
     IconAlertTriangle, IconArrowRight, IconChartBar, IconCircleCheck, IconCircleX, IconClockHour4, IconCoin, IconDatabase,
     IconGauge, IconInfoCircle, IconRobot, IconChevronDown, IconFilter,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -27,7 +27,7 @@ function Delta({ value, invert = false }: { value: number | null; invert?: boole
 function Kpi({ icon: Icon, label, value, sub, hint, tone, children, onClick }: { icon: typeof IconCoin; label: string; value: React.ReactNode; sub?: React.ReactNode; hint?: string; tone?: "attention"; children?: React.ReactNode; onClick?: () => void }) {
     const Tag = onClick ? "button" : "div";
     return (
-        <Tag type={onClick ? "button" : undefined} onClick={onClick} className={cn("home-card flex min-w-0 flex-col gap-1 rounded-2xl border px-3.5 py-3 text-left", tone === "attention" && "border-primary/35")}>
+        <Tag type={onClick ? "button" : undefined} onClick={onClick} className={cn("home-card flex min-w-0 flex-col gap-1 rounded-xl border px-3.5 py-3 text-left", tone === "attention" && "border-primary/35")}>
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <Icon aria-hidden="true" className="size-3.5" />{label}
                 {hint && <Tooltip><TooltipTrigger asChild><IconInfoCircle aria-label={hint} className="size-3.5 opacity-70" /></TooltipTrigger><TooltipContent>{hint}</TooltipContent></Tooltip>}
@@ -58,7 +58,7 @@ function Section({ title, aside, children, className }: { title: string; aside?:
 
 function BarList({ rows, emptyLabel = "No data in this range." }: { rows: { label: React.ReactNode; value: string; pct: number; provider?: string; tone?: "warn" | "neutral" }[]; emptyLabel?: string }) {
     return (
-        <ul className="home-card grid gap-3 rounded-2xl border px-3.5 py-3">
+        <ul className="home-card grid gap-3 rounded-xl border px-3.5 py-3">
             {rows.map((r, i) => (
                 <li key={i} className="grid gap-1.5">
                     <span className="flex min-w-0 items-center justify-between gap-3 text-[13px]"><span className="flex min-w-0 items-center gap-1.5 truncate">{r.label}</span><span className="shrink-0 text-xs text-muted-foreground tabular-nums">{r.value}</span></span>
@@ -101,7 +101,7 @@ export function OpsDashboard({ data, range = "7d", onRangeChange, metric, onMetr
                     <ToggleGroup type="single" variant="outline" size="sm" value={metric} onValueChange={(v) => v && onMetricChange(v as "tokens" | "cost")} aria-label="Metric">
                         <ToggleGroupItem value="tokens">Tokens</ToggleGroupItem><ToggleGroupItem value="cost">Cost</ToggleGroupItem>
                     </ToggleGroup>}>
-                    <div className="home-card rounded-2xl border px-3 pb-2 pt-4">
+                    <div className="home-card rounded-xl border px-3 pb-2 pt-4">
                         {data.empty ? <div className="grid h-[232px] place-items-center text-sm text-muted-foreground">No token usage in this range.</div> : <ChartContainer config={chartConfig} className="aspect-auto h-[232px] w-full">
                             <BarChart data={series} margin={{ left: -8, right: 4, top: 4 }} barCategoryGap="22%">
                                 <CartesianGrid vertical={false} strokeDasharray="3 3" />
@@ -118,10 +118,10 @@ export function OpsDashboard({ data, range = "7d", onRangeChange, metric, onMetr
                 </Section>
 
                 <Section title="Usage limits" aside={<span className="text-xs text-muted-foreground">Active accounts</span>}>
-                    <ul className="home-card grid gap-4 rounded-2xl border px-3.5 py-3">
+                    <ul className="home-card grid gap-4 rounded-xl border px-3.5 py-3">
                         {data.windows.map((w) => (
                             <li key={w.provider} className="grid gap-2">
-                                <span className="flex items-center gap-2 text-[13px] font-medium"><ProviderIcon provider={w.provider as ProviderId} className="size-4" />{PROVIDER_LABEL[w.provider as ProviderId]}{w.note && <span className="ml-auto rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">{w.note}</span>}</span>
+                                <span className="flex items-center gap-2 text-[13px] font-medium"><ProviderIcon provider={w.provider as ProviderId} className="size-4" />{PROVIDER_LABEL[w.provider as ProviderId]}{w.note && <span className="ml-auto rounded-full bg-attention px-2 py-0.5 text-[11px] font-medium text-primary-text">{w.note}</span>}</span>
                                 {w.rows.map((r) => (
                                     <span key={r.label} className="grid grid-cols-[minmax(0,104px)_minmax(0,1fr)_auto] items-center gap-2.5 pl-6 text-xs text-muted-foreground">
                                         <span className="truncate">{r.label}</span><Meter value={r.used} provider={w.provider} tone={r.used >= 75 ? "warn" : undefined} /><span className="w-10 text-right tabular-nums" title={r.window}>{r.used}%</span>
@@ -139,7 +139,7 @@ export function OpsDashboard({ data, range = "7d", onRangeChange, metric, onMetr
                     <ul className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
                         {data.topAgents.map((a) => (
                             <li key={a.session.id} className="min-w-0">
-                                <button type="button" onClick={() => onOpenAgent?.(a.session)} className="home-card group grid w-full min-w-0 grid-cols-[32px_minmax(0,1fr)_minmax(64px,120px)_auto] items-center gap-3 rounded-2xl border px-3 py-2.5 text-left">
+                                <button type="button" onClick={() => onOpenAgent?.(a.session)} className="home-card group grid w-full min-w-0 grid-cols-[32px_minmax(0,1fr)_minmax(64px,120px)_auto] items-center gap-3 rounded-xl border px-3 py-2.5 text-left">
                                     <AgentAvatar session={a.session} size={32} />
                                     <span className="flex min-w-0 flex-col gap-0.5">
                                         <span className="truncate text-sm font-medium">{a.session.title}</span>
@@ -152,7 +152,7 @@ export function OpsDashboard({ data, range = "7d", onRangeChange, metric, onMetr
                                 </button>
                             </li>
                         ))}
-                        {data.topAgents.length === 0 && <li className="home-card rounded-2xl border px-4 py-5 text-sm text-muted-foreground">No sessions with usage in this range.</li>}
+                        {data.topAgents.length === 0 && <li className="home-card rounded-xl border px-4 py-5 text-sm text-muted-foreground">No sessions with usage in this range.</li>}
                     </ul>
                 </Section>
 
@@ -160,13 +160,13 @@ export function OpsDashboard({ data, range = "7d", onRangeChange, metric, onMetr
                     <div className="grid gap-2">
                         <div className="grid grid-cols-2 gap-2">
                             {data.ops.map((o) => (
-                                <div key={o.label} className="home-card rounded-2xl border px-3.5 py-2.5">
+                                <div key={o.label} className="home-card rounded-xl border px-3.5 py-2.5">
                                     <span className={cn("block text-lg font-semibold tabular-nums", o.tone === "bad" && "text-destructive")}>{o.value}</span>
                                     <span className="text-xs text-muted-foreground">{o.label}</span>
                                 </div>
                             ))}
                         </div>
-                        <ul className="home-card grid gap-2.5 rounded-2xl border px-3.5 py-3 text-[13px]">
+                        <ul className="home-card grid gap-2.5 rounded-xl border px-3.5 py-3 text-[13px]">
                             {data.events.map((e, i) => {
                                 const Icon = e.kind === "warn" ? IconAlertTriangle : e.kind === "bad" ? IconCircleX : IconCircleCheck;
                                 return <li key={i} className="flex items-start gap-2"><Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", e.kind === "warn" ? "text-amber-600 dark:text-amber-400" : e.kind === "bad" ? "text-destructive" : "text-emerald-600 dark:text-emerald-400")} /><span className="min-w-0 flex-1">{e.text}</span></li>;

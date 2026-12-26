@@ -1,7 +1,7 @@
 // Footer "Network" item, egress part: the live "using your connection" indicator and the popover section with the details and the
 // kill switch (docs/design/browser-user-egress.md §3.3). The relay itself is driven by BrowserEgressRelay; this only reads, stops and restarts it.
 import { useEffect, useState } from "react";
-import { IconPlugConnectedX, IconWorldUpload } from "@tabler/icons-react";
+import { IconPlugConnectedX, IconWorldUpload } from "@/components/icons";
 import { stopConnection } from "./stop-egress";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -79,7 +79,7 @@ function Details({ status, upSince }: { status: EgressStatus; upSince: number | 
                                 <span className="min-w-0 flex-1 truncate" title={h.host}>{h.host}</span>
                                 {h.denied > 0 && <span className="text-[10px] text-amber-700 dark:text-amber-300">{h.denied} blocked</span>}
                                 {h.denied > 0 && networkOf(h.host) && !policy.allowedNetworks.includes(networkOf(h.host)!) && (
-                                    <Button type="button" size="xs" variant="outline" className="h-5 px-1.5 text-[10px]" title={`Let the agent browser reach ${networkOf(h.host)} (your VPN or intranet) through this computer`} onClick={() => allow(networkOf(h.host)!)}>Allow network</Button>
+                                    <Button type="button" size="xs" variant="secondary" className="h-5 px-1.5 text-[10px]" title={`Let the agent browser reach ${networkOf(h.host)} (your VPN or intranet) through this computer`} onClick={() => allow(networkOf(h.host)!)}>Allow network</Button>
                                 )}
                                 <span className="text-muted-foreground tabular-nums">{h.count}×</span>
                                 <span className="w-14 text-right text-muted-foreground tabular-nums">{formatBytes(h.bytes)}</span>
@@ -158,7 +158,7 @@ export function EgressSection({ client, open }: { client: RuntimeClient | null; 
             ) : (
                 <div className="flex flex-col gap-1.5">
                     <p className="text-[10px] text-muted-foreground">Turned on, websites see your internet connection and location instead of Floq's, while Floq is open on this computer.</p>
-                    <Button type="button" size="sm" variant="outline" data-testid="network-egress-start" disabled={busy || !client} className="w-full gap-1.5"
+                    <Button type="button" size="sm" variant="secondary" data-testid="network-egress-start" disabled={busy || !client} className="w-full gap-1.5"
                         onClick={() => run(() => startUsingMyConnection(client!), "The agent browser now uses your connection", "Could not use your connection", <IconWorldUpload className="size-4" aria-hidden="true" />)}>
                         <IconWorldUpload size={14} aria-hidden="true" /> Use my connection
                     </Button>

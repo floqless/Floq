@@ -10,7 +10,7 @@ const approval = (id: string) => ({ kind: 'approval', id, createdAt: 'x', approv
 const decision = (id: string) => ({ kind: 'decision', id, createdAt: 'x', decision: {} }) as any;
 
 test('grouping: plugin messages are one group, everything else (approvals, decisions, plain notifications) the other; order is kept', () => {
-  const g = groupAttentionItems([approval('a'), note('m1', { id: 'waha' }), decision('d'), note('n1'), note('m2', { id: 'waha' })]);
+  const g = groupAttentionItems([approval('a'), note('m1', { id: 'chat' }), decision('d'), note('n1'), note('m2', { id: 'chat' })]);
   assert.deepEqual(g.messages.map(i => i.id), ['m1', 'm2']);
   assert.deepEqual(g.agent.map(i => i.id), ['a', 'd', 'n1']);
   assert.deepEqual(groupAttentionItems([]), { messages: [], agent: [] });
@@ -43,8 +43,8 @@ test('the shell collapses to the selected pill: insets match its rect, and both 
   assert.equal(g.insetLeft, 110);
 });
 
-test('timing: expand and collapse are mirrors with ease-out durations; the OS window shrinks only after the collapse', () => {
-  assert.ok(ISLAND_COLLAPSE_MS >= 280 && ISLAND_COLLAPSE_MS <= 340 && ISLAND_EXPAND_MS >= 280 && ISLAND_EXPAND_MS <= 360);
+test('timing: expand and collapse are mirrors on springs; the OS window shrinks only after the collapse', () => {
+  assert.ok(ISLAND_COLLAPSE_MS >= 280 && ISLAND_COLLAPSE_MS <= 340 && ISLAND_EXPAND_MS >= 340 && ISLAND_EXPAND_MS <= 440);
   assert.ok(ISLAND_LEAVE_GRACE_MS >= 150 && ISLAND_LEAVE_GRACE_MS <= 250);
   assert.ok(ISLAND_NATIVE_SHRINK_MS > ISLAND_COLLAPSE_MS, 'native shrink waits for the CSS to finish');
   assert.equal(ISLAND_MORPH_MS, ISLAND_NATIVE_SHRINK_MS);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { IconTrash } from "@tabler/icons-react";
+import { IconTrash } from "@/components/icons";
 import { DEFAULT_GRACE_MS, PendingDeletes, describeBatch, type PendingBatch, type PendingItem } from "./undo-delete";
 import type { SessionSummary } from "./runtime/types";
 

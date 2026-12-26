@@ -16,7 +16,7 @@ import {
   IconPlus,
   IconStack2,
   IconUsers,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
@@ -445,7 +445,7 @@ export default function ChannelsPage() {
         <div className="flex shrink-0 flex-col gap-2.5 border-b border-border px-3.5 py-3">
           <div className="flex items-center justify-between gap-2">
             <h1 className="text-base font-semibold tracking-tight">Channels</h1>
-            <Button type="button" size="sm" variant="outline" onClick={() => setNewOpen(true)}>
+            <Button type="button" size="sm" variant="secondary" onClick={() => setNewOpen(true)}>
               <IconPlus size={14} />
               New channel
             </Button>
@@ -498,7 +498,7 @@ export default function ChannelsPage() {
           ) : channelsError ? (
             <div role="alert" className="space-y-2 rounded-lg border border-border bg-card p-3 text-xs">
               <p className="text-destructive">{channelsError}</p>
-              <Button type="button" variant="outline" size="xs" onClick={() => void loadChannels(false)}>
+              <Button type="button" variant="secondary" size="xs" onClick={() => void loadChannels(false)}>
                 Retry
               </Button>
             </div>
@@ -667,7 +667,7 @@ export default function ChannelsPage() {
 
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="secondary"
                     size="sm"
                     disabled={updatingChannel || selectedChannel.archived}
                     aria-pressed={!!selectedChannel.paused}
@@ -678,14 +678,14 @@ export default function ChannelsPage() {
                     <span>{selectedChannel.paused ? "Resume" : "Pause"}</span>
                   </Button>
 
-                  <Button type="button" variant="outline" size="sm" onClick={() => setMembersDialogChannel(selectedChannel)}>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => setMembersDialogChannel(selectedChannel)}>
                     <IconUsers size={14} />
                     <span>Members</span>
                   </Button>
 
                   <Button
                     type="button"
-                    variant={chat.workingIds.length > 0 ? "destructive" : "outline"}
+                    variant={chat.workingIds.length > 0 ? "destructive" : "secondary"}
                     size="sm"
                     disabled={stopping || selectedChannel.archived}
                     onClick={() => void handleStop()}

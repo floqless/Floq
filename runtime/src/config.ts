@@ -1,4 +1,5 @@
 import { parseEmbeddingsMode } from "./embeddings.js";
+import { desktopOwnerConfig, type DesktopOwnerConfig } from "./desktopOwner.js";
 import { localModeConfig, type LocalModeConfig } from "./localMode.js";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -125,6 +126,8 @@ export interface Config {
   encryptionKey: Buffer;
   allowSignup: boolean;
   bootstrapAdminEmail: string | null;
+  /** FLOQ_LOCAL_OWNER_PASSWORD (the desktop's Compose project only): the owner this runtime creates by itself. */
+  desktopOwner?: DesktopOwnerConfig | null;
   githubClientId: string | null;
   allowedOrigins: string[];
   /** FLOQ_LOCAL_MODE (desktop only): no user account, see localMode.ts. Null/absent = server mode. */
@@ -289,6 +292,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     encryptionKey: parseEncryptionKey(required(env, "FLOQ_ENCRYPTION_KEY")),
     allowSignup: readBool(env.FLOQ_ALLOW_SIGNUP, false),
     bootstrapAdminEmail: adminEmail || null,
+    desktopOwner: desktopOwnerConfig(env),
     // Default: the GitHub CLI's public OAuth client id (device flow enabled). Tokens appear as "GitHub CLI" in the
     // user's authorized apps. Set GITHUB_CLIENT_ID to use your own OAuth App instead.
     githubClientId: env.GITHUB_CLIENT_ID?.trim() || "178c6fc778ccc68e1d6a",

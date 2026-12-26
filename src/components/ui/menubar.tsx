@@ -3,7 +3,7 @@
 import * as React from "react"
 import { cn } from "cn"
 import { Menubar as MenubarPrimitive } from "radix-ui"
-import { IconCheck, IconChevronRight } from "@tabler/icons-react"
+import { IconCheck, IconChevronRight } from "@/components/icons"
 
 function Menubar({
   className,

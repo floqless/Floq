@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconChevronRight, IconDownload, IconPackage, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
+import { IconChevronRight, IconDownload, IconPackage, IconRefresh, IconSearch, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { groupArtifacts } from "@/lib/artifact-groups";
@@ -9,7 +9,6 @@ import { errorMessage } from "@/lib/runtime/store";
 import type { ArtifactListing } from "@/lib/runtime/workspace-files";
 import { cn } from "@/lib/utils";
 import FileDialog from "./files-tab-file-dialog";
-import { ArtifactShare, useWhatsappLinked } from "./artifact-share";
 import { FileIcon } from "./file-icons";
 import { PanelEmpty, PanelError, RowSkeletons } from "./panel-states";
 
@@ -33,7 +32,7 @@ function relativeTime(ms: number): string {
 /**
  * Files agents saved to the project's shared Artifacts folder, grouped under one header per day (newest first).
  * Day headers always start collapsed; a search opens every day with a match and clearing it collapses them again.
- * Click opens the viewer; the icons download, and share on WhatsApp when it is linked.
+ * Click opens the viewer; the icon downloads.
  */
 export default function ArtifactsTab({ client, target, active }: { client: RuntimeClient; target: RuntimeDataTarget; active: boolean }) {
   const [listing, setListing] = useState<ArtifactListing | null>(null);
@@ -43,7 +42,6 @@ export default function ArtifactsTab({ client, target, active }: { client: Runti
   // Days the user opened while browsing, and days the user closed while searching. Neither survives a remount.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [closedInSearch, setClosedInSearch] = useState<ReadonlySet<string>>(() => new Set());
-  const whatsappLinked = useWhatsappLinked(client, active);
   const requestId = useRef(0);
   // One listing at a time: a big folder on a slow disk can take longer than REFRESH_MS, and a poll that started a new request
   // and dropped the pending answer would never show anything. The next poll waits until the current request settles.
@@ -123,7 +121,6 @@ export default function ArtifactsTab({ client, target, active }: { client: Runti
                               </span>
                             </button>
                             <Button type="button" variant="ghost" size="icon-sm" className="mr-1 shrink-0 opacity-60 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Download ${entry.name}`} title="Download" onClick={() => void downloadWorkspacePath(client, target, entry.path, "file", entry.name, "artifacts")}><IconDownload size={14} /></Button>
-                            {whatsappLinked && <ArtifactShare client={client} target={target} entry={entry} />}
                           </li>
                         ))}
                       </ul>

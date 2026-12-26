@@ -18,7 +18,7 @@ import {
   IconPlus,
   IconRefresh,
   IconTrash,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogMedia, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AppDialog, ErrorBanner } from "@/components/ui/app-dialog";
@@ -30,6 +30,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SectionToggle } from "@/components/sidebar/sidebar-section";
 import CloneDialog from "@/components/home/clone-dialog";
 import WorktreeDeleteDialog, { type WorktreeDeleteTarget } from "@/components/sidebar/worktree-delete-dialog";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
@@ -50,6 +51,7 @@ import { LoadingState } from "@/components/ui/spinner";
 import DeleteProjectDialog from "@/components/sidebar/delete-project-dialog";
 import { setFolderExpanded as cacheFolderExpanded, useFolderExpanded } from "@/lib/project-folders-cache";
 import { useProjectFoldersSync } from "@/lib/use-project-folders-sync";
+import { useProjectChat } from "@/lib/project-chat";
 
 const ProjectImageChooser = lazy(() => import("@/components/projects/project-image-chooser").then((module) => ({ default: module.ProjectImageChooser })));
 const CTX = "w-56";
@@ -69,7 +71,8 @@ function ProjectStatusSlot({ status }: { status: ProjectStatus | null }) {
 }
 
 export default function CanonicalProjectList() {
-  const { loaded, sessions, projects, projectsLoading, projectsError, retryProjects, canvasProjectId, openCanvas, client, upsertSession, deleteSession, setNewAgentOpen, selectProject, createProject, updateProject, refreshProjects, baseUrl, user, setProjectNavExpanded, activeOrganizationId } = useRuntime();
+  const { loaded, sessions, projects, projectsLoading, projectsError, retryProjects, canvasProjectId, chatProjectId, openCanvas, navigate, client, upsertSession, deleteSession, setNewAgentOpen, selectProject, createProject, updateProject, refreshProjects, baseUrl, user, setProjectNavExpanded, activeOrganizationId } = useRuntime();
+  const { view: projectView } = useProjectChat();
   const scope = projectScope(baseUrl, user?.id ?? null, activeOrganizationId);
   const folders = useProjectFolders(scope);
   useProjectFoldersSync();
@@ -118,12 +121,12 @@ export default function CanonicalProjectList() {
       let changed = false;
       for (const id of new Set([...prev.keys(), ...projectCounts.keys()])) {
         const before = prev.get(id);
-        const after = advanceMemory(before, projectCounts.get(id), id === canvasProjectId);
+        const after = advanceMemory(before, projectCounts.get(id), id === (canvasProjectId ?? chatProjectId));
         if (!before || before.wasWorking !== after.wasWorking || before.finished !== after.finished) { next.set(id, after); changed = true; }
       }
       return changed ? next : prev;
     });
-  }, [projectCounts, canvasProjectId]);
+  }, [projectCounts, canvasProjectId, chatProjectId]);
   const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
   const foldersById = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders]);
   const projectLabel = (project: RuntimeProject) => project.displayName?.trim() || project.name;
@@ -279,11 +282,13 @@ export default function CanonicalProjectList() {
     return <SidebarMenuItem key={project.id}>
       <div className="group/project">
         <ContextMenu><ContextMenuTrigger asChild><DndRow kind="project" itemId={project.id} className={cn("group/project-row canonical-project-row", ROW_OPEN)}>
-          <SidebarMenuButton asChild isActive={canvasProjectId === project.id} className="h-8 pr-8! text-[13px]"><DndButton title={`${project.cwd} · open canvas`} onClick={() => openCanvas(project.id)}>
-            <ProjectMark project={project} className="text-muted-foreground [&:is(img)]:bg-sidebar-accent/40 [&:is(img)]:ring-1 [&:is(img)]:ring-sidebar-border/70" /><span className="min-w-0 flex-1 truncate">{project.displayName?.trim() || project.name}</span>
+          <SidebarMenuButton asChild isActive={(canvasProjectId ?? chatProjectId) === project.id} className="h-8 pr-2! text-[13px]"><DndButton title={project.cwd} onClick={() => { if (projectView === "chat") { selectProject(project.id); navigate("chat", project.id); } else openCanvas(project.id); }}>
+            <ProjectMark project={project} className="text-muted-foreground [&:is(img)]:bg-sidebar-accent/40 [&:is(img)]:ring-1 [&:is(img)]:ring-sidebar-border/70" /><span className="mr-12 min-w-0 flex-1 truncate md:mr-0 md:group-hover/project-row:mr-12 md:group-focus-within/project-row:mr-12 md:group-has-aria-expanded/project-row:mr-12">{project.displayName?.trim() || project.name}</span>
             <ProjectStatusSlot status={projectStatus(projectCounts.get(project.id), projectMemory.get(project.id))} />
           </DndButton></SidebarMenuButton>
-          <DropdownMenu><DropdownMenuTrigger asChild><RowAction slot="chevron" reveal="md:group-hover/project-row:opacity-100 md:group-focus-within/project-row:opacity-100" aria-label={`Actions for ${project.displayName || project.name}`}><IconDots stroke={1.5} /></RowAction></DropdownMenuTrigger>
+          {/* The status keeps the right edge; the actions show to the left of it. */}
+          <RowAction slot="third" reveal="md:group-hover/project-row:opacity-100 md:group-focus-within/project-row:opacity-100" aria-label={`New agent in ${project.displayName || project.name}`} title="New agent" onClick={(event) => { event.stopPropagation(); selectProject(project.id); setNewAgentOpen(true); }}><IconPlus stroke={1.5} /></RowAction>
+          <DropdownMenu><DropdownMenuTrigger asChild><RowAction slot="second" reveal="md:group-hover/project-row:opacity-100 md:group-focus-within/project-row:opacity-100" aria-label={`Actions for ${project.displayName || project.name}`}><IconDots stroke={1.5} /></RowAction></DropdownMenuTrigger>
             <DropdownMenuContent side="right" align="start" className={MENU}>
               <DropdownMenuItem onClick={() => openProjectEdit(project)}><IconPencil />Project settings</DropdownMenuItem>
               <DropdownMenuItem onClick={() => { selectProject(project.id); setNewAgentOpen(true); }}><IconPlus />New agent here</DropdownMenuItem>
@@ -378,14 +383,7 @@ export default function CanonicalProjectList() {
       <div className="mb-1 flex h-7 items-center justify-between gap-2">
       <h2 className="min-w-0">
         <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            aria-expanded={projectsSectionOpen}
-            className="inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-          >
-            <span>Projects</span>
-            <IconChevronRight aria-hidden stroke={1.5} className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", projectsSectionOpen && "rotate-90")} />
-          </button>
+          <SectionToggle label="Projects" open={projectsSectionOpen} count={projects.length} />
         </CollapsibleTrigger>
       </h2>
       <div className="flex items-center gap-0.5 pr-1">
@@ -425,14 +423,14 @@ export default function CanonicalProjectList() {
 
     <CloneDialog open={repoOpen} onOpenChange={setRepoOpen} onClone={async (repo) => { const project = await createProject({ gitUrl: repo.url, name: repo.label }); placeNewProject(project); await refreshProjects(); }} />
     <AppDialog open={newProject} onOpenChange={(open) => { if (!newProjectBusy) setNewProject(open); }} icon={<IconBoxMultiple />} title="New project" description={createTarget ? `It will be created inside “${foldersById.get(createTarget)?.name ?? "the folder"}”.` : "An empty project you can add agents to."}
-      footer={<><Button variant="outline" disabled={newProjectBusy} onClick={() => setNewProject(false)}>Cancel</Button><Button type="submit" form="new-project-form" disabled={newProjectBusy || !newProjectName.trim()}>{newProjectBusy ? "Creating…" : "Create project"}</Button></>}>
+      footer={<><Button variant="secondary" disabled={newProjectBusy} onClick={() => setNewProject(false)}>Cancel</Button><Button type="submit" form="new-project-form" disabled={newProjectBusy || !newProjectName.trim()}>{newProjectBusy ? "Creating…" : "Create project"}</Button></>}>
       <form id="new-project-form" noValidate onSubmit={(event) => { event.preventDefault(); void submitNewProject(); }} className="flex flex-col gap-3">
         <div className="flex flex-col gap-2"><Label htmlFor="new-project-name">Project name</Label><Input id="new-project-name" autoFocus maxLength={60} value={newProjectName} placeholder="My project" onChange={(event) => { setNewProjectName(event.target.value); setNewProjectError(null); }} /></div>
         {newProjectError && <ErrorBanner>{newProjectError}</ErrorBanner>}
         <button type="button" className="self-start text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={() => { setNewProject(false); startImportRepo(createTarget); }}>Import a Git repository instead</button>
       </form>
     </AppDialog>
-    <AppDialog size="lg" open={edit !== null} onOpenChange={(open) => !open && setEdit(null)} icon={<IconPencil />} title="Project settings" description="These details are shared with your other Floq sessions. Pick an icon or image for the sidebar, picker and canvas." footer={<><Button variant="outline" disabled={saving || imageValidating} onClick={() => setEdit(null)}>Cancel</Button><Button type="submit" form="canonical-project-edit" disabled={saving || imageValidating}>{imageValidating ? "Preparing image…" : saving ? "Saving…" : "Save"}</Button></>}>
+    <AppDialog size="lg" open={edit !== null} onOpenChange={(open) => !open && setEdit(null)} icon={<IconPencil />} title="Project settings" description="These details are shared with your other Floq sessions. Pick an icon or image for the sidebar, picker and canvas." footer={<><Button variant="secondary" disabled={saving || imageValidating} onClick={() => setEdit(null)}>Cancel</Button><Button type="submit" form="canonical-project-edit" disabled={saving || imageValidating}>{imageValidating ? "Preparing image…" : saving ? "Saving…" : "Save"}</Button></>}>
       <form id="canonical-project-edit" noValidate onSubmit={(event) => void saveEdit(event)} className="flex flex-col gap-3">
         <div className="flex flex-col gap-2"><Label htmlFor="canonical-project-name">Project name</Label><Input id="canonical-project-name" autoFocus maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setEditError(null); }} /></div>
         {edit?.kind === "project" && <>
@@ -445,7 +443,7 @@ export default function CanonicalProjectList() {
       </form>
     </AppDialog>
 
-    <AppDialog size="sm" open={renaming !== null} onOpenChange={(open) => { if (!open && !renameSaving) { setRenaming(null); setRenameError(null); } }} icon={renaming ? <AgentAvatar session={renaming} size={20} /> : <IconPencil />} title="Rename conversation" description="The agent ID and terminal session stay the same." footer={<><Button variant="outline" disabled={renameSaving} onClick={() => setRenaming(null)}>Cancel</Button><Button type="submit" form="rename-agent-form" disabled={renameSaving}>{renameSaving ? "Saving…" : "Save title"}</Button></>}>
+    <AppDialog size="sm" open={renaming !== null} onOpenChange={(open) => { if (!open && !renameSaving) { setRenaming(null); setRenameError(null); } }} icon={renaming ? <AgentAvatar session={renaming} size={20} /> : <IconPencil />} title="Rename conversation" description="The agent ID and terminal session stay the same." footer={<><Button variant="secondary" disabled={renameSaving} onClick={() => setRenaming(null)}>Cancel</Button><Button type="submit" form="rename-agent-form" disabled={renameSaving}>{renameSaving ? "Saving…" : "Save title"}</Button></>}>
       <form id="rename-agent-form" noValidate onSubmit={(event) => void saveRename(event)} className="flex flex-col gap-3">
         <div className="flex flex-col gap-2"><Label htmlFor="rename-agent-title">Conversation title</Label><Input id="rename-agent-title" autoFocus maxLength={120} value={renameTitle} onChange={(event) => { setRenameTitle(event.target.value); setRenameError(null); }} /></div>
         {renameError && <ErrorBanner>{renameError}</ErrorBanner>}

@@ -1,0 +1,60 @@
+import { useMemo, type MouseEvent, type ReactNode } from "react";
+import { IconArrowLeft } from "@/components/icons";
+import { cn } from "cn";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/sonner";
+import { PageTitle } from "@/components/window/page-title";
+import { markdownToHtml } from "@/lib/markdown-lite";
+import { openExternal } from "@/lib/open-external";
+import { clockTime, fullDate } from "./format";
+import "./inbox.css";
+
+function openLink(event: MouseEvent<HTMLDivElement>) {
+  const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+  if (!link) return;
+  event.preventDefault();
+  openExternal((link as HTMLAnchorElement).href).catch(() => toast.error("Could not open the link in your browser"));
+}
+
+/** Agent text. markdownToHtml escapes all input and only emits a fixed set of tags. */
+export function MessageText({ text, className }: { text: string; className?: string }) {
+  const html = useMemo(() => markdownToHtml(text, { breaks: true }), [text]);
+  return <div className={cn("chat-text", className)} onClick={openLink} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/** Title of what is open, in the title bar. While only one pane fits, the way back to the list is a row in the pane. */
+export function PaneTitle({ avatar, title, detail, onBack, children }: { avatar: ReactNode; title: string; detail?: string; onBack?: () => void; children?: ReactNode }) {
+  return (
+    <>
+      <PageTitle icon={avatar} title={title} detail={detail}>{children}</PageTitle>
+      {onBack && <div className="shrink-0 px-3 pt-2 @3xl/inbox:hidden"><Button type="button" variant="ghost" size="sm" onClick={onBack}><IconArrowLeft aria-hidden="true" />Inbox</Button></div>}
+    </>
+  );
+}
+
+export function DaySeparator({ label }: { label: string }) {
+  return <p className="pb-4 text-center text-xs text-muted-foreground">{label}</p>;
+}
+
+/** Column of the conversation and its field. */
+export const COLUMN = "mx-auto w-full max-w-[700px] px-6";
+/** Outline of a card inside a conversation. */
+export const CARD = "rounded-xl border border-border bg-card";
+
+/** One notice of a thread: who, when, and what. */
+export function Entry({ avatar, name, at, children }: { avatar: ReactNode; name: string; at: string; children: ReactNode }) {
+  return (
+    <article className="mt-5.5 flex items-start gap-3 first:mt-0">
+      <div className="w-8 shrink-0" aria-hidden="true">{avatar}</div>
+      <div className="min-w-0 flex-1">
+        <p className="mb-0.5 flex items-baseline gap-2"><span className="min-w-0 truncate text-[13px] font-semibold">{name}</span><time dateTime={at} title={fullDate(at)} className="shrink-0 text-xs text-muted-foreground tabular-nums">{clockTime(at)}</time></p>
+        {children}
+      </div>
+    </article>
+  );
+}
+
+export function Pill({ quiet = false, children }: { quiet?: boolean; children: ReactNode }) {
+  return <Badge variant={quiet ? "outline" : "secondary"} className="shrink-0">{children}</Badge>;
+}

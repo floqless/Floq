@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { IconArrowDown, IconArrowUp, IconGripVertical, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconGripVertical, IconRefresh, IconTrash } from "@/components/icons";
 import { formatDistanceToNowStrict } from "date-fns";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -89,8 +89,8 @@ export function ProviderAccountsList({
 
     return (
         <section className="flex flex-col gap-2" aria-label={`${providerLabel} ${sectionTitle.toLowerCase()}`}>
-            <div className="flex items-center justify-between gap-2 px-1">
-                <h2 className="text-sm font-medium text-muted-foreground">{sectionTitle}</h2>
+            <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">{sectionTitle}</h3>
                 {accounts.length > 0 && (
                     <Button
                         type="button"
@@ -124,7 +124,7 @@ export function ProviderAccountsList({
                             <Button
                                 type="button"
                                 size="sm"
-                                variant="outline"
+                                variant="secondary"
                                 disabled={!statusReady || busyKey !== null}
                                 onClick={onAddAccount}
                             >
@@ -293,7 +293,7 @@ export function ProviderAccountsList({
                                                 {account.canSetActive && onSetActive && (
                                                     <Button
                                                         type="button"
-                                                        variant="outline"
+                                                        variant="secondary"
                                                         size="xs"
                                                         aria-label={`Set ${account.label} active`}
                                                         disabled={busyKey !== null}
@@ -306,7 +306,7 @@ export function ProviderAccountsList({
                                                 {installed && (
                                                     <Button
                                                         type="button"
-                                                        variant={account.state === "disconnected" ? "outline" : "ghost"}
+                                                        variant={account.state === "disconnected" ? "secondary" : "ghost"}
                                                         size="xs"
                                                         aria-label={`Re-login ${account.label}`}
                                                         disabled={busyKey !== null}
@@ -410,7 +410,7 @@ export function ProviderAccountsList({
                         <Button
                             type="button"
                             size="sm"
-                            variant="outline"
+                            variant="secondary"
                             disabled={!statusReady || busyKey !== null}
                             onClick={onAddAccount}
                         >
@@ -427,7 +427,7 @@ export function ProviderAccountsList({
                         <Button
                             type="button"
                             size="sm"
-                            variant="outline"
+                            variant="secondary"
                             disabled={!statusReady || busyKey !== null}
                             onClick={onAddAccount}
                         >

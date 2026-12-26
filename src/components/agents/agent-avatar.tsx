@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { ProviderIcon } from "@/components/agents/provider";
 import { useAvatarPreference } from "@/lib/avatar-preference";
+import { useAvatarSeed } from "@/lib/bots-store";
 import { robotAvatarSvg } from "@/lib/robot-avatar";
 import { cn } from "cn";
 import type { ProviderId } from "@/lib/runtime/types";
@@ -15,12 +16,13 @@ function surfaceColor(el: HTMLElement | null): string | null {
 }
 
 /**
- * Agent identity: a seeded Floq blob with eyes (from the session UUID) and the provider as a small badge
+ * Agent identity: a seeded Floq blob with eyes (its bot's, or one from the session UUID) and the provider as a small badge
  * tucked fully inside the bottom-right corner, ringed in the surrounding surface colour so it never smudges
  * the eyes. Settings > Appearance > Robot avatars off shows the provider logo alone.
  */
-export function AgentAvatar({ session, size = 20, className, badge: showBadge = true }: { session: { id: string; provider: ProviderId }; size?: number; className?: string; /** false where the provider logo already sits next to the avatar */ badge?: boolean }) {
+export function AgentAvatar({ session, seed, size = 20, className, badge: showBadge = true }: { session: { id: string; provider: ProviderId; botId?: string | null }; /** Shows this face instead of looking it up. */ seed?: string; size?: number; className?: string; /** false where the provider logo already sits next to the avatar */ badge?: boolean }) {
     const [pref] = useAvatarPreference();
+    const ownSeed = useAvatarSeed(session);
     const ref = useRef<HTMLSpanElement>(null);
     useLayoutEffect(() => {
         const color = surfaceColor(ref.current);
@@ -31,7 +33,7 @@ export function AgentAvatar({ session, size = 20, className, badge: showBadge = 
     const ring = size >= 32 ? 2 : size >= 20 ? 1.5 : 1;
     return (
         <span ref={ref} data-agent-avatar={session.id} className={cn("relative inline-block shrink-0", className)} style={{ width: size, height: size }}>
-            <span className="block size-full" dangerouslySetInnerHTML={{ __html: robotAvatarSvg(session.id, size >= 24) }} />
+            <span className="block size-full" dangerouslySetInnerHTML={{ __html: robotAvatarSvg(seed ?? ownSeed, size >= 24) }} />
             {showBadge && <span data-avatar-badge="" className="absolute right-0 bottom-0 grid place-items-center rounded-full bg-[var(--avatar-ring,var(--card))]"
                 style={{ width: badge, height: badge, padding: ring }}>
                 <ProviderIcon provider={session.provider} className="size-full" />

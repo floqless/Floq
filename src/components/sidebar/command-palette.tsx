@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import {
-    IconBrandGithub, IconBuilding, IconCreditCard, IconDeviceDesktop, IconFolder, IconHome,
-    IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlugConnected, IconPlus, IconRefresh, IconRobot, IconServer, IconSettings, IconShieldLock, IconShieldPlus, IconSparkles, IconTerminal2, IconUser, IconUsers,
+    IconBrandGithub, IconBuilding, IconCreditCard, IconDeviceDesktop, IconFolder, IconHome, IconInbox,
+    IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlus, IconRefresh, IconRobot, IconRoute, IconServer, IconSettings, IconShieldLock, IconShieldPlus, IconSparkles, IconTerminal2, IconUser, IconUsers,
     IconWorldWww, IconX,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { useIsAdmin } from "@/components/settings/use-admin";
 import { searchSettings, type SettingsEntry } from "@/lib/settings-index";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,11 @@ import {
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { projectLabel } from "@/lib/runtime/projects";
 import { isLocalMode } from "@/lib/local-mode";
+import { isLocalOwner } from "@/lib/local-runtime";
+import { NEW_BOT } from "@/lib/bots";
+import { useBots } from "@/lib/bots-store";
+import { BotAvatar } from "@/components/bots/bot-avatar";
+import { hasModelRouting } from "@/lib/model-routing";
 import { useRuntime } from "@/lib/runtime/store";
 import { openNewStandingApproval, useStandingApprovalsState } from "@/lib/standing-approvals-store";
 import { usePlugins } from "@/plugins/host";
@@ -28,15 +33,17 @@ import { resolvePluginIcon } from "@/plugins/icons";
 
 const SECTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
     account: IconUser, organization: IconBuilding, accounts: IconCreditCard, appearance: IconPalette, terminal: IconTerminal2, voice: IconMicrophone,
-    integrations: IconPlugConnected, agui: IconKey, plugins: IconPlug, agents: IconRobot, permissions: IconShieldLock, browser: IconWorldWww, git: IconBrandGithub, desktop: IconDeviceDesktop, runtime: IconServer,
+    "model-routing": IconRoute, agui: IconKey, plugins: IconPlug, agents: IconRobot, permissions: IconShieldLock, browser: IconWorldWww, git: IconBrandGithub, desktop: IconDeviceDesktop, runtime: IconServer,
     about: IconRefresh, users: IconUsers,
 };
 
 /** Ctrl/Cmd+K palette to jump to views, sessions and settings. */
 export default function CommandPalette() {
-    const { info, sessions, projects, searchOpen, setSearchOpen, navigate, openCanvas, openSession, openSettings, setNewAgentOpen } =
+    const { info, user, sessions, projects, searchOpen, setSearchOpen, navigate, openCanvas, openSession, openSettings, setNewAgentOpen } =
         useRuntime();
     const localMode = isLocalMode(info?.server.capabilities);
+    const localOwner = isLocalOwner(user);
+    const modelRouting = hasModelRouting(info?.server.capabilities);
     const [query, setQuery] = useState("");
     const inputRef = useRef<HTMLInputElement>(null);
 
@@ -45,20 +52,21 @@ export default function CommandPalette() {
     const isAdmin = useIsAdmin();
     const settingsHits = useMemo(
         // Permissions is a page: "Go to" has it, and its rows are found here.
-        () => searchSettings(query, { admin: isAdmin, desktopWindows: isTauri() && /Windows/i.test(navigator.userAgent), localMode }).filter((entry) => entry.id || entry.section !== "permissions"),
-        [query, isAdmin, localMode],
+        () => searchSettings(query, { admin: isAdmin, desktopWindows: isTauri() && /Windows/i.test(navigator.userAgent), localMode, localOwner, modelRouting }).filter((entry) => entry.id || entry.section !== "permissions"),
+        [query, isAdmin, localMode, localOwner, modelRouting],
     );
     const openSetting = (entry: SettingsEntry) => run(() => openSettings(entry.id ?? entry.section));
 
     const pluginViews = usePlugins().views;
-    const inboxView = pluginViews.find((item) => item.label === "Inbox");
     const { supported: standingSupported } = useStandingApprovalsState();
     const pluginItem = (item: (typeof pluginViews)[number]) => {
         const id = `${item.pluginId}/${item.viewId}`, Icon = resolvePluginIcon(item.icon);
         return <CommandItem key={id} value={`${item.label} ${id}`} data-plugin-result={id} onSelect={run(() => navigate("plugin", id))}><Icon />{item.label}</CommandItem>;
     };
 
+    const { bots, supported: botsSupported } = useBots();
     const agents = sessions.filter((s) => s.provider !== "shell");
+    const botOf = (id?: string | null) => bots.find((b) => b.id === id)?.name;
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
@@ -101,16 +109,22 @@ export default function CommandPalette() {
                     <CommandEmpty>No results found.</CommandEmpty>
                     <CommandGroup heading="Go to">
                         <CommandItem onSelect={run(() => setNewAgentOpen(true))}><IconPlus />New agent</CommandItem>
-                        {inboxView && pluginItem(inboxView)}
+                        {botsSupported && <CommandItem onSelect={run(() => navigate("bot", NEW_BOT))}><IconPlus />New bot</CommandItem>}
+                        <CommandItem keywords={["messages", "questions", "updates"]} onSelect={run(() => navigate("inbox"))}><IconInbox />Inbox</CommandItem>
                         <CommandItem onSelect={run(() => navigate("home"))}><IconHome />Home</CommandItem>
                         <CommandItem keywords={["approvals", "requests", "auto-approve"]} onSelect={run(() => navigate("permissions"))}><IconShieldLock />Permissions</CommandItem>
                         <CommandItem onSelect={run(() => navigate("skills"))}><IconSparkles />Skills &amp; MCP</CommandItem>
                         <CommandItem keywords={["vault"]} onSelect={run(() => navigate("secrets"))}><IconLock />Secrets</CommandItem>
                         <CommandItem onSelect={run(() => navigate("terminal"))}><IconTerminal2 />Terminal</CommandItem>
-                        {pluginViews.filter((item) => item !== inboxView).map(pluginItem)}
+                        {pluginViews.map(pluginItem)}
                         {standingSupported !== false && <CommandItem onSelect={run(() => openNewStandingApproval())}><IconShieldPlus />New standing approval</CommandItem>}
                         <CommandItem onSelect={run(() => openSettings())}><IconSettings />Settings</CommandItem>
                     </CommandGroup>
+                    {bots.length > 0 && <CommandGroup heading="Bots">
+                        {bots.map((bot) => <CommandItem key={bot.id} value={`bot ${bot.name} ${bot.job} ${bot.id}`} onSelect={run(() => navigate("bot", bot.id))}>
+                            <BotAvatar bot={bot} size={20} badge={false} /><span className="min-w-0 flex-1 truncate">{bot.name}</span><CommandShortcut className="max-w-[50%] truncate">{bot.job}</CommandShortcut>
+                        </CommandItem>)}
+                    </CommandGroup>}
                     {settingsHits.length > 0 && <CommandGroup heading="Settings">
                         {settingsHits.map((entry) => {
                             const Icon = SECTION_ICONS[entry.section] ?? IconSettings;
@@ -130,12 +144,12 @@ export default function CommandPalette() {
                             {agents.map((session) => (
                                 <CommandItem
                                     key={session.id}
-                                    value={`${session.title} ${projectLabel(session.cwd)} ${session.id}`}
+                                    value={`${session.title} ${botOf(session.botId) ?? ""} ${projectLabel(session.cwd)} ${session.id}`}
                                     onSelect={run(() => openSession(session))}
                                     className="min-w-0"
                                 >
                                     <AgentAvatar session={session} size={20} />
-                                    <span className="min-w-0 flex-1 truncate" title={session.title}>{session.title}</span>
+                                    <span className="min-w-0 flex-1 truncate" title={session.title}>{botOf(session.botId) && botOf(session.botId) !== session.title && <span className="text-muted-foreground">{botOf(session.botId)}: </span>}{session.title}</span>
                                     <CommandShortcut className="max-w-[40%] truncate" title={projectLabel(session.cwd)}>{projectLabel(session.cwd)}</CommandShortcut>
                                 </CommandItem>
                             ))}

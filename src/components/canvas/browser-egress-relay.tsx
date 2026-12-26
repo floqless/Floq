@@ -3,7 +3,7 @@
 // (docs/design/browser-user-egress.md §3.3). The live indicator and details stay in the footer's Network item (network-egress.tsx).
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { IconWorld } from "@tabler/icons-react";
+import { IconWorld } from "@/components/icons";
 import { toast } from "sonner";
 import { stopConnection } from "@/components/window/stop-egress";
 import { errorMessage, useClient } from "@/lib/runtime/store";

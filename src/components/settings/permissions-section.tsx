@@ -29,7 +29,7 @@ export default function PermissionsSection({ settings }: { settings: UserSetting
             </SettingsGroup>
             <SettingsGroup>
                 <SettingRow label="Change permissions" description="Closes Settings and opens the page.">
-                    <Button type="button" size="sm" variant="outline" onClick={() => { setSettingsOpen(false); navigate("permissions"); }}>Open Permissions</Button>
+                    <Button type="button" size="sm" variant="secondary" onClick={() => { setSettingsOpen(false); navigate("permissions"); }}>Open Permissions</Button>
                 </SettingRow>
             </SettingsGroup>
         </SettingsPage>

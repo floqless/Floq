@@ -114,7 +114,9 @@ fn host() -> Result<WslHost<SystemWslExecutor>, LocalHostError> {
             }
         })?;
     let executor = SystemWslExecutor::new(secrets).map_err(LocalHostError::from)?;
+    // Set by build-windows.yml from the archives it built; empty when that build has no runtime image.
     let base_id = option_env!("FLOQ_WSL_BASE_ID")
+        .filter(|id| !id.is_empty())
         .unwrap_or("pending")
         .to_owned();
     let data_sha256 = option_env!("FLOQ_WSL_DATA_SHA256").unwrap_or("").to_owned();
@@ -293,6 +295,60 @@ pub async fn local_session(
     }
 }
 
+/// Asks the person at this computer to confirm: Windows Hello, or a system question where Hello is unavailable.
+#[cfg(windows)]
+pub(super) async fn confirm_user(window: &WebviewWindow) -> Result<(), LocalHostError> {
+    let failed = |message: String| LocalHostError {
+        code: "failed",
+        message,
+    };
+    let hwnd = window.hwnd().map_err(|e| failed(e.to_string()))?.0 as isize;
+    let remote = is_remote_session();
+    let hello = request_windows_hello(hwnd)
+        .await
+        .unwrap_or(ConsentResult::Unavailable);
+    let fallback = if remote || hello == ConsentResult::Unavailable {
+        native_consent_fallback(window.hwnd().map_err(|e| failed(e.to_string()))?)
+    } else {
+        false
+    };
+    resolve_consent(hello, remote, fallback).map_err(|error| match error {
+        ConsentError::Cancelled => LocalHostError {
+            code: "cancelled",
+            message: String::new(),
+        },
+        ConsentError::Failed => failed("Windows Hello could not verify you".into()),
+    })
+}
+
+#[cfg(not(windows))]
+pub(super) async fn confirm_user(window: &WebviewWindow) -> Result<(), LocalHostError> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window
+        .app_handle()
+        .dialog()
+        .message("Unlock the secrets in your Floq vault?")
+        .title("Floq vault")
+        .parent(window)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Unlock".into(),
+            "Cancel".into(),
+        ))
+        .show(move |confirmed| {
+            let _ = tx.send(confirmed);
+        });
+    if rx.await.unwrap_or(false) {
+        Ok(())
+    } else {
+        Err(LocalHostError {
+            code: "cancelled",
+            message: String::new(),
+        })
+    }
+}
+
 #[tauri::command]
 pub async fn local_vault_proof(
     window: WebviewWindow,
@@ -313,41 +369,7 @@ pub async fn local_vault_proof(
         })?;
     #[cfg(windows)]
     {
-        let hwnd = window
-            .hwnd()
-            .map_err(|e| LocalHostError {
-                code: "failed",
-                message: e.to_string(),
-            })?
-            .0 as isize;
-        let remote = is_remote_session();
-        let hello = request_windows_hello(hwnd)
-            .await
-            .unwrap_or(ConsentResult::Unavailable);
-        let fallback = if remote || hello == ConsentResult::Unavailable {
-            let hwnd = window.hwnd().map_err(|e| LocalHostError {
-                code: "failed",
-                message: e.to_string(),
-            })?;
-            native_consent_fallback(hwnd)
-        } else {
-            false
-        };
-        match resolve_consent(hello, remote, fallback) {
-            Ok(()) => {}
-            Err(ConsentError::Cancelled) => {
-                return Err(LocalHostError {
-                    code: "cancelled",
-                    message: String::new(),
-                });
-            }
-            Err(ConsentError::Failed) => {
-                return Err(LocalHostError {
-                    code: "failed",
-                    message: "Windows Hello could not verify you".into(),
-                });
-            }
-        }
+        confirm_user(&window).await?;
         let host = host()?;
         let (nonce, proof) = host
             .vault_proof(&session_id)

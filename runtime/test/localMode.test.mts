@@ -333,7 +333,7 @@ test("an agent token never unlocks the vault", async () => {
 
 test("the working-agent count is read with the app's token only", async () => {
   const { token } = await signIn();
-  assert.deepEqual((await call("GET", "/v1/working-agents", { headers: bearer(token) })).json, { working: "unknown" });
+  assert.deepEqual((await call("GET", "/v1/working-agents", { headers: bearer(token) })).json, { working: "unknown", clients: 0 });
   assert.equal((await call("GET", "/v1/working-agents", { headers: bearer("agent-token") })).status, 401);
   // The interrupted-turn query, on the real schema.
   assert.equal((await pool.query("SELECT 1 FROM agent_sessions WHERE user_id = $1 AND resume_on_boot = TRUE AND interrupted_turn = TRUE AND state = 'sleeping' LIMIT 1", [LOCAL_OWNER.id])).rows.length, 0);

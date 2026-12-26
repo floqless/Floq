@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { IconAlertTriangle, IconInbox, IconKey, IconPlugOff, IconSettings } from "@tabler/icons-react";
+import { IconAlertTriangle, IconInbox, IconKey, IconPlugOff, IconSettings } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { LoadingState } from "@/components/ui/spinner";
@@ -53,10 +53,10 @@ export function PluginState({ state, title, description, onRetry, missingSecrets
         </ul>
       )}
       <EmptyContent className="flex-row flex-wrap justify-center gap-2">
-        {state === "error" && onRetry && <Button variant="outline" size="sm" onClick={onRetry}>Retry</Button>}
+        {state === "error" && onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>Retry</Button>}
         {state === "not-configured" && missingSecrets.length > 0 && <Button size="sm" onClick={openSettings}><IconKey /> Open plugin settings</Button>}
-        {state === "disabled" && <Button variant="outline" size="sm" onClick={openSettings}><IconSettings /> Plugin settings</Button>}
-        {state === "not-configured" && missingSecrets.length === 0 && <Button variant="outline" size="sm" onClick={openSettings}><IconSettings /> Plugin settings</Button>}
+        {state === "disabled" && <Button variant="secondary" size="sm" onClick={openSettings}><IconSettings /> Plugin settings</Button>}
+        {state === "not-configured" && missingSecrets.length === 0 && <Button variant="secondary" size="sm" onClick={openSettings}><IconSettings /> Plugin settings</Button>}
         {children}
       </EmptyContent>
     </Empty>

@@ -20,7 +20,7 @@ const client = {
   notificationAction: (id: string, actionId: string, input?: string) => {
     w.__client.push({ name: "notificationAction", args: [id, actionId, input] });
     // The spec decides when the runtime answers, so the "busy" snapshot can be observed.
-    return new Promise((resolve, reject) => { w.__release = () => (q.get("fail") ? reject(new Error("WhatsApp is not connected.")) : resolve({ ok: true })); });
+    return new Promise((resolve, reject) => { w.__release = () => (q.get("fail") ? reject(new Error("ChatDemo is not connected.")) : resolve({ ok: true })); });
   },
 };
 const runtime = {

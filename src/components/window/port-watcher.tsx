@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { IconAppWindow, IconPlugConnected } from "@tabler/icons-react";
+import { IconAppWindow, IconPlugConnected } from "@/components/icons";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import type { SessionDebugLink } from "@/lib/runtime/types";
 import { errorMessage } from "@/lib/runtime/store";

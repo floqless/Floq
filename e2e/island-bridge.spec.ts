@@ -4,7 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 // (run the plugin's action through the runtime, open the plugin view at the chat, hold or dismiss). Tauri is mocked.
 const message = (id: string, over: Record<string, unknown> = {}) => ({ id, userId: 'u', projectId: null, sessionId: null, sessionName: null, level: 'info', category: 'message', title: 'Marina Duarte',
   body: 'Can you send me the quote today?', action: null, createdAt: new Date().toISOString(), readAt: null,
-  plugin: { id: 'waha', name: 'WhatsApp', icon: null, kind: 'message', subtitle: 'Shop', avatar: null, tag: 'shop:1', actions: [{ id: 'reply', label: 'Reply', input: { placeholder: 'Message' } }, { id: 'read', label: 'Mark read' }],
+  plugin: { id: 'chat', name: 'ChatDemo', icon: null, kind: 'message', subtitle: 'Shop', avatar: null, tag: 'shop:1', actions: [{ id: 'reply', label: 'Reply', input: { placeholder: 'Message' } }, { id: 'read', label: 'Mark read' }],
     target: { view: 'inbox', params: { chat: '5511900000001@c.us', session: 'shop' } } }, ...over });
 
 async function boot(page: Page, query = '') {
@@ -83,7 +83,7 @@ test('a failed action keeps the notification and publishes the error', async ({ 
   await intent(page, { type: 'notification-action', id: 'm1', actionId: 'reply', input: 'On my way' });
   await expect.poll(async () => (await last(page)).busy).toEqual(['m1']);
   await page.evaluate(() => (window as any).__release());
-  await expect.poll(async () => (await last(page)).error).toBe('WhatsApp is not connected.');
+  await expect.poll(async () => (await last(page)).error).toBe('ChatDemo is not connected.');
   expect(await items(page)).toEqual(['m1']);
   expect((await client(page)).some(c => c.name === 'markRead')).toBe(false);
 });
@@ -95,7 +95,7 @@ test('open intent goes to the plugin view; a message leaves on its own after 12 
   await frame(page, message('m2', { title: 'Caio Prado' }));
   await expect.poll(async () => (await items(page)).sort()).toEqual(['m1', 'm2']);
   await intent(page, { type: 'notification', id: 'm1', action: 'open' });
-  await expect.poll(() => page.evaluate(() => (window as any).__nav)).toEqual([['plugin', 'waha/inbox']]);
+  await expect.poll(() => page.evaluate(() => (window as any).__nav)).toEqual([['plugin', 'chat/inbox']]);
   await expect.poll(() => items(page)).toEqual(['m2']);
   // held (the reply field has focus): still there after the 12 s a message normally stays
   await intent(page, { type: 'notification', id: 'm2', action: 'hold' });

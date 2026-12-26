@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
     IconBrandGithub,
     IconBuilding,
@@ -8,7 +8,7 @@ import {
     IconTerminal2,
     IconKey,
     IconPlug,
-    IconPlugConnected,
+    IconRoute,
     IconCreditCard,
     IconPalette,
     IconRobot,
@@ -17,9 +17,13 @@ import {
     IconUser,
     IconUsers,
     IconMicrophone,
-} from "@tabler/icons-react";
+    IconSettings,
+    IconX,
+    type Icon,
+} from "@/components/icons";
 import { toast } from "sonner";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog } from "radix-ui";
+import { PageTitle } from "@/components/window/page-title";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -40,7 +44,7 @@ import GitSection from "./git-section";
 import RuntimeSection from "./runtime-section";
 import UsersSection from "./users-section";
 import PluginsSection from "./plugins-section";
-import IntegrationsSection from "./integrations-section";
+import ModelRoutingSection from "./model-routing-section";
 import AgUiSection from "./ag-ui-section";
 import DesktopSection from "./desktop-section";
 import VoiceSection from "./voice-section";
@@ -49,10 +53,13 @@ import { useIsAdmin } from "./use-admin";
 import { useSettingFocus } from "./use-setting-focus";
 import { searchSettings, type SettingsEntry } from "@/lib/settings-index";
 import { isLocalMode, LOCAL_MODE_HIDDEN_SECTIONS } from "@/lib/local-mode";
+import { isLocalOwner } from "@/lib/local-runtime";
+import { hasModelRouting } from "@/lib/model-routing";
 import { missingSectionNote, PERMISSIONS_SUMMARY } from "@/lib/settings-routes";
 import { useSettingsChange } from "./use-settings-patch";
+import "./settings.css";
 
-type Item = { id: string; label: string; icon: ComponentType<{ className?: string }> };
+type Item = { id: string; label: string; icon: Icon };
 
 const USERS: Item = { id: "users", label: "Users", icon: IconUsers };
 
@@ -70,6 +77,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
             { id: "agents", label: "Agents", icon: IconRobot },
             { id: PERMISSIONS_SUMMARY, label: "Permissions", icon: IconShieldLock },
             { id: "accounts", label: "Providers", icon: IconCreditCard },
+            { id: "model-routing", label: "Model routing", icon: IconRoute },
             { id: "browser", label: "Browser", icon: IconWorldWww },
             { id: "git", label: "Git & GitHub", icon: IconBrandGithub },
         ],
@@ -77,7 +85,6 @@ const GROUPS: { title: string; items: Item[] }[] = [
     {
         title: "Connections",
         items: [
-            { id: "integrations", label: "Integrations", icon: IconPlugConnected },
             { id: "plugins", label: "Plugins", icon: IconPlug },
             { id: "agui", label: "External access", icon: IconKey },
         ],
@@ -101,8 +108,9 @@ const GROUPS: { title: string; items: Item[] }[] = [
 ];
 
 /** Section list for this person: Users is for administrators only. */
-const groupsFor = (isAdmin: boolean, localMode: boolean) => {
-    const base = isAdmin ? GROUPS.map((g) => (g.title === "You" ? { ...g, items: [...g.items, USERS] } : g)) : GROUPS;
+const groupsFor = (isAdmin: boolean, localMode: boolean, modelRouting: boolean) => {
+    const all = modelRouting ? GROUPS : GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => i.id !== "model-routing") }));
+    const base = isAdmin ? all.map((g) => (g.title === "You" ? { ...g, items: [...g.items, USERS] } : g)) : all;
     if (!localMode) return base;
     return base
         .map((g) => ({ ...g, items: g.items.filter((i) => !LOCAL_MODE_HIDDEN_SECTIONS.has(i.id)) }))
@@ -145,15 +153,24 @@ function SettingsSearch({ query, onQuery, hits, onOpen }: { query: string; onQue
 }
 
 export default function SettingsDialog() {
-    const { client, info, settingsOpen, setSettingsOpen, settingsSection, openSettings } = useRuntime();
+    const { client, info, user, settingsOpen, setSettingsOpen, settingsSection, openSettings } = useRuntime();
     const [settings, setSettings] = useState<UserSettings | null>(null);
     const changeSettings = useSettingsChange(setSettings);
     const [loadError, setLoadError] = useState<string | null>(null);
     const isAdmin = useIsAdmin();
     const localMode = isLocalMode(info?.server.capabilities);
-    const groups = groupsFor(isAdmin, localMode);
+    const localOwner = isLocalOwner(user);
+    const modelRouting = hasModelRouting(info?.server.capabilities);
+    const groups = groupsFor(isAdmin, localMode, modelRouting);
     const [query, setQuery] = useState("");
-    const hits = useMemo(() => searchSettings(query, { admin: isAdmin, desktopWindows: isWindowsApp(), localMode }, 20), [query, isAdmin, localMode]);
+    const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+    // The page underneath keeps its state (a terminal, a draft) but cannot be reached.
+    useLayoutEffect(() => {
+        const covered = [...(panel?.parentElement?.matches("main") ? panel.parentElement.children : [])].filter((el) => el !== panel && !el.hasAttribute("inert"));
+        for (const el of covered) el.setAttribute("inert", "");
+        return () => { for (const el of covered) el.removeAttribute("inert"); };
+    }, [panel]);
+    const hits = useMemo(() => searchSettings(query, { admin: isAdmin, desktopWindows: isWindowsApp(), localMode, localOwner, modelRouting }, 20), [query, isAdmin, localMode, localOwner, modelRouting]);
     const openEntry = (entry: SettingsEntry) => openSettings(entry.id ?? entry.section);
     const ALL = groups.flatMap((g) => g.items);
     const missing = missingSectionNote(settingsSection, ALL.map((i) => i.id), { localMode });
@@ -186,7 +203,7 @@ export default function SettingsDialog() {
                 {loadError ? <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 p-4">
                     <h2 className="text-sm font-medium">Could not load settings</h2>
                     <p className="mt-1 text-sm text-muted-foreground">{loadError}</p>
-                    <Button variant="outline" size="sm" className="mt-3" onClick={() => void reload()}>Retry</Button>
+                    <Button variant="secondary" size="sm" className="mt-3" onClick={() => void reload()}>Retry</Button>
                 </div> : <><span className="sr-only">Loading settings</span><Skeleton className="h-6 w-40" /><Skeleton className="h-4 w-64 max-w-full" />{[0, 1, 2].map((row) => <Skeleton key={row} className="h-24 w-full rounded-xl" />)}</>}
             </div>
         );
@@ -204,21 +221,27 @@ export default function SettingsDialog() {
     else if (section === "runtime") content = <RuntimeSection />;
     else if (section === "users") content = <UsersSection />;
     else if (section === "plugins") content = <PluginsSection />;
-    else if (section === "integrations") content = <IntegrationsSection />;
+    else if (section === "model-routing") content = <ModelRoutingSection />;
     else if (section === "agui") content = <AgUiSection />;
     else content = <AboutSection />;
 
     return (
-        <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <DialogContent className="settings-dialog flex h-[min(820px,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] w-[1120px] max-w-[94vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1120px]"
-            // Escape in the search field clears it first; the next one closes the dialog.
+        <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen} modal={false}>
+        <Dialog.Portal container={document.querySelector<HTMLElement>("main[data-workspace-view]")}>
+        <Dialog.Content ref={setPanel} className="settings-dialog settings-view"
+            // Part of the window, not a layer above it: the title bar, the sidebar and toasts stay usable.
+            onInteractOutside={(e) => e.preventDefault()}
+            // Escape in the search field clears it first; the next one closes the settings.
             onEscapeKeyDown={(e) => { if (query && (e.target as HTMLElement | null)?.closest?.("[data-settings-search]")) { e.preventDefault(); setQuery(""); } }}
         >
-        <DialogTitle className="sr-only">Settings</DialogTitle>
-        <DialogDescription className="sr-only">Configure Floq</DialogDescription>
+        <Dialog.Title className="sr-only">Settings</Dialog.Title>
+        <Dialog.Description className="sr-only">Configure Floq</Dialog.Description>
+        <PageTitle className="settings-title" icon={<IconSettings className="size-5" aria-hidden="true" />} title="Settings">
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Close settings" onClick={() => setSettingsOpen(false)}><IconX aria-hidden="true" /></Button>
+        </PageTitle>
         <div className="flex h-full min-h-0 flex-col md:flex-row">
             {/* Narrow widths: the nav collapses into a select. */}
-            <div className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto border-b border-border p-3 pr-12 md:hidden">
+            <div className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto border-b border-border p-3 md:hidden">
                 <SettingsSearch query={query} onQuery={setQuery} hits={hits} onOpen={openEntry} />
                 {!query.trim() && <Select value={section} onValueChange={(v) => openSettings(v)}>
                     <SelectTrigger className="w-full" aria-label="Settings section">
@@ -234,8 +257,7 @@ export default function SettingsDialog() {
                 </Select>}
             </div>
 
-            <nav aria-label="Settings" className="settings-nav hidden w-[220px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-border bg-muted/30 p-4 md:flex">
-                <div className="px-2 pb-1 pt-2 text-lg font-semibold tracking-tight">Settings</div>
+            <nav aria-label="Settings" className="settings-nav hidden w-[232px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-border px-2.5 py-3 md:flex">
                 <SettingsSearch query={query} onQuery={setQuery} hits={hits} onOpen={openEntry} />
                 {!query.trim() && groups.map((group) => (
                     <div key={group.title} className="flex flex-col gap-0.5">
@@ -247,13 +269,13 @@ export default function SettingsDialog() {
                                 aria-current={section === item.id ? "page" : undefined}
                                 onClick={() => openSettings(item.id)}
                                 className={cn(
-                                    "flex h-9 items-center gap-2.5 rounded-xl px-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                    "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                     section === item.id
-                                        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                                        : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                                        ? "bg-foreground/7 font-medium"
+                                        : "hover:bg-foreground/4",
                                 )}
                             >
-                                <item.icon className="size-4" />
+                                <item.icon className="size-4.5 text-muted-foreground" stroke={1.6} aria-hidden="true" />
                                 {item.label}
                             </button>
                         ))}
@@ -261,14 +283,15 @@ export default function SettingsDialog() {
                 ))}
             </nav>
 
-            <div key={section} className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1">
-                <div className="mx-auto w-full max-w-[760px] px-5 pt-10 pb-8 sm:px-9">
-                    {missing && <p role="status" className="mb-6 rounded-xl border border-border bg-muted/50 px-4 py-3 text-sm">{missing}</p>}
+            <div key={section} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+                <div className="mx-auto w-full max-w-[752px] px-5 pt-11 pb-12 sm:px-10">
+                    {missing && <p role="status" className="mb-6 rounded-xl bg-panel px-4 py-3 text-sm">{missing}</p>}
                     {content}
                 </div>
             </div>
         </div>
-        </DialogContent>
-        </Dialog>
+        </Dialog.Content>
+        </Dialog.Portal>
+        </Dialog.Root>
     );
 }

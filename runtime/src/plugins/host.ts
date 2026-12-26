@@ -10,9 +10,9 @@ import { decryptSecret, deriveKey, encryptSecret } from "../crypto.js";
 import { migrateVaultSecrets, type VaultReferences } from "./secretMigration.js";
 import { PluginEvents } from "./events.js";
 import { TaskSourceRegistry } from "./taskSources.js";
-import { ModelAdvisorRegistry } from "./modelAdvisor.js";
 import { buildContext, expandSql, matchRoute, type BuiltContext, type ContextDeps } from "./context.js";
 import { ManifestError, parseManifest } from "./manifest.js";
+import { RETIRED_PLUGIN_IDS, retiredPluginId } from "./retired.js";
 import { PluginUploads } from "../pluginUploads.js";
 import type { DownloadLinks } from "../downloadLinks.js";
 import type { PluginDefinition, PluginDownload, PluginManifest, PluginMcpServerDecl, PluginSettingDecl } from "./sdk.js";
@@ -100,31 +100,6 @@ export interface PluginHostOptions {
    * address that was not set explicitly: plugins get null.
    */
   publicUrl?: string | null;
-  /** Services the runtime hosts itself for a plugin, by plugin id (the built-in WhatsApp server for `waha`). */
-  integrations?: Record<string, PluginIntegration>;
-}
-
-/**
- * A service that ships with the runtime for one install-scoped plugin. While the admin saved no address of their own (`urlSetting` empty),
- * the host answers `ctx.settings.get` and `ctx.secrets.getInstall` with the built-in address and key and gives webhooks an address on the
- * internal network, so the plugin needs no manual setup and no code of its own for this. A saved address switches all of it off: the
- * built-in key is never handed out next to another address. `builtin` is null when the service is not deployed.
- */
-export interface PluginIntegration {
-  kind: string;
-  urlSetting: string;
-  secretName: string;
-  builtin: { url: string; secret: string; webhookBase: string | null } | null;
-  /** Every verified webhook of the plugin (parsed body), for activity tracking. Must not throw. */
-  onWebhook?(body: unknown): void;
-  /** Every `ctx.fetchUserUrl` call of the plugin. Must not throw. */
-  onFetch?(method: string | undefined, url: string): void;
-}
-
-/** The built-in service is in use while the saved address is empty or is the built-in address itself. */
-export function integrationActive(saved: unknown, builtinUrl: string): boolean {
-  if (typeof saved !== "string" || !saved.trim()) return true;
-  try { const u = new URL(saved.trim()); return (u.origin + u.pathname).replace(/\/+$/, "") === builtinUrl; } catch { return false; }
 }
 
 /** The base of public webhook URLs: an explicit FLOQ_PUBLIC_URL as given, else the auth URL unless it is a loopback address (nothing outside reaches it). */
@@ -173,8 +148,6 @@ export interface PublicPlugin {
   ui: { sha256: string } | null;
   secrets: { name: string; description?: string; required: boolean; present: boolean }[];
   settings: PluginSettingDecl[];
-  /** Present for a plugin the runtime can host a service for (`PluginIntegration`), in every mode. `active`: the built-in service is in use. */
-  integration?: { kind: string; active: boolean };
   contributes: Pick<PluginManifest["contributes"], "views" | "taskSources" | "rightSidebarTabs" | "settingsPanel">;
 }
 
@@ -207,8 +180,6 @@ export class PluginHost {
   private readonly storage: "schema" | "prefix";
   readonly taskSources: TaskSourceRegistry;
   readonly events = new PluginEvents();
-  /** Plugins that advise the model of "auto" recruits. A user only reaches one they switched on themselves. */
-  readonly modelAdvisors: ModelAdvisorRegistry;
   private readonly hits = new Map<string, { count: number; resetAt: number }>();
   readonly secrets: PluginSecrets;
   private mcp?: PluginMcpPort;
@@ -250,9 +221,9 @@ export class PluginHost {
   setDownloadLinks(links: DownloadLinks): void { this.uploadLinks = links; }
   private approvals?: ContextDeps["approvals"] extends (() => infer R) | undefined ? R : never;
 
-  /** A signed single-use URL for one upload, on the address this plugin's service reaches (internal for a built-in service, else the public one). */
+  /** A signed single-use URL for one upload, on the runtime's public base. */
   private async uploadUrl(e: Entry, userId: string, uploadId: string): Promise<string | null> {
-    const base = (await this.activeIntegration(e))?.builtin.webhookBase ?? this.opts.publicUrl ?? null;
+    const base = this.opts.publicUrl ?? null;
     if (!base || !this.uploadLinks || !this.uploads.get(userId, e.id, uploadId)) return null;
     const { token } = this.uploadLinks.issue({ userId, authSessionId: "plugin-upload", sessionId: e.id, path: uploadId, audience: "upl", ttlMs: 10 * 60_000 });
     return `${base}/v1/plugins/${e.id}/uploads/${uploadId}/file?t=${token}`;
@@ -283,8 +254,7 @@ export class PluginHost {
    * call) on the runtime's public base. Null when there is no public base.
    */
   private async webhookUrl(e: Entry, name: string): Promise<string | null> {
-    // A built-in service calls back on the internal network; anything else needs the public address.
-    const base = (await this.activeIntegration(e))?.builtin.webhookBase ?? this.opts.publicUrl ?? null;
+    const base = this.opts.publicUrl ?? null;
     if (!base) return null;
     const key = deriveKey(this.opts.encryptionKey, "floq-plugin-webhook-token:v1");
     const read = async () => ((await this.pool.query("SELECT webhook_auto_enc FROM floq_plugins WHERE id = $1", [e.id])).rows[0]?.webhook_auto_enc as string | null | undefined) ?? null;
@@ -351,14 +321,6 @@ export class PluginHost {
     this.storage = opts.storage ?? "schema";
     this.secrets = new PluginSecrets(pool, opts.encryptionKey, (pluginId) => this.entries.get(pluginId)?.manifest?.secrets.map((x) => x.name) ?? [], { now: opts.now });
     this.taskSources = new TaskSourceRegistry(opts.now);
-    this.modelAdvisors = new ModelAdvisorRegistry({
-      isActive: async (pluginId, userId) => {
-        const e = this.entries.get(pluginId);
-        if (!e?.manifest || e.status !== "enabled" || !e.built) return false;
-        return this.requireActiveFor(e, userId).then(() => true, () => false);
-      },
-      settings: async (pluginId, userId) => (await this.entries.get(pluginId)?.built?.ctx.settings.get(userId)) ?? {},
-    }, opts.now);
     for (const def of opts.plugins) this.register(def, "builtin");
   }
 
@@ -372,6 +334,7 @@ export class PluginHost {
       const raw = (def.manifest as { id?: unknown } | null)?.id;
       id = typeof raw === "string" && /^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){1,31}$/.test(raw) && !this.entries.has(raw) ? raw : "invalid-" + (this.entries.size + 1);
     }
+    if (retiredPluginId(id)) throw conflict("This id is not available to a plugin.", "builtin");
     if (this.entries.has(id)) { manifest = null; error = "duplicate plugin id"; id = "invalid-" + (this.entries.size + 1); }
     const entry: Entry = { def, id, manifest, error, status: manifest ? "available" : "invalid", chain: Promise.resolve(), source, ui };
     this.entries.set(id, entry);
@@ -386,9 +349,10 @@ export class PluginHost {
     this.entries.set(id, { def: { manifest: { id } }, id, manifest: null, error, status: "invalid", chain: Promise.resolve(), source: "installed" });
     this.log("warn", "plugin.invalid", { plugin: id, error });
   }
-  isBuiltin(id: string): boolean { return this.entries.get(id)?.source === "builtin"; }
+  /** True for a compiled-in plugin and for an id that is now a part of Floq or gone (`retiredPluginId`): nothing can be installed under it. */
+  isBuiltin(id: string): boolean { return retiredPluginId(id) || this.entries.get(id)?.source === "builtin"; }
   isInstalled(id: string): boolean { return this.entries.get(id)?.source === "installed"; }
-  builtinIds(): string[] { return [...this.entries.values()].filter((e) => e.source === "builtin").map((e) => e.id); }
+  builtinIds(): string[] { return [...RETIRED_PLUGIN_IDS, ...[...this.entries.values()].filter((e) => e.source === "builtin").map((e) => e.id)]; }
 
   /** Validate, register and restart enabled plugins. Never throws because of one plugin. */
   async load(): Promise<void> {
@@ -632,12 +596,11 @@ export class PluginHost {
     e.built?.dispose();
     e.built = undefined;
     this.taskSources.unregisterPlugin(e.id);
-    this.modelAdvisors.unregisterPlugin(e.id);
     this.skills?.setPluginSkills(e.id, null);
   }
 
   private contextDeps(e: Entry): ContextDeps {
-    return { pool: this.pool, secrets: this.secrets, schema: this.storage === "schema" ? pluginSchema(e.id) : null, tablePrefix: pluginTablePrefix(e.id), fetchImpl: this.opts.fetchImpl, sink: this.opts.sink, taskSources: this.taskSources, modelAdvisors: this.modelAdvisors, events: this.events, approvals: () => this.approvals, attention: () => this.attention, notifications: () => this.notifications, webhookUrl: (name) => this.webhookUrl(e, name), uploads: { get: (u, id) => { const f = this.uploads.get(u, e.id, id); return f ? { id: f.id, size: f.size, filename: f.filename, mime: f.mime, path: f.path } : null; }, remove: async (u, id) => { await this.uploads.remove(u, e.id, id); }, url: (u, id) => this.uploadUrl(e, u, id) }, integration: async () => { const i = await this.activeIntegration(e); return i ? { settings: { [i.urlSetting]: i.builtin.url }, secrets: { [i.secretName]: i.builtin.secret }, onFetch: i.onFetch } : null; }, storageSense: () => this.storageSense, enabledUserIds: async () => ((await this.pool.query("SELECT user_id FROM floq_plugin_user_settings WHERE plugin_id = $1 AND enabled", [e.id])).rows as { user_id: string }[]).map((r) => r.user_id) };
+    return { pool: this.pool, secrets: this.secrets, schema: this.storage === "schema" ? pluginSchema(e.id) : null, tablePrefix: pluginTablePrefix(e.id), fetchImpl: this.opts.fetchImpl, sink: this.opts.sink, taskSources: this.taskSources, events: this.events, approvals: () => this.approvals, attention: () => this.attention, notifications: () => this.notifications, webhookUrl: (name) => this.webhookUrl(e, name), uploads: { get: (u, id) => { const f = this.uploads.get(u, e.id, id); return f ? { id: f.id, size: f.size, filename: f.filename, mime: f.mime, path: f.path } : null; }, remove: async (u, id) => { await this.uploads.remove(u, e.id, id); }, url: (u, id) => this.uploadUrl(e, u, id) }, storageSense: () => this.storageSense, enabledUserIds: async () => ((await this.pool.query("SELECT user_id FROM floq_plugin_user_settings WHERE plugin_id = $1 AND enabled", [e.id])).rows as { user_id: string }[]).map((r) => r.user_id) };
   }
 
   /** Pending migrations and their ledger rows commit or roll back together. */
@@ -696,8 +659,6 @@ export class PluginHost {
       const m = e.manifest;
       if (!m) { out.push({ id: e.id, name: e.id, version: "", description: "", scope: "user", status: "invalid", enabled: false, userEnabled: false, error: e.error, source: e.source, ui: null, secrets: [], settings: [], contributes: { views: [], taskSources: [], rightSidebarTabs: [], settingsPanel: false } }); continue; }
       const on = e.status === "enabled";
-      const integ = this.integrationOf(e);
-      const integActive = integ ? Boolean(await this.activeIntegration(e)) : false;
       const present = new Set<string>();
       if (m.secrets.length) {
         const r = await this.pool.query("SELECT name FROM plugin_secrets WHERE plugin_id = $1 AND owner_id = $2 AND name = ANY($3)", [e.id, m.scope === "install" ? INSTALL_OWNER : userId, m.secrets.map((s) => s.name)]);
@@ -708,10 +669,8 @@ export class PluginHost {
         // An owner-only plugin is off for everyone but the administrator who set it up: its nav, tabs and sources never show for others.
         source: e.source, ui: e.ui ? { sha256: e.ui.sha256 } : null,
         enabled: on, userEnabled: on && (m.scope === "install" ? m.access !== "owner" || state.get(e.id)?.config_owner === userId : userOn.has(e.id)), error: e.error,
-        // With a built-in service the host provides the key: nothing is required, and it counts as present while the service is in use.
-        secrets: m.secrets.map((s) => ({ name: s.name, description: s.description, required: integ?.builtin && s.name === integ.secretName ? false : s.required ?? false, present: present.has(s.name) || (integActive && s.name === integ!.secretName) })),
-        settings: this.declsFor(e),
-        ...(integ ? { integration: { kind: integ.kind, active: integActive } } : {}),
+        secrets: m.secrets.map((s) => ({ name: s.name, description: s.description, required: s.required ?? false, present: present.has(s.name) })),
+        settings: m.settings,
         contributes: { views: m.contributes.views, taskSources: m.contributes.taskSources, rightSidebarTabs: m.contributes.rightSidebarTabs, settingsPanel: m.contributes.settingsPanel },
       });
     }
@@ -720,40 +679,6 @@ export class PluginHost {
 
   private async one(id: string, userId: string): Promise<PublicPlugin> {
     return (await this.list(userId)).find((p) => p.id === id)!;
-  }
-
-  // ---- built-in services ----
-
-  private integrationOf(e: Entry): PluginIntegration | null {
-    const i = this.opts.integrations?.[e.id];
-    return i && e.manifest?.scope === "install" ? i : null;
-  }
-
-  private async activeIntegration(e: Entry): Promise<(PluginIntegration & { builtin: NonNullable<PluginIntegration["builtin"]> }) | null> {
-    const i = this.integrationOf(e);
-    if (!i?.builtin) return null;
-    return integrationActive((await this.readSettings(e, ""))[i.urlSetting], i.builtin.url) ? (i as PluginIntegration & { builtin: NonNullable<PluginIntegration["builtin"]> }) : null;
-  }
-
-  /** The manifest's settings as the app and the validator see them: with a built-in service the address may stay empty. */
-  private declsFor(e: Entry): PluginSettingDecl[] {
-    const i = this.integrationOf(e);
-    if (!i?.builtin) return e.manifest!.settings;
-    return e.manifest!.settings.map((d) => (d.key === i.urlSetting ? { ...d, required: false, description: "Leave empty to use the server built into this Floq runtime. " + (d.description ?? "") } : d));
-  }
-
-  /** For the runtime itself (status, updates): how a plugin with a built-in service is wired. The external key is read only when asked for. */
-  async serviceOf(id: string): Promise<{ installed: boolean; enabled: boolean; mode: "builtin" | "external" | "none"; external: { url: string; secret(): Promise<string | undefined> } | null }> {
-    const e = this.entries.get(id);
-    const i = e?.manifest ? this.integrationOf(e) : null;
-    if (!e?.manifest || !i) return { installed: Boolean(e?.manifest), enabled: false, mode: "none", external: null };
-    const enabled = e.status === "enabled";
-    if (await this.activeIntegration(e)) return { installed: true, enabled, mode: "builtin", external: null };
-    const saved = (await this.readSettings(e, ""))[i.urlSetting];
-    let url: string | null = null;
-    try { if (typeof saved === "string" && saved.trim()) { const u = new URL(saved.trim()); if (u.protocol === "http:" || u.protocol === "https:") url = (u.origin + u.pathname).replace(/\/+$/, ""); } } catch { url = null; }
-    if (!url) return { installed: true, enabled, mode: "none", external: null };
-    return { installed: true, enabled, mode: "external", external: { url, secret: () => this.secrets.resolve(e.id, INSTALL_OWNER, i.secretName) } };
   }
 
   // ---- settings ----
@@ -840,10 +765,8 @@ export class PluginHost {
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(i.headers)) if (typeof v === "string") headers[k.toLowerCase()] = v; else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
     const req = { rawBody, headers, query: Object.fromEntries(i.query), json: () => JSON.parse(rawBody.toString("utf8")) as unknown };
-    const integ = this.integrationOf(e);
     return this.runHandler(e, async () => {
       if (hook.verify && !(await hook.verify(req))) throw new HttpError(401, "invalid_signature", "Signature check failed");
-      if (integ?.onWebhook) { try { integ.onWebhook(req.json()); } catch { /* not JSON: not activity */ } }
       return hook.handler(req);
     });
   }
@@ -938,7 +861,7 @@ export class PluginHost {
       const admin = await i.requireAdmin().then(() => true, () => false);
       const owners = admin ? [i.userId, INSTALL_OWNER] : [i.userId];
       if (rest.length === 1 && method === "GET") {
-        const r = await this.pool.query("SELECT plugin_id, name, moved_at, kept_in_vault FROM plugin_secret_migrations WHERE owner_id = ANY($1) AND dismissed_at IS NULL ORDER BY moved_at, plugin_id, name", [owners]);
+        const r = await this.pool.query("SELECT plugin_id, name, moved_at, kept_in_vault FROM plugin_secret_migrations WHERE owner_id = ANY($1) AND dismissed_at IS NULL AND plugin_id <> ALL($2) ORDER BY moved_at, plugin_id, name", [owners, RETIRED_PLUGIN_IDS]);
         return { status: 200, body: { items: (r.rows as { plugin_id: string; name: string; moved_at: string | Date; kept_in_vault: boolean }[]).map((x) => ({
           pluginId: x.plugin_id, pluginName: this.entries.get(x.plugin_id)?.manifest?.name ?? x.plugin_id, name: x.name, movedAt: new Date(x.moved_at).toISOString(), keptInVault: x.kept_in_vault })) } };
       }
@@ -970,6 +893,7 @@ export class PluginHost {
     }
     if (sub === "purge" && rest.length === 2 && method === "POST") {
       await i.requireAdmin();
+      if (retiredPluginId(id)) throw notFound("Plugin not found"); // jev-router: every user's model routing settings and keys
       confirmed(((await i.readBody()) as { confirm?: unknown } | undefined)?.confirm);
       await this.purgeData(id);
       return { status: 200, body: { purged: true } };
@@ -1024,7 +948,7 @@ export class PluginHost {
       // Install-scope config is admin configuration (URLs, secret names): admins only, for reading as well as writing.
       if (e.manifest!.scope === "install") await i.requireAdmin();
       if (method === "GET") return { status: 200, body: { settings: await this.readSettings(e, i.userId) } };
-      const values = validateSettings(this.declsFor(e), ((await i.readBody()) as { settings?: unknown })?.settings);
+      const values = validateSettings(e.manifest!.settings, ((await i.readBody()) as { settings?: unknown })?.settings);
       await this.writeSettings(e, i.userId, values);
       return { status: 200, body: { settings: values } };
     }

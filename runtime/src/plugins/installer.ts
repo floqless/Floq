@@ -4,6 +4,7 @@ import { log } from "../logger.js";
 import { CatalogClient, CatalogError, parseRepoUrl, type CatalogEntry, type RepoRef } from "./catalog.js";
 import { PackageError, compareVersions, inspectPackage, parsePackage, sha256Hex } from "./package.js";
 import type { PluginHost } from "./host.js";
+import { retiredPluginId } from "./retired.js";
 import { fromPackage, loadDefinition, removeCache, uiMeta, type PackageRow } from "./installed.js";
 
 /** What the admin sees before installing from a repository address: the facts to decide on, and the sha256 that the install must match. */
@@ -37,14 +38,14 @@ export class PluginInstaller {
 
   private async installedVersions(): Promise<Map<string, string>> {
     const rows = (await this.deps.pool.query("SELECT id, version FROM floq_plugin_packages")).rows as { id: string; version: string }[];
-    return new Map(rows.map((r) => [r.id, r.version]));
+    return new Map(rows.filter((r) => !retiredPluginId(r.id)).map((r) => [r.id, r.version]));
   }
 
   async catalog(): Promise<{ plugins: CatalogItem[] }> {
     let entries: CatalogEntry[];
     try { entries = await this.deps.catalog.list(); } catch (error) { return fail(error); }
     const installed = await this.installedVersions();
-    return { plugins: entries.map((e) => {
+    return { plugins: entries.filter((e) => !retiredPluginId(e.id)).map((e) => {
       const v = installed.get(e.id) ?? null;
       return { ...e, builtin: this.deps.host.isBuiltin(e.id), installedVersion: v, updateAvailable: v !== null && compareVersions(e.version, v) > 0 };
     }) };

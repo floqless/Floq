@@ -26,7 +26,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { IconLink, IconFocus2, IconMinus, IconPlus, IconX, IconTopologyStar3 } from "@tabler/icons-react";
+import { IconLink, IconFocus2, IconMinus, IconPlus, IconX, IconTopologyStar3 } from "@/components/icons";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { CrossProjectWires } from "./cross-project-wires";
@@ -1264,7 +1264,7 @@ function AgentCanvas() {
               <CanvasControls />
               {virtual.killedCount > 0 && (
                 <Panel position="top-right" className="m-2!">
-                  <Button type="button" variant="outline" size="xs" data-testid="virtual-toggle-killed" aria-pressed={showKilled} onClick={() => setShowKilled(!showKilled)}>
+                  <Button type="button" variant="secondary" size="xs" data-testid="virtual-toggle-killed" aria-pressed={showKilled} onClick={() => setShowKilled(!showKilled)}>
                     {showKilled ? "Hide" : "Show"} killed ({virtual.killedCount})
                   </Button>
                 </Panel>

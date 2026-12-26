@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useIsAdmin } from "@/components/settings/use-admin";
 import { prefersReducedMotion, useSettingFocus } from "@/components/settings/use-setting-focus";
 import { useSettingsChange, useSettingsPatch, useSettingsSave, type SettingsChange } from "@/components/settings/use-settings-patch";
+import { IconShieldLock } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { PageTitle } from "@/components/window/page-title";
 import { EGRESS_SETTINGS_EVENT } from "@/lib/browser-egress";
 import type { BrowserEgressMode } from "@/lib/runtime/browser-types";
 import { isLocalMode } from "@/lib/local-mode";
@@ -74,17 +76,15 @@ export default function PermissionsPage() {
     const pending = loadError
         ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-destructive">Could not load these permissions: {loadError}</p>
-            <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Retry</Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => void load()}>Retry</Button>
         </div>
         : <QuietRow>Loading permissions…</QuietRow>;
 
     return (
-        <div className="permissions-page @container mx-auto flex min-h-full w-full max-w-5xl flex-col gap-6 p-5 md:p-8">
+        <div className="permissions-page @container mx-auto flex min-h-full w-full max-w-5xl flex-col gap-6 p-6 md:p-8">
             <CountNews waiting={waiting} active={active} />
-            <header>
-                <h1 className="page-heading font-semibold tracking-tight">Permissions</h1>
-                <p className="mt-1 text-sm text-muted-foreground">What your agents may do, what they are asking for, and how to stop it.</p>
-            </header>
+            <PageTitle icon={<IconShieldLock className="size-5" aria-hidden="true" />} title="Permissions" />
+            <p className="text-sm text-muted-foreground">What your agents may do, what they are asking for, and how to stop it.</p>
             <div className="grid gap-8 @3xl:grid-cols-[176px_minmax(0,1fr)]">
                 <nav aria-label="On this page" className="hidden @3xl:block">
                     <ul className="sticky top-6 flex flex-col gap-0.5">
@@ -101,7 +101,7 @@ export default function PermissionsPage() {
                 <div className="flex min-w-0 flex-col gap-9">
                     <WaitingRequests headingId={WAITING_REQUESTS} />
                     <ActiveGrants headingId="permissions-active" grants={grants} />
-                    <PermissionsGroup id="permissions-auto" title="Without asking" description="When on, these agents run commands and edit files without a prompt; an ACP agent may still ask. Applies to all your agents of that kind, in new and resumed sessions.">
+                    <PermissionsGroup id="permissions-auto" title="Without asking" description="When on, these agents run commands and edit files without a prompt. Applies to all your agents of that kind, in new and resumed sessions.">
                         {settings ? <Switches settings={settings} onChange={changeSettings} part="auto" /> : pending}
                         <ToldToAskRow />
                     </PermissionsGroup>

@@ -63,7 +63,7 @@ test.describe('island hover motion (rAF frame sampling)', () => {
   test('(c) unhover mid-expand reverses smoothly and ends collapsed', async ({ page }) => {
     await startSampling(page);
     await pointer(page, IN);
-    await page.waitForTimeout(110);
+    await page.waitForTimeout(260); // the pill swells for 140ms before the card opens
     const tOut = await mark(page);
     await pointer(page, OUT);
     await page.waitForTimeout(1300);

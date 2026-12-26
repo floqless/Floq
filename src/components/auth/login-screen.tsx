@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { isTauri } from "@tauri-apps/api/core";
-import { IconArrowRight, IconCode, IconDeviceDesktop, IconFolder, IconLock, IconServer, IconTerminal2 } from "@tabler/icons-react";
+import { IconArrowRight, IconDeviceDesktop, IconServer } from "@/components/icons";
 import { RuntimeClient, RuntimeError, normalizeBaseUrl } from "@/lib/runtime/client";
 import { Button } from "@/components/ui/button";
-import IconBrandFloq from "@/components/ui/brand/IconBrandFloq";
 import IconBrandFlowless from "@/components/ui/brand/IconBrandFlowless";
-import { FloqSurface } from "@/components/ui/floq-surface";
+import { DecorativeBird, FlockWire } from "@/components/agents/flock-wire";
 import IconBrandClaude from "@/components/ui/brand/IconBrandClaude";
 import IconBrandCodex from "@/components/ui/brand/IconBrandCodex";
+import IconBrandGemini from "@/components/ui/brand/IconBrandGemini";
+import IconBrandOpencode from "@/components/ui/brand/IconBrandOpencode";
 import {
     Form,
     FormControl,
@@ -31,10 +32,12 @@ import {
     isLocalRuntimeUrl,
     isVerifiedHealthyLocalUrl,
     loadPendingSetupEmail,
+    opensLocalRuntime,
     savePendingSetupEmail,
     type LocalRuntimeAuthResolution,
     type LocalRuntimeStatus,
 } from "@/lib/local-runtime";
+import { AuthActions, AuthFooterSlot } from "./auth-actions";
 import LocalRuntimeOnboarding, { type LocalOnboardingStage } from "./local-runtime-onboarding";
 import {
     MIN_PASSWORD,
@@ -72,28 +75,29 @@ function RootError({ message }: { message?: string }) {
     );
 }
 
-function SubmitButton({ busy, disabled, children }: { busy: boolean; disabled?: boolean; children: ReactNode }) {
+function SubmitButton({ form, busy, disabled, children }: { form: string; busy: boolean; disabled?: boolean; children: ReactNode }) {
     return (
-        <Button type="submit" size="lg" className="auth-submit w-full" shimmer disabled={busy || disabled}>
+        <Button type="submit" form={form} size="lg" className="auth-submit" disabled={busy || disabled}>
             {busy && <Spinner />}
             {children}
-            {!busy && <IconArrowRight aria-hidden="true" className="ml-auto size-4" />}
+            {!busy && <IconArrowRight aria-hidden="true" className="size-4" />}
         </Button>
     );
 }
+
+/** What the runtime said about first-run setup. `askSetup`: it is too old to say, so the person has to. */
+type Found = { step: "password" | "setup"; setupToken?: string; askSetup?: boolean };
 
 function EmailStep({
     initialUrl,
     initialEmail,
     onDone,
-    onSetup,
     onStartLocal,
     onSwitchMode,
 }: {
     initialUrl: string;
     initialEmail: string;
-    onDone: (values: EmailValues, step: "password" | "setup", setupToken?: string) => void;
-    onSetup: (values: Partial<EmailValues>, setupToken?: string) => void;
+    onDone: (values: EmailValues, found: Found) => void;
     onStartLocal?: () => void;
     onSwitchMode?: () => void;
 }) {
@@ -106,6 +110,7 @@ function EmailStep({
         defaultValues: { serverUrl: initialUrl, email: initialEmail },
     });
     const { isSubmitting, errors } = form.formState;
+    const formId = useId();
     const currentUrl = form.watch("serverUrl");
     const showUrl = editingUrl || Boolean(errors.serverUrl);
 
@@ -127,7 +132,7 @@ function EmailStep({
         };
     }, [tauri, currentUrl]);
 
-    async function lookupWithVerifiedLocalToken(serverUrl: string, email: string): Promise<{ step: "password" | "setup"; setupToken?: string }> {
+    async function lookupWithVerifiedLocalToken(serverUrl: string, email: string): Promise<Found> {
         if (tauri && isLocalRuntimeUrl(serverUrl)) {
             const status = await getLocalRuntimeStatus().catch(() => null);
             if (isVerifiedHealthyLocalUrl(serverUrl, status)) {
@@ -139,13 +144,13 @@ function EmailStep({
                 }
             }
         }
-        return { step: await lookup(serverUrl, email) };
+        const { step, needsSetup } = await lookup(serverUrl, email);
+        return { step: needsSetup ? "setup" : step, askSetup: needsSetup === undefined };
     }
 
     async function onSubmit(values: EmailValues) {
         try {
-            const resolved = await lookupWithVerifiedLocalToken(values.serverUrl, values.email);
-            onDone(values, resolved.step, resolved.setupToken);
+            onDone(values, await lookupWithVerifiedLocalToken(values.serverUrl, values.email));
         } catch (e) {
             form.setError("root", { message: messageOf(e) });
         }
@@ -153,7 +158,7 @@ function EmailStep({
 
     return (
         <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+            <form id={formId} onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
                 <div className="flex flex-col gap-4">
                     {showUrl ? (
                         <FormField
@@ -190,9 +195,9 @@ function EmailStep({
                         </div>
                     )}
                     {localStopped && onStartLocal && (
-                        <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2 rounded-xl bg-panel px-3 py-2.5 text-xs">
                             <span className="text-muted-foreground">Local runtime is not running yet.</span>
-                            <Button type="button" variant="outline" size="sm" onClick={onStartLocal}>
+                            <Button type="button" variant="secondary" size="sm" onClick={onStartLocal}>
                                 Start local runtime
                             </Button>
                         </div>
@@ -211,40 +216,15 @@ function EmailStep({
                         )}
                     />
                 </div>
-                <RootError message={errors.root?.message} />
-                <SubmitButton busy={isSubmitting}>Continue</SubmitButton>
-                {showUrl && onSwitchMode && (
-                    <Button type="button" variant="ghost" disabled={isSubmitting} onClick={onSwitchMode}>
-                        Run Floq on this computer instead
-                    </Button>
-                )}
-                <div className="auth-invitation">
-                    <span>First run of this runtime?</span>
-                    <Button
-                        type="button"
-                        variant="link"
-                        className="h-auto px-1"
-                        disabled={isSubmitting}
-                        onClick={async () => {
-                            if (!(await form.trigger("serverUrl"))) return;
-                            const values = form.getValues();
-                            if (tauri && values.email.trim() && isLocalRuntimeUrl(values.serverUrl)) {
-                                try {
-                                    const resolved = await lookupWithVerifiedLocalToken(values.serverUrl, values.email);
-                                    if (resolved.step === "setup" && resolved.setupToken) {
-                                        onSetup(values, resolved.setupToken);
-                                        return;
-                                    }
-                                } catch {
-                                    /* fall through to manual setup step */
-                                }
-                            }
-                            onSetup(values);
-                        }}
-                    >
-                        Set up the administrator
-                    </Button>
-                </div>
+                <AuthActions>
+                    <RootError message={errors.root?.message} />
+                    <SubmitButton form={formId} busy={isSubmitting}>Continue</SubmitButton>
+                    {showUrl && onSwitchMode && (
+                        <Button type="button" size="lg" variant="secondary" disabled={isSubmitting} onClick={onSwitchMode}>
+                            Run Floq on this computer instead
+                        </Button>
+                    )}
+                </AuthActions>
             </form>
         </Form>
     );
@@ -257,6 +237,7 @@ function PasswordStep({ serverUrl, email, invitationToken, onDiscardInvitation }
         defaultValues: { password: "" },
     });
     const { isSubmitting, errors } = form.formState;
+    const formId = useId();
 
     async function onSubmit(values: PasswordValues) {
         try {
@@ -268,7 +249,7 @@ function PasswordStep({ serverUrl, email, invitationToken, onDiscardInvitation }
 
     return (
         <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+            <form id={formId} onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
                 <FormField
                     control={form.control}
                     name="password"
@@ -282,13 +263,15 @@ function PasswordStep({ serverUrl, email, invitationToken, onDiscardInvitation }
                         </FormItem>
                     )}
                 />
-                <RootError message={errors.root?.message} />
-                {invitationToken && onDiscardInvitation && (
-                    <Button type="button" variant="ghost" disabled={isSubmitting} onClick={onDiscardInvitation}>
-                        Sign in without joining for now
-                    </Button>
-                )}
-                <SubmitButton busy={isSubmitting}>Sign in</SubmitButton>
+                <AuthActions>
+                    <RootError message={errors.root?.message} />
+                    {invitationToken && onDiscardInvitation && (
+                        <Button type="button" variant="ghost" disabled={isSubmitting} onClick={onDiscardInvitation}>
+                            Sign in without joining for now
+                        </Button>
+                    )}
+                    <SubmitButton form={formId} busy={isSubmitting}>Sign in</SubmitButton>
+                </AuthActions>
             </form>
         </Form>
     );
@@ -309,6 +292,7 @@ function InvitationRegistrationStep({
         defaultValues: { serverUrl, token: "", email: "", name: "", password: "", confirm: "" },
     });
     const { isSubmitting, errors } = form.formState;
+    const formId = useId();
     const existing = errors.root?.type === "invitation_account_exists";
 
     async function onSubmit(values: InvitationRegistrationValues) {
@@ -339,7 +323,7 @@ function InvitationRegistrationStep({
 
     return (
         <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+            <form id={formId} onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
                 <p className="text-sm text-muted-foreground">Use the email address on your invitation to create an account and join the organization.</p>
                 <div className="flex flex-col gap-3">
                     <FormField control={form.control} name="serverUrl" render={({ field }) => (
@@ -364,10 +348,12 @@ function InvitationRegistrationStep({
                         <FormItem><FormLabel>Confirm password</FormLabel><FormControl><PasswordInput autoComplete="new-password" {...field} /></FormControl><FormMessage /></FormItem>
                     )} />
                 </div>
-                <RootError message={errors.root?.message} />
-                {existing && <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => onExistingAccount(form.getValues("email"), form.getValues("token"), form.getValues("serverUrl"))}>Sign in and accept invitation</Button>}
-                <SubmitButton busy={isSubmitting}>Create account and join</SubmitButton>
-                <Button type="button" variant="ghost" disabled={isSubmitting} onClick={() => onBack(form.getValues("email"), form.getValues("serverUrl"))}>Back to sign in</Button>
+                <AuthActions>
+                    <RootError message={errors.root?.message} />
+                    {existing && <Button type="button" variant="secondary" disabled={isSubmitting} onClick={() => onExistingAccount(form.getValues("email"), form.getValues("token"), form.getValues("serverUrl"))}>Sign in and accept invitation</Button>}
+                    <Button type="button" size="lg" variant="secondary" disabled={isSubmitting} onClick={() => onBack(form.getValues("email"), form.getValues("serverUrl"))}>Back to sign in</Button>
+                    <SubmitButton form={formId} busy={isSubmitting}>Create account and join</SubmitButton>
+                </AuthActions>
             </form>
         </Form>
     );
@@ -392,6 +378,7 @@ function SetupStep({
         defaultValues: { email, setupToken: initialSetupToken ?? "", name: "", companyName: "", password: "", confirm: "" },
     });
     const { isSubmitting, errors } = form.formState;
+    const formId = useId();
 
     async function onSubmit(values: SetupValues) {
         try {
@@ -417,7 +404,7 @@ function SetupStep({
 
     return (
         <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+            <form id={formId} onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
                 <div className="flex flex-col gap-4">
                     <FormField
                         control={form.control}
@@ -509,15 +496,20 @@ function SetupStep({
                         )}
                     />
                 </div>
-                <RootError message={errors.root?.message} />
-                <SubmitButton busy={isSubmitting}>Create administrator</SubmitButton>
-                <Button type="button" variant="ghost" disabled={isSubmitting} onClick={() => onBack(form.getValues("email"))}>Back to sign in</Button>
+                <AuthActions>
+                    <RootError message={errors.root?.message} />
+                    <Button type="button" size="lg" variant="secondary" disabled={isSubmitting} onClick={() => onBack(form.getValues("email"))}>Back to sign in</Button>
+                    <SubmitButton form={formId} busy={isSubmitting}>Create administrator</SubmitButton>
+                </AuthActions>
             </form>
         </Form>
     );
 }
 
 /** Dedicated sign-in surface; account and invitation flows share the same form owner. */
+/** Seeds of the birds on the sign-in wire: fixed, so the picture never changes between visits. */
+const FLOCK = ["wren", "heron", "lark", "crane", "tern", "dove"];
+
 export default function LoginScreen() {
     const tauri = isTauri();
     const { changeServer, serverChangeTarget } = useRuntime();
@@ -525,12 +517,16 @@ export default function LoginScreen() {
     const [mode, setMode] = useState<Mode>(() => {
         if (!tauri) return "remote";
         if (changeServer && serverChangeTarget) return serverChangeTarget;
+        // The runtime on this computer has no password: start it and open it again.
+        if (opensLocalRuntime() && (initialUrl === "" || isLocalRuntimeUrl(initialUrl))) return "local";
         if (initialUrl === "") return "choose";
         return "remote";
     });
+    const [footer, setFooter] = useState<HTMLElement | null>(null);
     const [localStage, setLocalStage] = useState<LocalOnboardingStage>("checking");
     const [localStatus, setLocalStatus] = useState<LocalRuntimeStatus | null>(null);
     const [step, setStep] = useState<Step>("email");
+    const [askSetup, setAskSetup] = useState(false);
     const [serverUrl, setServerUrl] = useState(initialUrl);
     const [email, setEmail] = useState("");
     // Kept strictly in memory for verified healthy local onboarding; cleared on exit/completion.
@@ -561,7 +557,7 @@ export default function LoginScreen() {
         localStage === "missing_docker"
             ? "Install Docker to run Floq Runtime on this computer."
             : localStage === "needs_install"
-              ? "Enter the administrator email to prepare your local runtime."
+              ? "Your projects and agents stay on this computer. No account needed."
               : localStage === "pulling"
                 ? "Pulling the Floq Runtime image."
                 : localStage === "starting"
@@ -634,20 +630,22 @@ export default function LoginScreen() {
         <section className="auth-screen" aria-label="Floq sign in">
             <div className="auth-layout">
                 <div className="auth-story">
-                    <div className="auth-wordmark"><span className="auth-logo"><IconBrandFloq size={28} /></span><span>Floq</span></div>
-                    <h2>Your agents.<br />One workspace.</h2>
-                    <p className="auth-story-description">Bring your projects, Claude Code, and Codex together.</p>
-                    <FloqSurface className="auth-workflow rounded-[18px]" aria-label="How Floq works">
-                        <div className="auth-workflow-row"><span className="auth-workflow-icon"><IconFolder size={19} /></span><div><strong>Bring your project</strong><span>Start with the code you call home.</span></div></div>
-                        <div className="auth-workflow-row"><span className="auth-workflow-icon"><IconCode size={19} /></span><div><strong>Give your agents a direction</strong><span>Build with Claude Code and Codex.</span></div></div>
-                        <div className="auth-workflow-row"><span className="auth-workflow-icon"><IconTerminal2 size={19} /></span><div><strong>Keep the work in view</strong><span>Follow every task, terminal, and change.</span></div></div>
-                    </FloqSurface>
-                    <div className="auth-providers"><span className="inline-flex items-center gap-2"><IconBrandClaude className="size-4" />Claude Code</span><span className="inline-flex items-center gap-2"><IconBrandCodex className="size-4" />Codex</span><span className="auth-provider-note">Your runtime. Your workspace.</span></div>
+                    <div className="auth-story-main">
+                        <h2>Your agents.<br />One workspace.</h2>
+                        <p className="auth-story-description">Bring your projects and coding agents together.</p>
+                        <FlockWire className="mt-10" size={64} sag={76} birds={FLOCK.map((seed) => ({ key: seed, node: <DecorativeBird seed={seed} /> }))} />
+                    </div>
+                    <div className="auth-providers">
+                        <span><IconBrandClaude className="size-4" />Claude Code</span>
+                        <span><IconBrandCodex className="size-4" />Codex</span>
+                        <span><IconBrandGemini className="size-4" />Gemini</span>
+                        <span><IconBrandOpencode className="size-4" />OpenCode</span>
+                    </div>
                 </div>
-                <FloqSurface className="auth-card rounded-[24px]">
+                <div className="auth-panel">
+                <header className="auth-panel-bar">
                     <div className="auth-form-heading">
-                        <span className="auth-form-symbol"><IconLock size={21} aria-hidden="true" /></span>
-                        <h1 className="text-[1.65rem] font-semibold tracking-tight leading-tight">{heading}</h1>
+                        <h1 className="page-heading">{heading}</h1>
                         <p className="text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
                         {mode === "remote" && step === "password" && (
                             <div className="flex items-center gap-2 rounded-full bg-muted px-3 py-1 text-xs">
@@ -658,7 +656,10 @@ export default function LoginScreen() {
                             </div>
                         )}
                     </div>
-
+                </header>
+                <div className="auth-panel-body">
+                <AuthFooterSlot.Provider value={footer}>
+                <div className="auth-card">
                     {mode === "choose" && (
                         <div className="flex flex-col gap-3">
                             <button
@@ -667,10 +668,10 @@ export default function LoginScreen() {
                                     setPrefilledSetupToken(null);
                                     setMode("local");
                                 }}
-                                className="flex w-full items-center gap-3 rounded-xl border border-border bg-card/60 p-4 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="flex w-full items-center gap-3 rounded-xl bg-panel p-4 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
-                                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40 text-foreground">
-                                    <IconDeviceDesktop className="size-4" aria-hidden="true" />
+                                <span className="flex shrink-0 items-center justify-center text-muted-foreground">
+                                    <IconDeviceDesktop className="size-6" stroke={1.5} aria-hidden="true" />
                                 </span>
                                 <span className="min-w-0 flex-1">
                                     <span className="block text-sm font-medium text-foreground">Run Floq on this computer</span>
@@ -686,10 +687,10 @@ export default function LoginScreen() {
                                     setStep("email");
                                     setMode("remote");
                                 }}
-                                className="flex w-full items-center gap-3 rounded-xl border border-border bg-card/60 p-4 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="flex w-full items-center gap-3 rounded-xl bg-panel p-4 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
-                                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40 text-foreground">
-                                    <IconServer className="size-4" aria-hidden="true" />
+                                <span className="flex shrink-0 items-center justify-center text-muted-foreground">
+                                    <IconServer className="size-6" stroke={1.5} aria-hidden="true" />
                                 </span>
                                 <span className="min-w-0 flex-1">
                                     <span className="block text-sm font-medium text-foreground">Connect to a server</span>
@@ -722,18 +723,13 @@ export default function LoginScreen() {
                                 <EmailStep
                                     initialUrl={serverUrl}
                                     initialEmail={email}
-                                    onDone={(values, next, setupToken) => {
+                                    onDone={(values, { step: next, setupToken, askSetup: ask }) => {
+                                        setAskSetup(Boolean(ask));
                                         setServerUrl(values.serverUrl);
                                         setEmail(values.email);
                                         setPrefilledSetupToken(next === "setup" ? (setupToken ?? null) : null);
                                         if (pendingInvitationToken && values.email.trim().toLowerCase() !== email.trim().toLowerCase()) setPendingInvitationToken(null);
                                         setStep(next);
-                                    }}
-                                    onSetup={(values, setupToken) => {
-                                        if (values.serverUrl) setServerUrl(values.serverUrl);
-                                        setEmail(values.email ?? "");
-                                        setPrefilledSetupToken(setupToken ?? null);
-                                        setStep("setup");
                                     }}
                                     onStartLocal={tauri ? () => {
                                         setPrefilledSetupToken(null);
@@ -746,6 +742,12 @@ export default function LoginScreen() {
                                 />
                             )}
                             {step === "password" && <PasswordStep serverUrl={serverUrl} email={email} invitationToken={pendingInvitationToken ?? undefined} onDiscardInvitation={() => setPendingInvitationToken(null)} />}
+                            {step === "password" && askSetup && (
+                                <div className="auth-invitation">
+                                    <span>First run of this runtime?</span>
+                                    <Button type="button" variant="link" className="h-auto px-1" onClick={() => setStep("setup")}>Set up the administrator</Button>
+                                </div>
+                            )}
                             {step === "setup" && (
                                 <SetupStep
                                     key={`${serverUrl}:${email}:${prefilledSetupToken ?? ""}`}
@@ -799,10 +801,14 @@ export default function LoginScreen() {
                             </Button>
                         </div>
                     )}
-
-                    <div className="auth-card-footer"><IconServer size={14} aria-hidden="true" /><span>Connected through your Floq Runtime</span></div>
-                </FloqSurface>
-                <p className="auth-credit">Powered by <IconBrandFlowless size={14} /> Flowless</p>
+                </div>
+                </AuthFooterSlot.Provider>
+                </div>
+                <footer className="auth-panel-bar">
+                    <div ref={setFooter} className="auth-actions" />
+                    <div className="auth-card-footer"><IconServer size={14} aria-hidden="true" /><span>Connected through your Floq Runtime</span><span className="auth-credit">Powered by <IconBrandFlowless size={14} /> Flowless</span></div>
+                </footer>
+                </div>
             </div>
         </section>
     );

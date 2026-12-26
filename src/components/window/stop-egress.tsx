@@ -1,4 +1,4 @@
-import { IconPlugConnectedX } from "@tabler/icons-react";
+import { IconPlugConnectedX } from "@/components/icons";
 import { toast } from "sonner";
 import { noteRoute, routeCheckToken, stopUsingMyConnection } from "@/lib/browser-egress";
 import type { RuntimeClient } from "@/lib/runtime/client";

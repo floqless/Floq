@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { IconAlertTriangle, IconRefresh } from "@tabler/icons-react";
+import { IconAlertTriangle, IconRefresh } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import ProjectPicker from "@/components/projects/project-picker";
 import { useProvidersUsage } from "@/hooks/use-providers-usage";
@@ -45,13 +45,13 @@ export default function HomeUsage({ filters, onFilters, onOpenNow }: { filters: 
     onOpenAgent={(session) => focusOnCanvas(session)}
   />;
   if (!stats.error) return <LoadingDashboard />;
-  return <section className="home-card rounded-2xl border px-5 py-6" role="alert">
+  return <section className="home-card rounded-xl border px-5 py-6" role="alert">
     <div className="flex items-start gap-3">
       <IconAlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" />
       <div className="min-w-0 flex-1">
         <h2 className="font-medium">{stats.outdated ? "Update the runtime to see operations data" : "Could not load operations data"}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{stats.outdated ? "This runtime does not support the operations stats API yet. Update it, then retry." : stats.error instanceof RuntimeError ? stats.error.message : "The runtime could not return operations stats. Check the connection and retry."}</p>
-        <Button variant="outline" size="sm" className="mt-4" disabled={stats.loading} onClick={stats.retry}><IconRefresh aria-hidden="true" />Retry</Button>
+        <Button variant="secondary" size="sm" className="mt-4" disabled={stats.loading} onClick={stats.retry}><IconRefresh aria-hidden="true" />Retry</Button>
       </div>
     </div>
   </section>;

@@ -1,7 +1,7 @@
 // Test harness: real sidebar primitives with expanded folders, a selected project and an active nav item (?theme=dark, ?material=solid).
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { IconChevronRight, IconFolderOpen, IconHome, IconListCheck } from "@tabler/icons-react";
+import { IconChevronRight, IconFolderOpen, IconHome, IconListCheck } from "@/components/icons";
 import "@/index.css";
 import "./font-shim";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";

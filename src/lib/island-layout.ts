@@ -1,5 +1,5 @@
 import { ISLAND_NATIVE_SHRINK_MS, SINGLE_PILL_WIDTH } from './island-motion.ts';
-/** The OS window shrinks this long after the collapse started: the CSS morph (300ms) has finished by then. */
+/** The OS window shrinks this long after the collapse started: the CSS morph (ISLAND_COLLAPSE_MS) has finished by then. */
 export const ISLAND_MORPH_MS = ISLAND_NATIVE_SHRINK_MS;
 export interface IslandLayout { expanded: boolean; height: number; pinned: boolean; collapsedWidth?: number }
 const same = (a: IslandLayout, b: IslandLayout) => a.expanded === b.expanded && a.height === b.height && a.pinned === b.pinned && a.collapsedWidth === b.collapsedWidth;

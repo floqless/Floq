@@ -300,7 +300,7 @@ export const StorageSettingsDialog = memo(function StorageSettingsDialog({
               </Button>
             ) : (
               <>
-                <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+                <Button type="button" variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
                   Cancel
                 </Button>
                 <Button type="submit" size="sm" disabled={!onSave || saving}>

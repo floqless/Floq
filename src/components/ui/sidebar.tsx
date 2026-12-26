@@ -22,7 +22,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { IconLayoutSidebar } from "@tabler/icons-react"
+import { IconLayoutSidebar } from "@/components/icons"
 import { FloqSurface } from "@/components/ui/floq-surface"
 import { SidebarResizeHandle } from "@/components/ui/sidebar-resize-handle"
 
@@ -252,11 +252,10 @@ function Sidebar({
         )}
         {...props}
       >
-        <div className="sidebar-dust-backdrop" aria-hidden="true" />
         <FloqSurface
           data-sidebar="sidebar"
           data-slot="sidebar-inner"
-          className="flex size-full flex-col overflow-hidden rounded-(--shell-radius) group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:shadow-lg group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
+          className="flex size-full flex-col overflow-hidden group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:shadow-lg group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
         >
           {children}
         </FloqSurface>

@@ -12,27 +12,26 @@ import {
   pushEntry,
   type AppView,
 } from "../src/lib/view-visibility.ts";
-import { loadUserPreferences, saveUserPreferences } from "../src/lib/user-preferences.ts";
 
 test("normalizeView sends legacy tasks and channels views to home and preserves other views", () => {
   assert.equal(normalizeView("tasks"), "home");
   assert.equal(normalizeView("channels"), "home");
 
-  const kept: AppView[] = ["home", "skills", "secrets", "permissions", "canvas", "terminal", "session", "plugin"];
+  const kept: AppView[] = ["home", "inbox", "skills", "secrets", "permissions", "canvas", "chat", "terminal", "session", "plugin"];
   for (const view of kept) {
     assert.equal(normalizeView(view), view);
   }
 });
 
-test("The sidebar has Home and Permissions on top and the tools below; Channels is not in it or in command palette Go to items", () => {
-  const sidebarSrc = fs.readFileSync("src/components/app-sidebar.tsx", "utf8");
+test("The rail has Home, Inbox and Permissions first and the tools after; Channels is not in it or in command palette Go to items", () => {
+  const sidebarSrc = fs.readFileSync("src/components/sidebar/app-rail.tsx", "utf8");
   const labels = (name: string) => [...sidebarSrc.slice(sidebarSrc.indexOf(`const ${name}:`)).split("];")[0].matchAll(/label:\s*"([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(labels("MAIN"), ["Home", "Permissions"]);
+  assert.deepEqual(labels("MAIN"), ["Home", "Inbox", "Permissions"]);
   assert.deepEqual(labels("TOOLS"), ["Skills & MCP", "Secrets", "Terminal"]);
 
   const paletteSrc = fs.readFileSync("src/components/sidebar/command-palette.tsx", "utf8");
   assert.doesNotMatch(paletteSrc, /navigate\(["']channels["']\)/);
-  for (const view of ["home", "permissions", "skills", "secrets", "terminal"]) assert.match(paletteSrc, new RegExp(`navigate\\("${view}"\\)`));
+  for (const view of ["home", "inbox", "permissions", "skills", "secrets", "terminal"]) assert.match(paletteSrc, new RegExp(`navigate\\("${view}"\\)`));
 });
 
 test("terminal visibility and view transitions stay consistent", () => {
@@ -47,6 +46,7 @@ test("terminal visibility and view transitions stay consistent", () => {
 
   assert.equal(isSimpleView("home"), true);
   assert.equal(isSimpleView("permissions"), true);
+  assert.equal(isSimpleView("inbox"), true);
   assert.equal(isSimpleView("terminal"), false);
   assert.equal(canTransitionViewChange("home", "skills"), true);
   assert.equal(canTransitionViewChange("home", "home"), false);
@@ -55,6 +55,7 @@ test("terminal visibility and view transitions stay consistent", () => {
 
 test("history stack pushEntry, moveEntry, and pluginEntry work cleanly", () => {
   assert.deepEqual(pluginEntry("storage-sense/main"), { view: "plugin", arg: "storage-sense/main" });
+  assert.deepEqual(pluginEntry("waha/inbox"), { view: "inbox", arg: null }, "the Inbox used to be a plugin view");
   assert.equal(pluginEntry("bad"), null);
 
   const h0 = { stack: [{ view: "home" as const, arg: null }], index: 0 };
@@ -74,20 +75,13 @@ test("history stack pushEntry, moveEntry, and pluginEntry work cleanly", () => {
 });
 
 test("sidebar, footer and Permissions count requests from one place", () => {
-  for (const path of ["components/app-sidebar.tsx", "components/window/approval-requests.tsx", "components/permissions/permissions-page.tsx"])
+  for (const path of ["components/sidebar/app-rail.tsx", "components/window/approval-requests.tsx", "components/permissions/permissions-page.tsx"])
     assert.match(fs.readFileSync(`src/${path}`, "utf8"), /useWaitingRequests\(\)\.requests\.length/, path);
 });
 
-test("Tools stays closed once closed, and is open for everyone else", () => {
-  const data = new Map<string, string>();
-  Object.assign(globalThis, { localStorage: { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); } } });
-  assert.equal(loadUserPreferences("https://a.test", "u").toolsNavOpen, true);
-  saveUserPreferences("https://a.test", "u", { toolsNavOpen: false });
-  assert.equal(loadUserPreferences("https://a.test", "u").toolsNavOpen, false);
-  assert.equal(loadUserPreferences("https://a.test", "other").toolsNavOpen, true);
-});
-
-test("sidebar: when Tools need more room than there is, the part between header and footer scrolls and the project list keeps its minimum", () => {
-  const source = fs.readFileSync("src/components/app-sidebar.tsx", "utf8");
-  assert.match(source, /<div className="[^"]*min-h-0 flex-1 flex-col overflow-y-auto">\s*<SidebarContent className="min-h-40 /);
+test("rail: plugin pages past a fixed number go in More; the open page is marked", () => {
+  const source = fs.readFileSync("src/components/sidebar/app-rail.tsx", "utf8");
+  assert.match(source, /const MAX_PLUGINS = 2;/);
+  assert.match(source, /pluginViews\.slice\(shown\.length\)/);
+  assert.match(source, /aria-current=\{active \? "page"/);
 });

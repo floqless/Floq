@@ -68,12 +68,12 @@ function BrowserControls({ enabled }: { enabled: boolean }) {
                 <span role="status" data-testid="browser-status" className="text-xs text-muted-foreground">{line}</span>
             </SettingRow>
             <SettingRow settingId="browser-restart" label="Restart browser" description="Closes and reopens the browser. Each Browser node reopens its last page; logins stay.">
-                <Button type="button" variant="outline" size="sm" disabled={!enabled || unavailable || busy !== null} onClick={() => void run("restart")}>
+                <Button type="button" variant="secondary" size="sm" disabled={!enabled || unavailable || busy !== null} onClick={() => void run("restart")}>
                     {busy === "restart" ? "Restarting…" : "Restart"}
                 </Button>
             </SettingRow>
             <SettingRow settingId="browser-import" label="Import cookies & data" description="Import a cookies.txt, JSON cookie export or bookmarks file you exported yourself, so agents can use sites you are already logged in to.">
-                <Button type="button" variant="outline" size="sm" data-testid="browser-import-open" disabled={!enabled || unavailable} onClick={() => setImportOpen(true)}>Import…</Button>
+                <Button type="button" variant="secondary" size="sm" data-testid="browser-import-open" disabled={!enabled || unavailable} onClick={() => setImportOpen(true)}>Import…</Button>
             </SettingRow>
             {data && (data.domains.length > 0 || data.bookmarks > 0) && (
                 <SettingRow label="Sites with cookies" description={`${data.domains.length} site${data.domains.length === 1 ? "" : "s"} in the browser profile${data.bookmarks ? ` · ${data.bookmarks} bookmarks imported` : ""}. Remove one to log agents out of it.`}>
@@ -89,7 +89,7 @@ function BrowserControls({ enabled }: { enabled: boolean }) {
             )}
             <BrowserImportDialog client={client} open={importOpen} onOpenChange={setImportOpen} onDone={() => void loadData()} />
             <SettingRow settingId="browser-clear" label="Clear browser data" description="Stops the browser and deletes its profile: cookies, logins and site data. Agents lose access to every site you logged in to.">
-                <Button type="button" variant="outline" size="sm" disabled={unavailable || busy !== null} onClick={() => setConfirmOpen(true)}>Clear data…</Button>
+                <Button type="button" variant="secondary" size="sm" disabled={unavailable || busy !== null} onClick={() => setConfirmOpen(true)}>Clear data…</Button>
             </SettingRow>
             <AlertDialog open={confirmOpen} onOpenChange={(open) => { setConfirmOpen(open); if (!open) setTyped(""); }}>
                 <AlertDialogContent>
@@ -117,12 +117,12 @@ export default function BrowserSection({ settings }: { settings: UserSettings })
             <SettingsGroup title="Browser">
                 <SettingRow label="Agent browser" description="Turned on or off in Permissions.">
                     <span className="text-xs text-muted-foreground">{enabled ? "On" : "Off"}</span>
-                    <Button type="button" variant="outline" size="sm" onClick={() => openSettings("browser-agent")}>Open Permissions</Button>
+                    <Button type="button" variant="secondary" size="sm" onClick={() => openSettings("browser-agent")}>Open Permissions</Button>
                 </SettingRow>
                 {!localMode && (
                     <SettingRow label="Internet connection" description="Where the browser's traffic leaves from. Changed in Permissions.">
                         <span className="text-xs text-muted-foreground">{(settings.agentBrowserEgress ?? "server") === "server" ? "Floq's server" : "Your computer"}</span>
-                        <Button type="button" variant="outline" size="sm" onClick={() => openSettings("browser-egress")}>Change<span className="sr-only"> internet connection</span></Button>
+                        <Button type="button" variant="secondary" size="sm" onClick={() => openSettings("browser-egress")}>Change<span className="sr-only"> internet connection</span></Button>
                     </SettingRow>
                 )}
                 <BrowserControls enabled={enabled} />

@@ -5,7 +5,8 @@ import "@/index.css";
 import "./font-shim";
 import { RuntimeContext } from "@/lib/runtime/store";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { UsageFallbackGroup } from "@/components/settings/usage-fallback-group";
+import { InlineUsageFallbackRows } from "@/components/settings/usage-fallback-group";
+import { SettingsGroup } from "@/components/settings/ui";
 import type { CodexAccount, SettingsPatch, UserSettings } from "@/lib/runtime/types";
 
 const q = new URLSearchParams(location.search);
@@ -40,7 +41,7 @@ function App() {
   const patch = async (update: SettingsPatch & Partial<UserSettings>) => { w.__calls.push({ name: "patch", args: update }); setSettings((s) => ({ ...s, ...update } as UserSettings)); };
   return (
     <div className="flex flex-col gap-6 bg-background p-4 text-foreground" style={{ maxWidth: 640 }}>
-      <UsageFallbackGroup settings={settings} patch={patch} codexAccounts={codexAccounts} />
+      <SettingsGroup title="Usage limits"><InlineUsageFallbackRows settings={settings} patch={patch} codexAccounts={codexAccounts} /></SettingsGroup>
     </div>
   );
 }

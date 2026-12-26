@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { IconShieldHalf } from "@tabler/icons-react";
+import { IconShieldHalf } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";

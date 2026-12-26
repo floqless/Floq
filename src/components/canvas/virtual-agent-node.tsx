@@ -1,7 +1,7 @@
 // Canvas node for an agy swarm worker / subagent ("virtual agent"): agent-node chrome, but the body is a compact transcript (REST), not a PTY mirror.
 import { createContext, memo, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { NodeResizer, type NodeProps } from "@xyflow/react";
-import { IconChevronDown, IconChevronRight, IconSend } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronRight, IconSend } from "@/components/icons";
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -77,7 +77,7 @@ const VirtualAgentCard = memo(function VirtualAgentCard({ id, data, selected }: 
       <span aria-hidden="true" className="canvas-node-halo rounded-xl" />
       <NodeResizer lineStyle={RESIZER_ABOVE} handleStyle={RESIZER_ABOVE} isVisible={selected && !collapsed} minWidth={MIN.width} minHeight={MIN.height} maxWidth={900} maxHeight={800}
         onResizeEnd={(_, rect) => resize(id, rect)} lineClassName="border-(--provider-accent)!" handleClassName="size-2.5! rounded-sm! border-(--provider-accent)! bg-background!" />
-      <div className={cn("canvas-agent-card-material flex size-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-md transition-[border-color,box-shadow]", selected ? "border-(--provider-accent)" : "border-border", inactive && "opacity-70")}>
+      <div className={cn("canvas-agent-card-material flex size-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground transition-[border-color,box-shadow]", selected ? "border-(--provider-accent)" : "border-border", inactive && "opacity-70")}>
         <div className="@container/head flex h-10 shrink-0 items-center gap-1 rounded-t-lg border-b bg-muted/40 px-2" style={collapsed ? { borderBottomWidth: 0 } : undefined}>
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Button type="button" variant="ghost" size="icon-xs" className="nodrag nopan size-7 shrink-0" aria-label={collapsed ? "Expand" : "Collapse"} onClick={() => setCollapsed((v) => !v)}>

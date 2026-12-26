@@ -1,9 +1,11 @@
 // The island's morph: one clip-path carries size and corner radius together (see island.css); these are its shared numbers and pure helpers.
 export const ISLAND_WIDTH = 440;
 export const PILL_HEIGHT = 40;
-/** Expand and collapse are mirrors: ease-out (soft settle, no bounce), the collapse a little quicker. */
-export const ISLAND_EXPAND_MS = 340;
-export const ISLAND_COLLAPSE_MS = 300;
+/** Expand and collapse are mirrors on a spring without overshoot (island.css), the collapse a little quicker. */
+export const ISLAND_EXPAND_MS = 420;
+export const ISLAND_COLLAPSE_MS = 340;
+/** A pill swells under the pointer this long before its card opens, so a pointer that only crosses it opens nothing. A click opens at once. */
+export const ISLAND_HOVER_OPEN_MS = 140;
 /** The pointer may graze the edge: the island collapses only after it stayed outside this long. */
 export const ISLAND_LEAVE_GRACE_MS = 200;
 /** The OS window shrinks only after the collapse finished (plus a frame or two of slack); it grows before an expansion. */

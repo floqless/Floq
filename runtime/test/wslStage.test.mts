@@ -1,4 +1,4 @@
-// Static checks of the desktop root filesystem (runtime/wsl). Booting it needs Docker: .github/workflows/wsl-rootfs.yml.
+// Static checks of the desktop root filesystem (runtime/wsl). Booting it needs Docker: .github/workflows/build-windows.yml.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

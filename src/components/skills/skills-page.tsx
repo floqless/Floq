@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { IconCode, IconPlus, IconRefresh, IconSearch, IconSparkles, IconTrash, IconX } from "@tabler/icons-react";
+import { IconCode, IconPlus, IconRefresh, IconSearch, IconSparkles, IconTrash, IconX } from "@/components/icons";
 import { toast } from "sonner";
+import { PageTitle } from "@/components/window/page-title";
 import { PROVIDER_LABEL, ProviderIcon } from "@/components/agents/provider";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -25,7 +26,7 @@ const providerLabel: Record<Exclude<Provider, "all">, string> = { claude: "Claud
 const MAX_INSTRUCTIONS_BYTES = 28 * 1024;
 
 function EmptyState({ title, detail, action }: { title: string; detail: string; action?: ReactNode }) {
-  return <Empty className="min-h-52 flex-none bg-card/20 px-5 py-8">
+  return <Empty className="min-h-52 flex-none px-5 py-8">
     <EmptyHeader><EmptyMedia variant="icon"><IconSparkles aria-hidden="true" /></EmptyMedia><EmptyTitle>{title}</EmptyTitle><EmptyDescription>{detail}</EmptyDescription></EmptyHeader>
     {action && <EmptyContent>{action}</EmptyContent>}
   </Empty>;
@@ -49,13 +50,13 @@ const canDeleteSkill = (skill: RuntimeSkill) => skill.scope === "global" && !PRO
 const sourceBadge = (source: string) => source === "home" ? null : <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] capitalize text-muted-foreground">{source}</span>;
 
 function SkillRows({ skills, onOpen, onDelete }: { skills: RuntimeSkill[]; onOpen: (skill: RuntimeSkill) => void; onDelete: (skill: RuntimeSkill) => void }) {
-  return <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-    {skills.map((skill) => <article key={`${skill.provider}:${skill.name}`} className="flex items-center gap-3 bg-card/30 px-4 py-3">
+  return <div className="divide-y divide-(--panel-line) overflow-hidden rounded-xl bg-panel">
+    {skills.map((skill) => <article key={`${skill.provider}:${skill.name}`} className="flex items-center gap-3 px-4 py-3">
       <ProviderMark provider={skill.provider} />
       <div className="min-w-0 flex-1"><h3 className="truncate text-sm font-medium">{skill.name}</h3><p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{skill.description || "No description provided."}</p></div>
       <div className="flex shrink-0 flex-col items-end gap-1">{sourceBadge(skill.source)}<div className="flex items-center gap-1">
-        <Button type="button" variant="outline" size="xs" aria-label={`Open ${skill.name} in reader`} onClick={() => onOpen(skill)}><IconCode />Open</Button>
-        {canDeleteSkill(skill) && <Button type="button" variant="outline" size="xs" aria-label={`Delete ${skill.name}`} onClick={() => onDelete(skill)}><IconTrash /></Button>}
+        <Button type="button" variant="secondary" size="xs" aria-label={`Open ${skill.name} in reader`} onClick={() => onOpen(skill)}><IconCode />Open</Button>
+        {canDeleteSkill(skill) && <Button type="button" variant="secondary" size="xs" aria-label={`Delete ${skill.name}`} onClick={() => onDelete(skill)}><IconTrash /></Button>}
       </div></div>
     </article>)}
   </div>;
@@ -64,14 +65,14 @@ function SkillRows({ skills, onOpen, onDelete }: { skills: RuntimeSkill[]; onOpe
 const canRemoveMcp = (server: RuntimeMcpServer) => server.source !== "bundled" && !server.protected;
 
 function McpRows({ servers, onRemove }: { servers: RuntimeMcpServer[]; onRemove: (server: RuntimeMcpServer) => void }) {
-  return <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-    {servers.map((server) => <article key={`${server.provider}:${server.name}`} className="flex items-center gap-3 bg-card/30 px-4 py-3">
+  return <div className="divide-y divide-(--panel-line) overflow-hidden rounded-xl bg-panel">
+    {servers.map((server) => <article key={`${server.provider}:${server.name}`} className="flex items-center gap-3 px-4 py-3">
       <ProviderMark provider={server.provider} />
       <div className="min-w-0 flex-1"><h3 className="truncate text-sm font-medium">{server.name}</h3><p className="mt-1 text-xs text-muted-foreground">{server.transport.toUpperCase()}{server.usesSecrets && <span title={server.secretNames?.length ? `Vault secrets: ${server.secretNames.join(", ")}` : "Uses vault secrets"} className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[10px]">Uses secrets{server.secretNames?.length ? `: ${server.secretNames.join(", ")}` : ""}</span>}</p>
         {(server.command || server.urlHost) && <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{server.command ?? server.urlHost}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2">{server.protected && server.source !== "bundled" ? <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">Bundled</span> : sourceBadge(server.source)}
-        {canRemoveMcp(server) && <Button type="button" variant="outline" size="xs" aria-label={`Remove ${server.name} (${providerLabel[server.provider]})`} onClick={() => onRemove(server)}><IconTrash /></Button>}</div>
+        {canRemoveMcp(server) && <Button type="button" variant="secondary" size="xs" aria-label={`Remove ${server.name} (${providerLabel[server.provider]})`} onClick={() => onRemove(server)}><IconTrash /></Button>}</div>
     </article>)}
   </div>;
 }
@@ -260,17 +261,16 @@ export default function SkillsPage() {
     finally { setSaving(false); }
   }
 
-  const refreshButton = <Button type="button" variant="outline" size="icon" aria-label="Refresh skills and MCP servers" disabled={skillsStatus === "loading" || mcpStatus === "loading"} onClick={() => setRefresh((value) => value + 1)}><IconRefresh className={skillsStatus === "loading" || mcpStatus === "loading" ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"} /></Button>;
+  const refreshButton = <Button type="button" variant="secondary" size="icon-sm" aria-label="Refresh skills and MCP servers" disabled={skillsStatus === "loading" || mcpStatus === "loading"} onClick={() => setRefresh((value) => value + 1)}><IconRefresh className={skillsStatus === "loading" || mcpStatus === "loading" ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"} /></Button>;
 
-  return <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-5 p-5 md:gap-6 md:p-8">
-    <header className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0"><h1 className="page-heading mt-1 font-semibold tracking-tight">Skills &amp; MCP</h1><p className="mt-1 max-w-2xl text-sm text-muted-foreground">Review installed skills and MCP servers, add a skill to one project, or install an MCP server.</p></div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">{refreshButton}{tab === "mcps"
-        ? <Button shimmer onClick={() => setMcpAddOpen(true)}><IconPlus />Add MCP server</Button>
-        : <Button shimmer disabled={projects.length === 0} title={projects.length === 0 ? "Add or import a project first" : undefined} onClick={() => { clearForm(); setAddProjectId(project?.id ?? activeProjectId ?? ""); setAddOpen(true); }}><IconPlus />Add skill</Button>}</div>
-    </header>
+  return <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-6 p-6 md:p-8">
+    <PageTitle icon={<IconSparkles className="size-5" aria-hidden="true" />} title="Skills & MCP">{refreshButton}{tab === "mcps"
+        ? <Button size="sm" onClick={() => setMcpAddOpen(true)}><IconPlus />Add MCP server</Button>
+        : <Button size="sm" disabled={projects.length === 0} title={projects.length === 0 ? "Add or import a project first" : undefined} onClick={() => { clearForm(); setAddProjectId(project?.id ?? activeProjectId ?? ""); setAddOpen(true); }}><IconPlus />Add skill</Button>}
+    </PageTitle>
+    <p className="text-sm text-muted-foreground">Review installed skills and MCP servers, add a skill to one project, or install an MCP server.</p>
 
-    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card/30 p-3 lg:flex-row lg:items-center">
+    <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
       <Label htmlFor="skills-project-scope" className="shrink-0 text-xs text-muted-foreground">Installed in</Label>
       <Select value={scopeKey} onValueChange={setScopeKey}>
         <SelectTrigger id="skills-project-scope" className="w-full lg:w-64"><SelectValue placeholder="Choose a project">{project ? <><ProjectMark project={project} className="size-4" /><span className="truncate">{project.displayName?.trim() || project.name}</span></> : "My global skills"}</SelectValue></SelectTrigger>
@@ -286,7 +286,7 @@ export default function SkillsPage() {
       <TabsContent value="skills" className="min-h-0 flex-1">
         <FloqReveal className="block min-h-52" loading={skillsStatus === "loading"} revealOnMount={false}>
         {skillsStatus === "loading" && <RowsLoading label="skills" />}
-        {skillsStatus === "error" && <EmptyState title="Could not load skills" detail="Check the runtime connection and try again." action={<Button variant="outline" size="sm" onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} />}
+        {skillsStatus === "error" && <EmptyState title="Could not load skills" detail="Check the runtime connection and try again." action={<Button variant="secondary" size="sm" onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} />}
         {skillsStatus === "ready" && scope === "project" && !project && <EmptyState title="Choose a project" detail="Select a project above to see its skills and add project-specific instructions." />}
         {skillsStatus === "ready" && scope === "global" && !homeScanned && <p className="mb-3 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">Personal skills are hidden while your home is locked. Start an agent, then refresh to include them.</p>}
         {skillsStatus === "ready" && project && filteredSkills.length === 0 && <EmptyState title={skills.length ? "No skills match this search" : "No project skills yet"} detail={skills.length ? "Try another search." : "Add a skill to give agents project-specific instructions."} action={skills.length ? <Button variant="link" size="sm" onClick={clearQuery}>Clear search</Button> : undefined} />}
@@ -297,7 +297,7 @@ export default function SkillsPage() {
       <TabsContent value="mcps" className="min-h-0 flex-1">
         <FloqReveal className="block min-h-52" loading={mcpStatus === "loading"} revealOnMount={false}>
         {mcpStatus === "loading" && <RowsLoading label="MCP servers" />}
-        {mcpStatus === "error" && <EmptyState title="Could not load MCP servers" detail="Check the runtime connection and try again." action={<Button variant="outline" size="sm" onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} />}
+        {mcpStatus === "error" && <EmptyState title="Could not load MCP servers" detail="Check the runtime connection and try again." action={<Button variant="secondary" size="sm" onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} />}
         {mcpStatus === "ready" && scope === "project" && !project && <EmptyState title="Choose a project" detail="Select a project above to see its installed MCP servers." />}
         {mcpStatus === "ready" && scope === "global" && !mcpHomeScanned && <p className="mb-3 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">Personal MCP settings are hidden while your home is locked. Start an agent, then refresh to include them.</p>}
         {mcpStatus === "ready" && malformedMcpConfigs > 0 && <p role="status" className="mb-3 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">{malformedMcpConfigs} MCP configuration {malformedMcpConfigs === 1 ? "file could not" : "files could not"} be read. Check the source settings and refresh.</p>}
@@ -316,23 +316,23 @@ export default function SkillsPage() {
           <Tabs value={addMode} onValueChange={(value) => { catalogRequest.current += 1; setPreview(null); setPreviewState("idle"); setAddMode(value); setFormError(""); }} className="flex min-h-0 flex-col gap-3">
             <TabsList className="grid h-auto w-full grid-cols-3"><TabsTrigger value="catalog" className="px-2 text-xs sm:text-sm">Search catalog</TabsTrigger><TabsTrigger value="url" className="px-2 text-xs sm:text-sm">Import URL</TabsTrigger><TabsTrigger value="write" className="px-2 text-xs sm:text-sm">Write skill</TabsTrigger></TabsList>
             <TabsContent value="catalog" className="mt-0 flex flex-col gap-3">
-              <form noValidate onSubmit={(event) => void searchCatalog(event)} className="flex gap-2"><Input value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} placeholder="Search skills, e.g. react" aria-label="Search skills catalog" minLength={2} maxLength={100} /><Button type="submit" variant="outline" disabled={catalogState === "loading"}><IconSearch />Search</Button></form>
+              <form noValidate onSubmit={(event) => void searchCatalog(event)} className="flex gap-2"><Input value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} placeholder="Search skills, e.g. react" aria-label="Search skills catalog" minLength={2} maxLength={100} /><Button type="submit" variant="secondary" disabled={catalogState === "loading"}><IconSearch />Search</Button></form>
               {catalogState === "loading" && <p role="status" className="py-3 text-center text-xs text-muted-foreground">Searching catalog…</p>}
               {catalogState === "error" && !preview && <p className="text-xs text-muted-foreground">Search failed. Check the runtime connection and try again.</p>}
               {catalogState === "ready" && catalogItems.length === 0 && <p className="py-3 text-center text-xs text-muted-foreground">No skills found. Try another search or import a supported URL.</p>}
               {catalogItems.length > 0 && !preview && <div className="max-h-52 divide-y divide-border overflow-y-auto rounded-lg border border-border">{catalogItems.map((item) => <button key={item.id} type="button" onClick={() => void previewCatalogItem(item)} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><span className="min-w-0"><span className="block truncate text-sm font-medium">{item.name}</span><span className="block truncate text-[11px] text-muted-foreground">{item.source} · {item.installs.toLocaleString()} installs</span></span><span className="shrink-0 text-xs text-primary-text">Preview</span></button>)}</div>}
             </TabsContent>
-            <TabsContent value="url" className="mt-0 flex flex-col gap-3"><form noValidate onSubmit={(event) => void previewImportUrl(event)} className="flex flex-col gap-2"><Label htmlFor="project-skill-url">Skills.sh or GitHub SKILL.md URL</Label><div className="flex gap-2"><Input id="project-skill-url" value={importUrl} onChange={(event) => { catalogRequest.current += 1; setImportUrl(event.target.value); setPreview(null); setPreviewState("idle"); }} placeholder="https://github.com/.../SKILL.md" /><Button type="submit" variant="outline" disabled={previewState === "loading"}>Preview</Button></div><p className="text-[11px] text-muted-foreground">Only supported HTTPS skill pages and SKILL.md files can be imported.</p></form></TabsContent>
+            <TabsContent value="url" className="mt-0 flex flex-col gap-3"><form noValidate onSubmit={(event) => void previewImportUrl(event)} className="flex flex-col gap-2"><Label htmlFor="project-skill-url">Skills.sh or GitHub SKILL.md URL</Label><div className="flex gap-2"><Input id="project-skill-url" value={importUrl} onChange={(event) => { catalogRequest.current += 1; setImportUrl(event.target.value); setPreview(null); setPreviewState("idle"); }} placeholder="https://github.com/.../SKILL.md" /><Button type="submit" variant="secondary" disabled={previewState === "loading"}>Preview</Button></div><p className="text-[11px] text-muted-foreground">Only supported HTTPS skill pages and SKILL.md files can be imported.</p></form></TabsContent>
             <TabsContent value="write" className="mt-0 flex flex-col gap-3">
               <div className="grid gap-3 sm:grid-cols-2"><div className="flex flex-col gap-1.5"><Label htmlFor="project-skill-name">Skill name</Label><Input id="project-skill-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={64} placeholder="review-prs" aria-describedby="project-skill-name-help" /><p id="project-skill-name-help" className="text-[11px] text-muted-foreground">Lowercase letters, numbers, and hyphens.</p></div><div className="flex flex-col gap-1.5"><Label htmlFor="project-skill-description">Description</Label><Input id="project-skill-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={500} placeholder="When should the agent use this skill?" /></div></div>
               <div className="flex flex-col gap-1.5"><div className="flex items-center justify-between gap-3"><Label htmlFor="project-skill-instructions">Instructions</Label><span className="text-[11px] tabular-nums text-muted-foreground">{(instructionBytes / 1024).toFixed(1)} / 28 KiB</span></div><Textarea id="project-skill-instructions" value={instructions} onChange={(event) => setInstructions(event.target.value)} className="min-h-40 resize-none" placeholder="Describe the steps, checks, and expected result for the agent." /></div>
             </TabsContent>
           </Tabs>
           {previewState === "loading" && <p role="status" className="py-2 text-center text-xs text-muted-foreground">Loading safe preview…</p>}
-          {preview && <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-3"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-medium">{preview.skill.name}</p><p className="truncate text-xs text-muted-foreground">{preview.skill.source}</p></div><div className="flex shrink-0 items-center gap-1"><Button type="button" variant="outline" size="xs" aria-label="Open skill in reader" onClick={() => openPreview(preview)}><IconCode />Open</Button><Button type="button" variant="ghost" size="icon-xs" aria-label="Close skill preview" onClick={() => { setPreview(null); setPreviewState("idle"); }}><IconX /></Button></div></div><p className="text-xs text-muted-foreground">{preview.files.length} files · SKILL.md {(preview.files.find((file) => file.path.toLowerCase() === "skill.md")?.size ?? new TextEncoder().encode(preview.markdown).length).toLocaleString()} bytes</p><pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-background p-3 font-mono text-[11px] leading-relaxed">{preview.markdown}</pre></div>}
+          {preview && <div className="flex flex-col gap-2 rounded-lg bg-panel p-3"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-medium">{preview.skill.name}</p><p className="truncate text-xs text-muted-foreground">{preview.skill.source}</p></div><div className="flex shrink-0 items-center gap-1"><Button type="button" variant="secondary" size="xs" aria-label="Open skill in reader" onClick={() => openPreview(preview)}><IconCode />Open</Button><Button type="button" variant="ghost" size="icon-xs" aria-label="Close skill preview" onClick={() => { setPreview(null); setPreviewState("idle"); }}><IconX /></Button></div></div><p className="text-xs text-muted-foreground">{preview.files.length} files · SKILL.md {(preview.files.find((file) => file.path.toLowerCase() === "skill.md")?.size ?? new TextEncoder().encode(preview.markdown).length).toLocaleString()} bytes</p><pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-background p-3 font-mono text-[11px] leading-relaxed">{preview.markdown}</pre></div>}
           {formError && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{formError}</p>}
         </div>
-        <DialogFooter className="shrink-0"><Button variant="outline" disabled={saving} onClick={() => setAddOpen(false)}>Cancel</Button>{addMode === "write" ? <Button shimmer type="button" disabled={saving || !addProject} onClick={() => void createSkill()}>{saving ? "Adding…" : "Add skill"}</Button> : <Button shimmer type="button" disabled={saving || !addProject || !preview} onClick={() => addMode === "url" ? void installUrl() : void installPreview()}>{saving ? "Installing…" : "Install skill"}</Button>}</DialogFooter>
+        <DialogFooter className="shrink-0"><Button variant="secondary" disabled={saving} onClick={() => setAddOpen(false)}>Cancel</Button>{addMode === "write" ? <Button type="button" disabled={saving || !addProject} onClick={() => void createSkill()}>{saving ? "Adding…" : "Add skill"}</Button> : <Button type="button" disabled={saving || !addProject || !preview} onClick={() => addMode === "url" ? void installUrl() : void installPreview()}>{saving ? "Installing…" : "Install skill"}</Button>}</DialogFooter>
       </DialogContent>
     </Dialog>
     <Dialog open={deleting !== null} onOpenChange={(open) => { if (!open && !deleteBusy) setDeleting(null); }}>
@@ -342,7 +342,7 @@ export default function SkillsPage() {
           <DialogDescription>This removes the {deleting ? providerLabel[deleting.provider] : ""} skill {deleting?.name} for your account only. It will not come back when you start new sessions. Other users are not affected.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={deleteBusy} onClick={() => setDeleting(null)}>Cancel</Button>
+          <Button type="button" variant="secondary" disabled={deleteBusy} onClick={() => setDeleting(null)}>Cancel</Button>
           <Button type="button" variant="destructive" disabled={deleteBusy} onClick={() => void confirmDelete()}>{deleteBusy ? "Deleting..." : "Delete skill"}</Button>
         </DialogFooter>
       </DialogContent>
@@ -355,7 +355,7 @@ export default function SkillsPage() {
           <DialogDescription>This removes only the {removingMcp?.name} entry from the {removingMcp ? providerLabel[removingMcp.provider] : ""} {removingMcp?.scope === "project" ? "config in this project" : "config in your home"}. Your other servers and settings stay as they are. Running sessions keep the server until they restart or resume.{removingMcp?.usesSecrets && <> The vault secrets it used{removingMcp.secretNames?.length ? ` (${removingMcp.secretNames.join(", ")})` : ""} are not deleted; remove them on the Secrets page if you no longer need them.</>}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={removeMcpBusy} onClick={() => setRemovingMcp(null)}>Cancel</Button>
+          <Button type="button" variant="secondary" disabled={removeMcpBusy} onClick={() => setRemovingMcp(null)}>Cancel</Button>
           <Button type="button" variant="destructive" disabled={removeMcpBusy} onClick={() => void confirmRemoveMcp()}>{removeMcpBusy ? "Removing..." : "Remove server"}</Button>
         </DialogFooter>
       </DialogContent>

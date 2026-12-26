@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { IconPlugConnected, IconShieldLock } from "@tabler/icons-react";
+import { IconPlugConnected, IconShieldLock } from "@/components/icons";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { Button } from "@/components/ui/button";
 import { useRuntime } from "@/lib/runtime/store";
@@ -23,13 +23,13 @@ export function RequestRows({ requests, review }: { requests: WaitingRequest[]; 
         const Icon = request.kind === "port" ? IconPlugConnected : IconShieldLock;
         return (
             <li key={request.id} data-slot="waiting-request" className="flex flex-wrap items-center gap-3 px-[18px] py-3.5">
-                {session ? <AgentAvatar session={session} size={24} /> : <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><Icon size={14} aria-hidden="true" /></span>}
+                {session ? <AgentAvatar session={session} size={32} /> : <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground"><Icon size={20} aria-hidden="true" /></span>}
                 <div className="min-w-0 flex-1 basis-48">
                     <p className="truncate text-sm font-medium">{request.name}</p>
                     <p className="line-clamp-2 text-xs break-words text-muted-foreground">{request.action}</p>
                 </div>
                 <span className="text-xs text-muted-foreground tabular-nums">{expiresIn(request.deadline, now)}</span>
-                <Button type="button" size="sm" variant="outline" onClick={() => review(request)}>Review<span className="sr-only"> request from {request.name}</span></Button>
+                <Button type="button" size="sm" variant="secondary" onClick={() => review(request)}>Review<span className="sr-only"> request from {request.name}</span></Button>
             </li>
         );
     });
@@ -39,8 +39,8 @@ export function RequestRows({ requests, review }: { requests: WaitingRequest[]; 
 export default function WaitingRequests({ headingId }: { headingId: string }) {
     const { requests, known, review } = useWaitingRequests();
     return (
-        <PermissionsGroup id={headingId} title="Waiting for you">
-            {requests.length > 0 && <ul className="divide-y divide-border"><RequestRows requests={requests} review={review} /></ul>}
+        <PermissionsGroup id={headingId} title="Waiting for you" tone={requests.length > 0 ? "attention" : undefined}>
+            {requests.length > 0 && <ul className="divide-y divide-(--panel-line)"><RequestRows requests={requests} review={review} /></ul>}
             {known === false ? <QuietRow>Could not check for requests. Floq keeps trying.</QuietRow>
                 : requests.length === 0 && <QuietRow>{known ? "No agent is waiting for an answer." : "Checking for requests…"}</QuietRow>}
         </PermissionsGroup>

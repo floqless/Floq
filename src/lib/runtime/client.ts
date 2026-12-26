@@ -25,6 +25,9 @@ import type {
   CanvasNoteInput,
   AgentMessageEvent,
   AgentRole,
+  Bot,
+  BotInput,
+  BotTemplate,
   AuthUser,
   CreateSessionInput,
   DeviceFlow,
@@ -80,7 +83,7 @@ import type {
   IssuedOrganizationInvitation,
   IncomingOrganizationInvitation,
   TaskBoard,
-  PluginInfo,
+  ModelRoutingSettings, ModelRoutingUpdate, PluginInfo,
   PluginSecretMigration,
   PluginSecretStatus,
   PluginSettingValues,
@@ -107,7 +110,7 @@ import type {
 } from "./types";
 import type { GitChanges, GitFileDiff } from "./git-review";
 import type { ArtifactListing, FileContent, FileListing } from "./workspace-files";
-import type { AdminUser, UpdateResult, UpdatesStatus, UpdateTarget, UserRole, WhatsappServerHealth, WhatsappServerStatus, WhatsappServerTest } from "./admin-types";
+import type { AdminUser, UpdateResult, UpdatesStatus, UpdateTarget, UserRole } from "./admin-types";
 
 function skillFileParams(skill: { scope: string; projectId?: string | null; provider: string; source: string; location: string }, path?: string): URLSearchParams {
   const params = new URLSearchParams({ scope: skill.scope, provider: skill.provider, source: skill.source, location: skill.location });
@@ -293,9 +296,9 @@ export class RuntimeClient {
     return { token, user: data.user };
   }
 
-  /** Unauthenticated: tells the login flow whether the account needs first-run setup. */
-  async setupLookup(email: string, setupToken?: string): Promise<{ step: "setup" | "password" }> {
-    return (await this.request<{ step: "setup" | "password" }>("POST", "/v1/setup/lookup", { email, ...(setupToken ? { setupToken } : {}) })).data;
+  /** Unauthenticated: tells the login flow whether the account needs first-run setup. Older runtimes do not send `needsSetup`. */
+  async setupLookup(email: string, setupToken?: string): Promise<{ step: "setup" | "password"; needsSetup?: boolean }> {
+    return (await this.request<{ step: "setup" | "password"; needsSetup?: boolean }>("POST", "/v1/setup/lookup", { email, ...(setupToken ? { setupToken } : {}) })).data;
   }
 
   /** Unauthenticated: creates the first administrator; needs the one-time setup token from the runtime logs. 403 setup_unavailable if unavailable or the token is wrong/used. */
@@ -527,6 +530,15 @@ export class RuntimeClient {
   health = () => this.call<{ ok: boolean }>("GET", "/healthz");
   info = () => this.call<RuntimeInfo>("GET", "/v1/info");
   agentRoles = async () => (await this.call<{ roles: AgentRole[] }>("GET", "/v1/agent-roles")).roles;
+
+  // --- bots (runtime capability "bots") ---
+  bots = async (): Promise<Bot[]> => (await this.call<{ bots: Bot[] }>("GET", "/v1/bots")).bots;
+  createBot = async (input: BotInput): Promise<Bot> => (await this.call<{ bot: Bot }>("POST", "/v1/bots", input)).bot;
+  updateBot = async (id: string, patch: Partial<BotInput>): Promise<Bot> => (await this.call<{ bot: Bot }>("PATCH", `/v1/bots/${encodeURIComponent(id)}`, patch)).bot;
+  /** Removes the bot only: its conversations stay as plain agents. */
+  deleteBot = async (id: string): Promise<void> => { await this.call("DELETE", `/v1/bots/${encodeURIComponent(id)}`); };
+  botTemplates = async (): Promise<BotTemplate[]> => (await this.call<{ templates: BotTemplate[] }>("GET", "/v1/bot-templates")).templates;
+
   /** Built-in and custom ACP agents. Older runtimes without the route return 404 -> []. */
   acpAgents = async (): Promise<AcpAgentInfo[]> => {
     try {
@@ -548,10 +560,6 @@ export class RuntimeClient {
     this.call<UpdateResult>("POST", "/v1/admin/updates/apply", { target, force }, { timeoutMs: 11 * 60_000 });
   setUpdateSettings = (body: { cliAutoUpdate: { enabled: boolean } }) =>
     this.call<UpdatesStatus>("POST", "/v1/admin/updates/settings", body);
-  whatsappServer = () => this.call<WhatsappServerStatus>("GET", "/v1/admin/whatsapp-server");
-  setWhatsappAutoUpdate = (body: { enabled?: boolean; quietMinutes?: number }) => this.call<WhatsappServerStatus>("PUT", "/v1/admin/whatsapp-server/auto-update", body);
-  whatsappServerHealth = () => this.call<WhatsappServerHealth>("GET", "/v1/admin/whatsapp-server/health", undefined, { timeoutMs: 30_000 });
-  testWhatsappServer = (baseUrl: string, apiKey: string) => this.call<WhatsappServerTest>("POST", "/v1/admin/whatsapp-server/test", { baseUrl, apiKey }, { timeoutMs: 30_000 });
   async adminUsers(): Promise<AdminUser[]> {
     return (await this.call<{ users: AdminUser[] }>("GET", "/v1/admin/users")).users;
   }
@@ -689,6 +697,8 @@ export class RuntimeClient {
 
   // --- plugins ---
 
+  modelRouting = () => this.call<ModelRoutingSettings>("GET", "/v1/model-routing");
+  setModelRouting = (body: ModelRoutingUpdate) => this.call<ModelRoutingSettings>("PUT", "/v1/model-routing", body);
   async listPlugins(): Promise<PluginInfo[]> {
     return (await this.call<{ plugins: PluginInfo[] }>("GET", "/v1/plugins")).plugins;
   }
@@ -782,7 +792,7 @@ export class RuntimeClient {
   }
 
   /**
-   * Short-lived, single-use download URL for a GET route of a plugin that streams a file (PluginDownload), such as the WhatsApp chat export.
+   * Short-lived, single-use download URL for a GET route of a plugin that streams a file (PluginDownload).
    * Navigations and the Tauri downloader cannot send the bearer header, so the runtime signs the link instead.
    */
   async pluginDownloadUrl(id: string, path: string, query: Record<string, string> = {}): Promise<string> {
@@ -1348,6 +1358,11 @@ export class RuntimeClient {
   agentInboxMessages = async (sessionId: string, query: { limit?: number; before?: string } = {}) => {
     const params = new URLSearchParams(); if (query.limit) params.set('limit', String(query.limit)); if (query.before) params.set('before', query.before);
     return this.call<{ provider: string | null; messages: Array<{ id: string; kind: string; eventKind: string | null; body: string; status: string | null; direction: 'user' | 'agent' | null; createdAt: string; data: Record<string, unknown> | null }> }>('GET', `/v1/inbox/agents/${encodeURIComponent(sessionId)}/messages${params.size ? `?${params}` : ''}`);
+  };
+  /** What the agent's own CLI recorded. `since` is the stamp of the last answer: an unchanged record is not sent again. */
+  agentTranscript = (sessionId: string, query: { since?: string | null; depth?: number } = {}) => {
+    const params = new URLSearchParams({ depth: String(query.depth ?? 1) }); if (query.since) params.set("since", query.since);
+    return this.call<import("@/components/inbox/transcript-model").TranscriptAnswer>("GET", `/v1/inbox/agents/${encodeURIComponent(sessionId)}/transcript?${params}`);
   };
   recordAgentInboxMessage = (sessionId: string, text: string) => this.call<{ message: { id: string; createdAt: string } }>('POST', `/v1/inbox/agents/${encodeURIComponent(sessionId)}/messages`, { text });
   resolveDecision = (id: string, answers: DecisionAnswer[]) => this.call<{ status: string }>("POST", `/v1/decisions/${encodeURIComponent(id)}/resolve`, { answers });

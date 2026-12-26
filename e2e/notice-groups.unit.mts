@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types --test e2e/notice-groups.unit.mts
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findNoticeThread, isNoticeRow, groupNotices, noticeFamily, noticeGroupKey, noticeLevel, splitByDay, type NoticeLike } from "../src/plugins/whatsapp/notice-groups.ts";
+import { findNoticeThread, isNoticeRow, groupNotices, noticeFamily, noticeGroupKey, noticeLevel, splitByDay, type NoticeLike } from "../src/components/inbox/notice-groups.ts";
 
 const n = (id: string, title: string, at: string, over: Partial<NoticeLike> = {}): NoticeLike => ({ id, kind: "notification", title, createdAt: at, read: false, level: "warning", category: "system", sessionId: null, projectId: null, ...over });
 

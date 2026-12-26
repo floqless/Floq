@@ -27,6 +27,7 @@ import { AutoApproveConfirmHost } from "./components/agents/auto-approve-confirm
 import { AutoApproveNotice } from "./components/onboarding/auto-approve-notice";
 import { isLocalFirstStartDone, LocalFirstStartHost } from "./components/onboarding/local-first-start";
 import { isLocalMode } from "./lib/local-mode";
+import { isLocalOwner } from "./lib/local-runtime";
 import { CrossProjectToaster } from "./components/window/cross-project-toaster";
 import HomeView from "./components/home/home-view";
 import SettingsDialog from "./components/settings/settings-dialog";
@@ -42,13 +43,22 @@ import { useNativeMaterial } from "@/lib/native-material";
 import { usePerformancePrefs } from "@/lib/prefs";
 import { useIslandBridge } from "./components/island/main-bridge";
 import { Skeleton } from "@/components/ui/skeleton";
+import ProjectChatPage from "@/components/canvas/project-chat-page";
+import BotPage from "./components/bots/bot-page";
+import { BotsHost } from "./components/bots/bots-host";
+import InboxView from "./components/inbox/inbox-view";
+import { NEW_BOT } from "@/lib/bots";
+import { useBots } from "@/lib/bots-store";
+import { useInboxSync } from "@/lib/inbox-store";
 import { PluginViewsKeepAlive, usePlugins } from "@/plugins/host";
 import { isTerminalHidden } from "@/lib/view-visibility";
 
 function App() {
-  const { ready, user, info, infoState, view, pluginViewId } = useRuntime();
+  const { ready, client, user, info, infoState, view, pluginViewId, botViewId } = useRuntime();
   const [firstStartSettled, setFirstStartSettled] = useState(() => isLocalFirstStartDone());
-  const localMode = isLocalMode(info?.server.capabilities);
+  const onThisComputer = isLocalOwner(user) || isLocalMode(info?.server.capabilities);
+  const { bots } = useBots();
+  const botName = botViewId === NEW_BOT ? "New bot" : bots.find((b) => b.id === botViewId)?.name;
   const infoResolved = infoState !== "loading";
   const pluginViewLabel = usePlugins().views.find((v) => `${v.pluginId}/${v.viewId}` === pluginViewId)?.label;
   const [performancePrefs] = usePerformancePrefs();
@@ -58,12 +68,13 @@ function App() {
 
   const islandReady = useIslandBridge();
   const pendingApprovals = usePendingApprovals();
+  useInboxSync(user ? client : null);
   useEffect(() => {
-    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "channels" ? "Channels — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "permissions" ? "Permissions — Floq" : view === "canvas" ? "Canvas — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", pendingApprovals);
+    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "bot" ? `${botName ?? "Bots"} — Floq` : view === "inbox" ? "Inbox — Floq" : view === "channels" ? "Channels — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "permissions" ? "Permissions — Floq" : view === "canvas" ? "Canvas — Floq" : view === "chat" ? "Chat — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", pendingApprovals);
     document.title = title;
     // Native window title too, so the taskbar shows "(1) Floq" while the window is minimized or unfocused.
     if (isTauri()) void getCurrentWindow().setTitle(title).catch(() => undefined);
-  }, [view, pendingApprovals, pluginViewLabel]);
+  }, [view, pendingApprovals, pluginViewLabel, botName]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("floq-reduced-motion", performancePrefs.reduceMotion);
@@ -80,7 +91,7 @@ function App() {
             <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
               <div className="flex justify-between border-b border-border/60 pb-5"><Skeleton rows={1} className="h-4 w-20" /><Skeleton rows={1} className="h-7 w-24" /></div>
               <div className="space-y-3"><Skeleton rows={1} className="h-9 w-64 max-w-full" /><Skeleton rows={1} className="h-4 w-96 max-w-full" /></div>
-              <div className="material-content space-y-5 rounded-2xl p-5"><Skeleton rows={1} className="h-4 w-12" /><Skeleton rows={1} className="h-3 w-3/4" /><div className="h-16" /><div className="flex justify-between border-t border-border/60 pt-4"><Skeleton rows={1} className="h-7 w-32" /><Skeleton rows={1} className="h-8 w-28" /></div></div>
+              <div className="material-content space-y-5 rounded-xl p-5"><Skeleton rows={1} className="h-4 w-12" /><Skeleton rows={1} className="h-3 w-3/4" /><div className="h-16" /><div className="flex justify-between border-t border-border/60 pt-4"><Skeleton rows={1} className="h-7 w-32" /><Skeleton rows={1} className="h-8 w-28" /></div></div>
               <div className="grid gap-8 md:grid-cols-2">{[0, 1].map((column) => <div key={column} className="space-y-5"><Skeleton rows={1} className="h-4 w-24" />{[0, 1, 2].map((row) => <Skeleton key={row} rows={1} className="h-4 w-3/4" />)}</div>)}</div>
               <span className="sr-only">Loading workspace?</span>
             </div>
@@ -88,7 +99,10 @@ function App() {
         ) : user ? (
           <>
             {view === "home" && <HomeView />}
+            {view === "inbox" && <InboxView />}
+            {view === "bot" && <BotPage />}
             {view === "channels" && <div className="absolute inset-0 overflow-hidden"><ChannelsPage /></div>}
+            {view === "chat" && <ProjectChatPage />}
             {view === "canvas" && <div className="absolute inset-0 overflow-hidden"><AgentCanvasPage /></div>}
             {view === "skills" && <div className="absolute inset-0 overflow-y-auto"><SkillsPage /></div>}
             {view === "secrets" && <div className="absolute inset-0 overflow-y-auto"><SecretsPage /></div>}
@@ -104,6 +118,7 @@ function App() {
       </main>
       {user && ready && <RightSidebar />}
       {user && ready && <ChangesDialogHost />}
+      {user && ready && <BotsHost />}
       {user && ready && <ActivePortWatcher />}
       {user && ready && <PortRequestHost />}
       {/* Root-level and outside every view: user approvals must reach the user on any screen. */}
@@ -118,7 +133,7 @@ function App() {
       {user && ready && <AskDialogHost />}
       {user && ready && <AutoApproveConfirmHost />}
       {user && ready && <LocalFirstStartHost onSettled={setFirstStartSettled} />}
-      {user && ready && infoResolved && (!localMode || firstStartSettled) && <AutoApproveNotice />}
+      {user && ready && infoResolved && (!onThisComputer || firstStartSettled) && <AutoApproveNotice />}
       {ready && !user && <LoginScreen />}
       {user && (
         <>

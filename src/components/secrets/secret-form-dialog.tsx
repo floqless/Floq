@@ -207,10 +207,10 @@ export function SecretFormDialog({
                         </p>
                     )}
                     <DialogFooter>
-                        <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+                        <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>
                             Cancel
                         </Button>
-                        <Button type="submit" shimmer disabled={busy || !nameValid || duplicate || (editing === null && !value)}>
+                        <Button type="submit" disabled={busy || !nameValid || duplicate || (editing === null && !value)}>
                             {busy ? "Saving…" : editing !== null ? "Save changes" : "Add secret"}
                         </Button>
                     </DialogFooter>

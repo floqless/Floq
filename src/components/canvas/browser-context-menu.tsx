@@ -7,7 +7,7 @@ import { saveFile } from "@/lib/file-download";
 import {
   IconArrowLeft, IconArrowRight, IconCopy, IconDeviceFloppy, IconExternalLink, IconHandStop, IconLink, IconLinkOff, IconPhoto,
   IconRefresh, IconSquarePlus, IconCopyPlus, IconX, IconZoomIn, IconZoomOut, IconZoomReset, IconPlayerStop,
-} from "@tabler/icons-react";
+} from "@/components/icons";
 import { toast } from "sonner";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { CanvasCtx } from "@/components/canvas/canvas-context";

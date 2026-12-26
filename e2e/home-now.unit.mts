@@ -41,11 +41,10 @@ test("one list that could not be read is enough not to say that nothing waits", 
 });
 
 test("a question opens where it can be answered", () => {
-  assert.equal(questionPlace("native", { inbox: true, session: true }), "agent");
-  assert.equal(questionPlace("cli", { inbox: true, session: true }), "inbox");
-  assert.equal(questionPlace("cli", { inbox: false, session: true }), "agent");
-  assert.equal(questionPlace("native", { inbox: true, session: false }), "inbox");
-  assert.equal(questionPlace("cli", { inbox: false, session: false }), null);
+  assert.equal(questionPlace("native", true), "agent");
+  assert.equal(questionPlace("cli", true), "inbox");
+  assert.equal(questionPlace("native", false), "inbox");
+  assert.equal(questionPlace("cli", false), "inbox");
 });
 
 test("limits: unknown is never 0, and a provider that is not connected has no row", () => {
@@ -60,8 +59,9 @@ test("Home cannot answer a request", () => {
   assert.doesNotMatch(readdirSync(dir).filter((f) => /\.tsx?$/.test(f)).map(source).join("\n"), /resolveApproval|resolvePortRequest|resolveDecision|createStandingApproval|Allow once/);
 });
 
-test("Now loads neither the statistics nor the chart library; Usage is a separate piece that a closed tab unmounts", () => {
-  for (const name of ["home-view.tsx", "home-now.tsx", "home-now-model.ts", "usage-loading.tsx"]) assert.doesNotMatch(source(name), /^import (?!type).*(ops-dashboard|use-ops-stats|home-usage|recharts|ui\/chart)/m, name);
+test("Now loads no charts and reads the week's numbers rarely; Usage is a separate piece that a closed tab unmounts", () => {
+  for (const name of ["home-view.tsx", "home-now.tsx", "home-now-model.ts", "usage-loading.tsx"]) assert.doesNotMatch(source(name), /^import (?!type).*(ops-dashboard|home-usage|recharts|ui\/chart)/m, name);
+  assert.match(source("home-now.tsx"), /WEEK_EVERY_MS = 5 \* 60_000/);
   assert.match(source("home-view.tsx"), /lazy\(\(\) => import\("\.\/home-usage"\)/);
   assert.doesNotMatch(source("home-view.tsx"), /forceMount/);
 });

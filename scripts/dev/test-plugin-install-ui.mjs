@@ -76,8 +76,8 @@ test('client install methods hit the documented admin routes with the typed conf
     await c.updatePlugin('movidesk');
     await c.uninstallPlugin('movidesk', 'movidesk');
     await c.purgePluginData('movidesk', 'movidesk');
-    const ui = await c.pluginUiScript('waha');
-    assert.deepEqual(calls.map((x) => x.slice(0, 2).join(' ')), ['GET http://rt/v1/plugins/catalog', 'POST http://rt/v1/plugins/install', 'POST http://rt/v1/plugins/movidesk/update', 'DELETE http://rt/v1/plugins/movidesk?confirm=movidesk', 'POST http://rt/v1/plugins/movidesk/purge', 'GET http://rt/v1/plugins/waha/ui.js']);
+    const ui = await c.pluginUiScript('chat');
+    assert.deepEqual(calls.map((x) => x.slice(0, 2).join(' ')), ['GET http://rt/v1/plugins/catalog', 'POST http://rt/v1/plugins/install', 'POST http://rt/v1/plugins/movidesk/update', 'DELETE http://rt/v1/plugins/movidesk?confirm=movidesk', 'POST http://rt/v1/plugins/movidesk/purge', 'GET http://rt/v1/plugins/chat/ui.js']);
     assert.equal(calls[1][2], '{"id":"movidesk","confirm":"movidesk"}'); assert.equal(calls[4][2], '{"confirm":"movidesk"}');
     assert.equal(ui.sha256, 'abc');
   } finally { globalThis.fetch = realFetch; await server.close(); }

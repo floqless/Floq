@@ -61,10 +61,10 @@ test("fetchUserUrl allows 24 MiB responses and refuses more; ctx.fetch stays at 
   const { plugin, probe } = makeEcho(undefined, { id: "bigurl", scope: "install", contributes: { routes: true, migrations: false }, settings: [{ key: "baseUrl", type: "url", label: "Base" }] });
   const host = new PluginHost(f.pool as never, { plugins: [plugin], encryptionKey: Buffer.alloc(32, 9), fetchImpl: (async () => new Response(new Uint8Array(size))) as never, sink: () => undefined });
   await host.load(); await host.enable("bigurl", "admin");
-  await host.handle({ userId: "admin", method: "PUT", pathname: "/v1/plugins/bigurl/settings", query: new URLSearchParams(), readBody: async () => ({ settings: { baseUrl: "http://waha.local:3000" } }), requireAdmin: async () => undefined });
-  assert.equal((await probe.ctx.fetchUserUrl("admin", "http://waha.local:3000/f")).bytes.length, USER_FETCH_MAX_BYTES);
+  await host.handle({ userId: "admin", method: "PUT", pathname: "/v1/plugins/bigurl/settings", query: new URLSearchParams(), readBody: async () => ({ settings: { baseUrl: "http://chat.local:3000" } }), requireAdmin: async () => undefined });
+  assert.equal((await probe.ctx.fetchUserUrl("admin", "http://chat.local:3000/f")).bytes.length, USER_FETCH_MAX_BYTES);
   size = USER_FETCH_MAX_BYTES + 1;
-  await assert.rejects(probe.ctx.fetchUserUrl("admin", "http://waha.local:3000/f"), /24 MiB/);
+  await assert.rejects(probe.ctx.fetchUserUrl("admin", "http://chat.local:3000/f"), /24 MiB/);
   size = FETCH_MAX_BYTES + 1;
   await assert.rejects(probe.ctx.fetch("https://api.echo.test/f"), /5 MiB/);
 });
@@ -229,10 +229,10 @@ test("fetchUserUrl reaches only the origin of a saved url setting (self-hosted s
   await assert.rejects(none.ctx.fetchUserUrl("admin", "https://api.echo.test/x"), /no url setting/);
   const withUrl = await mk({ scope: "install", settings: [{ key: "baseUrl", type: "url", label: "Base" }] }, "withurl");
   // nothing saved yet: nothing is reachable
-  await assert.rejects(withUrl.ctx.fetchUserUrl("admin", "http://waha.local:3000/api/x"), /not one the owner configured/);
-  await withUrl.host.handle({ userId: "admin", method: "PUT", pathname: "/v1/plugins/withurl/settings", query: new URLSearchParams(), readBody: async () => ({ settings: { baseUrl: "http://waha.local:3000/prefix" } }), requireAdmin: async () => undefined });
-  assert.equal((await withUrl.ctx.fetchUserUrl("admin", "http://waha.local:3000/api/sendText", { method: "POST", body: "{}" })).text(), "ok");
-  assert.deepEqual(seen, ["http://waha.local:3000/api/sendText"]);
-  for (const bad of ["http://waha.local:3001/api/x", "https://waha.local:3000/api/x", "http://evil.test/api/x", "http://waha.local.evil.test:3000/x", "ftp://waha.local:3000/x", "not a url"]) await assert.rejects(withUrl.ctx.fetchUserUrl("admin", bad), /fetch/, bad);
+  await assert.rejects(withUrl.ctx.fetchUserUrl("admin", "http://chat.local:3000/api/x"), /not one the owner configured/);
+  await withUrl.host.handle({ userId: "admin", method: "PUT", pathname: "/v1/plugins/withurl/settings", query: new URLSearchParams(), readBody: async () => ({ settings: { baseUrl: "http://chat.local:3000/prefix" } }), requireAdmin: async () => undefined });
+  assert.equal((await withUrl.ctx.fetchUserUrl("admin", "http://chat.local:3000/api/sendText", { method: "POST", body: "{}" })).text(), "ok");
+  assert.deepEqual(seen, ["http://chat.local:3000/api/sendText"]);
+  for (const bad of ["http://chat.local:3001/api/x", "https://chat.local:3000/api/x", "http://evil.test/api/x", "http://chat.local.evil.test:3000/x", "ftp://chat.local:3000/x", "not a url"]) await assert.rejects(withUrl.ctx.fetchUserUrl("admin", bad), /fetch/, bad);
   assert.equal(seen.length, 1);
 });

@@ -1,5 +1,5 @@
-import type { ModelDecision } from "./plugins/modelAdvisor.js";
-import type { ReasoningEffort } from "./plugins/sdk.js";
+import type { ModelDecision } from "./modelRouting/router.js";
+import type { ReasoningEffort } from "./modelRouting/types.js";
 export type ProviderId = "claude" | "codex" | "opencode" | "antigravity" | "acp" | "shell";
 
 export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "opencode", "antigravity", "acp", "shell"];
@@ -49,6 +49,8 @@ export interface SessionSummary {
   modelDecision?: ModelDecision | null;
   /** Role preset id this agent was recruited with, or null (generalist). */
   role?: string | null;
+  /** Bot this conversation belongs to (bots.ts), or null for a plain agent. */
+  botId?: string | null;
   /** Session that recruited this one via the floq CLI, or null. */
   /** True once the agent was removed: the conversation is kept and listed under Conversations, not on the canvas. */
   archived?: boolean;
@@ -112,7 +114,10 @@ export interface ProviderInfo {
 }
 
 export interface CreateSessionInput {
+  /** May be left out of a request that names a `botId`: it then comes from the bot. */
   provider: ProviderId;
+  /** Start a conversation with this bot (see bots.ts): fills provider, model, effort, title, project and lead. Not with `role`. */
+  botId?: string | null;
   codexAccountId?: string;
   title?: string;
   cwd?: string;

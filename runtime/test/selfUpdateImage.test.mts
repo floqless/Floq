@@ -9,7 +9,7 @@ test("a release maps to the image its workflow publishes", () => {
   assert.equal(releaseImage("floqless/Floq", "v1.0.99"), "ghcr.io/floqless/floq-runtime:1.0.99");
   assert.throws(() => releaseImage("floqless/Floq", "latest"));
   assert.throws(() => releaseImage("floqless/Floq/../x", "v1.0.0"));
-  assert.match(read("../../.github/workflows/release-runtime.yml"), /ghcr\.io\/floqless\/floq-runtime:\$\{\{ steps\.version\.outputs\.version \}\}/);
+  assert.match(read("../../.github/workflows/build-windows.yml"), /ghcr\.io\/floqless\/floq-runtime:\$\{\{ steps\.version\.outputs\.version \}\}/);
 });
 
 test("a pull error inside Docker's 200 progress stream is an error", () => {

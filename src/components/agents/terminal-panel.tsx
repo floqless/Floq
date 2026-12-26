@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconHome, IconLayoutColumns, IconPlus, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
+import { IconHome, IconLayoutColumns, IconPlus, IconRobot, IconTerminal2, IconX } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { homeRelativeCwd, shellLocationLabel } from "@/lib/runtime/shell-location";

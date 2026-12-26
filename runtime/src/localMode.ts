@@ -74,6 +74,7 @@ export function localModeConfig(env: NodeJS.ProcessEnv, at: { host: string; auth
     enabled(env.FLOQ_TRUST_PROXY) && "FLOQ_TRUST_PROXY must not be on",
     enabled(env.FLOQ_ALLOW_SIGNUP) && "FLOQ_ALLOW_SIGNUP must not be on",
     env.FLOQ_BOOTSTRAP_ADMIN_EMAIL?.trim() && "FLOQ_BOOTSTRAP_ADMIN_EMAIL must not be set",
+    env.FLOQ_LOCAL_OWNER_PASSWORD?.trim() && "FLOQ_LOCAL_OWNER_PASSWORD must not be set",
     allowedOrigins.some((origin) => origin !== DEV_ORIGIN && !TAURI_ORIGINS.includes(origin)) && "FLOQ_ALLOWED_ORIGINS may only list the desktop app's origins",
   ].filter(Boolean);
   if (problems.length) throw new Error(`FLOQ_LOCAL_MODE is for the desktop app only and cannot start here: ${problems.join("; ")}`);

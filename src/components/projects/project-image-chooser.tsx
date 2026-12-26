@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { IconBox, IconPhotoUp, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
+import { IconBox, IconPhotoUp, IconSearch, IconTrash, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -288,7 +288,7 @@ export function ProjectImageChooser({ initial, projectName, labelledBy, disabled
   const focusableIcon = iconName && visibleIcons.some((entry) => entry.name === iconName) ? iconName : visibleIcons[0]?.name;
 
   return <div role="group" aria-labelledby={labelledBy} className="flex flex-col gap-3">
-    <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/30 p-3">
+    <div className="flex items-center gap-3 rounded-lg bg-panel p-3">
       <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-background ring-1 ring-foreground/10" aria-hidden>
         {hasValue ? <ProjectMark key={`${choice.iconName}${choice.iconColor}${choice.imageUrl}`} project={previewProject} className="size-8 rounded-lg" /> : <IconBox className="size-6 text-muted-foreground" />}
       </div>
@@ -356,7 +356,7 @@ export function ProjectImageChooser({ initial, projectName, labelledBy, disabled
             {thumb ? <img src={thumb} alt="Selected project image preview" className="size-20 rounded-xl bg-[repeating-conic-gradient(var(--muted)_0_25%,transparent_0_50%)] bg-[length:12px_12px] object-cover ring-1 ring-foreground/10" /> : <IconPhotoUp className="size-8 text-muted-foreground" />}
             <p className="text-sm">{thumb ? <span className="break-all">{thumbLabel}</span> : "Drag an image here, or"}</p>
             <div className="flex gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>{thumb ? "Replace…" : "Browse files…"}</Button>
+              <Button type="button" size="sm" variant="secondary" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>{thumb ? "Replace…" : "Browse files…"}</Button>
               {thumb && <Button type="button" size="sm" variant="ghost" disabled={disabled || busy} onClick={() => { setThumb(null); setFile(null); setThumbLabel(""); setFileError(null); }}><IconTrash data-icon="inline-start" />Remove</Button>}
             </div>
             <input ref={inputRef} type="file" className="sr-only" tabIndex={-1} aria-label="Choose image file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => { const picked = event.currentTarget.files?.[0]; event.currentTarget.value = ""; acceptFile(picked); }} />

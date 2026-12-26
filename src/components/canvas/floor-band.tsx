@@ -1,5 +1,5 @@
 import { ViewportPortal, useStore } from "@xyflow/react";
-import { IconGitBranch } from "@tabler/icons-react";
+import { IconGitBranch } from "@/components/icons";
 import { useMemo } from "react";
 import { shallow } from "zustand/shallow";
 

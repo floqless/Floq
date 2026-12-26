@@ -36,7 +36,7 @@ test('notification text is capped', () => {
 });
 
 test('a plugin message: longer on screen, only an inline image as avatar, capped labels', () => {
-  const plugin = { id: 'waha', name: 'WhatsApp', icon: null, kind: 'message', subtitle: 's'.repeat(300), avatar: 'https://evil.test/x.png', tag: 't', actions: Array.from({ length: 6 }, (_, i) => ({ id: 'a' + i, label: 'l'.repeat(90), input: { placeholder: 'p'.repeat(200) } })), target: null };
+  const plugin = { id: 'chat', name: 'ChatDemo', icon: null, kind: 'message', subtitle: 's'.repeat(300), avatar: 'https://evil.test/x.png', tag: 't', actions: Array.from({ length: 6 }, (_, i) => ({ id: 'a' + i, label: 'l'.repeat(90), input: { placeholder: 'p'.repeat(200) } })), target: null };
   assert.equal(dismissAfterMs({ level: 'info', plugin } as any), MESSAGE_AUTO_DISMISS_MS);
   assert.equal(dismissAfterMs({ level: 'info' } as any), NOTIFICATION_AUTO_DISMISS_MS);
   assert.equal(dismissAfterMs({ level: 'error' } as any), null);
@@ -64,7 +64,7 @@ test('audio position between snapshots: it advances with the clock and the speed
 });
 
 test('the audio part of a plugin notification reaches the island cleaned: finite duration, at most 64 bars from 0 to 1', () => {
-  const plugin = (audio: unknown) => ({ id: 'waha', name: 'WhatsApp', icon: null, kind: 'message', subtitle: null, avatar: null, tag: null, actions: [], target: null, audio });
+  const plugin = (audio: unknown) => ({ id: 'chat', name: 'ChatDemo', icon: null, kind: 'message', subtitle: null, avatar: null, tag: null, actions: [], target: null, audio });
   const cap = (audio: unknown) => (capAttention([{ kind: 'notification', id: 'a', createdAt: 'x', notification: n('a', 'x', { plugin: plugin(audio) }) }]) as any)[0].notification.plugin.audio;
   assert.deepEqual(cap({ duration: 7, waveform: [0, 0.5, 2, -1] }), { duration: 7, waveform: [0, 0.5, 1, 0] });
   assert.deepEqual(cap({ duration: Infinity, waveform: Array(65).fill(0.5) }), { duration: null, waveform: null });

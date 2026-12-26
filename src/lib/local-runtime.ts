@@ -7,6 +7,10 @@ export const DOCKER_INSTALL_URL = "https://docs.docker.com/get-docker/";
 export const LOCAL_RUNTIME_PROGRESS_EVENT = "local-runtime-progress";
 const SETUP_EMAIL_STORAGE_KEY = "floq.localRuntimeSetupEmail";
 const LAST_URL_STORAGE_KEY = "floq.lastUrl";
+const OWNER_STORAGE_KEY = "floq.localRuntimeOwner";
+/** The account Floq creates for a runtime on this computer (owner.rs). Internal: never shown to the user. */
+const OWNER_EMAIL = "owner@floq.invalid";
+export const MAX_OWNER_NAME = 80;
 
 export interface LocalRuntimeStatus {
   engine: string | null;
@@ -41,13 +45,38 @@ export function normalizeAdminEmail(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
-export function validateAdminEmail(raw: string): { email?: string; error?: string } {
-  const email = normalizeAdminEmail(raw);
-  if (!email) return { error: "Enter the administrator email" };
-  if (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return { error: "Enter a valid email" };
+/** True for the person using a runtime Floq set up on this computer: they have no email, password or sign-out. */
+export function isLocalOwner(user: { email: string } | null | undefined): boolean {
+  return user?.email?.toLowerCase() === OWNER_EMAIL;
+}
+
+/** Whether this app opens the runtime on this computer by itself. Says nothing about whether it is running. */
+export function opensLocalRuntime(): boolean {
+  try {
+    return localStorage.getItem(OWNER_STORAGE_KEY) === "1";
+  } catch {
+    return false;
   }
-  return { email };
+}
+
+export function setOpensLocalRuntime(value: boolean): void {
+  try {
+    if (value) localStorage.setItem(OWNER_STORAGE_KEY, "1");
+    else localStorage.removeItem(OWNER_STORAGE_KEY);
+  } catch {
+    /* ignore storage failures */
+  }
+}
+
+export type MemoryStoreKind = "dragonfly" | "external" | "off";
+/** Where a local runtime keeps agent memory. The address may hold a password: pass it to the desktop only, never store or log it. */
+export type MemoryStore = { kind: "dragonfly" } | { kind: "external"; url: string } | { kind: "off" };
+
+/** The form's own check; the desktop then connects to the database before setup continues. */
+export function validateMemoryUrl(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return "Enter the database address";
+  return /^rediss?:\/\/[^\s/]+(\/0?)?$/i.test(value) ? null : "Enter an address like redis://:password@localhost:6379";
 }
 
 export function loadPendingSetupEmail(): string {
@@ -109,6 +138,7 @@ export function clearLastUrlIfLocal(expectedUrl: string = LOCAL_RUNTIME_URL): vo
     if (current && isLocalRuntimeUrl(current, expectedUrl)) {
       localStorage.removeItem(LAST_URL_STORAGE_KEY);
     }
+    localStorage.removeItem(OWNER_STORAGE_KEY);
   } catch {
     /* ignore */
   }
@@ -146,10 +176,19 @@ export async function getLocalRuntimeStatus(invoker: LocalRuntimeInvoker = defau
   return invoker<LocalRuntimeStatus>("local_runtime_status");
 }
 
-export async function pullLocalRuntime(adminEmail: string, invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
-  const parsed = validateAdminEmail(adminEmail);
-  if (!parsed.email) throw new Error(parsed.error ?? "Enter a valid administrator email");
-  await invoker<void>("local_runtime_pull", { adminEmail: parsed.email });
+/** `name` is optional: empty lets Floq pick one. */
+export async function pullLocalRuntime(name: string, memory: MemoryStore, invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
+  await invoker<void>("local_runtime_pull", { name: name.trim() || null, memory });
+}
+
+export interface LocalRuntimeSession {
+  token: string;
+  user: { id: string; name: string; email: string; image?: string | null };
+}
+
+/** Opens the runtime on this computer without a password. Null: it was set up with an email account, so sign in normally. */
+export async function openLocalRuntimeSession(invoker: LocalRuntimeInvoker = defaultInvoke): Promise<LocalRuntimeSession | null> {
+  return (await invoker<LocalRuntimeSession | null>("local_runtime_session")) ?? null;
 }
 
 export async function startLocalRuntime(invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {

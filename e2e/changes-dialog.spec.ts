@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test.use({ viewport: { width: 1400, height: 900 } });
 
-test('Changes is its own toolbar button, identity sits left and the toolbar is window-centred, and it opens the review dialog', async ({ page }) => {
+test('Changes is its own toolbar button, identity sits left and the toolbar is window-centred, and it opens the changes panel', async ({ page }) => {
   await page.goto('/e2e/harness/changes.html');
   const button = page.getByRole('button', { name: /^Changes on .* \(99\+\)$/ });
   await expect(button).toBeVisible();
@@ -21,10 +21,10 @@ test('Changes is its own toolbar button, identity sits left and the toolbar is w
   expect(id.x).toBeLessThan(vw / 4);
   await expect(identity).toHaveAttribute('data-tauri-drag-region', 'true');
   await button.click();
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('region', { name: 'Changes', exact: true });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText(/files? changed/i).first()).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.getByRole('button', { name: 'Close changes' }).click();
   await expect(dialog).toBeHidden();
 });
 
@@ -36,11 +36,11 @@ test('sidebar no longer has a Changes tab and a stored "changes" tab resolves to
 });
 
 for (const theme of ['light', 'dark']) {
-  test(`Changes dialog list scrolls inside the dialog and screenshots (${theme})`, async ({ page }) => {
+  test(`The changes list scrolls inside the panel and screenshots (${theme})`, async ({ page }) => {
     await page.goto('/e2e/harness/changes.html');
     if (theme === 'dark') await page.evaluate(() => document.documentElement.classList.add('dark'));
     await page.getByRole('button', { name: /^Changes on / }).click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('region', { name: 'Changes', exact: true });
     await expect(dialog.getByText(/files changed/i).first()).toBeVisible();
     const box = (await dialog.boundingBox())!;
     const scroller = dialog.locator('.overflow-y-auto').first();

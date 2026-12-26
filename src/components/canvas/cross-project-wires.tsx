@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Panel } from "@xyflow/react";
-import { IconArrowsExchange, IconX } from "@tabler/icons-react";
+import { IconArrowsExchange, IconX } from "@/components/icons";
 import type { AgentLink } from "@/lib/runtime/types";
 
 /** How long a cross-project chip stays before it fades out on its own. */

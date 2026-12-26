@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { IconCheck } from "@tabler/icons-react";
+import { IconCheck } from "@/components/icons";
 import { cn } from "cn";
 
 export function SettingsPage({ title, description, children }: { title: string; description: string; children: ReactNode }) {
     return (
         <div className="settings-page flex flex-col gap-7">
             <div className="flex flex-col gap-1">
-                <h1 className="page-heading font-semibold tracking-tight">{title}</h1>
+                <h2 className="settings-heading">{title}</h2>
                 <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">{description}</p>
             </div>
             {children}
@@ -18,8 +18,8 @@ export function SettingsPage({ title, description, children }: { title: string; 
 export function SettingsGroup({ title, children, className }: { title?: string; children: ReactNode; className?: string }) {
     return (
         <section className="flex flex-col gap-2">
-            {title && <h2 className="px-1 text-sm font-medium text-muted-foreground">{title}</h2>}
-            <div className={cn("settings-group material-content divide-y divide-border rounded-2xl", className)}>{children}</div>
+            {title && <h3 className="settings-group-title px-1 text-sm font-medium text-muted-foreground">{title}</h3>}
+            <div className={cn("settings-group material-content divide-y divide-(--panel-line)", className)}>{children}</div>
         </section>
     );
 }

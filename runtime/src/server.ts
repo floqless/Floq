@@ -15,7 +15,7 @@ import type { ClaudeAccounts } from "./claudeAccounts.js";
 import type { SkillsService } from "./skills.js";
 import { loadSkillFromCatalog, previewCatalogSkill, searchSkillCatalog } from "./skillCatalog.js";
 import type { CredentialBroker } from "./credentials.js";
-import { createBootstrapAdmin, setupLookupStep, type Auth } from "./auth.js";
+import { createBootstrapAdmin, needsSetup, setupLookupStep, type Auth } from "./auth.js";
 import { SetupToken } from "./setupToken.js";
 import { clientIp as clientIpFor, normalizeAuthForwardedHeaders } from "./clientIp.js";
 import type { Config } from "./config.js";
@@ -24,7 +24,7 @@ import { log } from "./logger.js";
 import type { SessionManager } from "./manager.js";
 import type { GithubLinker } from "./github.js";
 import { AGENT_ROLES, describeRole, getAgentRole, listAgentRoles, markRecommended } from "./roles.js";
-import { formatDecision } from "./plugins/modelAdvisor.js";
+import { formatDecision } from "./modelRouting/router.js";
 import type { AgentLinks } from "./links.js";
 import type { CanvasNotes } from "./notes.js";
 import { defangMemories, type MemoryService, type MemoryCtx } from "./memories.js";
@@ -70,6 +70,7 @@ import { Decisions } from "./decisions.js";
 import { Notifications, pluginAudioBytes } from "./notifications.js";
 import { listAgentChat, listInbox, markInboxRead, storeInboxComposerMessage } from "./inbox.js";
 import { ProjectFolders } from "./projectFolders.js";
+import { Bots, listBotTemplates } from "./bots.js";
 import { neutralizeDeep } from "./approvalText.js";
 import { visibleDebugLinks } from "./debugLinks.js";
 import { displayStatus, portIsFreeInNetns, stopDisplayServer } from "./display.js";
@@ -136,8 +137,8 @@ interface Deps {
   channelRoutines?: ChannelRoutines;
   /** Optional so existing callers keep working; absent = the browser routes answer "unavailable". */
   plugins?: PluginHost;
-  /** The built-in WhatsApp server (compose service `waha`): status routes and the "whatsapp" update target. */
-  whatsapp?: import("./whatsappServer.js").BuiltinWhatsapp;
+  /** Jev model routing of the signed-in user (`/v1/model-routing`); absent = the route answers 404. */
+  modelRouting?: import("./modelRouting/service.js").ModelRouting;
   browser?: BrowserService;
   browserMcp?: BrowserMcpService;
   /** Agent <-> Browser node wires. */
@@ -150,7 +151,7 @@ function toolkitProvider(provider: string): "claude" | "codex" {
   throw badRequest("Skills and MCP servers are only managed for Claude and Codex; pass --provider claude or --provider codex");
 }
 
-export function createRuntimeServer({ config, setupToken: setupTokenDep, manager, auth, settings, github, vault, orchestrator, links, notes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, projectTasks: sharedProjectTasks, automations: sharedAutomations, channels: sharedChannels, channelThreads: sharedChannelThreads, channelRoutines: sharedChannelRoutines, shards, plugins, whatsapp, browser, browserMcp, browserLinks, notifications: sharedNotifications }: Deps) {
+export function createRuntimeServer({ config, setupToken: setupTokenDep, manager, auth, settings, github, vault, orchestrator, links, notes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, projectTasks: sharedProjectTasks, automations: sharedAutomations, channels: sharedChannels, channelThreads: sharedChannelThreads, channelRoutines: sharedChannelRoutines, shards, plugins, modelRouting, browser, browserMcp, browserLinks, notifications: sharedNotifications }: Deps) {
   const channels = sharedChannels ?? new Channels(pool, manager, orchestrator);
   const channelThreads = sharedChannelThreads ?? new ChannelThreads(pool, channels);
   const channelRoutines = sharedChannelRoutines ?? new ChannelRoutines(pool, channelThreads);
@@ -225,6 +226,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   };
   const scheduledAgentRestarts = new Set<string>();
   const projectFolders = new ProjectFolders(pool);
+  const bots = new Bots(pool);
   // Agent "open a port" requests: the user answers in the app; the runtime enforces the 60s deadline itself.
   const portRequests = new PortRequests({
     isDenied: (port) => port === config.port || port === databasePort(config.databaseUrl) || MANUAL_DENY_PORTS.includes(port),
@@ -267,7 +269,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   // Optional call: test harnesses build the server around partial fake managers.
   manager.onUserNotice?.((userId, n) => { void notifications.create(userId, { title: n.title, body: n.body, level: "warning", category: "agent", projectId: n.projectId, sessionId: n.sessionId, action: { kind: "canvas", target: n.sessionId, label: "Open agent" } }).catch((error) => log.warn("session.notice_failed", { error: String(error).slice(0, 120) })); });
   manager.onSessionReady?.((userId, sessionId) => { void orchestrator.deliverPending(userId, sessionId).catch((error) => log.warn("agent.outbox_ready_failed", { userId, sessionId, error: String(error).slice(0, 120) })); });
-  const updates = new UpdateService({ ...updatesConfigFromEnv(process.env, { version: config.version, providers: config.providers }), pool }, () => manager.activeCount, undefined, whatsapp);
+  const updates = new UpdateService({ ...updatesConfigFromEnv(process.env, { version: config.version, providers: config.providers }), pool }, () => manager.activeCount);
   updates.startBackground();
 
   const setupToken = setupTokenDep ?? new SetupToken(pool);
@@ -1081,8 +1083,8 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       const body = await readJson<{ email?: unknown; password?: unknown; name?: unknown; companyName?: unknown; setupToken?: unknown }>(req);
       const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
       if (url.pathname === "/v1/setup/lookup") {
-        // Claimable state is revealed only to someone who already holds the setup token.
-        return send(res, 200, { step: await setupLookupStep(pool, config, setupToken, email, body.setupToken) });
+        // `needsSetup` lets the app open first-run setup by itself. Whether this email is the one is still told only to a token holder.
+        return send(res, 200, { step: await setupLookupStep(pool, config, setupToken, email, body.setupToken), needsSetup: await needsSetup(pool, config) });
       }
       const password = body.password;
       if (typeof password !== "string" || password.length < 12 || password.length > 128) {
@@ -1174,7 +1176,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       return;
     }
 
-    // A plugin's uploaded file, fetched by the service it was uploaded for (WAHA): the signed single-use link is the credential.
+    // A plugin's uploaded file, fetched by the service it was uploaded for: the signed single-use link is the credential.
     const uploadFile = plugins && method === "GET" ? /^\/v1\/plugins\/([a-z][a-z0-9-]*)\/uploads\/([a-f0-9]{32})\/file$/.exec(url.pathname) : null;
     if (plugins && uploadFile) {
       const claims = downloadLinks.redeem(url.searchParams.get("t"), "upl");
@@ -1338,23 +1340,17 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       if (result) return send(res, result.status, result.body);
     }
 
+    if (url.pathname === "/v1/model-routing" && modelRouting) {
+      if (method === "GET") return send(res, 200, await modelRouting.view(userId));
+      if (method === "PUT") return send(res, 200, await modelRouting.update(userId, await readJson<unknown>(req, 32 * 1024)));
+      throw new HttpError(405, "method_not_allowed", "Method not allowed");
+    }
+
     if (url.pathname.startsWith("/v1/admin/") || url.pathname === "/v1/me/role") {
       if (url.pathname === "/v1/me/role" && method === "GET") return send(res, 200, { role: await getRole(pool, config.bootstrapAdminEmail, userId) });
       await requireAdmin(pool, config.bootstrapAdminEmail, userId);
       if (url.pathname === "/v1/admin/updates" && method === "GET") return send(res, 200, await updates.check(url.searchParams.get("refresh") === "1"));
       if (url.pathname === "/v1/admin/updates/settings" && method === "POST") return send(res, 200, await updates.setSettings(await readJson<{ cliAutoUpdate?: { enabled?: unknown } }>(req)));
-      if (url.pathname.startsWith("/v1/admin/whatsapp-server")) {
-        if (!whatsapp) throw notFound();
-        if (url.pathname === "/v1/admin/whatsapp-server" && method === "GET") return send(res, 200, await whatsapp.status());
-        if (url.pathname === "/v1/admin/whatsapp-server/health" && method === "GET") return send(res, 200, await whatsapp.health());
-        if (url.pathname === "/v1/admin/whatsapp-server/test" && method === "POST") return send(res, 200, await whatsapp.test(await readJson<{ baseUrl?: unknown; apiKey?: unknown }>(req)));
-        if (url.pathname === "/v1/admin/whatsapp-server/auto-update" && method === "PUT") {
-          const body = await readJson<{ enabled?: unknown; quietMinutes?: unknown }>(req);
-          log.info("admin.whatsapp_auto_update", { actorId: userId, enabled: body.enabled, quietMinutes: body.quietMinutes });
-          return send(res, 200, await whatsapp.setAutoUpdate(body));
-        }
-        throw notFound();
-      }
       if (url.pathname === "/v1/admin/updates/apply" && method === "POST") return send(res, 200, await updates.apply(userId, await readJson<{ target?: unknown; force?: unknown }>(req)));
       if (url.pathname === "/v1/admin/users" && method === "GET") return send(res, 200, { users: await listUsers(pool) });
       const userRoleMatch = /^\/v1\/admin\/users\/([\w-]+)$/.exec(url.pathname);
@@ -2003,12 +1999,26 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       return send(res, 200, { role, text: describeRole(role) });
     }
 
+    if (method === "GET" && url.pathname === "/v1/bot-templates") return send(res, 200, { templates: listBotTemplates() });
+    if (url.pathname === "/v1/bots") {
+      if (method === "GET") return send(res, 200, { bots: await bots.list(userId, await activeOrg()) });
+      if (method === "POST") return send(res, 201, { bot: await bots.create(userId, await activeOrg(), await readJson<unknown>(req, 64 * 1024)) });
+    }
+    const botMatch = /^\/v1\/bots\/([\w-]+)$/.exec(url.pathname);
+    if (botMatch && method === "PATCH") return send(res, 200, { bot: await bots.update(userId, await activeOrg(), botMatch[1], await readJson<unknown>(req, 64 * 1024)) });
+    if (botMatch && method === "DELETE") {
+      await bots.remove(userId, await activeOrg(), botMatch[1]);
+      await manager.forgetBot(userId, botMatch[1]);
+      return send(res, 200, { ok: true });
+    }
+
     if (url.pathname === "/v1/sessions") {
       if (method === "GET") return send(res, 200, { sessions: await manager.list(userId, await activeOrg()) });
       if (method === "POST") {
         const body = await readJson<CreateSessionInput>(req);
         if (body.isolated !== undefined && typeof body.isolated !== "boolean") throw badRequest("isolated must be a boolean", "invalid_worktree_project");
-        if (body.isolated && (!body.projectId || typeof body.projectId !== "string")) throw badRequest("isolated requires a registered project", "invalid_worktree_project");
+        // A bot may bring its own project; the manager checks that there is one.
+        if (body.isolated && !body.botId && (!body.projectId || typeof body.projectId !== "string")) throw badRequest("isolated requires a registered project", "invalid_worktree_project");
         if (body.provider !== "shell") {
           body.specKit ??= true;
           body.lead ??= true;
@@ -2199,6 +2209,10 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       if (before && Number.isNaN(Date.parse(before))) throw badRequest("before must be an ISO date");
       return send(res, 200, { items: await listInbox(pool, userId, limit, before) });
     }
+    const transcriptMatch = /^\/v1\/inbox\/agents\/([\w-]+)\/transcript$/.exec(url.pathname);
+    if (transcriptMatch && method === "GET") {
+      return send(res, 200, await manager.readAgentTranscript(transcriptMatch[1], userId, url.searchParams.get("since"), Number(url.searchParams.get("depth") ?? 1)));
+    }
     const agentChatMatch = /^\/v1\/inbox\/agents\/([\w-]+)\/messages$/.exec(url.pathname);
     if (agentChatMatch && method === "GET") {
       const limit = Number(url.searchParams.get("limit")) || 100;
@@ -2222,9 +2236,9 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       return send(res, 200, { ok: true });
     }
     if (url.pathname === "/v1/approvals" && method === "GET") return send(res, 200, { approvals: approvals.list(userId) });
-    // Read by the desktop before it closes or stops the runtime: a number, or "unknown".
+    // Read by the desktop before it closes or stops the runtime: a number, or "unknown". `clients`: the user's open app connections.
     if (url.pathname === "/v1/capacity" && method === "GET") return send(res, 200, manager.memoryCapacity(userId));
-    if (url.pathname === "/v1/working-agents" && method === "GET") return send(res, 200, { working: await manager.workingAgentCount(userId, () => approvals.list(userId)) });
+    if (url.pathname === "/v1/working-agents" && method === "GET") return send(res, 200, { working: await manager.workingAgentCount(userId, () => approvals.list(userId)), clients: [...livePeers].filter((peer) => peer.userId === userId).length });
     if (url.pathname === "/v1/standing-approvals" && method === "GET") return send(res, 200, await standingApprovals.list(userId));
     if (url.pathname === "/v1/standing-approvals" && method === "POST") {
       const body = await readJson<any>(req);
@@ -2598,8 +2612,9 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
           const offDisplays = manager.displays.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
           const offVirtual = manager.agyMirror?.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); }) ?? (() => undefined);
           for (const frame of manager.agyMirror?.frames(userId) ?? []) ws.send(JSON.stringify(frame));
+          const offBots = bots.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
           const offPlugins = plugins ? plugins.events.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); }) : () => undefined;
-          const offAll = () => { off(); offPorts(); offApprovals(); offStanding(); offDecisions(); offNotifications(); offTasks(); offDisplays(); offPlugins(); offVirtual(); };
+          const offAll = () => { off(); offPorts(); offApprovals(); offStanding(); offDecisions(); offNotifications(); offTasks(); offDisplays(); offPlugins(); offVirtual(); offBots(); };
           ws.on("close", offAll);
           ws.on("error", offAll);
         });

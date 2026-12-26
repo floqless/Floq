@@ -6,8 +6,11 @@
  * - session-provider-switch-force: POST .../provider honours {force:true}, which interrupts the agent's current turn.
  * - vault-view: POST /v1/vault/unlock and /v1/vault/:name/view let the owner read a secret after entering their password.
  * - vault-transfer: passphrase-protected owner vault export and import.
+ * - inbox: /v1/inbox and the agent chat routes are a core feature, not part of a plugin.
+ * - model-routing: GET/PUT /v1/model-routing (Jev model routing; it was the plugin "jev-router").
+ * - bots: /v1/bots and /v1/bot-templates, and `botId` on POST /v1/sessions and in session summaries.
  */
-export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view", "vault-transfer"];
+export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view", "vault-transfer", "inbox", "model-routing", "bots"];
 
 /** The agent browser in this runtime's image: "available", "disabled" (FLOQ_AGENT_BROWSER=off) or "missing" (image built without it). */
 export type BrowserCapability = "available" | "disabled" | "missing";

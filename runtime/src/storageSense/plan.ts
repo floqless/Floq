@@ -161,7 +161,7 @@ const ALLOWED_FS: Record<FsCandidate["category"], RegExp> = {
   scratchpad: new RegExp(`^\\.floq/tmp/claude-\\d+/[^/]+/${UUID}$`, "i"),
   attachment: new RegExp(`^\\.floq/attachments/${UUID}$`, "i"),
   tmp: /^\.floq\/tmp\/(?!claude-\d+$)[^/.][^/]*$/,
-  build: /^(\.floq\/projects|workspace)\/[^/]+(\/[^/.][^/]*){1,3}$/,
+  build: new RegExp(`^(?:(?:\\.floq/projects|workspace)/[^/]+|\\.floq/tmp/claude-\\d+/[^/]+/${UUID})(?:/[^/.][^/]*){1,3}$`, "i"),
   // A Codex session's private CODEX_HOME, or a Claude Code conversation (<id>.jsonl and its <id>/ folder). Never the project's memory/ folder.
   history: new RegExp(`^(\\.floq/codex/${UUID}|\\.claude/projects/[^/]+/${UUID}(\\.jsonl)?)$`, "i"),
   // A whole checkpoint folder, or one superseded generation file inside it (<id>.g<N>.jsonl / .json).
@@ -187,6 +187,10 @@ const WORKTREE_PATH = new RegExp(`^\\.floq/worktrees/${UUID}$`, "i");
 export function isAllowedFsPath(category: FsCandidate["category"], rel: string): boolean {
   if (rel.includes("\0") || rel.split("/").some((part) => part === ".." || part === "." || part === "")) return false;
   return ALLOWED_FS[category].test(rel);
+}
+/** A build folder in a scratchpad is a leftover of one check, so a day without use is enough; `limit` is the setting for build output. */
+export function buildLimitMs(rel: string, limit: number): number {
+  return rel.startsWith(".floq/tmp/") ? Math.min(limit, DAY_MS) : limit;
 }
 export function isFloqBranch(name: string): boolean { return FLOQ_BRANCH.test(name); }
 export function isManagedWorktreePath(rel: string): boolean { return WORKTREE_PATH.test(rel); }
@@ -237,7 +241,7 @@ export function decideFs(c: FsCandidate, config: StorageSenseConfig, now: number
   const regularLimit = threshold(config, c.category);
   if (!regularLimit) return keep(c, c.path, "disabled", "This category is off", false, c.bytes);
   const largeRemovedHome = c.category === "removedHomes" && config.removedHomesLargeDays > 0 && config.removedHomesMaxMB > 0 && c.bytes > config.removedHomesMaxMB * 1024 * 1024;
-  const limit = largeRemovedHome ? config.removedHomesLargeDays * DAY_MS : regularLimit;
+  const limit = largeRemovedHome ? config.removedHomesLargeDays * DAY_MS : c.category === "build" ? buildLimitMs(c.path, regularLimit) : regularLimit;
   if (!limit) return keep(c, c.path, "disabled", "This category is off", false, c.bytes);
   if (!isAllowedFsPath(c.category, c.path)) return keep(c, c.path, "protected_path", "Outside the locations Storage Sense may clean", false, c.bytes);
   if (c.isSymlink) return keep(c, c.path, "symlink", "Symbolic links are never followed or removed");

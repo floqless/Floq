@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { toast } from "sonner";
-import { IconChevronRight, IconCopy, IconDownload, IconFilePlus, IconFiles, IconFolderOpen, IconFolderPlus, IconFoldersOff, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
+import { IconChevronRight, IconCopy, IconDownload, IconFilePlus, IconFiles, IconFolderOpen, IconFolderPlus, IconFoldersOff, IconRefresh, IconSearch, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";

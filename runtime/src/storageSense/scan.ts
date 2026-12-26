@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { openHomeDir, removeHomeTree } from "../shard.js";
-import type { FsCandidate, PkgCacheCandidate } from "./plan.js";
+import { buildLimitMs, type FsCandidate, type PkgCacheCandidate } from "./plan.js";
 import { isHeld, type ProcUse } from "./procUse.js";
 import { duBytes } from "./usage.js";
 
@@ -157,7 +157,7 @@ async function oldestFirst(home: string, rel: string, names: string[], deadline:
 async function candidate(ctx: ScanContext, category: FsCandidate["category"], rel: string, device: number, session?: FsCandidate["session"]): Promise<FsCandidate> {
   const abs = join(ctx.home, rel);
   const now = ctx.now ?? Date.now();
-  const limit = ctx.limits?.[category] ?? 0;
+  const limit = category === "build" && ctx.limits?.build ? buildLimitMs(rel, ctx.limits.build) : ctx.limits?.[category] ?? 0;
   let top;
   try { top = await lstat(abs); } catch { top = null; }
   const topMs = top?.mtimeMs;
@@ -323,7 +323,7 @@ async function scanTmp(ctx: ScanContext, out: FsCandidate[]): Promise<void> {
 
 async function scanBuild(ctx: ScanContext, out: FsCandidate[]): Promise<void> {
   // Build folders marked with a CACHEDIR.TAG (Rust target/, and other tools that follow the convention), up to 3 levels into each
-  // project checkout and workspace. Only the folder holding the tag is a candidate.
+  // project checkout, workspace and agent scratchpad (also of a running or sleeping agent: they are rebuilt on demand). Only the folder holding the tag is a candidate.
   const tagged = async (rel: string): Promise<boolean> => { try { return (await readFile(join(ctx.home, rel, "CACHEDIR.TAG"), "utf8")).startsWith(CACHEDIR_SIGNATURE); } catch { return false; } };
   const make = async (rel: string, device: number): Promise<void> => {
     const c = await candidate({ ...ctx, deadline: Math.min(ctx.deadline, Date.now() + 2_000) }, "build", rel, device);
@@ -339,7 +339,12 @@ async function scanBuild(ctx: ScanContext, out: FsCandidate[]): Promise<void> {
     if (dir && await tagged(ctx.only)) await make(ctx.only, dir.device);
     return;
   }
-  for (const base of [".floq/projects", "workspace"]) {
+  const bases = [".floq/projects", "workspace"];
+  const tmp = await children(ctx.home, ".floq/tmp");
+  for (const name of tmp?.names.filter((n) => /^claude-\d+$/.test(n)) ?? []) {
+    for (const project of (await children(ctx.home, `.floq/tmp/${name}`))?.names ?? []) bases.push(`.floq/tmp/${name}/${project}`);
+  }
+  for (const base of bases) {
     const roots = await children(ctx.home, base);
     for (const project of roots?.names ?? []) {
       const queue: { rel: string; depth: number }[] = [{ rel: `${base}/${project}`, depth: 0 }];

@@ -13,7 +13,7 @@ import {
     upsertAcpAgent,
     validateAcpAgentDraft,
 } from "../src/lib/acp-agents.ts";
-import { PROVIDER_IDS, RECRUIT_PROVIDERS, type AcpAgentConfig, type AcpAgentInfo } from "../src/lib/runtime/types.ts";
+import { ACP_RELEASED, PROVIDER_IDS, RECRUIT_PROVIDERS, type AcpAgentConfig, type AcpAgentInfo } from "../src/lib/runtime/types.ts";
 
 const store = new Map<string, string>();
 (globalThis as unknown as { localStorage: unknown }).localStorage = {
@@ -23,9 +23,9 @@ const store = new Map<string, string>();
 };
 const { RuntimeClient, RuntimeError } = await import("../src/lib/runtime/client.ts");
 
-test("acp is listed in PROVIDER_IDS and RECRUIT_PROVIDERS", () => {
+test("acp stays a known provider, and is offered only once it is released", () => {
     assert.ok(PROVIDER_IDS.includes("acp"));
-    assert.ok(RECRUIT_PROVIDERS.includes("acp"));
+    assert.equal(RECRUIT_PROVIDERS.includes("acp"), ACP_RELEASED);
 });
 
 test("acpAgentsToModelChoices returns empty list when runtime has no agents (or 404)", () => {

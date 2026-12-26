@@ -1,5 +1,5 @@
 import { useMemo, useState, type DragEvent } from "react";
-import { IconArrowsMove, IconClockPlay, IconDots, IconLayoutKanban, IconList, IconPlus, IconRobot } from "@tabler/icons-react";
+import { IconArrowsMove, IconClockPlay, IconDots, IconLayoutKanban, IconList, IconPlus, IconRobot } from "@/components/icons";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { Button } from "@/components/ui/button";
@@ -178,7 +178,7 @@ export default function ThreadsView({ threads, loaded, error, onRetry, sessionsB
 
       {error && (
         <div className="px-4 pb-3 sm:px-6">
-          <ErrorBanner>{error}<Button className="ml-3 h-7" size="sm" variant="outline" onClick={onRetry}>Retry</Button></ErrorBanner>
+          <ErrorBanner>{error}<Button className="ml-3 h-7" size="sm" variant="secondary" onClick={onRetry}>Retry</Button></ErrorBanner>
         </div>
       )}
 
@@ -238,7 +238,7 @@ export default function ThreadsView({ threads, loaded, error, onRetry, sessionsB
                 <h3 id={`threads-list-${status}`} className="flex items-center gap-2 px-1 text-xs font-medium text-muted-foreground">
                   <ThreadStatusDot status={status} />{THREAD_STATUS_LABEL[status]}<span className="font-normal tabular-nums">{groups[status].length}</span>
                 </h3>
-                <div role="list" className="divide-y divide-border rounded-lg border border-border">{groups[status].map(row)}</div>
+                <div role="list" className="divide-y divide-(--panel-line) rounded-xl bg-panel">{groups[status].map(row)}</div>
               </section>
             ))}
           </div>

@@ -29,6 +29,7 @@ test("creates Artifacts/<project> and is idempotent", (t) => {
   assert.match(claude, /replaces the claude\.ai Artifact tool[\s\S]*disabled in Floq/);
   assert.match(claude, /scratchpad[\s\S]*throwaway[\s\S]*never the only copy/);
   assert.match(claude, /Artifacts tab/);
+  for (const provider of ["claude", "codex"]) assert.match(artifactsGuidance("/a", provider), /delete build caches, clones, downloads/);
   const codex = artifactsGuidance("/home/user/Artifacts/p", "codex");
   assert.match(codex, /\/home\/user\/Artifacts\/p/);
   assert.match(codex, /\/tmp is only for throwaway[\s\S]*never the only copy/);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { IconCopy, IconExternalLink, IconTerminal2 } from "@tabler/icons-react";
+import { IconCopy, IconExternalLink, IconTerminal2 } from "@/components/icons";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -191,14 +191,14 @@ export default function LocalRuntimeGroup() {
       <SettingsGroup title="Local runtime">
         <SettingRow settingId="runtime-local-status" label="Local runtime" description={statusDescription}>
           {statusError ? (
-            <Button type="button" variant="outline" size="sm" onClick={() => void refreshStatus()}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void refreshStatus()}>
               Retry
             </Button>
           ) : !status ? (
             <Spinner />
           ) : !status.engine ? (
             <>
-              <Button type="button" variant="outline" size="sm" onClick={() => void openExternal(DOCKER_INSTALL_URL)}>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void openExternal(DOCKER_INSTALL_URL)}>
                 Install Docker
                 <IconExternalLink aria-hidden="true" className="size-3.5" />
               </Button>
@@ -207,16 +207,16 @@ export default function LocalRuntimeGroup() {
               </Button>
             </>
           ) : !status.installed ? (
-            <Button type="button" variant="outline" size="sm" onClick={() => void requestServerChange("local")}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void requestServerChange("local")}>
               Set up
             </Button>
           ) : status.running ? (
-            <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void handleStop()}>
+            <Button type="button" variant="secondary" size="sm" disabled={busy !== null} onClick={() => void handleStop()}>
               {busy === "stop" && <Spinner />}
               Stop
             </Button>
           ) : (
-            <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void handleStart()}>
+            <Button type="button" variant="secondary" size="sm" disabled={busy !== null} onClick={() => void handleStart()}>
               {busy === "start" && <Spinner />}
               Start
             </Button>
@@ -230,7 +230,7 @@ export default function LocalRuntimeGroup() {
               label="Local runtime logs"
               description="View recent redacted output from the local runtime container."
             >
-              <Button type="button" variant="outline" size="sm" onClick={() => setLogsOpen(true)}>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setLogsOpen(true)}>
                 View logs
               </Button>
             </SettingRow>
@@ -257,7 +257,7 @@ export default function LocalRuntimeGroup() {
             >
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 disabled={busy !== null}
                 onClick={() => {
@@ -276,7 +276,7 @@ export default function LocalRuntimeGroup() {
           <div className="px-4 py-3">
             <pre
               aria-label="Local runtime progress"
-              className="max-h-36 overflow-y-auto rounded-xl border border-border bg-muted/20 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
+              className="max-h-36 overflow-y-auto rounded-xl bg-panel p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
             >
               {progressLines.join("\n")}
             </pre>
@@ -295,7 +295,7 @@ export default function LocalRuntimeGroup() {
           <>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               disabled={!logs}
               onClick={() => {
                 void copyText(logs)
@@ -322,7 +322,7 @@ export default function LocalRuntimeGroup() {
             {logsError}
           </p>
         ) : (
-          <pre className="max-h-[55vh] overflow-auto rounded-xl border border-border bg-muted/30 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
+          <pre className="max-h-[55vh] overflow-auto rounded-xl bg-panel p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
             {logs.trim() || "No logs yet."}
           </pre>
         )}

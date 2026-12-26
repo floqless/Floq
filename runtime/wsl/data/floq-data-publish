@@ -1,0 +1,10 @@
+#!/bin/sh
+# Shares this distribution's data directory with floq-sys through /mnt/wsl, the tmpfs all WSL distributions see.
+# WSL runs it at every start of floq-data ([boot] command in /etc/wsl.conf). FLOQ_DATA_SOURCE in floq-sys is the target.
+set -eu
+source=/srv/floq-data
+target=/mnt/wsl/floq-data
+# A mount left by an earlier start of this distribution would hide the new one.
+while mountpoint -q "$target"; do umount "$target" 2>/dev/null || umount -l "$target"; done
+mkdir -p "$source" "$target"
+mount --bind "$source" "$target"

@@ -435,7 +435,7 @@ const DiskSummarySection = memo(function DiskSummarySection({
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 disabled={cancelling}
                 onClick={onCancel}
               >
@@ -457,7 +457,7 @@ const DiskSummarySection = memo(function DiskSummarySection({
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 disabled={!state.awake}
                 onClick={onScan}
               >

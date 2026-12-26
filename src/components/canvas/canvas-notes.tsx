@@ -1,8 +1,8 @@
 // Sticky notes on the canvas: a React Flow node type plus the hook that keeps them in sync with the runtime.
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useConnection, BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, Position, useNodesState, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps } from "@xyflow/react";
-import { IconBrain, IconLink, IconNote, IconPencil, IconPin, IconShieldLock, IconTrash, IconX } from "@tabler/icons-react";
-import type { Icon } from "@tabler/icons-react";
+import { IconBrain, IconLink, IconNote, IconPencil, IconPin, IconShieldLock, IconTrash, IconX } from "@/components/icons";
+import type { Icon } from "@/components/icons";
 import { toast } from "sonner";
 import { useRuntime } from "@/lib/runtime/store";
 import { revealCanvasTarget } from "@/lib/canvas-reveal";

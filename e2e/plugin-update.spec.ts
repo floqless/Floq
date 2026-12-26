@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test.use({ viewport: { width: 1100, height: 820 } });
-const SHOTS = '/home/agent/Artifacts/1151cd0e-3578-48c7-8816-0d0c82f16a7f/waha-full-plugin-update';
+const SHOTS = '/home/agent/Artifacts/1151cd0e-3578-48c7-8816-0d0c82f16a7f/plugin-update';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`row update icon: only with an update, spinner, toast, new version, error path (${theme})`, async ({ page }) => {

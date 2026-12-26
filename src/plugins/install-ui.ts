@@ -20,8 +20,8 @@ export function rowState(item: Pick<PluginCatalogItem, "builtin" | "installedVer
  * Whether the explorer lists an entry at all. A deprecated plugin is hidden from new installs (it stays listed, with a badge, where it is
  * installed, so it can be removed), and so is one that became part of Floq as an integration (`integrationIds`: managed in Settings > Integrations).
  */
-export const isOffered = (item: Pick<PluginCatalogItem, "id" | "installedVersion" | "deprecated">, integrationIds: readonly string[] = []): boolean =>
-  !integrationIds.includes(item.id) && !(item.deprecated && item.installedVersion === null);
+export const isOffered = (item: Pick<PluginCatalogItem, "id" | "installedVersion" | "deprecated">, retiredIds: readonly string[] = []): boolean =>
+  !retiredIds.includes(item.id) && !(item.deprecated && item.installedVersion === null);
 
 /** The typed confirmation: exact id, nothing else. */
 export const confirmMatches = (typed: string, id: string) => typed.trim() === id;

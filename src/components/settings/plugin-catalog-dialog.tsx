@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { IconAlertTriangle, IconArrowLeft, IconBrandGithub, IconDownload, IconPlugConnected, IconRefresh, IconSearch } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowLeft, IconBrandGithub, IconDownload, IconPlugConnected, IconRefresh, IconSearch } from "@/components/icons";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AppDialog } from "@/components/ui/app-dialog";
@@ -12,7 +12,7 @@ import { LoadingState } from "@/components/ui/spinner";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { PluginCatalogItem, PluginRepoPreview } from "@/lib/runtime/types";
 import { ACTION_LABEL, FILTER_LABEL, REPO_TRUST_WARNING, TRUST_WARNING, avatarUrl, categoryOf, confirmMatches, filterCatalog, isOffered, matchesFilter, repoOf, type CatalogFilter, previewLines, rowState, summarize, type CatalogAction } from "@/plugins/install-ui";
-import { INTEGRATION_PLUGIN_IDS } from "@/plugins/integrations";
+import { RETIRED_PLUGIN_IDS } from "@/plugins/retired";
 import { resolvePluginIcon } from "@/plugins/icons";
 import { usePlugins } from "@/plugins/host";
 import { cn } from "cn";
@@ -101,7 +101,7 @@ export function CatalogRow({ item, busy, onAction }: { item: PluginCatalogItem; 
             {state.actions.length > 0 && (
                 <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border p-3">
                     {state.actions.map((action) => (
-                        <Button key={action} size="sm" variant={action === "install" || action === "update" ? "default" : action === "uninstall" ? "outline" : "ghost"} disabled={busy} onClick={() => onAction(item, action)}>
+                        <Button key={action} size="sm" variant={action === "install" || action === "update" ? "primary" : action === "uninstall" ? "secondary" : "ghost"} disabled={busy} onClick={() => onAction(item, action)}>
                             {action === "install" ? <IconDownload /> : action === "update" ? <IconRefresh /> : null}{ACTION_LABEL[action]}
                         </Button>
                     ))}
@@ -182,7 +182,7 @@ export default function PluginCatalogDialog({ open, onOpenChange }: { open: bool
     const load = useCallback(async () => {
         if (!client) return;
         setError("");
-        try { setItems((await client.pluginCatalog()).filter((i) => isOffered(i, INTEGRATION_PLUGIN_IDS))); } catch (e) { setItems(null); setError(errorMessage(e)); }
+        try { setItems((await client.pluginCatalog()).filter((i) => isOffered(i, RETIRED_PLUGIN_IDS))); } catch (e) { setItems(null); setError(errorMessage(e)); }
         try { setSources(await client.pluginSources()); } catch { setSources({}); }
     }, [client]);
     useEffect(() => { if (open) { setItems(null); setView("catalog"); setDetailOpen(false); void load(); } }, [open, load]);
@@ -237,7 +237,7 @@ export default function PluginCatalogDialog({ open, onOpenChange }: { open: bool
     return (
         <>
             <AppDialog open={open && !pending && !repoPending} onOpenChange={onOpenChange} icon={<IconDownload />} title="Browse plugins" description="Plugins published in floq-plugins. Only administrators can install them." className="h-[min(640px,calc(100dvh-4rem))] w-[min(960px,calc(100vw-2rem))] sm:max-w-none" bodyClassName="overflow-hidden p-0"
-                footer={<Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>}>
+                footer={<Button variant="secondary" onClick={() => onOpenChange(false)}>Close</Button>}>
                 <div data-slot="plugin-explorer" className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[12rem_minmax(0,1fr)] md:grid-rows-1">
                     <nav aria-label="Filter plugins" className="flex min-w-0 gap-1 overflow-x-auto border-b border-border p-2 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r md:p-3">
                         {(Object.keys(FILTER_LABEL) as CatalogFilter[]).map((f) => (
@@ -264,16 +264,16 @@ export default function PluginCatalogDialog({ open, onOpenChange }: { open: bool
                             </div>
                             <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (repoUrl.trim()) void review(repoUrl.trim(), "install"); }}>
                                 <Input id="plugin-repo-url" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/owner/repo" autoComplete="off" spellCheck={false} className="min-w-0 font-mono" />
-                                <Button type="submit" variant="outline" disabled={busy || !repoUrl.trim()}>Review</Button>
+                                <Button type="submit" variant="secondary" disabled={busy || !repoUrl.trim()}>Review</Button>
                             </form>
                             {repoItems.length > 0 && (
-                                <ul aria-label="Installed from GitHub" className="divide-y divide-border rounded-xl border border-border">
+                                <ul aria-label="Installed from GitHub" className="divide-y divide-(--panel-line) rounded-xl bg-panel">
                                     {repoItems.map((p) => (
                                         <li key={p.id} data-plugin-repo={p.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
                                             <div className="min-w-0 flex-1"><div className="flex min-w-0 items-center gap-2"><span className="truncate text-sm font-medium">{p.name}</span><Badge variant="outline" className="shrink-0 font-mono">v{p.version}</Badge></div><p className="truncate font-mono text-xs text-muted-foreground">{sources[p.id]}</p></div>
                                             <div className="flex shrink-0 gap-2">
-                                                <Button size="sm" variant="default" disabled={busy} onClick={() => void review(`https://github.com/${sources[p.id]}`, "update")}><IconRefresh />Check for update</Button>
-                                                <Button size="sm" variant="outline" disabled={busy} onClick={() => ask({ id: p.id, name: p.name, version: p.version, apiVersion: 1, description: p.description, scope: p.scope, secrets: [], network: [], contributes: [], builtin: false, installedVersion: p.version, updateAvailable: false }, "uninstall")}>Uninstall</Button>
+                                                <Button size="sm" variant="primary" disabled={busy} onClick={() => void review(`https://github.com/${sources[p.id]}`, "update")}><IconRefresh />Check for update</Button>
+                                                <Button size="sm" variant="secondary" disabled={busy} onClick={() => ask({ id: p.id, name: p.name, version: p.version, apiVersion: 1, description: p.description, scope: p.scope, secrets: [], network: [], contributes: [], builtin: false, installedVersion: p.version, updateAvailable: false }, "uninstall")}>Uninstall</Button>
                                             </div>
                                         </li>
                                     ))}
@@ -281,11 +281,11 @@ export default function PluginCatalogDialog({ open, onOpenChange }: { open: bool
                             )}
                         </section>
                     ) : error ? (
-                        <PaneState role="alert" icon={<IconAlertTriangle />} title="Could not load the catalog" text={error} action={<Button variant="outline" size="sm" onClick={() => { setItems(null); void load(); }}><IconRefresh />Retry</Button>} />
+                        <PaneState role="alert" icon={<IconAlertTriangle />} title="Could not load the catalog" text={error} action={<Button variant="secondary" size="sm" onClick={() => { setItems(null); void load(); }}><IconRefresh />Retry</Button>} />
                     ) : items === null ? (
                         <LoadingState label="Loading the catalog…" className="min-h-0 p-3" />
                     ) : items.length === 0 ? (
-                        <PaneState icon={<IconPlugConnected />} title="The catalog is empty" text="Nothing is published in floq-plugins yet. You can still install from a GitHub repository." action={<Button variant="outline" size="sm" onClick={() => setView("github")}><IconBrandGithub />From GitHub</Button>} />
+                        <PaneState icon={<IconPlugConnected />} title="The catalog is empty" text="Nothing is published in floq-plugins yet. You can still install from a GitHub repository." action={<Button variant="secondary" size="sm" onClick={() => setView("github")}><IconBrandGithub />From GitHub</Button>} />
                     ) : (
                         <div className="grid min-h-0 min-w-0 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_18rem]">
                             <div className={cn("min-h-0 min-w-0 flex-col", detailOpen ? "hidden lg:flex" : "flex")}>
@@ -296,7 +296,7 @@ export default function PluginCatalogDialog({ open, onOpenChange }: { open: bool
                                     </div>
                                 </div>
                                 {visible.length === 0 ? (
-                                    <PaneState compact title="No plugins match" text="Try another search, or pick a different filter." action={(query || filter !== "all" || category) ? <Button variant="outline" size="sm" onClick={() => { setQuery(""); setFilter("all"); setCategory(null); }}>Clear filters</Button> : undefined} />
+                                    <PaneState compact title="No plugins match" text="Try another search, or pick a different filter." action={(query || filter !== "all" || category) ? <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setFilter("all"); setCategory(null); }}>Clear filters</Button> : undefined} />
                                 ) : (
                                     <ul aria-label="Plugin catalog" className="grid min-h-0 flex-1 grid-cols-1 content-start gap-2 overflow-y-auto p-3 pt-1 sm:grid-cols-2 xl:grid-cols-2">
                                         {visible.map((item) => <CatalogCard key={item.id} item={item} selected={selected?.id === item.id} enabled={enabledIds.has(item.id)} onSelect={(id) => { setSelectedId(id); setDetailOpen(true); }} />)}
@@ -317,12 +317,12 @@ export default function PluginCatalogDialog({ open, onOpenChange }: { open: bool
             </AppDialog>
             <AppDialog open={!!repoPending} onOpenChange={(o) => { if (!busy && !o) setRepoPending(null); }} icon={<IconAlertTriangle />} size="md"
                 title={repoPending ? `${repoPending.mode === "install" ? "Install" : "Update"} ${repoPending.preview.name}?` : ""}
-                footer={<><Button variant="outline" disabled={busy} onClick={() => setRepoPending(null)}>Cancel</Button><Button disabled={busy || !repoPending || (repoPending.mode === "install" ? !confirmMatches(typed, repoPending.preview.id) : (repoPending.preview.installedVersion === repoPending.preview.version))} onClick={() => void runRepo()}>{repoPending?.mode === "update" ? "Update" : "Install"}</Button></>}>
+                footer={<><Button variant="secondary" disabled={busy} onClick={() => setRepoPending(null)}>Cancel</Button><Button disabled={busy || !repoPending || (repoPending.mode === "install" ? !confirmMatches(typed, repoPending.preview.id) : (repoPending.preview.installedVersion === repoPending.preview.version))} onClick={() => void runRepo()}>{repoPending?.mode === "update" ? "Update" : "Install"}</Button></>}>
                 {repoPending && <RepoConfirmBody preview={repoPending.preview} mode={repoPending.mode} typed={typed} onTyped={setTyped} />}
             </AppDialog>
             <AppDialog open={!!pending} onOpenChange={(o) => { if (!busy && !o) setPending(null); }} icon={<IconAlertTriangle />} size="md"
                 title={pending ? `${ACTION_LABEL[pending.action]} ${pending.item.name}?` : ""}
-                footer={<><Button variant="outline" disabled={busy} onClick={() => setPending(null)}>Cancel</Button><Button variant={pending?.action === "purge" || pending?.action === "uninstall" ? "destructive" : "default"} disabled={busy || !ok} onClick={() => void run()}>{busy ? "Working…" : pending ? ACTION_LABEL[pending.action] : ""}</Button></>}>
+                footer={<><Button variant="secondary" disabled={busy} onClick={() => setPending(null)}>Cancel</Button><Button variant={pending?.action === "purge" || pending?.action === "uninstall" ? "destructive" : "primary"} disabled={busy || !ok} onClick={() => void run()}>{busy ? "Working…" : pending ? ACTION_LABEL[pending.action] : ""}</Button></>}>
                 {pending && <ConfirmBody item={pending.item} action={pending.action} typed={typed} onTyped={setTyped} />}
             </AppDialog>
         </>

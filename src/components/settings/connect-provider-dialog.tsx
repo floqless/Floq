@@ -1,6 +1,6 @@
 import { canReadClipboard, copyText, pasteShortcut, readClipboardText } from "@/lib/clipboard";
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
-import { IconCheck, IconClipboard, IconCopy, IconExternalLink } from "@tabler/icons-react";
+import { IconCheck, IconClipboard, IconCopy, IconExternalLink } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import ClaudeOAuthDialog from "./claude-oauth-dialog";
@@ -336,7 +336,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
             title={addAccount ? "Add Codex account" : "Connect " + NAME[provider]}
             description={addAccount ? "Sign in with the ChatGPT account you want to link." : "Sign in with your subscription."}
             footer={
-                <Button variant="outline" onClick={() => close(false)}>
+                <Button variant="secondary" onClick={() => close(false)}>
                     {connected ? "Close" : "Cancel"}
                 </Button>
             }
@@ -403,7 +403,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
                                             <IconExternalLink />
                                             Open sign-in page
                                         </Button>
-                                        <Button variant="outline" size="icon" aria-label="Copy link" onClick={() => void copy()}>
+                                        <Button variant="secondary" size="icon" aria-label="Copy link" onClick={() => void copy()}>
                                             {copied ? <IconCheck /> : <IconCopy />}
                                         </Button>
                                     </div>
@@ -431,7 +431,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
                                 />
                                 {codeError && <p className="text-xs text-destructive">{codeError}</p>}
                                 <div className="flex flex-wrap items-center justify-end gap-2">
-                                    <Button variant="outline" onClick={() => void pasteFromClipboard()}>
+                                    <Button variant="secondary" onClick={() => void pasteFromClipboard()}>
                                         <IconClipboard />
                                         Paste
                                     </Button>

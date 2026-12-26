@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { IconCalendar, IconTrash } from "@tabler/icons-react";
+import { IconCalendar, IconTrash } from "@/components/icons";
 import { AppDialog, ErrorBanner } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -72,7 +72,7 @@ export default function TaskCardDialog({ open, onOpenChange, board, card, member
       className="sm:max-w-[560px]"
       footer={<>
         <Button type="button" variant="ghost" className="mr-auto text-destructive hover:text-destructive" disabled={busy || !card} onClick={() => card && onDelete(card)}><IconTrash />Delete card</Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
         <Button form="task-card-form" disabled={busy || !card || !title.trim() || !listId}>Save changes</Button>
       </>}
     >
@@ -100,7 +100,7 @@ export default function TaskCardDialog({ open, onOpenChange, board, card, member
         <div className="space-y-2"><Label>Due date <span className="font-normal text-muted-foreground">(optional)</span></Label>
           <div className="flex items-center gap-2">
             <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-              <PopoverTrigger asChild><Button type="button" variant="outline" className="min-w-0 flex-1 justify-start font-normal"><IconCalendar />{dueDateLabel(dueAt ?? "")}</Button></PopoverTrigger>
+              <PopoverTrigger asChild><Button type="button" variant="secondary" className="min-w-0 flex-1 justify-start font-normal"><IconCalendar />{dueDateLabel(dueAt ?? "")}</Button></PopoverTrigger>
               <PopoverContent align="start" className="w-auto p-0"><Calendar mode="single" selected={calendarDate(dueAt)} onSelect={(date) => { setDueAt(date ? dueAtForDate(date) : null); setCalendarOpen(false); }} /></PopoverContent>
             </Popover>
             {dueAt && <Button type="button" variant="ghost" size="sm" onClick={() => setDueAt(null)}>Clear</Button>}

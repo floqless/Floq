@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { IconAlertTriangle, IconCheck, IconCopy } from "@tabler/icons-react"
+import { IconAlertTriangle, IconCheck, IconCopy } from "@/components/icons"
 import { cn } from "cn"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -64,9 +64,9 @@ function AppDialog({
         onInteractOutside={block}
         className={cn("app-dialog flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0", SIZES[size], className)}
       >
-        <div className="flex shrink-0 items-start gap-3 border-b border-border px-6 py-5 pr-12">
+        <div className="flex shrink-0 items-start gap-3 px-6 pt-5 pb-1 pr-12">
           {icon && (
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted ring-1 ring-foreground/5 [&_svg:not([class*='size-'])]:size-5">
+            <div className="mt-0.5 flex shrink-0 items-center justify-center text-muted-foreground [&_svg:not([class*='size-'])]:size-5">
               {icon}
             </div>
           )}
@@ -79,11 +79,11 @@ function AppDialog({
             )}
           </div>
         </div>
-        <div className={cn("min-h-0 flex-1 overflow-y-auto px-6 py-6", bodyClassName)}>
+        <div className={cn("min-h-0 flex-1 overflow-y-auto px-6 py-5", bodyClassName)}>
           {children}
         </div>
         {(footer || footerStart) && (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/40 px-6 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-6 py-3.5">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               {footerStart}
             </div>
@@ -157,8 +157,8 @@ function FlowStep({
     <section
       data-state={state}
       className={cn(
-        "flow-step flex gap-4 rounded-2xl border p-4 transition-colors",
-        state === "active" ? "border-primary/35 bg-primary/[0.06]" : "border-border/70 bg-card/40",
+        "flow-step flex gap-4 rounded-xl border p-4 transition-colors",
+        state === "active" ? "border-(--attention-line) bg-attention" : "border-transparent bg-panel",
         state === "idle" && "opacity-60"
       )}
     >
@@ -203,7 +203,7 @@ function CodeBox({ code, copied, onCopy }: { code: string; copied: boolean; onCo
           )
         )}
       </div>
-      <Button variant="outline" size="icon" aria-label="Copy code" onClick={onCopy}>
+      <Button variant="secondary" size="icon" aria-label="Copy code" onClick={onCopy}>
         {copied ? <IconCheck /> : <IconCopy />}
       </Button>
     </div>
@@ -215,8 +215,8 @@ function StatusPill({ ok, children }: { ok: boolean; children: ReactNode }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium",
-        ok ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "bg-muted text-muted-foreground"
+        "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
+        ok ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground"
       )}
     >
       <span className={cn("size-1.5 rounded-full", ok ? "bg-emerald-500" : "bg-muted-foreground/50")} />

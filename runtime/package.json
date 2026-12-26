@@ -1,7 +1,7 @@
 {
   "name": "floq-runtime",
   "private": true,
-  "version": "1.0.109",
+  "version": "1.0.110",
   "description": "Self-hosted runtime for Floq: hosts Claude Code and Codex agent sessions in sandboxed per-user terminals",
   "author": "Victor Lima",
   "license": "MIT",
@@ -28,13 +28,12 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "prisma generate && tsc -p tsconfig.json && tsc -p tsconfig.image.json && node scripts/copy-plugin-assets.mjs",
-    "test": "npm run build && node --import tsx --test test/*.test.mts && npm run test:whatsapp",
+    "build": "prisma generate && tsc -p tsconfig.json && tsc -p tsconfig.image.json",
+    "test": "npm run build && node --import tsx --test test/*.test.mts",
     "prisma:deploy": "prisma migrate deploy",
     "start": "prisma migrate deploy && node dist/index.js",
     "dev": "prisma migrate deploy && tsx watch src/index.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.image.json --noEmit",
-    "test:whatsapp": "node --test --test-concurrency=2 --test-timeout=300000 test/whatsapp/*.test.mjs"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.image.json --noEmit"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
@@ -55,9 +54,6 @@
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.5.12",
     "@types/yazl": "^3.3.1",
-    "esbuild": "^0.28.2",
-    "jsqr": "^1.4.0",
-    "qrcode": "^1.5.4",
     "tsx": "^4.19.0",
     "typescript": "^7.0.2"
   },

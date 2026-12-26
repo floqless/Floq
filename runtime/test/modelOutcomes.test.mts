@@ -10,7 +10,7 @@ import {
   ADAPTIVE_MIN_SAMPLES, adaptiveModelFor, adaptivePick, computeScorecard, formatScorecard, listOutcomes, modelCostRank, outcomeTaskHash,
   recordRecruit, verdict, wilsonLowerBound, type Outcome, type Score,
 } from "../src/modelOutcomes.ts";
-import { formatDecision, isAutoModel } from "../src/plugins/modelAdvisor.ts";
+import { formatDecision, isAutoModel } from "../src/modelRouting/router.ts";
 import { createRuntimeServer } from "../src/server.ts";
 import { Vault } from "../src/vault.ts";
 

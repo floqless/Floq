@@ -8,9 +8,10 @@ import type {
   UsageProviderId,
   UsageWindow,
 } from "./runtime/types.ts";
+import { ACP_RELEASED } from "./runtime/types.ts";
 
-export const PROVIDER_TABS = ["claude", "codex", "opencode", "antigravity", "acp"] as const;
-export type ProviderTabId = (typeof PROVIDER_TABS)[number];
+export type ProviderTabId = "claude" | "codex" | "opencode" | "antigravity" | "acp";
+export const PROVIDER_TABS: readonly ProviderTabId[] = ["claude", "codex", "opencode", "antigravity", ...(ACP_RELEASED ? ["acp" as const] : [])];
 
 export const USAGE_PROVIDERS: readonly UsageProviderId[] = ["claude", "codex", "antigravity"];
 
@@ -31,7 +32,8 @@ const SETTING_ID_TO_TAB: Record<string, ProviderTabId> = {
 
 export function providerTabForSettingId(settingId: string | null | undefined): ProviderTabId | null {
   if (!settingId) return null;
-  return SETTING_ID_TO_TAB[settingId] ?? null;
+  const tab = SETTING_ID_TO_TAB[settingId] ?? null;
+  return tab && PROVIDER_TABS.includes(tab) ? tab : null;
 }
 
 export function clampPercent(value: number): number {
