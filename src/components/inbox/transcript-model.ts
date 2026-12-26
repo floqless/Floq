@@ -58,6 +58,19 @@ export function alreadyStored<T extends ChatMessage>(entries: readonly Transcrip
   return twice;
 }
 
+/**
+ * The user's messages that the agent has not read yet: it went on with other work after they were sent, and its record does
+ * not have them. Coding CLIs keep such a message until the step they are at is over.
+ */
+export function unreadMessages(messages: readonly ChatMessage[], entries: readonly TranscriptEntry[], turn: TurnState): Set<string> {
+  if (turn !== "working") return new Set();
+  const read = new Set([...alreadyStored(entries, messages).values()].map((m) => m.id));
+  const times = (list: readonly TranscriptEntry[]) => list.reduce((last, e) => Math.max(last, e.at ? Date.parse(e.at) : 0), 0);
+  const lastRead = times(entries.filter((e) => e.type === "user"));
+  const lastWork = times(entries);
+  return new Set(messages.filter((m) => m.direction === "user" && !read.has(m.id) && Date.parse(m.createdAt) > lastRead && Date.parse(m.createdAt) < lastWork).map((m) => m.id));
+}
+
 /** One change per file over a turn. */
 export function mergeChanges(tools: readonly ToolCall[]): FileChange[] {
   const files = new Map<string, FileChange>();

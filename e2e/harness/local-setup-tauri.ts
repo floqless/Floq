@@ -4,6 +4,8 @@ const q = new URLSearchParams(location.search);
 const wslState = q.get("wsl") ?? "ready";
 const dockerState = q.get("docker") ?? "missing";
 w.__calls = [];
+/** How often the engine does not answer before it does. */
+w.__silent = Number(q.get("silent") ?? 0);
 w.__pc = {
   engine: null, version: null, installed: false, running: false, healthy: false, url: "http://127.0.0.1:8787", updateAvailable: false,
   options: {
@@ -29,6 +31,7 @@ w.__TAURI_INTERNALS__ = {
     if (cmd === "local_runtime_status") return structuredClone(w.__pc);
     if (cmd === "local_runtime_pull") return new Promise<void>((resolve, reject) => { w.__pulled = resolve; w.__pullFailed = reject; });
     if (cmd === "local_runtime_start") { Object.assign(w.__pc, { running: true, healthy: true }); return null; }
+    if (cmd === "local_runtime_session" && w.__silent-- > 0) throw "Local runtime is not healthy yet";
     if (cmd === "local_runtime_session") return { token: "t", user: { id: "u", name: "You", email: "owner@floq.invalid" } };
     return null;
   },

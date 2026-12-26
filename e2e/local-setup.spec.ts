@@ -97,3 +97,11 @@ for (const [name, query] of [['choice', ''], ['closed', 'docker=stopped'], ['doc
     await page.waitForTimeout(300);
     await page.screenshot({ path: `.tmp/shots/setup-${name}.png` });
   });
+
+test('an engine that misses the first answers still opens', async ({ page }) => {
+  await open(page, 'silent=3');
+  await go(page).click();
+  await page.evaluate(() => { const w = window as any; Object.assign(w.__pc, { engine: 'WSL', installed: true, options: undefined }); w.__pulled(); });
+  await expect(page.getByText('Opened http://127.0.0.1:8787')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});

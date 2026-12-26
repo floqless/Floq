@@ -21,7 +21,7 @@ import { NextRequest } from "./next-request";
 import { CARD, COLUMN, DaySeparator, MessageText, PaneTitle, Pill } from "./parts";
 import { RequestCard } from "./request-card";
 import { ChangedFiles, Notice, PlanCard, ProposalCard, QuestionCard, Steps } from "./transcript";
-import { timeline } from "./transcript-model";
+import { timeline, unreadMessages } from "./transcript-model";
 import { InboxProvider, useInbox } from "./use-inbox";
 import { MAX_DEPTH, useTranscript } from "./use-transcript";
 
@@ -174,6 +174,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
   };
   const openChat = (id: string) => { selectInboxRow(agentRowId(id)); if (view !== "inbox") navigate("inbox"); };
   const blocks = useMemo(() => timeline(messages ?? [], transcript.entries, turn), [messages, transcript.entries, turn]);
+  const unread = useMemo(() => unreadMessages(messages ?? [], transcript.entries, turn), [messages, transcript.entries, turn]);
   const openTerminal = () => openAgent(sessionId, projectId);
   const newestBlock = blocks[blocks.length - 1];
 
@@ -210,7 +211,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
                     : block.type === "question" ? <QuestionCard tool={block.tool} live={working || inTerminal} onOpen={openTerminal} />
                     : block.type === "proposal" ? <ProposalCard tool={block.tool} live={working || inTerminal} onOpen={openTerminal} />
                     : block.type === "request" ? <RequestMessage message={block.message} sessionId={sessionId} sessionTitle={title} />
-                    : block.type === "mine" ? <div className="chat-bubble"><MessageText text={normalizeAgentText(block.message.body || "")} /></div>
+                    : block.type === "mine" ? <><div className="chat-bubble"><MessageText text={normalizeAgentText(block.message.body || "")} /></div>{unread.has(block.message.id) && <p className="mt-1 text-right text-xs text-muted-foreground">Waiting. {title} reads it after this step.</p>}</>
                     : block.type === "relayed" ? <Peer from={block.from} agent={sessions.find((s) => (block.fromId ? s.id === block.fromId : s.title === block.from))} onOpen={openChat}><MessageBody message={block.message} /></Peer>
                     : <MessageBody message={block.message} />}
                 </article>

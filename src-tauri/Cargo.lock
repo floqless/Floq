@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "floq"
-version = "1.0.113"
+version = "1.0.114"
 dependencies = [
  "chrono",
  "futures-util",

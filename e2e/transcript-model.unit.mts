@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { liveLabel, mergeChanges, stepsLabel, timeline, toolLabel, type Step, type ToolCall, type TranscriptEntry } from "../src/components/inbox/transcript-model.ts";
+import { liveLabel, mergeChanges, stepsLabel, timeline, toolLabel, unreadMessages, type Step, type ToolCall, type TranscriptEntry } from "../src/components/inbox/transcript-model.ts";
 import type { ChatMessage } from "../src/components/inbox/chat-model.ts";
 
 const at = (min: number) => new Date(Date.UTC(2026, 11, 25, 10, min)).toISOString();
@@ -55,4 +55,15 @@ test("steps are told in words", () => {
   assert.equal(liveLabel([s(tool("read", { target: "/w/a.ts", status: "running" })), { type: "thinking", id: "t", text: "" }]), "Reading a.ts");
   assert.deepEqual(toolLabel(tool("edit", { target: "C:\\w\\new.md", files: [{ ...file("C:\\w\\new.md"), change: "added" }] })), { verb: "Created", object: "new.md", mono: false });
   assert.equal(toolLabel(tool("read", { target: "/x/y.ts", status: "failed" })).verb, "Tried to read");
+});
+
+test("a message the working agent has not read yet is known as waiting", () => {
+  const first = stored("m1", 0, "Fix the build please");
+  const second = stored("m2", 3, "And write a test");
+  const entries = [say("user", "e1", 1, "Fix the build please"), call("a", 2, tool("command")), call("b", 4, tool("read"))];
+  assert.deepEqual([...unreadMessages([first, second], entries, "working")], ["m2"]);
+  assert.deepEqual([...unreadMessages([first, second], entries.slice(0, 2), "working")], [], "just sent: nothing says yet that it waits");
+  assert.deepEqual([...unreadMessages([first, second], entries, "over")], []);
+  assert.deepEqual([...unreadMessages([first, second], [...entries, say("user", "e2", 5, "And write a test")], "working")], []);
+  assert.deepEqual([...unreadMessages([stored("old", -90, "Long ago"), first], entries, "working")], [], "older than what the record holds");
 });

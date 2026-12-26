@@ -1,8 +1,9 @@
+import { Worker } from "node:worker_threads";
 import { log } from "./logger.js";
 
 /**
  * Embeddings for agent memory. FLOQ_EMBEDDINGS = local (default) | openai | off.
- *  - local: @huggingface/transformers (ONNX), model FLOQ_EMBEDDINGS_MODEL (default IBM Granite embedding 311M multilingual r2,
+ *  - local: @huggingface/transformers (ONNX) in a worker thread (embeddingsWorker.ts), model FLOQ_EMBEDDINGS_MODEL (default IBM Granite embedding 311M multilingual r2,
  *    q8, CLS pooling, 768 dims cut to 384 (Matryoshka); ~347 MB download, ~+620 MB RSS; Xenova/multilingual-e5-small stays selectable). Loaded in the background at first use, never at startup unless memories still need vectors, and until it is ready callers get `null`
  *    and fall back to full-text only. Unloaded after FLOQ_EMBEDDINGS_IDLE_MS without use (default 10 minutes, 0 = never); the files stay
  *    in the cache folder, so the next use loads them from disk. FLOQ_EMBEDDINGS_THREADS (default 4) sets onnxruntime's intraOpNumThreads and
@@ -148,15 +149,43 @@ function idleMs(env: NodeJS.ProcessEnv): number {
   return Number.isFinite(value) && value >= 0 ? Math.min(value, 2_147_483_647) : DEFAULT_IDLE_MS;
 }
 
-type Extractor = ((input: string[], options: { pooling: string; normalize: boolean }) => Promise<{ tolist(): number[][] }>) & { dispose?: () => Promise<unknown> };
+type Extractor = ((input: string[], options: { pooling: string; normalize: boolean }) => Promise<{ tolist(): number[][] }>) & { dispose?: () => Promise<unknown>; /** False once its worker ended: it must be loaded again. */ alive?: () => boolean };
 export type LocalLoader = (settings: EmbedderSettings, cacheDir: string | undefined) => Promise<Extractor>;
 
-async function loadTransformers(settings: EmbedderSettings, cacheDir: string | undefined): Promise<Extractor> {
-  // Variable specifier: the package is optional at build time and must never be resolved by tsc or at startup.
-  const name = "@huggingface/transformers";
-  const mod = (await import(name)) as { pipeline: (task: string, model: string, options: Record<string, unknown>) => Promise<Extractor>; env: { cacheDir?: string } };
-  if (cacheDir) mod.env.cacheDir = cacheDir;
-  return mod.pipeline("feature-extraction", settings.model, { dtype: settings.dtype, session_options: { intraOpNumThreads: settings.threads } });
+/** Starts a worker with the model. `script` is replaced in tests. */
+export function loadInWorker(settings: EmbedderSettings, cacheDir: string | undefined, script: URL = new URL("./embeddingsWorker.js", import.meta.url)): Promise<Extractor> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(script, { workerData: { model: settings.model, dtype: settings.dtype, threads: settings.threads, cacheDir } });
+    const jobs = new Map<number, { resolve: (value: { tolist(): number[][] }) => void; reject: (error: Error) => void }>();
+    let next = 1;
+    let gone: Error | null = null;
+    const end = (error: Error) => {
+      gone ??= error;
+      reject(gone);
+      for (const job of jobs.values()) job.reject(gone);
+      jobs.clear();
+      void worker.terminate();
+    };
+    const extractor = ((input, options) => new Promise((done, failed) => {
+      if (gone) { failed(gone); return; }
+      const id = next++;
+      jobs.set(id, { resolve: done, reject: failed });
+      worker.postMessage({ id, input, options });
+    })) as Extractor;
+    extractor.dispose = async () => { end(new Error("The embedding model was unloaded")); };
+    extractor.alive = () => gone === null;
+    worker.on("message", (message: { ready?: boolean; failed?: string; id?: number; vectors?: number[][]; error?: string }) => {
+      // From here on an idle model never keeps the engine from stopping (before this, unref() has no lasting effect).
+      if (message.ready) { worker.unref(); resolve(extractor); return; }
+      if (message.failed !== undefined) { end(new Error(message.failed)); return; }
+      const job = jobs.get(message.id!);
+      jobs.delete(message.id!);
+      if (message.vectors) { const { vectors } = message; job?.resolve({ tolist: () => vectors }); }
+      else job?.reject(new Error(message.error ?? "unknown"));
+    });
+    worker.on("error", (error) => end(error instanceof Error ? error : new Error(String(error))));
+    worker.on("exit", () => end(new Error("The embedding worker stopped")));
+  });
 }
 
 class LocalEmbedder implements Embedder {
@@ -170,7 +199,7 @@ class LocalEmbedder implements Embedder {
   private active = 0;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly settings: EmbedderSettings, private readonly cacheDir: string | undefined, private readonly loader: LocalLoader = loadTransformers, private readonly idleMs = DEFAULT_IDLE_MS) {
+  constructor(private readonly settings: EmbedderSettings, private readonly cacheDir: string | undefined, private readonly loader: LocalLoader = loadInWorker, private readonly idleMs = DEFAULT_IDLE_MS) {
     this.knownDims = settings.dims;
   }
 
@@ -222,6 +251,7 @@ class LocalEmbedder implements Embedder {
 
   async embed(texts: string[], kind: EmbedKind, options: { wait?: boolean } = {}): Promise<number[][] | null> {
     if (!texts.length) return [];
+    if (this.extractor?.alive?.() === false) this.extractor = null;
     if (!this.extractor) {
       if (options.wait) await this.warmup(); else void this.warmup();
       if (!this.extractor) return null;

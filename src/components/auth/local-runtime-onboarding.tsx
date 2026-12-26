@@ -152,10 +152,11 @@ export default function LocalRuntimeOnboarding({
         if (!mountedRef.current || runIdRef.current !== runId) return;
         setStatus(nextStatus);
         if (nextStatus.installed && nextStatus.running && nextStatus.healthy) {
-          await finishHealthy(nextStatus, runId);
-          return;
-        }
-        if (Date.now() >= deadline) {
+          // A busy computer can still miss an answer right after the start: only the deadline ends the wait.
+          const failure = await finishHealthy(nextStatus, runId).then(() => null, (reason: unknown) => ({ reason }));
+          if (!failure) return;
+          if (Date.now() >= deadline) throw failure.reason;
+        } else if (Date.now() >= deadline) {
           throw new Error("Local runtime did not answer in time. Try again.");
         }
         await new Promise((resolve) => setTimeout(resolve, HEALTH_POLL_MS));
@@ -182,10 +183,6 @@ export default function LocalRuntimeOnboarding({
         updateStage("needs_install");
         return;
       }
-      if (phase === "healthy") {
-        await finishHealthy(current, runId);
-        return;
-      }
       updateStage("starting");
       unlisten = await listenLocalRuntimeProgress((line) => {
         if (mountedRef.current && runIdRef.current === runId) {
@@ -204,7 +201,7 @@ export default function LocalRuntimeOnboarding({
     } finally {
       unlisten?.();
     }
-  }, [finishHealthy, showStatus, updateStage, waitForHealthy]);
+  }, [showStatus, updateStage, waitForHealthy]);
 
   useEffect(() => {
     void inspectAndProceed();
@@ -276,11 +273,6 @@ export default function LocalRuntimeOnboarding({
       const afterPull = await getLocalRuntimeStatus();
       if (!mountedRef.current || runIdRef.current !== runId) return;
       setStatus(afterPull);
-
-      if (afterPull.installed && afterPull.running && afterPull.healthy) {
-        await finishHealthy(afterPull, runId);
-        return;
-      }
 
       updateStage("starting");
       if (!afterPull.running) {

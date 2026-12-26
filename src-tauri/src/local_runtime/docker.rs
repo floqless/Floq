@@ -683,6 +683,81 @@ fn compose_stream(
     }
 }
 
+/// One line for a whole download, where Compose reports every layer of every image by itself.
+#[derive(Default)]
+struct PullProgress {
+    /// Layer id: bytes here, bytes in all when known.
+    layers: std::collections::HashMap<String, (f64, Option<f64>)>,
+    shown: Option<u32>,
+    unpacking: bool,
+}
+
+impl PullProgress {
+    /// The line to show for a line of Compose's output. None: nothing new to say.
+    fn line(&mut self, raw: &str) -> Option<String> {
+        let mut words = raw.split_whitespace();
+        let Some(id) = words
+            .next()
+            .filter(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            return Some(raw.to_string());
+        };
+        match (words.next(), words.next()) {
+            // Its size is only known once its own download starts.
+            (Some("Pulling" | "Waiting"), _) => {
+                self.layers.entry(id.to_string()).or_insert((0.0, None));
+            }
+            (Some("Downloading"), _) => {
+                let (here, all) = raw.split_whitespace().last()?.split_once('/')?;
+                self.layers
+                    .insert(id.to_string(), (bytes(here)?, Some(bytes(all)?)));
+            }
+            (Some("Download" | "Pull"), Some("complete")) | (Some("Already"), _) => {
+                let layer = self.layers.entry(id.to_string()).or_insert((0.0, None));
+                layer.0 = *layer.1.get_or_insert(0.0);
+            }
+            _ => {}
+        }
+        let here: f64 = self.layers.values().map(|layer| layer.0).sum();
+        let all: f64 = self.layers.values().filter_map(|layer| layer.1).sum();
+        if all <= 0.0 {
+            return None;
+        }
+        if here >= all {
+            let waits = self.layers.values().any(|layer| layer.1.is_none());
+            if waits || self.unpacking || !raw.contains("Extracting") {
+                return None;
+            }
+            self.unpacking = true;
+            return Some("Unpacking. This can take a few minutes.".into());
+        }
+        // Layers that start later make the whole larger, and the number then goes back: it stays true.
+        let percent = (here / all * 100.0) as u32;
+        if self.shown == Some(percent) {
+            return None;
+        }
+        self.shown = Some(percent);
+        Some(format!(
+            "Downloading: {percent}% ({:.0} of {:.0} MB)",
+            here / 1e6,
+            all / 1e6
+        ))
+    }
+}
+
+/// "671.4MB" as Docker writes sizes.
+fn bytes(text: &str) -> Option<f64> {
+    let split = text.find(|c: char| c.is_ascii_alphabetic())?;
+    let unit = match &text[split..] {
+        "B" => 1.0,
+        "kB" | "KB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        _ => return None,
+    };
+    text[..split].parse::<f64>().ok().map(|n| n * unit)
+}
+
 fn run_stream(
     command: &mut Command,
     app: &AppHandle,
@@ -732,6 +807,7 @@ fn run_stream(
     let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let mut out = Vec::new();
     let mut err = Vec::new();
+    let mut progress = PullProgress::default();
     for (is_stderr, line) in rx {
         if is_stderr {
             err.extend_from_slice(&line);
@@ -740,8 +816,11 @@ fn run_stream(
         }
         let safe = redact_logs(&String::from_utf8_lossy(&line), &refs);
         for segment in safe.lines() {
-            if !segment.is_empty() {
-                emit(app, segment);
+            if segment.trim().is_empty() {
+                continue;
+            }
+            if let Some(text) = progress.line(segment.trim()) {
+                emit(app, &text);
             }
         }
     }
@@ -1389,6 +1468,40 @@ pub async fn local_runtime_remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_of_many_layers_is_one_true_line() {
+        let mut pull = PullProgress::default();
+        let mut says = |line: &str, shown: Option<&str>| {
+            assert_eq!(pull.line(line).as_deref(), shown, "{line}");
+        };
+        says("runtime Pulling", Some("runtime Pulling"));
+        says("4d5337bf5484 Pulling fs layer", None);
+        says("2940bfc71752 Waiting", None);
+        says("0626d3cc316c Already exists", None);
+        says(
+            "4d5337bf5484 Downloading [==> ]  50MB/100MB",
+            Some("Downloading: 50% (50 of 100 MB)"),
+        );
+        says("4d5337bf5484 Download complete", None);
+        says("4d5337bf5484 Extracting 1 s", None); // another layer still waits
+        says(
+            "2940bfc71752 Downloading [> ]  0B/300MB",
+            Some("Downloading: 25% (100 of 400 MB)"),
+        );
+        says("2940bfc71752 Downloading [> ]  1MB/300MB", None);
+        says(
+            "2940bfc71752 Downloading [=> ]  0.1GB/0.3GB",
+            Some("Downloading: 50% (200 of 400 MB)"),
+        );
+        says("2940bfc71752 Download complete", None);
+        says(
+            "4d5337bf5484 Extracting 2 s",
+            Some("Unpacking. This can take a few minutes."),
+        );
+        says("4d5337bf5484 Extracting 3 s", None);
+        says("4d5337bf5484 Pull complete", None);
+    }
 
     #[test]
     fn a_closed_docker_is_not_a_missing_one() {
