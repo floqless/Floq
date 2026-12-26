@@ -16,7 +16,8 @@ injected='^(\./)?(\.dockerenv|etc/(resolv\.conf|hostname|hosts))$'
 tar -tf "$work/export.tar" >"$work/before"
 python3 -I "$here/filter-rootfs.py" "$work/export.tar" "$work/rootfs.tar"
 rm "$work/export.tar"
-gzip "-${level}nc" "$work/rootfs.tar" >"$out"
+gzip=$(command -v pigz || command -v gzip)
+"$gzip" "-${level}" -n -c "$work/rootfs.tar" >"$out"
 
 # Read the result back in full with GNU tar, which did not write it.
 tar -tzf "$out" >"$work/after" || fail "the archive does not read back"

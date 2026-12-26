@@ -75,12 +75,59 @@ permissions:
   contents: read
 
 jobs:
+  engine-check:
+    name: Engine starts
+    # A minute or two on every push: compiling says nothing about an engine that never starts. No image is published without it.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: floq
+          POSTGRES_PASSWORD: floq
+          POSTGRES_DB: floq
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U floq -d floq" --health-interval 2s --health-timeout 5s --health-retries 30
+    defaults:
+      run:
+        working-directory: runtime
+    env:
+      DATABASE_URL: postgresql://floq:floq@127.0.0.1:5432/floq
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: runtime/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Start it and wait for an answer
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BETTER_AUTH_SECRET=$(openssl rand -hex 32) FLOQ_ENCRYPTION_KEY=$(openssl rand -hex 32)
+          export BETTER_AUTH_URL=http://127.0.0.1:8787 FLOQ_BOOTSTRAP_ADMIN_EMAIL=check@floq.invalid
+          export FLOQ_SHARD_DRIVER=local FLOQ_SHARD_ROOT=$RUNNER_TEMP/shards FLOQ_EMBEDDINGS=off
+          npm start >"$RUNNER_TEMP/engine.log" 2>&1 & pid=$!
+          for _ in $(seq 60); do
+            if curl -fsS http://127.0.0.1:8787/healthz; then exit 0; fi
+            kill -0 "$pid" 2>/dev/null || { echo "The engine exited by itself." >&2; break; }
+            sleep 1
+          done
+          # The log holds this run's throwaway setup token.
+          sed -E 's/^ +[A-Za-z0-9_-]{20,}$/  [token]/' "$RUNNER_TEMP/engine.log" >&2
+          exit 1
+
   runtime-image:
     name: Runtime image (WSL)
+    needs: engine-check
     # Slow and large, so not on every push or pull request.
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     outputs:
       base-id: ${{ steps.archives.outputs.base-id }}
       base-sha256: ${{ steps.archives.outputs.base-sha256 }}
@@ -103,6 +150,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir runtime-image
+          # gzip on every core: most of this job's time used to be one core compressing.
+          command -v pigz >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q pigz; }
           python3 -I runtime/wsl/data/build-rootfs.py runtime-image/floq-data.tar.gz | tee -a "$GITHUB_STEP_SUMMARY"
           sh runtime/wsl/export-rootfs.sh floq-wsl runtime-image/floq-base.tar.gz | tee -a "$GITHUB_STEP_SUMMARY"
           # GitHub refuses release files of 2 GiB or more; stop well before that.
@@ -112,6 +161,7 @@ jobs:
           { echo "base-id=${base::12}"; echo "base-sha256=$base"; echo "data-sha256=$data"; } >> "$GITHUB_OUTPUT"
 
       - name: Boot and check the exported archive
+        timeout-minutes: 12
         shell: bash
         run: |
           set -o pipefail
@@ -128,6 +178,7 @@ jobs:
 
   engine-image:
     name: Publish engine image (Docker)
+    needs: engine-check
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 90

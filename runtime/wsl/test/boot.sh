@@ -32,6 +32,17 @@ wait_for() {
   return 1
 }
 inside() { docker exec "$name" "$@"; }
+# Up to three minutes, but no longer than the unit lives: a runtime that ended will not answer any more.
+runtime_answers() {
+  for _ in $(seq 90); do
+    if inside curl -fsS http://127.0.0.1:8787/healthz >/dev/null 2>&1; then return 0; fi
+    case $(inside systemctl show -p ActiveState --value floq-runtime.service) in
+      inactive | failed) echo "floq-runtime ended by itself"; return 1 ;;
+    esac
+    sleep 2
+  done
+  return 1
+}
 
 # Nothing can be checked without the archive and the container, so these abort.
 archive=${2:-$work/rootfs.tar.gz}
@@ -56,17 +67,20 @@ send_secrets() {
     | docker exec -i "$name" floq-secrets
 }
 check "floq-secrets accepts stdin and starts the runtime" send_secrets
-check "/healthz answers" wait_for inside curl -fsS http://127.0.0.1:8787/healthz
+answers=1
+check "/healthz answers" runtime_answers
+[ "$failed" = 0 ] || answers=0
 
 inside mkdir -p /opt/floq-test || true
 docker cp "$here/." "$name:/opt/floq-test" || true
-check "sandbox hardening" inside sh /opt/floq-test/hardening.sh
+# These need a running runtime; without one each only waits for its own time limits.
+if [ "$answers" = 1 ]; then check "sandbox hardening" inside sh /opt/floq-test/hardening.sh; fi
 check "floq-storage.target is active" inside systemctl is-active floq-storage.target
-check "update, rollback and recovery" inside sh /opt/floq-test/payload.sh
+if [ "$answers" = 1 ]; then check "update, rollback and recovery" inside sh /opt/floq-test/payload.sh; else echo "SKIP: hardening and updates, the runtime does not run"; fi
 # The trimmed native modules still load: a terminal and the CPU embedding backend.
 check "node-pty spawns" docker exec -w /app "$name" timeout 30 node -e 'require("node-pty").spawn("true", [], {}).onExit(e => process.exit(e.exitCode))'
-check "onnxruntime has its CPU backend" docker exec -w /app "$name" node -e 'const o = require("onnxruntime-node"); if (!o.listSupportedBackends().some(b => b.name === "cpu")) process.exit(1)'
-check "opencode runs" inside opencode --version
+check "onnxruntime has its CPU backend" docker exec -w /app "$name" timeout 60 node -e 'const o = require("onnxruntime-node"); if (!o.listSupportedBackends().some(b => b.name === "cpu")) process.exit(1)'
+check "opencode runs" inside timeout 60 opencode --version
 
 echo "## Failed units"
 inside systemctl --no-pager --failed || true
@@ -75,7 +89,7 @@ inside systemctl --no-pager status 'floq-*' || true
 echo "## Journal (floq units, then errors of the whole boot)"
 inside journalctl --no-pager -n 200 -u 'floq-*' || true
 inside journalctl --no-pager -n 80 -p err || true
-check "size and memory report" inside sh /opt/floq-test/report.sh
+[ "$answers" = 0 ] || check "size and memory report" inside sh /opt/floq-test/report.sh
 
 if [ "$failed" = 0 ]; then echo "PASS: all checks"; else echo "FAIL: at least one check"; fi
 exit "$failed"
