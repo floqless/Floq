@@ -443,6 +443,27 @@ impl<E: WslExecutor + 'static> WslHost<E> {
         self.call_timeout(&args, SERVICE_TIMEOUT, operation)
     }
 
+    /// WSL ends a distribution that no Windows program uses, together with the agents working in it.
+    fn hold(&self, distro: &str) -> Result<(), HostError> {
+        let holder = self.executor.spawn_holder(distro)?;
+        self.holder
+            .lock()
+            .map_err(|_| HostError::Runtime("holder state is unavailable".into()))?
+            .push(holder);
+        Ok(())
+    }
+
+    /// The previous app can be gone with its holders ("End task" ends both) while the runtime still answers for some seconds.
+    fn keep_held(&self, distro: &str) -> Result<(), HostError> {
+        if self
+            .inside(distro, &["pgrep", "-xf", HOLDER], "find holder")
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.hold(distro)
+    }
+
     fn stop_distribution(&self, record: &DistributionRecord) -> Result<(), HostError> {
         self.verify_owned(record)?;
         if record.name.starts_with(SYS_PREFIX) {
@@ -610,6 +631,9 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
         }
         let sys = self.sys_name()?;
         if let Some(port) = self.verified_health()? {
+            for distro in [WSL_NAME_DATA, sys.as_str()] {
+                self.keep_held(distro)?;
+            }
             self.executor.start_disk_monitor(&self.root, &sys)?;
             return Ok(HostStatus {
                 probe,
@@ -637,11 +661,7 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
         }
         let port = self.choose_port()?;
         for distro in [WSL_NAME_DATA, sys.as_str()] {
-            let holder = self.executor.spawn_holder(distro)?;
-            self.holder
-                .lock()
-                .map_err(|_| HostError::Runtime("holder state is unavailable".into()))?
-                .push(holder);
+            self.hold(distro)?;
         }
         self.inside(
             &sys,
@@ -1187,9 +1207,8 @@ impl WslExecutor for SystemWslExecutor {
                 "--user",
                 "root",
                 "--exec",
-                "/bin/sleep",
-                "infinity",
             ])
+            .args(HOLDER.split(' '))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1520,6 +1539,9 @@ pub fn run_disk_monitor_process(root: &Path, distro: &str) {
     }
 }
 
+/// What keeps a distribution in use, as `pgrep -xf` finds it.
+const HOLDER: &str = "/bin/sleep infinity";
+
 /// One check a minute: the runtime stops after five minutes without the app and without working agents.
 const UNUSED_CHECKS_BEFORE_STOP: u32 = 5;
 
@@ -1645,6 +1667,10 @@ mod tests {
 
     /// Answers as WSL 3.0.5 does on a PC without any distribution.
     struct CleanPc(std::sync::Mutex<Vec<String>>);
+    struct NoHolder;
+    impl HolderProcess for NoHolder {
+        fn stop(&self) {}
+    }
     impl WslExecutor for CleanPc {
         fn call(&self, args: &[OsString], _: Duration) -> Result<Output, HostError> {
             let line = args
@@ -1657,6 +1683,10 @@ mod tests {
                 "--status" => output(0, "Default Version: 2"),
                 "--version" => output(0, "WSL version: 3.0.5.0"),
                 "--list --verbose" => output(-1, "There are no installed distributions."),
+                // Only the data system still has its holder.
+                _ if line.ends_with("pgrep -xf /bin/sleep infinity") => {
+                    output(i32::from(!line.contains(WSL_NAME_DATA)), "")
+                }
                 _ => output(0, ""),
             })
         }
@@ -1671,11 +1701,12 @@ mod tests {
         fn loader_input(&self, _: u16) -> Zeroizing<Vec<u8>> {
             unreachable!()
         }
-        fn redact(&self, _: &str) -> String {
-            unreachable!()
+        fn redact(&self, text: &str) -> String {
+            text.to_owned()
         }
-        fn spawn_holder(&self, _: &str) -> Result<Box<dyn HolderProcess>, HostError> {
-            unreachable!()
+        fn spawn_holder(&self, distro: &str) -> Result<Box<dyn HolderProcess>, HostError> {
+            self.0.lock().unwrap().push(format!("holder {distro}"));
+            Ok(Box::new(NoHolder))
         }
         fn localhost_forwarding_enabled(&self) -> Result<bool, HostError> {
             Ok(true)
@@ -1716,6 +1747,23 @@ mod tests {
         for name in ["--import floq-data ", "--import floq-sys-abc "] {
             assert!(calls.iter().any(|call| call.starts_with(name)), "{name}");
         }
+    }
+
+    #[test]
+    fn a_running_system_that_lost_its_holder_gets_a_new_one() {
+        let wsl = Arc::new(CleanPc(Default::default()));
+        let [id, sha, data] = ["abc", "x", "x"].map(String::from);
+        let host = WslHost::new(wsl.clone(), std::env::temp_dir(), id, data, sha);
+        for distro in [WSL_NAME_DATA, "floq-sys-abc"] {
+            host.keep_held(distro).unwrap();
+        }
+        let calls = wsl.0.lock().unwrap().clone();
+        let held: Vec<_> = calls.iter().filter(|c| c.starts_with("holder")).collect();
+        assert_eq!(
+            held,
+            ["holder floq-sys-abc"],
+            "one that is held gets no second"
+        );
     }
 
     #[test]
