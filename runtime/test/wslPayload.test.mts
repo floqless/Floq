@@ -64,8 +64,11 @@ case $1 in
     if [ -f broken ]; then rm -f "$STUB/healthy"; else : >"$STUB/healthy"; fi
     (cd "$target" && exec node -e 'const http=require("http"),fs=require("fs");http.createServer((q,r)=>{r.statusCode=fs.existsSync(process.argv[1])?200:503;r.end()}).listen(Number(process.argv[2]),"127.0.0.1")' "$STUB/healthy" "$port") </dev/null >/dev/null 2>&1 &
     echo $! >"$STUB/pid"
+    # As systemd reports it: the unit is "activating" until its ExecStartPost has ended.
+    echo activating >"$STUB/state"
+    node "$FLOQ_PAYLOAD_SCRIPT" recover --confirm --health-timeout 3 >/dev/null; confirmed=$?
     echo active >"$STUB/state"
-    node "$FLOQ_PAYLOAD_SCRIPT" recover --confirm --health-timeout 3 >/dev/null || exit 1 ;;
+    [ "$confirmed" = 0 ] || exit 1 ;;
   *) : ;;
 esac
 `;

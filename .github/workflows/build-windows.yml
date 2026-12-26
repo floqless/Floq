@@ -138,6 +138,37 @@ jobs:
           sed -E 's/^ +[A-Za-z0-9_-]{20,}$/  [token]/' "$RUNNER_TEMP/engine.log" >&2
           exit 1
 
+  engine-tests:
+    name: Engine tests that need Linux
+    # Storage cleanup, local mode and update recovery cannot run on a Windows development machine. Reported, but nothing waits for it.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: runtime
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: runtime/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Test
+        shell: bash
+        run: |
+          status=0
+          node --import tsx --test --test-reporter=tap test/storageSense*.test.mts test/disk*.test.mts test/localMode.test.mts test/wsl*.test.mts test/startup.test.mts > "$RUNNER_TEMP/tests.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/tests.log"
+          if [ "$status" != 0 ]; then
+            why=$(grep -E '^ *not ok|^ *error: |^# (tests|pass|fail|skipped) ' "$RUNNER_TEMP/tests.log" | cut -c1-300 | head -60 || true)
+            why=${why//'%'/'%25'}; why=${why//$'\r'/}; why=${why//$'\n'/'%0A'}
+            echo "::error title=Engine tests::$why"
+          fi
+          exit "$status"
+
   runtime-image:
     name: Runtime image (WSL)
     needs: engine-check

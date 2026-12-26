@@ -241,10 +241,12 @@ function port() {
   try { return /^FLOQ_PORT=(\d+)$/m.exec(fs.readFileSync(path.join(runDir, "env"), "utf8"))?.[1] ?? "8787"; }
   catch { return "8787"; }
 }
-function unitProcessInfo() {
+/** `starting`: also accept a unit that systemd still starts, which it is for as long as its ExecStartPost (`recover --confirm`) runs. */
+function unitProcessInfo(starting) {
   const out = spawnSync("systemctl", ["show", "-p", "ActiveState", "-p", "MainPID", "-p", "ControlGroup", unit], { encoding: "utf8", timeout: 30_000 });
   if (out.status !== 0 || !out.stdout) return null;
-  const active = /^ActiveState=(.+)$/m.exec(out.stdout)?.[1]?.trim() === "active";
+  const state = /^ActiveState=(.+)$/m.exec(out.stdout)?.[1]?.trim();
+  const active = state === "active" || (starting && state === "activating");
   const pid = Number(/^MainPID=(\d+)$/m.exec(out.stdout)?.[1] ?? "0");
   const cgroup = /^ControlGroup=(.+)$/m.exec(out.stdout)?.[1]?.trim() || "";
   if (!active || !pid) return { active: false, pid: 0, cgroup: "", cwd: null };
@@ -290,7 +292,7 @@ function unitOwnsSocketInode(inode, mainPid, cgroup) {
   }
   return false;
 }
-function probeHealthAttested(url, expectedReal) {
+function probeHealthAttested(url, expectedReal, starting) {
   return new Promise((resolve) => {
     const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
     let done = false;
@@ -309,7 +311,7 @@ function probeHealthAttested(url, expectedReal) {
         finish({ ok: false, reason: "status " + status });
         return;
       }
-      const info = unitProcessInfo();
+      const info = unitProcessInfo(starting);
       if (!info || !info.active || !info.pid) {
         response.resume();
         finish({ ok: false, mismatch: true, reason: "unit is not active while health answered 200" });
@@ -338,11 +340,11 @@ function probeHealthAttested(url, expectedReal) {
     request.on("error", () => finish({ ok: false, reason: "error" }));
   });
 }
-async function waitHealthyAndAttest(expectedReal, healthSeconds) {
+async function waitHealthyAndAttest(expectedReal, healthSeconds, starting = false) {
   const url = env.FLOQ_HEALTH_URL || "http://127.0.0.1:" + port() + "/healthz";
   const until = Date.now() + healthSeconds * 1000;
   while (Date.now() < until) {
-    const result = await probeHealthAttested(url, expectedReal);
+    const result = await probeHealthAttested(url, expectedReal, starting);
     if (result.ok) return;
     if (result.mismatch) throw new Error(result.reason);
     await new Promise((r) => setTimeout(r, 250));
@@ -631,7 +633,7 @@ const commands = {
       if (journal.phase !== "restored") {
         throw new Failure(EXIT.failed, "pending", "cannot confirm recovery in phase " + journal.phase);
       }
-      await waitHealthyAndAttest(realDir(journal.from), options.health);
+      await waitHealthyAndAttest(realDir(journal.from), options.health, true);
       finishUndone(journal);
       return { recovered: journal.outcome === "unchanged" ? "unchanged" : "rolled-back", current: describe(currentTarget()) };
     }
