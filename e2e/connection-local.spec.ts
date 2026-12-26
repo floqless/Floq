@@ -57,11 +57,13 @@ test('the message goes when nobody is signed in any more', async ({ page }) => {
 
 test('what is connected is asked again by itself after the engine missed the question', async ({ page }) => {
   let asked = 0;
+  let answers = false;
   const up = await open(page, '?docker=ready&data=1&installed=docker');
   up.now = true;
-  await page.route('**/v1/providers/status', (route) => (++asked <= 2 ? route.abort('connectionrefused') : route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })));
+  await page.route('**/v1/providers/status', (route) => (++asked, !answers ? route.abort('connectionrefused') : route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })));
   await page.reload();
   await expect(page.getByText('Providers: not checked')).toBeVisible();
+  answers = true;
   await expect(page.getByText('Providers: checked')).toBeVisible({ timeout: 15_000 });
   const after = asked;
   await page.waitForTimeout(6000);

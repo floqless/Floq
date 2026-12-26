@@ -1,4 +1,4 @@
-// Test harness: full SettingsDialog with a stub client. ?section=browser|accounts|agents|permissions   ?bots=1 a bot with two chats, and an agent without a bot
+// Test harness: full SettingsDialog with a stub client. ?section=browser|accounts|agents|permissions   ?admin=1&latest=1.0.2 the runtime 1.0.1 with an update   ?bots=1 a bot with two chats, and an agent without a bot
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "@/index.css";
@@ -12,14 +12,16 @@ import SettingsDialog from "@/components/settings/settings-dialog";
 
 const q = new URLSearchParams(location.search);
 if (q.get("theme") === "dark") document.documentElement.classList.add("dark");
-const w = window as unknown as { __calls: Array<{ name: string; args: unknown }> };
+const w = window as unknown as { __calls: Array<{ name: string; args: unknown }>; __runtime?: string };
 w.__calls = [];
 let settings: Record<string, unknown> = { claudeAutoApprove: true, codexAutoApprove: true, gitName: null, gitEmail: null, github: null, agentBrowser: true, agentBrowserEgress: "server" };
 const client = {
   ...permissionsClient,
   settings: async () => settings,
   updateSettings: async (u: object) => { w.__calls.push({ name: "updateSettings", args: u }); settings = { ...settings, ...u }; return settings; },
-  myRole: async () => "member",
+  myRole: async () => (q.has("admin") ? "admin" : "member"),
+  checkUpdates: async () => ({ checkedAt: "2026-12-26T12:00:00Z", activeSessions: 0, applying: null, items: [{ target: "runtime", current: w.__runtime ?? "1.0.1", latest: q.get("latest") ?? "1.0.2", updateAvailable: (w.__runtime ?? "1.0.1") !== (q.get("latest") ?? "1.0.2") }] }),
+  applyUpdate: async (target: string) => { w.__calls.push({ name: "applyUpdate", args: target }); throw new Error("without access to the Docker socket"); },
   providersStatus: async () => ({ claude: { connected: true, plan: "max" }, codex: { connected: true } }),
   claudeAccounts: async () => [{ slot: "primary", label: "Primary", plan: "max", active: true, status: "connected" }],
   browserStatus: async () => ({ state: "running", agents: 1, tabs: 2, profile: "~/.floq/browser/profile" }),

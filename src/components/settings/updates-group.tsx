@@ -9,12 +9,24 @@ import { Switch } from "@/components/ui/switch";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { UpdateItem, UpdateLast, UpdateResult, UpdatesStatus, UpdateTarget } from "@/lib/runtime/admin-types";
+import { getLocalRuntimeStatus, isLoopbackUrl, isLocalRuntimeUrl, listenLocalRuntimeProgress, updateLocalRuntime, type LocalRuntimeStatus } from "@/lib/local-runtime";
+import { currentVersion, updaterSupported } from "@/lib/updater";
 import { formatUpdateLast, markItemInProgress, pollRuntimeUpdate } from "@/lib/runtime/updates-helper";
 import { SettingRow, SettingsGroup } from "./ui";
 import { useIsAdmin } from "./use-admin";
 
 const LABELS: Record<UpdateTarget, string> = { runtime: "Floq Runtime", claude: "Claude Code", codex: "Codex" };
 const RUNTIME_UPDATE_TOAST_ID = "floq-runtime-update";
+
+/** The app is replacing the runtime on this computer. Outlives the settings window, so a second click cannot start another one. */
+let localUpdateRunning = false;
+
+/** The runtime this app installed on this computer, when that is the one `client` talks to. Such a runtime cannot replace itself: the app does it. */
+async function ownRuntime(client: RuntimeClient): Promise<LocalRuntimeStatus | null> {
+    if (!updaterSupported() || !isLoopbackUrl(client.baseUrl)) return null;
+    const found = await getLocalRuntimeStatus().catch(() => null);
+    return found?.installed && isLocalRuntimeUrl(client.baseUrl, found.url) ? found : null;
+}
 
 let activeRuntimePoll: AbortController | null = null;
 const runtimePollListeners = new Set<(source: RuntimeClient, status: UpdatesStatus) => void>();
@@ -135,6 +147,8 @@ export default function UpdatesGroup() {
     const { client } = useRuntime();
     const isAdmin = useIsAdmin();
     const [status, setStatus] = useState<UpdatesStatus | null>(null);
+    const [local, setLocal] = useState<LocalRuntimeStatus | null>(null);
+    const [appVersion, setAppVersion] = useState<string | null>(null);
     const [checking, setChecking] = useState(false);
     const [busy, setBusy] = useState<Partial<Record<UpdateTarget, boolean>>>({});
     const [confirm, setConfirm] = useState<UpdateItem | null>(null);
@@ -149,7 +163,10 @@ export default function UpdatesGroup() {
             if (!client) return;
             setChecking(true);
             try {
-                setStatus(await client.checkUpdates(refresh));
+                const [next, own, version] = await Promise.all([client.checkUpdates(refresh), ownRuntime(client), currentVersion()]);
+                setLocal(own);
+                setAppVersion(version);
+                setStatus(next);
             } catch (e) {
                 toast.error("Could not check for updates", { description: errorMessage(e) });
             } finally {
@@ -187,9 +204,32 @@ export default function UpdatesGroup() {
     if (!isAdmin) return null;
 
     const live = status?.activeSessions ?? 0;
+    const confirmVersion = confirm?.target === "runtime" && local ? appVersion : confirm?.latest;
+
+    async function applyLocal(item: UpdateItem) {
+        if (!client || localUpdateRunning) return;
+        localUpdateRunning = true;
+        setTargetBusy("runtime", true);
+        const show = (description: string) => toast.loading("Updating Floq Runtime...", { id: RUNTIME_UPDATE_TOAST_ID, duration: Infinity, description });
+        show("Downloading the new version. This can take a few minutes.");
+        let unlisten: (() => void) | undefined;
+        try {
+            unlisten = await listenLocalRuntimeProgress(show);
+            await updateLocalRuntime();
+            startRuntimeUpdateWatch(client, { targetVersion: appVersion, previousLastAt: item.last?.at ?? null });
+        } catch (e) {
+            toast.error("Could not update Floq Runtime", { id: RUNTIME_UPDATE_TOAST_ID, duration: 12_000, description: errorMessage(e) });
+        } finally {
+            unlisten?.();
+            localUpdateRunning = false;
+            setTargetBusy("runtime", false);
+            void ownRuntime(client).then(setLocal);
+        }
+    }
 
     async function apply(item: UpdateItem) {
         if (!client) return;
+        if (item.target === "runtime" && (local ?? (await ownRuntime(client)))) return applyLocal(item);
         setTargetBusy(item.target, true);
         let result: UpdateResult;
         try {
@@ -231,7 +271,11 @@ export default function UpdatesGroup() {
             </SettingRow>
             {status?.items.filter((item) => item.target in LABELS).map((item) => {
                 const rowBusy = Boolean(busy[item.target]);
-                const itemUpdating = Boolean(item.inProgress || status.applying === item.target);
+                const own = item.target === "runtime" ? local : null;
+                const itemUpdating = Boolean(item.inProgress || status.applying === item.target || (own && localUpdateRunning));
+                // The app installs the runtime of its own version, so a newer one arrives with the next version of the app.
+                const canUpdate = own ? own.updateAvailable : item.updateAvailable;
+                const appFirst = Boolean(own && !own.updateAvailable && item.updateAvailable);
                 return (
                     <div key={item.target}>
                         <SettingRow
@@ -243,6 +287,7 @@ export default function UpdatesGroup() {
                                     <span>
                                         Installed {item.current ?? "unknown"}
                                         {item.latest ? ` / latest ${item.latest}` : ""}
+                                        {appFirst && ". Update the Floq app first, then this one."}
                                     </span>
                                 )
                             }
@@ -252,12 +297,12 @@ export default function UpdatesGroup() {
                                     <Spinner />
                                     Updating...
                                 </Badge>
-                            ) : item.updateAvailable ? (
+                            ) : canUpdate || appFirst ? (
                                 <Badge>Update available</Badge>
                             ) : (
                                 item.latest && !item.error && <Badge variant="secondary">Up to date</Badge>
                             )}
-                            {item.updateAvailable && (
+                            {canUpdate && (
                                 <Button size="sm" disabled={rowBusy || itemUpdating} onClick={() => setConfirm(item)}>
                                     {rowBusy && <Spinner />}
                                     Update
@@ -294,7 +339,7 @@ export default function UpdatesGroup() {
                                     ? `${live} agent session(s) are running and will be stopped when the runtime restarts.`
                                     : "The runtime will restart."
                                 : "The CLI is reinstalled globally. Running sessions keep the old version; new sessions use the new one."}
-                            {confirm?.latest ? ` Target version: ${confirm.latest}.` : ""}
+                            {confirmVersion ? ` Target version: ${confirmVersion}.` : ""}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
