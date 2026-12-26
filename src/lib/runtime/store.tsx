@@ -288,6 +288,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const [organizationsError, setOrganizationsError] = useState<string | null>(null);
   const organizationsRequest = useRef(0);
   const selectOrganizationRef = useRef<(organizationId: string) => void>(() => {});
+  const failures = useRef(0);
+  const refreshInfoRef = useRef<() => void>(() => {});
   const refreshProjectsRef = useRef<(force?: boolean) => Promise<void>>(async () => {});
   const refreshRef = useRef<() => Promise<boolean>>(async () => true);
   const canvasRestored = useRef(false);
@@ -376,6 +378,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     saveConnection(null);
     setSynced(false);
     setMissedPolls(0);
+    answered.current = false;
+    failures.current = 0;
     mutation.current++;
     setConnection(null);
     setInfo(null);
@@ -408,6 +412,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const signOutLocalRef = useRef(signOutLocal);
   signOutLocalRef.current = signOutLocal;
 
+  // A runtime that answers for the first time only after failing (it was still starting): a new client makes everything
+  // that loads once per client load again, instead of staying empty.
+  const [lateAnswers, setLateAnswers] = useState(0);
+  const answered = useRef(false);
   const client = useMemo(
     () =>
       connection
@@ -419,7 +427,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
             return created;
           })()
         : null,
-    [connection?.baseUrl, connection?.token], // eslint-disable-line react-hooks/exhaustive-deps
+    [connection?.baseUrl, connection?.token, lateAnswers], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const clientRef = useRef(client);
   clientRef.current = client;
@@ -471,7 +479,6 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     setLoaded(true);
   }, []);
 
-  const failures = useRef(0);
   const pollInFlight = useRef(false);
 
   const refreshProjects = useCallback(async (force = false) => {
@@ -657,6 +664,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     try {
       void refreshProjects().catch(() => {});
       const list = await client.sessions();
+      if (failures.current > 0 && !answered.current) setLateAnswers((n) => n + 1);
+      answered.current = true;
       failures.current = 0;
       setOnline(true);
       setSynced(true);
@@ -820,6 +829,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       setInfoState("loaded");
     }).catch(() => undefined);
     refreshInfo();
+    refreshInfoRef.current = refreshInfo;
     const infoTimer = setInterval(refreshInfo, 5 * 60_000);
     // A saved vault secret can make a keyed provider (Antigravity: GEMINI_API_KEY) usable: re-read /v1/info right away.
     window.addEventListener("floq:vault-changed", refreshInfo);
@@ -856,12 +866,21 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     void tick();
     return () => {
       cancelled = true;
+      refreshInfoRef.current = () => {};
       clearTimeout(timer);
       clearInterval(infoTimer);
       window.removeEventListener("floq:vault-changed", refreshInfo);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [client, signedIn, refresh, performancePrefs.reduceBackgroundRefresh]);
+
+  // Back after a break, perhaps updated meanwhile; or it answered everything but this at the start.
+  const wasOnline = useRef(false);
+  useEffect(() => {
+    if (connectionState !== "online") return;
+    if (wasOnline.current || infoState === "failed") refreshInfoRef.current();
+    wasOnline.current = true;
+  }, [connectionState]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openWithSession = useCallback((next: Connection) => {
     saveConnection(next);

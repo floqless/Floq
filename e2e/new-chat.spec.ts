@@ -55,3 +55,23 @@ test('with several projects it asks which one, and makes none', async ({ page })
   await expect(page.getByRole('alert')).toHaveText('Choose the project to work in.');
   expect(posts.filter((p) => p.path === '/v1/projects')).toEqual([]);
 });
+
+test('a runtime that answers late fills the app without a restart', async ({ page }) => {
+  let up = false;
+  const answered: string[] = [];
+  await page.addInitScript((user) => localStorage.setItem('floq.connection', JSON.stringify({ baseUrl: 'https://runtime.late.test', token: 't', user })), user);
+  await page.route('https://runtime.late.test/**', async (route) => {
+    if (!up) return route.abort('connectionrefused');
+    const path = new URL(route.request().url()).pathname;
+    answered.push(path);
+    const value = path === '/api/auth/get-session' ? { user } : path === '/v1/organizations' ? { organizations: [org] } : path === '/v1/sessions' ? { sessions: [] }
+      : path === '/v1/projects' ? { projects: [project('a', 'Alpha')] } : path === '/v1/info' ? { server: { name: 'floq-runtime', version: '0', providers: [], capabilities: ['bots'] }, providers: [] } : {};
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
+  });
+  await page.goto('/e2e/harness/new-chat.html');
+  await expect(page.getByRole('heading', { name: 'Hi, I am Nova.' })).toBeVisible();
+  await page.waitForTimeout(1500);
+  up = true;
+  await expect(page.getByRole('button', { name: /Alpha/ })).toBeVisible({ timeout: 25_000 });
+  await expect.poll(() => answered.filter((p) => p === '/v1/info').length).toBeGreaterThan(0);
+});
