@@ -181,9 +181,16 @@ jobs:
         timeout-minutes: 12
         shell: bash
         run: |
-          set -o pipefail
-          sh runtime/wsl/test/boot.sh floq-wsl "$PWD/runtime-image/floq-base.tar.gz" 2>&1 | tee boot.log
+          status=0
+          sh runtime/wsl/test/boot.sh floq-wsl "$PWD/runtime-image/floq-base.tar.gz" 2>&1 | tee boot.log || status=$?
           { echo '```'; sed -n '/^PASS\|^FAIL/p; /^## Root filesystem/,$p' boot.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" != 0 ]; then
+            # What failed, as an annotation: readable on the run's page without opening the log. The secrets in this run are throwaway.
+            why=$(grep -E '^(FAIL|SKIP)|^apply exited|^floq-payload:|^\{"error"|Error: |^(syscall|address|as the unit)' boot.log | cut -c1-700 | head -40 || true)
+            why=${why//'%'/'%25'}; why=${why//$'\r'/}; why=${why//$'\n'/'%0A'}
+            echo "::error title=WSL image checks::$why"
+          fi
+          exit "$status"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
