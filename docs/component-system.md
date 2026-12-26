@@ -22,6 +22,6 @@
 
 ## Appearance preferences
 
-Native Mica, Acrylic, Vibrancy and Solid preferences control the OS window material where supported. Floq CSS surfaces are separate and retain reduced-transparency and forced-color fallbacks.
+The window and its surfaces are solid. They keep forced-color fallbacks.
 
 Runtime CSS is canonical; `docs/DESIGN.md` lists the accepted values. Both themes use petrol-tinted neutrals. Flowless orange remains `#f97316`; high-contrast ink and hover/focus variants remain separate semantic roles.

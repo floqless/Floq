@@ -1,5 +1,6 @@
 // Harness: the Inbox agent conversation (AgentChat) with fake runtime data: messages, notification, answered / pending decisions, pending / expired approvals.
-//   ?theme=dark   ?material=solid   ?cli=claude|codex|antigravity|opencode adds what that CLI recorded (e2e/harness/agent-transcript-fixture.ts)   &state=working|idle|waiting-for-input
+//   ?theme=dark   ?cli=claude|codex|antigravity|opencode adds what that CLI recorded (e2e/harness/agent-transcript-fixture.ts)   &state=working|idle|waiting-for-input
+//   ?fresh=1 one message, not answered yet   &send=slow|fail how the next message goes
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "./font-shim";
@@ -13,7 +14,6 @@ import { TRANSCRIPT_PROMPT, transcriptFixture } from "./agent-transcript-fixture
 
 const q = new URLSearchParams(location.search);
 if (q.get("theme") === "dark") document.documentElement.classList.add("dark");
-if (q.get("material") === "solid") document.documentElement.dataset.material = "solid";
 await import("@/index.css");
 
 const SID = "3f2c1b9a-7d4e-4a10-9c55-0b1f6e2a8d11";
@@ -65,10 +65,21 @@ const runtime = { client, user: { id: "u1" }, sessions: [session], projects: [{ 
 // the answered decision keeps its answer on the stored row
 if (!cli) (client as unknown as { decisions: () => Promise<unknown[]> }).decisions = async () => [decision("dec-open", "pending"), decision("dec-done", "answered", [{ questionId: "q1", optionIds: ["sa"], text: "" }])];
 
+if (q.has("fresh")) {
+  const stored = [msg("m-first", "message", "oi", 0, "user")];
+  Object.assign(window, { stored });
+  Object.assign(client as object, {
+    inbox: async () => [], decisions: async () => [], agentInboxMessages: async () => ({ provider: "claude", messages: [...stored] }),
+    agentTranscript: async () => ({ state: "none", status: "idle", stamp: null, entries: [], cut: false }),
+    sendInput: async () => { await new Promise((done) => setTimeout(done, 500)); if (q.get("send") === "fail") throw new Error("The agent is gone"); },
+    recordAgentInboxMessage: async (_id: string, body: string) => { stored.push(msg("m-next", "message", body, 0, "user")); return { message: { id: "m-next", createdAt: ago(0) } }; },
+  });
+}
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <RuntimeContext.Provider value={runtime}>
-      <main className="bg-background" style={{ position: "relative", height: "100vh" }}>
+      <main className="workspace-frame bg-background" style={{ position: "relative", height: "100vh" }}>
         <AgentChat sessionId={SID} />
       </main>
       <Toaster />

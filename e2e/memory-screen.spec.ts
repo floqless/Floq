@@ -71,7 +71,7 @@ const typeCount = (t: string, list = visible) => list.filter((m) => m.type === t
 const clickNode = async (page: Page, id: string) => { const p = await nodeAt(page, id); await page.mouse.click(p.x, p.y); };
 
 test.describe('list view', () => {
-  test('uses shared controls, empty and loading components; dialog stays opaque on native material', async ({ page }) => {
+  test('uses shared controls, empty and loading components; the dialog is opaque', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await open(page);
     await expect(page.getByTestId('view-list')).toHaveAttribute('data-slot', 'toggle-group-item');
@@ -93,12 +93,10 @@ test.describe('list view', () => {
 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
-      await page.evaluate(() => document.documentElement.setAttribute('data-native-material', 'mica'));
       const color = await page.getByTestId('memory-dialog').evaluate((el) => getComputedStyle(el).backgroundColor);
       const alpha = color.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/)?.[1] ?? '1';
       expect(Number(alpha)).toBe(1);
     }
-    await page.evaluate(() => document.documentElement.removeAttribute('data-native-material'));
   });
 
   test('renders pinned first, status badge, counts and header', async ({ page }) => {

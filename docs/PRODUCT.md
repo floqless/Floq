@@ -14,7 +14,7 @@ Runtime sign-in, first-administrator setup, invitation registration, project imp
 
 ## Current request
 
-The user requested a full interface redesign including login, all screens, and all dialogs, while preserving functional behavior and existing Floq and provider brand marks. The current material direction uses native Mica/Acrylic/vibrancy with Floq-owned CSS surfaces.
+The user requested a full interface redesign including login, all screens, and all dialogs, while preserving functional behavior and existing Floq and provider brand marks. Every surface is solid.
 
 ## Accessibility
 

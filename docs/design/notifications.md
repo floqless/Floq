@@ -90,7 +90,7 @@ decision when no answer is needed.
   existing titlebar/sidebar chrome — builder's call). Panel: newest-first, grouped by day;
   each row = level icon, category tag, title/body, agent/project, relative time, optional
   action button, read/unread dot. "Mark all read", "Clear", filters by level/category/project.
-  Acrylic-aware, light + dark, works 820–1920px.
+  Light + dark, works 820–1920px.
 - Deep-link actions: `url` → open external; `canvas` → focus that node; `agent` → focus that
   session; `settings` → open that settings section (reuse the Ctrl+K settings deep-link).
 - Keep the existing ad-hoc toasters (subagent/fallback/cross-project/upload) working; route

@@ -89,6 +89,14 @@ export function readClaudeProjectConfig(path: string): Record<string, unknown> {
   }
 }
 
+/**
+ * Claude Code's first start asks for a theme and a login before it reads any prompt. Signing in through Floq does not go through
+ * that screen, so without this mark the first message of a new user waits behind it for ever.
+ */
+export function claudeFirstStartDone(config: Record<string, unknown>): Record<string, unknown> {
+  return { ...config, hasCompletedOnboarding: true };
+}
+
 /** Trust only the exact managed checkouts selected for this launch. */
 export function claudeProjectTrust(config: Record<string, unknown>, directories: string[]): Record<string, unknown> {
   const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);

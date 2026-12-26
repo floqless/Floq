@@ -109,7 +109,7 @@ def main() -> None:
               installGlassDiagnostic();
               document.addEventListener('DOMContentLoaded', installGlassDiagnostic, {once:true});
             """)
-        context.add_init_script("localStorage.setItem('theme','dark'); localStorage.setItem('floq.material'," + json.dumps(args.material) + "); localStorage.setItem('floq.connection', JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:" + json.dumps(FIXTURES.USER) + "}));")
+        context.add_init_script("localStorage.setItem('theme','dark'); localStorage.setItem('floq.connection', JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:" + json.dumps(FIXTURES.USER) + "}));")
         page = context.new_page()
         page.route("**/*", fixture.handle)
         page_websockets: list[dict] = []

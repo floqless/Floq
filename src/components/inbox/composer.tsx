@@ -46,7 +46,7 @@ export interface ComposerProps {
   onSend: (text: string, attachments: Attachment[], onProgress: (id: string, fraction: number) => void) => Promise<boolean>;
 }
 
-/** Field of an agent conversation. Enter sends, Shift+Enter starts a new line. The draft is kept per agent, also when sending fails. */
+/** Field of an agent conversation. Enter sends, Shift+Enter starts a new line. The draft is kept per agent. A sent message leaves the field at once and comes back when sending fails. */
 export function Composer({ sessionId, name, session, denies, onSend }: ComposerProps) {
   const { client, info } = useRuntime();
   const [text, setText] = useState(() => inboxMemory.drafts.get(sessionId) ?? "");
@@ -87,7 +87,7 @@ export function Composer({ sessionId, name, session, denies, onSend }: ComposerP
   const model = session?.model ? models?.find((m) => m.id === session.model)?.label ?? session.model : "";
   return (
     <form className={cn(COLUMN, "shrink-0 pt-2 pb-5")} onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      {denies && filled && <p id={hint} role="status" className="px-3.5 pb-1.5 text-xs text-muted-foreground">Sending this denies the request.</p>}
+      {denies && filled && busy !== "send" && <p id={hint} role="status" className="px-3.5 pb-1.5 text-xs text-muted-foreground">Sending this denies the request.</p>}
       <div ref={root} className="composer" data-drop={drop || undefined}
         onDragOver={(e) => { if (!disabled && e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrop(true); } }}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(false); }}
@@ -96,14 +96,14 @@ export function Composer({ sessionId, name, session, denies, onSend }: ComposerP
         <div className="flex items-end gap-1.5 p-2">
           <Button type="button" variant="ghost" size="icon" className="text-muted-foreground" aria-label="Attach files" disabled={disabled || busy !== null} onClick={() => picker.current?.click()}><IconPlus aria-hidden="true" /></Button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { files.addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; field.current?.focus(); }} />
-          <Textarea ref={field} rows={1} value={text} disabled={disabled} readOnly={busy === "send"} aria-label={`Message ${name}`} aria-busy={busy === "send" || undefined} aria-describedby={denies && filled ? hint : undefined}
+          <Textarea ref={field} rows={1} value={busy === "send" ? "" : text} disabled={disabled} readOnly={busy === "send"} aria-label={`Message ${name}`} aria-busy={busy === "send" || undefined} aria-describedby={denies && filled ? hint : undefined}
             placeholder={disabled ? "This agent is no longer there" : denies ? "Write to deny and say what to do instead" : `Message ${name}`} className="max-h-48 min-h-8 flex-1 px-1 py-1.5 text-sm disabled:bg-transparent dark:bg-transparent"
             onChange={(e) => change(e.target.value)}
             onPaste={(e) => { const pasted = Array.from(e.clipboardData.files); if (pasted.length) { e.preventDefault(); files.addFiles(pasted); } }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
           {working && !filled
             ? <Button type="button" variant="secondary" size="icon" aria-label={`Stop ${name}`} title="Stop" disabled={busy !== null} onClick={() => void stop()}><IconPlayerStopFilled aria-hidden="true" /></Button>
-            : <Button type="submit" size="icon" aria-label={denies ? "Deny and send" : `Send to ${name}`} disabled={disabled || !filled} loading={busy === "send"}>{busy !== "send" && <IconArrowUp aria-hidden="true" />}</Button>}
+            : <Button type="submit" size="icon" aria-label={denies ? "Deny and send" : `Send to ${name}`} disabled={disabled || !filled || busy !== null}><IconArrowUp aria-hidden="true" /></Button>}
         </div>
         {session && <div className="composer-info">
           {session.branch && <span className="flex min-w-0 items-center gap-1.5" title={session.branch}><IconGitBranch className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate"><span className="sr-only">Branch </span>{session.branch}</span></span>}

@@ -4,6 +4,7 @@ import { confirmAutoApprove } from "@/components/agents/auto-approve-confirm";
 import SetupAgentsDialog from "@/components/agents/setup-agents-dialog";
 import { useUsableProviders } from "@/components/agents/use-usable-providers";
 import { titleFromMessage } from "@/lib/bots";
+import { inboxMemory, sentMessage } from "@/lib/inbox-store";
 import { formatModelDecision } from "@/lib/model-decision";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { Bot, CreateSessionInput, SessionSummary } from "@/lib/runtime/types";
@@ -37,7 +38,11 @@ export function useStartConversation(onStarted: (session: SessionSummary, reques
             if (message) { input.prompt = message; input.title = titleFromMessage(message); }
             const session = await client.createSession(input);
             // The first message goes in with the start: the conversation has to record it, as it does for every later one.
-            if (message) await client.recordAgentInboxMessage(session.id, message).catch(() => undefined);
+            // The chat opens with it already there, instead of an empty page until the list arrives.
+            if (message) {
+                const saved = await client.recordAgentInboxMessage(session.id, message).catch(() => undefined);
+                inboxMemory.chats.set(session.id, { provider: session.provider, messages: [sentMessage(message, saved?.message)] });
+            }
             upsertSession(session);
             if (session.modelDecision) toast.info(formatModelDecision(session.modelDecision));
             onStarted(session, request);

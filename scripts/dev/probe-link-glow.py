@@ -16,7 +16,7 @@ def main():
  res={}
  with sync_playwright() as p:
   b=p.chromium.launch(headless=True); ctx=b.new_context(viewport={"width":1440,"height":960})
-  ctx.add_init_script(f"localStorage.setItem('theme','{theme}');localStorage.setItem('floq.material','{material}');localStorage.setItem('floq.connection',JSON.stringify({{baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:"+json.dumps(FIX.USER)+"}));")
+  ctx.add_init_script(f"localStorage.setItem('theme','{theme}');localStorage.setItem('floq.connection',JSON.stringify({{baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:"+json.dumps(FIX.USER)+"}));")
   page=ctx.new_page(); page.on("pageerror",lambda e:print("PAGEERR",str(e)[:300])); page.route("**/*",V.CanvasFixture().handle)
   page.goto(os.environ.get("FLOQ_UI_URL", "http://127.0.0.1:1420/"),wait_until="domcontentloaded"); page.get_by_role("heading",name="Start a new task").wait_for(timeout=10000)
   page.get_by_role("button",name="AGI Paulo - SARAH",exact=True).click()

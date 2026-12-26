@@ -38,9 +38,8 @@ import SecretsPage from "./components/secrets/secrets-page";
 import PermissionsPage from "./components/permissions/permissions-page";
 import AgentCanvasPage from "./components/canvas/agent-canvas-page";
 import ChannelsPage from "./components/channels/channels-page";
-import { useEffect, useLayoutEffect, useState } from "react";
-import { useMaterialPreference } from "@/lib/material-preference";
-import { useNativeMaterial } from "@/lib/native-material";
+import { useEffect, useState } from "react";
+import { useWindowTheme } from "@/lib/window-theme";
 import { usePerformancePrefs } from "@/lib/prefs";
 import { useIslandBridge } from "./components/island/main-bridge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -63,9 +62,7 @@ function App() {
   const infoResolved = infoState !== "loading";
   const pluginViewLabel = usePlugins().views.find((v) => `${v.pluginId}/${v.viewId}` === pluginViewId)?.label;
   const [performancePrefs] = usePerformancePrefs();
-  const [material] = useMaterialPreference();
-  useLayoutEffect(() => { document.documentElement.dataset.material = material; }, [material]);
-  useNativeMaterial(material);
+  useWindowTheme();
 
   const islandReady = useIslandBridge();
   const waitingForUser = usePendingApprovals() + useAttentionState().decisions.length;

@@ -1,4 +1,4 @@
-// Test harness: real sidebar primitives with expanded folders, a selected project and an active nav item (?theme=dark, ?material=solid).
+// Test harness: real sidebar primitives with expanded folders, a selected project and an active nav item (?theme=dark).
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { IconChevronRight, IconFolderOpen, IconHome, IconListCheck } from "@/components/icons";
@@ -12,7 +12,6 @@ import { RuntimeProvider } from "@/lib/runtime/store";
 
 const q = new URLSearchParams(location.search);
 if (q.get("theme") === "dark") document.documentElement.classList.add("dark");
-if (q.get("material")) document.documentElement.dataset.material = q.get("material")!;
 
 function Folder({ name, children }: { name: string; children: React.ReactNode }) {
   return <SidebarMenuItem><Collapsible defaultOpen className="group/folder">
@@ -28,7 +27,7 @@ const project = (name: string, active = false) => <li key={name} className="cano
 ReactDOM.createRoot(document.getElementById("root")!).render(<RuntimeProvider>
   <div style={{ height: "100%", padding: 12, background: "linear-gradient(135deg,#6d8fc7,#c78fb3 60%,#e8b97a)" }}>
     <SidebarProvider style={{ minHeight: 0 }}>
-      <div data-slot="sidebar-inner" style={{ width: 270, height: "100%", display: "flex", flexDirection: "column", borderRadius: 14, overflow: "hidden", background: "var(--shell-pane, var(--sidebar))" }}>
+      <div data-slot="sidebar-inner" style={{ width: 270, height: "100%", display: "flex", flexDirection: "column", borderRadius: 14, overflow: "hidden", background: "var(--sidebar)" }}>
         <div data-slot="sidebar-header" style={{ height: 70, padding: 8 }}><SidebarMenu><SidebarMenuItem><SidebarMenuButton data-testid="org-switcher" className="h-14 rounded-[12px]"><OrganizationAvatar name="Personal" seed="org_personal" className="size-9 rounded-[10px]" /><span>Personal</span></SidebarMenuButton></SidebarMenuItem></SidebarMenu></div>
         <div data-slot="sidebar-content" style={{ flex: 1 }}>
           <SidebarMenu className="sidebar-nav">

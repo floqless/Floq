@@ -1,5 +1,5 @@
 // Test harness: the real HomeView with a stub runtime context (Playwright only; not part of the app bundle).
-// ?theme=dark  ?material=solid  ?data=empty|filled|long  ?needs=1 (requests, a question, a failed agent)  ?stats=fail  ?requests=fail
+// ?theme=dark  ?data=empty|filled|long  ?needs=1 (requests, a question, a failed agent)  ?stats=fail  ?requests=fail
 import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
 import "@/index.css";
@@ -16,7 +16,6 @@ import { Toaster } from "@/components/ui/sonner";
 
 const q = new URLSearchParams(location.search);
 if (q.get("theme") === "dark") document.documentElement.classList.add("dark");
-if (q.get("material")) document.documentElement.dataset.material = q.get("material")!;
 const long = q.get("data") === "long";
 const filled = q.get("data") === "filled" || long;
 const needs = q.has("needs");

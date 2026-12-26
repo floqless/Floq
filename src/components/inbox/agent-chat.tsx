@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { inboxMemory, selectInboxRow, type AgentChatMessage } from "@/lib/inbox-store";
+import { inboxMemory, selectInboxRow, sentMessage, type AgentChatMessage } from "@/lib/inbox-store";
 import { agentName } from "@/lib/bots";
 import { useBots } from "@/lib/bots-store";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
@@ -28,6 +28,8 @@ import { MAX_DEPTH, useTranscript } from "./use-transcript";
 const POLL_MS = 5000;
 /** While the agent works, so the chat keeps up with it. */
 const WORKING_POLL_MS = 2000;
+/** How long an agent that shows no sign of work yet is given before the chat points at its terminal. */
+const QUIET_MS = 45_000;
 const STATE: Record<string, string> = { running: "Running", starting: "Starting", sleeping: "Asleep", failed: "Failed" };
 /** Tells whether a new answer differs from what is on screen. */
 const signature = (list: readonly AgentChatMessage[]) => list.map((m) => `${m.id}|${m.status ?? ""}|${m.body.length}`).join("\n");
@@ -91,6 +93,17 @@ export interface AgentChatProps {
   name?: string;
 }
 
+/** True once the same message has waited for `QUIET_MS`. Counted here, so a runtime with another clock changes nothing. */
+function useQuiet(id: string | null): boolean {
+  const [quiet, setQuiet] = useState<string | null>(null);
+  useEffect(() => {
+    if (!id || id === "sending") return;
+    const timer = window.setTimeout(() => setQuiet(id), QUIET_MS);
+    return () => window.clearTimeout(timer);
+  }, [id]);
+  return id !== null && quiet === id;
+}
+
 function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChatProps) {
   const { sessions, getSession, getProjectName, openAgent, items, getAgentMessages, replyToAgent, getApproval, answerApproval } = useInbox();
   const { view, navigate } = useRuntime();
@@ -103,6 +116,8 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
   const [provider, setProvider] = useState<ProviderId | null>(remembered?.provider ?? null);
   const [loadError, setLoadError] = useState("");
   const [sendError, setSendError] = useState("");
+  /** On its way to the agent: in the chat at once, until the list has it. */
+  const [sending, setSending] = useState<AgentChatMessage | null>(null);
   const { transcript, load: loadTranscript } = useTranscript(sessionId);
   const [loadingOlder, setLoadingOlder] = useState(false);
   /** Distance to the end before older messages come in above, and how far back was read then. */
@@ -160,23 +175,33 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
 
   const send: ComposerProps["onSend"] = async (text, attachments, onProgress) => {
     setSendError("");
+    atEnd.current = true;
+    setSending(sentMessage([text, attachments.length ? `Attached: ${attachments.map((a) => a.name).join(", ")}` : ""].filter(Boolean).join("\n\n")));
     try {
       if (denied) {
         // The answer first, so the agent stops waiting; then what to do instead. A request that ended meanwhile needs no answer.
         try { await answerApproval(denied.refId, "deny"); } catch (e) { if (!isGoneError(errorMessage(e))) throw e; }
       }
       if (!await replyToAgent(sessionId, text, attachments, onProgress)) throw new Error("The message was not delivered. It is still in the field.");
-    } catch (e) { setSendError(errorMessage(e)); return false; }
-    atEnd.current = true;
-    void load();
+    } catch (e) { setSending(null); setSendError(errorMessage(e)); return false; }
+    void load().finally(() => setSending(null));
     void loadTranscript();
     return true;
   };
   const openChat = (id: string) => { selectInboxRow(agentRowId(id)); if (view !== "inbox") navigate("inbox"); };
-  const blocks = useMemo(() => timeline(messages ?? [], transcript.entries, turn), [messages, transcript.entries, turn]);
+  const blocks = useMemo(() => {
+    const stored = messages ?? [];
+    if (!sending) return timeline(stored, transcript.entries, turn);
+    // Last, also when the clock of the runtime is ahead of this one.
+    const newest = [sending.createdAt, stored[stored.length - 1]?.createdAt ?? "", transcript.entries[transcript.entries.length - 1]?.at ?? ""].reduce((a, b) => (b > a ? b : a));
+    return timeline([...stored, { ...sending, createdAt: newest }], transcript.entries, turn);
+  }, [messages, transcript.entries, turn, sending]);
   const unread = useMemo(() => unreadMessages(messages ?? [], transcript.entries, turn), [messages, transcript.entries, turn]);
   const openTerminal = () => openAgent(sessionId, projectId);
   const newestBlock = blocks[blocks.length - 1];
+  // The user wrote last and the agent shows nothing yet: it starts, or it is stuck on a screen of its own CLI.
+  const unanswered = turn === "over" && !!session && !session.archived && (session.state === "running" || session.state === "starting") && (newestBlock?.type === "mine" || newestBlock?.type === "user");
+  const quiet = useQuiet(unanswered ? newestBlock!.id : null);
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={`Conversation with ${title}`}>
@@ -219,6 +244,8 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
             );
           })}
           {working && !blocks.some((b) => b.type === "steps" && b.live) && blocks.length > 0 && <p role="status" className="mt-5 flex items-center gap-2 text-[13px] text-muted-foreground"><Spinner role="presentation" aria-hidden="true" />Working</p>}
+          {unanswered && !quiet && <p role="status" className="mt-5 flex items-center gap-2 text-[13px] text-muted-foreground"><Spinner role="presentation" aria-hidden="true" />{transcript.entries.length ? "Working" : `${title} is starting`}</p>}
+          {unanswered && quiet && transcript.entries.length === 0 && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} has not answered yet. Its terminal shows what it is waiting for.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}
           {inTerminal && !(newestBlock && (newestBlock.type === "question" || newestBlock.type === "proposal")) && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} is waiting for an answer in its terminal.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}
           {messages === null && blocks.length === 0 && !loadError && <div className="space-y-4" role="status" aria-label="Loading the conversation"><Skeleton rows={2} className="h-12 w-3/5" /><Skeleton rows={1} className="ml-auto h-8 w-2/5" /><Skeleton rows={3} className="h-16 w-3/4" /></div>}
           {messages !== null && blocks.length === 0 && <Empty><EmptyHeader><EmptyMedia variant="icon"><IconMessage /></EmptyMedia><EmptyTitle>No messages yet</EmptyTitle><EmptyDescription>Write below to give {name || "this agent"} something to do.</EmptyDescription></EmptyHeader></Empty>}

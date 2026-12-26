@@ -19,7 +19,7 @@ def main():
  report={"url":os.environ.get("FLOQ_UI_URL", "http://127.0.0.1:1421/"),"syntheticRuntimeOnly":True,"samples":[]}
  with sync_playwright() as p:
   browser=p.chromium.launch(headless=True); context=browser.new_context(viewport={"width":1440,"height":960})
-  context.add_init_script("localStorage.setItem('theme','"+THEME+"');localStorage.setItem('floq.material','"+MAT+"');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:"+json.dumps(FIX.USER)+"}));")
+  context.add_init_script("localStorage.setItem('theme','"+THEME+"');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:"+json.dumps(FIX.USER)+"}));")
   page=context.new_page(); errors=[]; page.on("pageerror",lambda e:errors.append(str(e))); fixture=CANVAS.CanvasFixture(); page.route("**/*",fixture.handle)
   page.goto(report["url"],wait_until="domcontentloaded",timeout=15000); page.get_by_role("heading",name="Start a new task").wait_for(timeout=10000)
   page.get_by_role("button",name="AGI Paulo - SARAH",exact=True).click(); node=page.locator('.react-flow__node[data-id="agi-agent-2"]'); node.wait_for(state="visible",timeout=8000); b=node.bounding_box(); page.mouse.click(b["x"]+b["width"]*.45,b["y"]+b["height"]*.5); page.wait_for_timeout(200)

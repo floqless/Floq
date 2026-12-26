@@ -21,7 +21,6 @@ const q = new URLSearchParams(location.search);
 const dark = q.get("theme") === "dark";
 document.documentElement.classList.toggle("dark", dark);
 document.documentElement.dataset.theme = dark ? "dark" : "light";
-if (q.get("material")) document.documentElement.dataset.material = q.get("material")!;
 
 const baseUrl = "https://runtime.review.test";
 const userId = "u1";

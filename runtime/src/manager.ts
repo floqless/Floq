@@ -32,7 +32,7 @@ import type { GitChanges } from "./gitReview.js";
 import { CapacityReservations, ClosingGate, coalesce } from "./lifecycleGate.js";
 import { createWorktree } from "./worktree.js";
 import { codexTrustArgs, managedTrustDirectories } from "./codexTrust.js";
-import { claudeProjectTrust, claudeStartupSettings, readClaudeProjectConfig } from "./claudeSettings.js";
+import { claudeFirstStartDone, claudeProjectTrust, claudeStartupSettings, readClaudeProjectConfig } from "./claudeSettings.js";
 import { isAllowedProjectIconColor, isAllowedProjectIconName, isAllowedProjectImage } from "./projectImage.js";
 import { checkProjectBranchSwitch, listProjectBranches, switchProjectBranch, type GitCommandResult } from "./projectBranches.js";
 import { countPlainFiles, countPorcelain, planCheckouts, removeManagedCheckout, type CheckoutReport, type ProjectDeleteResult, type ProjectDeleteStatus } from "./projectDelete.js";
@@ -2318,15 +2318,17 @@ export class SessionManager {
           log.warn("claude.user_plugins_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
         }
       }
-      if (profile.claudeAutoApprove) {
-        const path = this.shards.driver.hostPath(handle, ".claude.json");
-        const config = readClaudeProjectConfig(path);
+      const configPath = this.shards.driver.hostPath(handle, ".claude.json");
+      const config = readClaudeProjectConfig(configPath);
+      if (!profile.claudeAutoApprove) {
+        if (config.hasCompletedOnboarding !== true) writeFileOwned(handle.mountPath, configPath, JSON.stringify(claudeFirstStartDone(config), null, 2), handle.uid, 0o600);
+      } else {
         const directories = managedTrustDirectories(
           this.shards.driver.homePath(handle),
           this.shards.driver.name === "linux" ? handle.mountPath : null,
           [row.cwd, row.project_cwd],
         );
-        writeFileOwned(handle.mountPath, path, JSON.stringify(claudeProjectTrust(config, directories), null, 2), handle.uid, 0o600);
+        writeFileOwned(handle.mountPath, configPath, JSON.stringify(claudeProjectTrust(claudeFirstStartDone(config), directories), null, 2), handle.uid, 0o600);
       }
     }
     // Antigravity: one fresh start at a time per (user, cwd) until its conversation id is captured (or 45 s pass), and the id

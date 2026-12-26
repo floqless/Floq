@@ -14,7 +14,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <TooltipProvider>
       <RuntimeProvider>
-        <main className="flex h-screen min-h-0 bg-background"><NewConversation bot={bot} /></main>
+        <main className="workspace-frame flex h-screen min-h-0 bg-background"><NewConversation bot={bot} /></main>
         <Toaster />
       </RuntimeProvider>
     </TooltipProvider>

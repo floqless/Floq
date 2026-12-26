@@ -35,8 +35,6 @@
   background-color: var(--mem-float);
   border: 1px solid var(--mem-pane-border);
   box-shadow: var(--shadow-elev-2);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 .mem-eyebrow { font-size: 11px; font-weight: 500; letter-spacing: 0.02em; color: var(--muted-foreground); }
 .mem-count {
@@ -79,15 +77,8 @@ canvas.memgraph:focus-visible { outline: none; }
   .mem-dialog .mem-row, .mem-dialog .mem-anim { transition: none !important; animation: none !important; }
 }
 
-/* Solid material and reduced transparency: opaque panes, no blur. */
-:root[data-material="solid"] .mem-dialog {
-  --mem-pane: var(--card); --mem-pane-strong: var(--card); --mem-float: var(--popover);
-}
-:root[data-material="solid"] .mem-float { backdrop-filter: none; -webkit-backdrop-filter: none; }
-@media (prefers-reduced-transparency: reduce) {
-  .mem-dialog { --mem-pane: var(--card); --mem-pane-strong: var(--card); --mem-float: var(--popover); }
-  .mem-float { backdrop-filter: none; -webkit-backdrop-filter: none; }
-}
+/* Opaque panes: nothing behind them shows through. */
+.mem-dialog { --mem-pane: var(--card); --mem-pane-strong: var(--card); --mem-float: var(--popover); }
 @media (forced-colors: active) {
   .mem-pane, .mem-pane-strong, .mem-float, .mem-stage { background: Canvas; border-color: CanvasText; box-shadow: none; backdrop-filter: none; }
   .mem-row[data-open] { border-color: Highlight; }

@@ -1,13 +1,10 @@
-// Test harness: the app shell surfaces (real classes and dialog components) driven by the real useNativeMaterial
-// hook. The spec mocks the Tauri bridge before this loads. ?dialog=settings|app|plain|terminal|sheet|popover|menu
+// Test harness: the app shell and one floating surface over it. ?dialog=settings|app|stacked|plain|terminal|sheet|popover|menu   ?theme=light|dark
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { ThemeProvider } from "next-themes";
 import "@/index.css";
 import "./font-shim";
-import { useNativeMaterial } from "@/lib/native-material";
-import { useMaterialPreference } from "@/lib/material-preference";
-import { AppDialog } from "@/components/ui/app-dialog";
+import { AppDialog, FlowStep } from "@/components/ui/app-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { FloqSurface } from "@/components/ui/floq-surface";
@@ -23,6 +20,10 @@ function Overlay() {
   );
   if (which === "plain") return <Dialog open><DialogContent>{title}</DialogContent></Dialog>;
   if (which === "app") return <AppDialog open onOpenChange={() => {}} title="Sign in" description="Body"><div className="h-40">content</div></AppDialog>;
+  if (which === "stacked") return <>
+    <AppDialog open onOpenChange={() => {}} title="Connect your agents" description="Connect the ones you use."><div className="h-60">Text of the dialog behind</div></AppDialog>
+    <AppDialog open onOpenChange={() => {}} title="Connect Claude" description="Sign in with your Claude subscription."><FlowStep index={1} state="active" title="Open the sign-in page" hint="Approve access." /><FlowStep index={2} state="idle" title="Paste the code" hint="Copy the code." /></AppDialog>
+  </>;
   if (which === "terminal") return (
     <Dialog open>
       <DialogContent showCloseButton={false} className="terminal-dialog-shell flex h-[500px] w-[800px] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
@@ -38,8 +39,6 @@ function Overlay() {
 }
 
 function App() {
-  const [material] = useMaterialPreference();
-  useNativeMaterial(material);
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
       <header className="floq-titlebar" style={{ height: 40 }} />
@@ -55,5 +54,5 @@ function App() {
 }
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
-  <ThemeProvider attribute={["class", "data-theme"]} defaultTheme="dark" enableSystem><App /></ThemeProvider>,
+  <ThemeProvider attribute={["class", "data-theme"]} forcedTheme={new URLSearchParams(location.search).get("theme") ?? "dark"}><App /></ThemeProvider>,
 );

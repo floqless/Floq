@@ -71,7 +71,7 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(viewport={"width": 1440, "height": 1300})
-        context.add_init_script("if(!sessionStorage.getItem('seeded')){localStorage.setItem('theme','" + THEME + "');localStorage.setItem('floq.material','" + MAT + "');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:" + json.dumps(FIX.USER) + "}));sessionStorage.setItem('seeded','1')}")
+        context.add_init_script("if(!sessionStorage.getItem('seeded')){localStorage.setItem('theme','" + THEME + "');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:" + json.dumps(FIX.USER) + "}));sessionStorage.setItem('seeded','1')}")
         page = context.new_page(); errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", ImageFixture().handle)

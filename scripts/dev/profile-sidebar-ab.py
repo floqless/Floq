@@ -33,7 +33,7 @@ def main() -> None:
         browser = p.chromium.launch(headless=True)
         ctx = browser.new_context(viewport={"width": 1440, "height": 960})
         ctx.add_init_script("window.__floqLongTasks=[];try{new PerformanceObserver(l=>window.__floqLongTasks.push(...l.getEntries().map(e=>({startMs:e.startTime,durationMs:e.duration})))).observe({type:'longtask',buffered:true})}catch{}")
-        ctx.add_init_script("localStorage.setItem('theme','dark');localStorage.setItem('floq.material','mica');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:" + json.dumps(FIXTURES.USER) + "}));")
+        ctx.add_init_script("localStorage.setItem('theme','dark');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:" + json.dumps(FIXTURES.USER) + "}));")
         page = ctx.new_page()
         page.route("**/*", FIXTURES.Fixture().handle)
         page.goto(FIXTURES.BASE, wait_until="domcontentloaded", timeout=15000)

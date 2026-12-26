@@ -3,19 +3,17 @@ import { expect, test } from '@playwright/test';
 test.use({ viewport: { width: 330, height: 560 } });
 
 for (const theme of ['light', 'dark']) {
-  for (const material of ['solid', 'acrylic']) {
-    test(`sidebar is one flat plane, without ornament (${theme}, ${material})`, async ({ page }) => {
-      await page.goto(`/e2e/harness/sidebar-dots.html?theme=${theme}${material === 'acrylic' ? '&material=acrylic' : ''}`);
-      const inner = page.locator('[data-slot="sidebar-inner"]');
-      await expect(inner).toBeVisible();
-      const look = await inner.evaluate((el) => ({
-        before: getComputedStyle(el, '::before').content, after: getComputedStyle(el, '::after').content,
-        image: getComputedStyle(el).backgroundImage, shadow: getComputedStyle(el).boxShadow,
-      }));
-      expect(look).toEqual({ before: 'none', after: 'none', image: 'none', shadow: 'none' });
-      await page.screenshot({ path: `.tmp/shots/sidebar-dots-${theme}-${material}.png` });
-    });
-  }
+  test(`sidebar is one flat plane, without ornament (${theme})`, async ({ page }) => {
+    await page.goto(`/e2e/harness/sidebar-dots.html?theme=${theme}`);
+    const inner = page.locator('[data-slot="sidebar-inner"]');
+    await expect(inner).toBeVisible();
+    const look = await inner.evaluate((el) => ({
+      before: getComputedStyle(el, '::before').content, after: getComputedStyle(el, '::after').content,
+      image: getComputedStyle(el).backgroundImage, shadow: getComputedStyle(el).boxShadow,
+    }));
+    expect(look).toEqual({ before: 'none', after: 'none', image: 'none', shadow: 'none' });
+    await page.screenshot({ path: `.tmp/shots/sidebar-dots-${theme}.png` });
+  });
 }
 
 test.describe('sidebar row states', () => {

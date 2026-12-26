@@ -1042,10 +1042,7 @@ pub fn island_set_layout(
     }))
 }
 
-pub fn create_window(
-    app: &tauri::AppHandle,
-    has_native_material: bool,
-) -> tauri::Result<WebviewWindow> {
+pub fn create_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
     let builder = tauri::WebviewWindowBuilder::new(
         app,
         "island",
@@ -1064,15 +1061,9 @@ pub fn create_window(
     .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
     .background_color(tauri::window::Color(245, 246, 248, 255));
     #[cfg(any(windows, target_os = "macos"))]
-    let builder = if has_native_material {
-        builder
-            .transparent(true)
-            .background_color(tauri::window::Color(0, 0, 0, 0))
-    } else {
-        builder
-    };
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = has_native_material;
+    let builder = builder
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0));
     let window = builder.build()?;
     let _ = apply_bounds(&window, false, COLLAPSED_HEIGHT, COLLAPSED_WIDTH);
     Ok(window)

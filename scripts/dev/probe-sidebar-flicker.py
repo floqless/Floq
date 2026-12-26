@@ -14,7 +14,7 @@ LABEL=sys.argv[1] if len(sys.argv)>1 else "before"
 CONFIGS=[("dark","mica",1440,960,1),("light","mica",1440,960,1),("light","solid",1280,800,1.25),("dark","solid",1280,800,1.5),("light","mica",1024,700,1.25)]
 def run(p,theme,mat,w,h,dsf,rep):
  b=p.chromium.launch(headless=True); ctx=b.new_context(viewport={"width":w,"height":h},device_scale_factor=dsf)
- ctx.add_init_script("localStorage.setItem('theme','"+theme+"');localStorage.setItem('floq.material','"+mat+"');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:"+json.dumps(FIX.USER)+"}));")
+ ctx.add_init_script("localStorage.setItem('theme','"+theme+"');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:"+json.dumps(FIX.USER)+"}));")
  page=ctx.new_page(); fx=CANVAS.CanvasFixture(); page.route("**/*",fx.handle)
  page.goto(os.environ.get("FLOQ_UI_URL", "http://127.0.0.1:1420/"),wait_until="domcontentloaded",timeout=15000); page.wait_for_selector('[data-slot="sidebar-inner"]',timeout=15000); page.wait_for_timeout(800)
 

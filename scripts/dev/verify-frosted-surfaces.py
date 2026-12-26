@@ -41,7 +41,7 @@ def open_user_menu(page):
 
 def inspect_case(browser, theme: str, viewport: dict[str, int], case: str) -> dict:
     context = browser.new_context(viewport=viewport)
-    context.add_init_script("localStorage.setItem('theme'," + json.dumps(theme) + "); localStorage.setItem('floq.material','mica'); localStorage.setItem('floq.connection', JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:" + json.dumps(FIXTURES.USER) + "}));")
+    context.add_init_script("localStorage.setItem('theme'," + json.dumps(theme) + "); localStorage.setItem('floq.connection', JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:" + json.dumps(FIXTURES.USER) + "}));")
     page = context.new_page()
     fixture = FIXTURES.Fixture()
     page.route("**/*", fixture.handle)

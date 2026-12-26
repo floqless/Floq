@@ -13,7 +13,7 @@ def main():
  report={"url":os.environ.get("FLOQ_UI_URL", "http://127.0.0.1:1421/"),"syntheticRuntimeOnly":True}
  with sync_playwright() as p:
   browser=p.chromium.launch(headless=True); context=browser.new_context(viewport={"width":1440,"height":960})
-  context.add_init_script("localStorage.setItem('theme','dark');localStorage.setItem('floq.material','mica');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:"+json.dumps(FIX.USER)+"}));")
+  context.add_init_script("localStorage.setItem('theme','dark');localStorage.setItem('floq.connection',JSON.stringify({baseUrl:'http://synthetic-runtime.invalid',token:'synthetic-token',user:"+json.dumps(FIX.USER)+"}));")
   page=context.new_page(); errors=[]; page.on("pageerror",lambda e:errors.append(str(e))); fixture=FIX.Fixture(); page.route("**/*",fixture.handle)
   page.goto(report["url"],wait_until="domcontentloaded",timeout=15000); page.get_by_role("heading",name="Start a new task").wait_for(timeout=10000); page.evaluate("document.fonts.ready")
   report["assets"]=page.evaluate("performance.getEntriesByType('resource').map(e=>e.name.split('/').pop()).filter(n=>/^index-.*\\.(js|css)$/.test(n))")

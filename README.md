@@ -102,7 +102,7 @@ Also included:
 - **Usage limits.** When an agent hits its limit, Floq can go on with another account, a smaller model or another provider, in the order you choose, and switch back after the reset. The footer shows how much is left.
 - **Home and Inbox.** What waits for you, what your agents are doing, and what they told you.
 - **Port forwarding, skills and MCP servers.** Forward sandbox ports to your machine, browse and manage skills, and install MCP servers from the app or the `floq` CLI with credentials from your vault.
-- **Look and feel.** Light and dark themes, acrylic surfaces, a command palette and a custom window frame. Agents get robot avatars and role icons.
+- **Look and feel.** Light and dark themes, a command palette and a custom window frame. Agents get robot avatars and role icons.
 
 <br/>
 

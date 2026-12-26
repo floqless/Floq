@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeProjectTrust, claudeStartupSettings, readClaudeProjectConfig } from "../dist/claudeSettings.js";
+import { claudeFirstStartDone, claudeProjectTrust, claudeStartupSettings, readClaudeProjectConfig } from "../dist/claudeSettings.js";
 import { managedTrustDirectories } from "../dist/codexTrust.js";
 
 test("Claude startup supplies compaction defaults for new and existing settings", () => {
@@ -112,4 +112,9 @@ test("Claude startup disables transcript cleanup and a user value cannot lower i
   assert.equal(claudeStartupSettings({}, false).cleanupPeriodDays, 100000);
   assert.equal(claudeStartupSettings({ cleanupPeriodDays: 30 }, false).cleanupPeriodDays, 100000);
   assert.equal(claudeStartupSettings({ cleanupPeriodDays: 1 }, true).cleanupPeriodDays, 100000);
+});
+
+test("the first message never waits behind Claude Code's first-start screens", () => {
+  assert.deepEqual(claudeFirstStartDone({}), { hasCompletedOnboarding: true });
+  assert.deepEqual(claudeFirstStartDone({ theme: "light", projects: { "/w": {} } }), { theme: "light", projects: { "/w": {} }, hasCompletedOnboarding: true });
 });

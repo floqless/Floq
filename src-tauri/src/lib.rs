@@ -966,151 +966,29 @@ async fn eject_dav_mount(window: WebviewWindow, runtime_origin: tauri::State<'_,
     Ok(())
 }
 
-/// Material currently applied to the main window: "mica" | "acrylic" | "vibrancy" | "none".
-struct NativeMaterial(Mutex<&'static str>);
-
-impl Default for NativeMaterial {
-    fn default() -> Self {
-        Self(Mutex::new("none"))
-    }
-}
-
-/// Windows build number via RtlGetVersion (None if the call fails).
-#[cfg(windows)]
-fn windows_build() -> Option<u32> {
-    use windows::Wdk::System::SystemServices::RtlGetVersion;
-    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
-    let mut info = OSVERSIONINFOW {
-        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
-        ..Default::default()
+/// Gives the window the colour of the app's background, so no other colour flashes while it loads or resizes.
+fn paint_window(window: &WebviewWindow) {
+    let color = match window.theme() {
+        Ok(tauri::Theme::Light) => tauri::window::Color(255, 255, 255, 255),
+        _ => tauri::window::Color(19, 21, 23, 255),
     };
-    unsafe { RtlGetVersion(&mut info) }.is_ok().then_some(info.dwBuildNumber)
-}
-
-/// Native backdrops this OS can show. Decided before the window is built, because a
-/// transparent window without a backdrop would show the desktop through it.
-fn native_material_support_list() -> Vec<&'static str> {
-    #[cfg(windows)]
-    {
-        return match windows_build() {
-            Some(build) if build >= 22000 => vec!["mica", "acrylic"],
-            Some(build) if build >= 17763 => vec!["acrylic"],
-            _ => vec![],
-        };
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return vec!["vibrancy"];
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        vec![]
+    if let Err(error) = window.set_background_color(Some(color)) {
+        eprintln!("Failed to set window background: {error}");
     }
 }
 
-/// Apply or clear the native backdrop on `window`; returns the resulting material.
-fn apply_native_material(
-    window: &tauri::WebviewWindow,
-    material: &str,
-    theme: Option<&str>,
-) -> &'static str {
-    use tauri::window::{Color, Effect, EffectState, EffectsBuilder};
-    let supported = native_material_support_list();
-    let wanted = supported.iter().copied().find(|m| *m == material);
-    if supported.is_empty() {
-        return "none";
-    }
-    let explicit = match theme {
+/// Theme of the main window: "light", "dark", or none to follow the system.
+#[tauri::command]
+fn set_window_theme(window: WebviewWindow, theme: Option<String>) -> Result<(), String> {
+    require_main(&window)?;
+    let theme = match theme.as_deref() {
         Some("light") => Some(tauri::Theme::Light),
         Some("dark") => Some(tauri::Theme::Dark),
         _ => None,
     };
-    if let Err(error) = window.set_theme(explicit) {
-        eprintln!("Failed to set window theme: {error}");
-    }
-    let Some(wanted) = wanted else {
-        if let Err(error) = window.set_effects(None) {
-            eprintln!("Failed to clear window effects: {error}");
-        }
-        return "none";
-    };
-    let builder = EffectsBuilder::new().state(EffectState::FollowsWindowActiveState);
-    let builder = match wanted {
-        "mica" => builder.effect(match explicit {
-            Some(tauri::Theme::Light) => Effect::MicaLight,
-            Some(tauri::Theme::Dark) => Effect::MicaDark,
-            _ => Effect::Mica,
-        }),
-        "acrylic" => {
-            let builder = builder.effect(Effect::Acrylic);
-            match explicit {
-                Some(tauri::Theme::Light) => builder.color(Color(243, 243, 243, 153)),
-                Some(tauri::Theme::Dark) => builder.color(Color(32, 32, 32, 153)),
-                _ => builder,
-            }
-        }
-        _ => {
-            #[cfg(target_os = "macos")]
-            let effect = Effect::UnderWindowBackground;
-            #[cfg(not(target_os = "macos"))]
-            let effect = Effect::Mica;
-            builder.effect(effect)
-        }
-    };
-    match window.set_effects(builder.build()) {
-        Ok(()) => wanted,
-        Err(error) => {
-            eprintln!("Failed to apply window effect: {error}");
-            "none"
-        }
-    }
-}
-
-#[tauri::command]
-fn native_material_support() -> Vec<String> {
-    native_material_support_list().into_iter().map(String::from).collect()
-}
-
-#[tauri::command]
-fn native_material(state: tauri::State<'_, NativeMaterial>) -> String {
-    state.0.lock().map(|m| (*m).to_string()).unwrap_or_else(|_| "none".into())
-}
-
-/// Whether the main window is the foreground window. Windows drops the Acrylic backdrop otherwise, and a focus
-/// event alone is not proof: dragging the title bar or focusing the webview also reports a blur.
-#[tauri::command]
-fn native_material_window_active(window: WebviewWindow) -> bool {
-    if require_main(&window).is_err() {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-        return window.hwnd().map(|hwnd| unsafe { GetForegroundWindow() } == hwnd).unwrap_or(true);
-    }
-    #[cfg(not(windows))]
-    window.is_focused().unwrap_or(true)
-}
-
-#[tauri::command]
-fn set_native_material(
-    window: WebviewWindow,
-    app: tauri::AppHandle,
-    state: tauri::State<'_, NativeMaterial>,
-    material: String,
-    theme: Option<String>,
-) -> String {
-    if require_main(&window).is_err() {
-        return "none".into();
-    }
-    let Some(window) = app.get_webview_window("main") else {
-        return "none".into();
-    };
-    let applied = apply_native_material(&window, &material, theme.as_deref());
-    if let Ok(mut current) = state.0.lock() {
-        *current = applied;
-    }
-    applied.to_string()
+    window.set_theme(theme).map_err(|error| error.to_string())?;
+    paint_window(&window);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1184,7 +1062,6 @@ pub fn run() {
         .manage(Uploads::default())
         .manage(DroppedPaths::default())
         .manage(RuntimeOrigin::default())
-        .manage(NativeMaterial::default())
         .manage(island::IslandRuntime::default())
         .manage(desktop::DesktopState::default())
         .on_window_event(|window, event| {
@@ -1232,10 +1109,7 @@ pub fn run() {
             save_bytes_with_picker,
             open_dav_mount,
             eject_dav_mount,
-            native_material_support,
-            native_material,
-            set_native_material,
-            native_material_window_active,
+            set_window_theme,
             port_forward_start,
             port_forward_stop,
             egress_start,
@@ -1261,15 +1135,6 @@ pub fn run() {
                     let builder = tauri::WebviewWindowBuilder::from_config(app, config)?
                         .general_autofill_enabled(false)
                         .visible(config.label != "main" || !desktop::is_background_launch());
-                    // Transparent only where a native backdrop is available (Win10 1809+, Win11, macOS).
-                    #[cfg(any(windows, target_os = "macos"))]
-                    let builder = if !native_material_support_list().is_empty() {
-                        builder
-                            .transparent(true)
-                            .background_color(tauri::window::Color(0, 0, 0, 0))
-                    } else {
-                        builder
-                    };
                     // Debug WebView2 options can conflict with a running release
                     // instance when both use the same browser profile.
                     #[cfg(all(windows, debug_assertions))]
@@ -1279,15 +1144,7 @@ pub fn run() {
                     if let Err(error) = window.set_shadow(true) {
                         eprintln!("Failed to enable window shadow: {error}");
                     }
-                    {
-                        // Default: mica on Win11, vibrancy on macOS, none on Win10; the frontend re-applies on load.
-                        let support = native_material_support_list();
-                        let default = if support.contains(&"mica") { "mica" } else { support.first().copied().filter(|m| *m == "vibrancy").unwrap_or("none") };
-                        let material = apply_native_material(&window, default, None);
-                        if let Ok(mut current) = app.state::<NativeMaterial>().0.lock() {
-                            *current = material;
-                        }
-                    }
+                    paint_window(&window);
                     #[cfg(windows)]
                     window.with_webview(|webview| unsafe {
                         let result = webview
@@ -1301,9 +1158,8 @@ pub fn run() {
                         }
                     })?;
                 }
-                // The island is a solid black capsule drawn by CSS over a transparent window:
-                // no native material, so no backdrop rectangle shows around the rounded corners.
-                match island::create_window(app.handle(), true) {
+                // The island is a solid black capsule drawn by CSS over a transparent window.
+                match island::create_window(app.handle()) {
                     Ok(_island) => {
                         // The monitor only emits island:hover and re-asserts z-order; it never toggles
                         // click-through (any tao window setter silently hides the island, see

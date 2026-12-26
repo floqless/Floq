@@ -66,6 +66,10 @@ export interface AgentChatMessage {
   createdAt: string;
   data: Record<string, unknown> | null;
 }
+/** A message of the user as the runtime stores it, shown before the runtime sends the list. */
+export const sentMessage = (body: string, saved?: { id: string; createdAt: string } | null): AgentChatMessage => ({
+  id: saved?.id ?? "sending", kind: "message", eventKind: null, body, status: null, direction: "user", createdAt: saved?.createdAt ?? new Date().toISOString(), data: null,
+});
 /** The conversation an agent's own CLI recorded. `status` is null until the runtime answered; `cut`: older entries were left out. */
 export interface AgentTranscript { entries: TranscriptEntry[]; status: AgentActivity | null; stamp: string | null; cut: boolean; depth: number }
 /** What the Inbox shows at once when it opens again: drafts and the last messages per agent. Memory only, dropped with the account or organization. */

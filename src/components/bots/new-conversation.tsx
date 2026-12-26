@@ -4,12 +4,14 @@ import CloneDialog from "@/components/home/clone-dialog";
 import { PROVIDER_LABEL, ProviderIcon } from "@/components/agents/provider";
 import ProjectPicker from "@/components/projects/project-picker";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { starters } from "@/lib/bots";
 import { showConversation, takeFirstWords } from "@/lib/bots-store";
 import { inboxMemory } from "@/lib/inbox-store";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { Bot } from "@/lib/runtime/types";
+import { MessageText } from "@/components/inbox/parts";
 import { BotFace } from "./avatar-chooser";
 import { useStartConversation } from "./use-start-conversation";
 
@@ -19,6 +21,7 @@ export function NewConversation({ bot }: { bot: Bot }) {
     const key = `bot:${bot.id}`;
     const [text, setText] = useState(() => inboxMemory.drafts.get(key) ?? "");
     const [picked, setPicked] = useState<{ projectId: string; workspaceId?: string } | null>(null);
+    const [sent, setSent] = useState("");
     const [problem, setProblem] = useState<string | null>(null);
     const [adding, setAdding] = useState(false);
     const [making, setMaking] = useState(false);
@@ -28,6 +31,7 @@ export function NewConversation({ bot }: { bot: Bot }) {
         if (value) inboxMemory.drafts.set(key, value); else inboxMemory.drafts.delete(key);
     };
     const { start, busy: starting, error, setup } = useStartConversation((session) => { inboxMemory.drafts.delete(key); showConversation(bot.id, session.id); });
+    /** The message is on its way: it shows as sent at once, and comes back into the field when it could not be sent. */
     const busy = starting || making;
 
     const there = (id: string | null | undefined) => projects.find((p) => p.id === id)?.id;
@@ -36,6 +40,7 @@ export function NewConversation({ bot }: { bot: Bot }) {
     async function send(message = text) {
         if (!message.trim() || busy || projectsLoading) return;
         setProblem(null);
+        setSent(message.trim());
         let target = projectId;
         if (!target) {
             if (projects.length) { setProblem("Choose the project to work in."); return; }
@@ -67,23 +72,26 @@ export function NewConversation({ bot }: { bot: Bot }) {
     return (
         <section aria-label={`New chat with ${bot.name}`} className="flex min-h-0 flex-1 flex-col">
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-                <div className="bot-greeting m-auto flex w-full max-w-[700px] flex-col items-center px-6 py-8 text-center">
+                {busy ? <div role="log" aria-label={`Messages with ${bot.name}`} className="mx-auto w-full max-w-[700px] px-6 py-6">
+                    <div className="chat-bubble"><MessageText text={sent} /></div>
+                    <p role="status" className="mt-5 flex items-center gap-2 text-[13px] text-muted-foreground"><Spinner role="presentation" aria-hidden="true" />{bot.name} is starting</p>
+                </div> : <div className="bot-greeting m-auto flex w-full max-w-[700px] flex-col items-center px-6 py-8 text-center">
                     <BotFace seed={bot.avatarSeed} className="size-24" />
                     <h2 className="mt-5 max-w-full text-[22px] leading-tight font-semibold tracking-[-0.02em] wrap-anywhere">Hi, I am {bot.name}.</h2>
                     <p className="mt-1.5 max-w-md text-sm text-muted-foreground wrap-anywhere">{bot.job ? `${bot.job}. ` : ""}What should I start with?</p>
                     <div className="mt-6 flex flex-wrap justify-center gap-2">
                         {starters(bot).map((line) => <button key={line} type="button" className="bot-starter" disabled={busy} onClick={() => { change(line); field.current?.focus(); }}>{line}</button>)}
                     </div>
-                </div>
+                </div>}
             </div>
             <form className="mx-auto w-full max-w-[700px] shrink-0 px-6 pt-2 pb-5" onSubmit={(e) => { e.preventDefault(); void send(); }}>
                 {(problem || error) && <p role="alert" className={`pb-2 text-xs ${problem && projects.length && !projectId ? "text-muted-foreground" : "text-destructive"}`}>{problem ?? error}</p>}
                 <div className="composer">
                     <div className="flex items-end gap-1.5 p-2">
-                        <Textarea ref={field} rows={1} value={text} readOnly={busy} maxLength={20000} aria-label={`Message ${bot.name}`} placeholder={`Message ${bot.name}`} className="max-h-48 min-h-8 flex-1 px-2 py-1.5 text-sm dark:bg-transparent"
+                        <Textarea ref={field} rows={1} value={busy ? "" : text} readOnly={busy} maxLength={20000} aria-label={`Message ${bot.name}`} placeholder={`Message ${bot.name}`} className="max-h-48 min-h-8 flex-1 px-2 py-1.5 text-sm dark:bg-transparent"
                             onChange={(e) => { change(e.target.value); setProblem(null); }}
                             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-                        <Button type="submit" size="icon" aria-label={`Send to ${bot.name}`} disabled={!text.trim()} loading={busy}>{!busy && <IconArrowUp aria-hidden="true" />}</Button>
+                        <Button type="submit" size="icon" aria-label={`Send to ${bot.name}`} disabled={busy || !text.trim()}><IconArrowUp aria-hidden="true" /></Button>
                     </div>
                     <div className="composer-info">
                         <ProjectPicker className="-ml-2 min-w-0 text-muted-foreground" projects={projects} selectedProjectId={projectId} selectedWorkspaceId={picked?.workspaceId} disabled={busy || projectsLoading}

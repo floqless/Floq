@@ -89,7 +89,6 @@ test("ranking: synonyms find the right row first", () => {
     assert.equal(top("avatar")[0], "appearance-robot-avatars");
     assert.equal(top("active agents")[0], "agents-active");
     assert.equal(top("fallback")[0], "accounts-fallback");
-    assert.equal(top("acrylic")[0], "appearance-material");
     assert.equal(top("import cookies")[0], "browser-import");
     assert.equal(top("auto-approve").slice(0, 2).sort().join(), "agents-claude-auto-approve,agents-codex-auto-approve");
     assert.equal(top("connectors")[0], "accounts-connectors");

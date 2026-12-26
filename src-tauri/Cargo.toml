@@ -1,6 +1,6 @@
 [package]
 name = "floq"
-version = "1.0.116"
+version = "1.0.117"
 description = "Desktop workspace for running Claude Code and Codex agents on a server you host"
 authors = ["Victor Lima"]
 license = "MIT"
@@ -50,7 +50,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-future = "0.3"
-windows = { version = "0.62", default-features = false, features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_WinRT", "Foundation", "Security_Credentials_UI", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", default-features = false, features = ["Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_WinRT", "Foundation", "Security_Credentials_UI", "Win32_UI_WindowsAndMessaging"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

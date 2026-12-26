@@ -59,7 +59,7 @@ with sync_playwright() as p:
         for scene in SCENES:
             ctx = b.new_context(viewport={"width": 1440, "height": 900}, color_scheme="dark")
             th = "dark" if mode == "dark" else "light"
-            ctx.add_init_script(f"localStorage.setItem('theme','{th}');localStorage.setItem('floq.material','{'solid' if mode == 'solid' else 'mica'}');" + CONN)
+            ctx.add_init_script(f"localStorage.setItem('theme','{th}');" + CONN)
             pg = ctx.new_page(); fx = F.Fixture()
 
             def h(route):

@@ -106,7 +106,7 @@ class GraphEngine {
 
     // Theme: class/data-theme flips on <html> and the OS scheme both change the CSS variables.
     const mo = new MutationObserver(() => { this.colors = this.readColors(); this.request(); });
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "data-material"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
     this.disposers.push(() => mo.disconnect());
     const dark = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onDark = () => { this.colors = this.readColors(); this.request(); };
