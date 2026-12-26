@@ -109,7 +109,8 @@ interface CliProbe {
   cwds: string[];
   baseline: string | null;
   env: Record<string, string>;
-  inFlight: boolean;
+  /** The lookup running right now. */
+  running: Promise<boolean> | null;
   misses: number;
   nextAt: number;
 }
@@ -2334,7 +2335,7 @@ export class SessionManager {
     if ((row.provider === "opencode" || row.provider === "antigravity") && !providerId) {
       const cwds = managedTrustDirectories(this.shards.driver.homePath(handle), this.shards.driver.name === "linux" ? handle.mountPath : null, [row.cwd]);
       if (row.provider === "antigravity") await this.enterAgyGate(row.id, row.user_id, row.cwd);
-      cliProbe = { provider: row.provider, userId: row.user_id, cwd: row.cwd, cwds, baseline: row.provider === "antigravity" ? this.readAntigravityId(handle, cwds) : null, env, inFlight: false, misses: 0, nextAt: 0 };
+      cliProbe = { provider: row.provider, userId: row.user_id, cwd: row.cwd, cwds, baseline: row.provider === "antigravity" ? this.readAntigravityId(handle, cwds) : null, env, running: null, misses: 0, nextAt: 0 };
     }
     try {
       this.assertLifecycleOpen();
@@ -2605,46 +2606,52 @@ export class SessionManager {
    */
   private async captureCliId(id: string, handle: ShardHandle, final = false): Promise<boolean> {
     const probe = this.cliProbes.get(id);
-    if (!probe || probe.inFlight) return false;
-    if (!final && Date.now() < probe.nextAt) return false;
-    probe.inFlight = true;
-    try {
-      const found = probe.provider === "opencode"
-        ? await this.probeOpencodeId(handle, probe, final ? 5_000 : 15_000)
-        : ((value) => (value && value !== probe.baseline ? value : null))(this.readAntigravityId(handle, probe.cwds));
-      if (!found) {
-        probe.misses += 1;
-        // An idle OpenCode (no message yet) has no session: back off 10 s -> 60 s instead of spawning the binary forever.
-        if (probe.provider === "opencode") probe.nextAt = Date.now() + Math.min(60_000, 10_000 * 2 ** Math.min(probe.misses, 3));
-        return false;
-      }
-      if (probe.provider === "antigravity") {
-        const held = await this.pool.query(
-          `SELECT 1 FROM agent_sessions s WHERE s.user_id = $1 AND s.id <> $3 AND (
-             (s.provider = 'antigravity' AND s.provider_session_id = $2) OR
-             EXISTS (SELECT 1 FROM agent_conversations c WHERE c.session_id = s.id AND c.provider = 'antigravity' AND c.provider_session_id = $2)
-           ) LIMIT 1`,
-          [probe.userId, found, id],
-        );
-        if (held.rows.length > 0) return false; // another agent's conversation (the cache holds one id per cwd): keep waiting for our own
-      }
-      if (this.cliProbes.get(id) !== probe) return false;
-      const claimed = await this.pool.query(
-        "UPDATE agent_sessions SET provider_session_id = $2 WHERE id = $1 AND provider = $3 AND provider_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM agent_conversations WHERE session_id = $1 AND provider = $3 AND provider_session_id = $2) RETURNING 1",
-        [id, found, probe.provider],
-      );
-      if (!claimed.rows.length) return false;
-      if (claimed.rows.length) await recordConversation(this.pool, id, probe.provider, found).catch(() => undefined);
-      if (probe.provider === "antigravity") this.agyMirror?.setRoot(id, found);
-      // A slow probe of an older launch must not tear down the probe or gate of a newer one.
-      if (this.cliProbes.get(id) === probe) {
-        this.cliProbes.delete(id);
-        this.releaseAgyGate(id);
-      }
-      return true;
-    } finally {
-      probe.inFlight = false;
+    if (!probe) return false;
+    if (probe.running) {
+      if (!final) return false;
+      // The agent is about to go: a lookup already under way may hold the id, and the caller drops the probe once this returns.
+      if (await probe.running.catch(() => false)) return true;
     }
+    if (!final && Date.now() < probe.nextAt) return false;
+    const running = this.lookUpCliId(id, handle, probe, final);
+    probe.running = running;
+    try { return await running; } finally { if (probe.running === running) probe.running = null; }
+  }
+
+  private async lookUpCliId(id: string, handle: ShardHandle, probe: CliProbe, final: boolean): Promise<boolean> {
+    const found = probe.provider === "opencode"
+      ? await this.probeOpencodeId(handle, probe, final ? 10_000 : 15_000)
+      : ((value) => (value && value !== probe.baseline ? value : null))(this.readAntigravityId(handle, probe.cwds));
+    if (!found) {
+      probe.misses += 1;
+      // An idle OpenCode (no message yet) has no session: back off 10 s -> 60 s instead of spawning the binary forever.
+      if (probe.provider === "opencode") probe.nextAt = Date.now() + Math.min(60_000, 10_000 * 2 ** Math.min(probe.misses, 3));
+      return false;
+    }
+    if (probe.provider === "antigravity") {
+      const held = await this.pool.query(
+        `SELECT 1 FROM agent_sessions s WHERE s.user_id = $1 AND s.id <> $3 AND (
+           (s.provider = 'antigravity' AND s.provider_session_id = $2) OR
+           EXISTS (SELECT 1 FROM agent_conversations c WHERE c.session_id = s.id AND c.provider = 'antigravity' AND c.provider_session_id = $2)
+         ) LIMIT 1`,
+        [probe.userId, found, id],
+      );
+      if (held.rows.length > 0) return false; // another agent's conversation (the cache holds one id per cwd): keep waiting for our own
+    }
+    if (this.cliProbes.get(id) !== probe) return false;
+    const claimed = await this.pool.query(
+      "UPDATE agent_sessions SET provider_session_id = $2 WHERE id = $1 AND provider = $3 AND provider_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM agent_conversations WHERE session_id = $1 AND provider = $3 AND provider_session_id = $2) RETURNING 1",
+      [id, found, probe.provider],
+    );
+    if (!claimed.rows.length) return false;
+    if (claimed.rows.length) await recordConversation(this.pool, id, probe.provider, found).catch(() => undefined);
+    if (probe.provider === "antigravity") this.agyMirror?.setRoot(id, found);
+    // A slow probe of an older launch must not tear down the probe or gate of a newer one.
+    if (this.cliProbes.get(id) === probe) {
+      this.cliProbes.delete(id);
+      this.releaseAgyGate(id);
+    }
+    return true;
   }
 
   /** Read the uuid Codex assigned (from its rollout filename) so resume targets exactly this conversation. */

@@ -11,7 +11,7 @@ function manager(extra: Any): Any {
   Object.assign(m, { cliProbes: new Map(), agyGates: new Map(), agyRelease: new Map(), ...extra });
   return m;
 }
-const probe = (over: Any = {}) => ({ provider: "antigravity", userId: "u1", cwd: "p", cwds: ["/home/agent/p"], baseline: "BASE", env: {}, inFlight: false, misses: 0, nextAt: 0, ...over });
+const probe = (over: Any = {}) => ({ provider: "antigravity", userId: "u1", cwd: "p", cwds: ["/home/agent/p"], baseline: "BASE", env: {}, running: null, misses: 0, nextAt: 0, ...over });
 
 test("agy capture refuses an id another agy row of the user already holds", async () => {
   const queries: string[] = [];
@@ -135,4 +135,23 @@ test("a stale probe resolving late does not remove a newer probe", async () => {
   resolveRead(null);
   await pending;
   assert.equal(m.cliProbes.get("s1"), fresh);
+});
+
+test("an agent that goes while its id is being looked up keeps its conversation", async () => {
+  const answers: Array<(v: string | null) => void> = [];
+  const m = manager({ probeOpencodeId: () => new Promise((r) => { answers.push(r); }), pool: { async query(sql: string) { return { rows: sql.endsWith("RETURNING 1") ? [{}] : [] }; } } });
+  m.cliProbes.set("s1", probe({ provider: "opencode" }));
+  const routine = m.captureCliId("s1", handle);
+  const last = m.captureCliId("s1", handle, true);
+  answers[0]!("ses_1");
+  assert.deepEqual([await routine, await last, answers.length], [true, true, 1]);
+
+  m.cliProbes.set("s2", probe({ provider: "opencode" }));
+  const miss = m.captureCliId("s2", handle);
+  const again = m.captureCliId("s2", handle, true);
+  answers[1]!(null);
+  assert.equal(await miss, false);
+  await new Promise((r) => setImmediate(r));
+  answers[2]!("ses_2");
+  assert.equal(await again, true, "looks once more when the running lookup found nothing");
 });

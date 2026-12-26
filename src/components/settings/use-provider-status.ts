@@ -84,5 +84,13 @@ export function useProviderStatus() {
         return () => window.removeEventListener("focus", onFocus);
     }, [store]);
 
+    // The engine may still be waking up: ask again until it answers.
+    const { failed } = snapshot;
+    useEffect(() => {
+        if (!failed) return;
+        const timer = window.setInterval(() => void store.reload(), 5000);
+        return () => window.clearInterval(timer);
+    }, [store, failed]);
+
     return { ...snapshot, reload: store.reload };
 }
