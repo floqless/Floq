@@ -1,0 +1,57 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const user = { id: 'u', name: 'Ari', email: 'ari@example.test' };
+const org = { id: 'o', name: 'Ari', slug: 'ari', role: 'owner', members: [{ ...user, role: 'owner' }] };
+const project = (id: string, name: string) => ({ id, name, organizationId: org.id, createdAt: '2026-11-09T12:00:00.000Z', workspaces: [] });
+
+async function open(page: Page, projects: ReturnType<typeof project>[], failCreate = false) {
+  const posts: Array<{ path: string; body: Record<string, unknown> }> = [];
+  await page.addInitScript((user) => localStorage.setItem('floq.connection', JSON.stringify({ baseUrl: 'https://runtime.new-chat.test', token: 't', user })), user);
+  await page.route('https://runtime.new-chat.test/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    let status = 200;
+    let value: unknown = path === '/api/auth/get-session' ? { user }
+      : path === '/v1/organizations' ? { organizations: [org] }
+      : path === '/v1/sessions' ? { sessions: [] }
+      : path === '/v1/projects' ? { projects }
+      : path === '/v1/info' ? { server: { name: 'floq-runtime', version: '0', providers: ['opencode'], capabilities: ['bots'] }, providers: [{ id: 'opencode', available: true }] }
+      : {};
+    if (request.method() === 'POST') {
+      posts.push({ path, body: request.postDataJSON() ?? {} });
+      if (path === '/v1/projects') {
+        if (failCreate) { status = 507; value = { error: { code: 'disk', message: 'No room for a new project' } }; }
+        else value = { project: project('made', 'My project') };
+      }
+    }
+    await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
+  });
+  await page.goto('/e2e/harness/new-chat.html');
+  await expect(page.getByRole('heading', { name: 'Hi, I am Nova.' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /project/i }).last()).toBeEnabled();
+  return posts;
+}
+
+test('the first message makes an empty project when there is none', async ({ page }) => {
+  const posts = await open(page, []);
+  await page.getByRole('textbox', { name: 'Message Nova' }).fill('Hello');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => posts.filter((p) => p.path === '/v1/projects').map((p) => p.body.name)).toEqual(['My project']);
+  await expect(page.getByRole('button', { name: /My project/ })).toBeVisible();
+});
+
+test('a project that could not be made is said, and the message stays', async ({ page }) => {
+  await open(page, [], true);
+  await page.getByRole('textbox', { name: 'Message Nova' }).fill('Hello');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('No room for a new project');
+  await expect(page.getByRole('textbox', { name: 'Message Nova' })).toHaveValue('Hello');
+});
+
+test('with several projects it asks which one, and makes none', async ({ page }) => {
+  const posts = await open(page, [project('a', 'Alpha'), project('b', 'Beta')]);
+  await page.getByRole('textbox', { name: 'Message Nova' }).fill('Hello');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('Choose the project to work in.');
+  expect(posts.filter((p) => p.path === '/v1/projects')).toEqual([]);
+});

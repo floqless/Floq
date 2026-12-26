@@ -1,0 +1,10 @@
+[Unit]
+Description=Answer for WSL, which waits ten seconds at boot for a login session nobody uses here
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+
+[Install]
+WantedBy=multi-user.target

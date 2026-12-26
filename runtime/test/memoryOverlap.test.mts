@@ -71,7 +71,7 @@ test("splitFacts: paragraphs, bullets, size cap", () => {
   assert.deepEqual(splitFacts("one\n\ntwo"), ["one", "two"]);
   assert.deepEqual(splitFacts("- a\n- b\n  more\n* c"), ["a", "b\n  more", "c"]);
   assert.deepEqual(splitFacts("single line\nsecond line"), ["single line\nsecond line"]);
-  assert.ok(splitFacts("x".repeat(9000)).every((f) => f.length <= 4000));
+  assert.ok(splitFacts("x".repeat(45_000)).every((f) => f.length <= 20_000));
   assert.deepEqual(splitFacts("  \n\n "), []);
 });
 
@@ -113,12 +113,11 @@ test("sticky new --kind memory redirects when ON, creates a card when OFF or the
   const calls: any[] = [];
   const off = await notes.agentCreate("u1", S, { text: "fact A", kind: "memory" });
   assert.equal(off.kind, "memory"); assert.equal((off as any).redirected, undefined);
-  notes.memories = { available: () => true, add: async (ctx, input) => { calls.push({ ctx, input }); return { id: "mem-1", action: "added" }; } };
-  const on = await notes.agentCreate("u1", S, { text: "fact B\n\nfact C", kind: "memory" });
-  assert.equal((on as any).redirected, "memory"); assert.equal(on.id, "mem-1"); assert.equal(calls.length, 2);
-  assert.equal(calls[0].ctx.projectId, P);
-  const plain = await notes.agentCreate("u1", S, { text: "plain", kind: "note" });
-  assert.equal(plain.kind, "note"); assert.equal(calls.length, 2);
+  const MEM = "6f0f3a3e-6d0c-4b43-9d5a-0d3c2f0a7b11";
+  notes.memories = { available: () => true, add: async (ctx, input) => { calls.push({ ctx, input }); return { id: MEM, action: "added" }; }, get: async () => ({ id: MEM, text: "fact B", title: "", type: "fact", pinned: false, author: "t" }) } as never;
+  const on = await notes.agentCreate("u1", S, { text: "fact B", kind: "memory" });
+  assert.equal(on.memoryId, MEM, "the card shows the stored memory"); assert.equal(calls.length, 1);
+  assert.equal(calls[0].ctx.projectId, P); assert.equal(calls[0].input.text, "fact B");
   notes.memories = { available: () => false, add: async () => { throw new Error("must not be called"); } };
   assert.equal((await notes.agentCreate("u1", S, { text: "fact D", kind: "memory" })).kind, "memory");
   await db.close();

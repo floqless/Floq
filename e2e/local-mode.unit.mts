@@ -73,19 +73,6 @@ test("first start prompt appears once in local mode until provider connected or 
   assert.equal(shouldShowLocalFirstStart({ onThisComputer: false, hasProvider: false, dismissed: false }), false);
 });
 
-test("localHostToRuntimeState keeps starting until health proof and maps unhealthy to needs_repair", async () => {
-  const { LOCAL_HOST_COMMANDS, LOCAL_HOST_PROGRESS_EVENT, localHostToRuntimeState } = await import("../src/lib/local-mode.ts");
-  assert.equal(LOCAL_HOST_COMMANDS.session, "local_session");
-  assert.equal(LOCAL_HOST_COMMANDS.vaultProof, "local_vault_proof");
-  assert.equal(LOCAL_HOST_PROGRESS_EVENT, "local-host-progress");
-  assert.equal(localHostToRuntimeState({ state: "starting" }), "starting");
-  assert.equal(localHostToRuntimeState({ state: "running", healthy: false }), "starting");
-  assert.equal(localHostToRuntimeState({ state: "running" }), "starting");
-  assert.equal(localHostToRuntimeState({ state: "running", healthy: true }), "running");
-  assert.equal(localHostToRuntimeState({ state: "unhealthy" }), "needs_repair");
-  assert.equal(localHostToRuntimeState({ state: "stopped" }), "stopped");
-});
-
 test("vaultUnlockMode uses proof in local mode and password otherwise", () => {
   assert.equal(vaultUnlockMode(undefined), "password");
   assert.equal(vaultUnlockMode([]), "password");

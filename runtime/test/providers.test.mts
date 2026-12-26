@@ -26,21 +26,21 @@ const safeProfile = { codexAutoApprove: false };
 
 test("Codex fresh sessions run without the shared app-server daemon", () => {
   const args = getProviderDefinition("codex", providerConfig).buildArgs(safeProfile, "floq-session", "gpt-6.1-sol");
-  assert.deepEqual(args, ["--no-daemon", "-m", "gpt-6.1-sol"]);
+  assert.deepEqual(args, ["--no-daemon", "-c", "check_for_update_on_startup=false", "-m", "gpt-6.1-sol"]);
 });
 
 test("Codex resumed sessions place no-daemon before the resume subcommand", () => {
   const args = getProviderDefinition("codex", providerConfig).resumeArgs(safeProfile, "codex-thread", "gpt-6.1-sol");
-  assert.deepEqual(args, ["--no-daemon", "-m", "gpt-6.1-sol", "resume", "codex-thread"]);
+  assert.deepEqual(args, ["--no-daemon", "-c", "check_for_update_on_startup=false", "-m", "gpt-6.1-sol", "resume", "codex-thread"]);
 });
 
 test("Codex no-daemon args preserve the explicit approval setting", () => {
   const enabled = { codexAutoApprove: true };
   assert.deepEqual(getProviderDefinition("codex", providerConfig).buildArgs(enabled, "session", null), [
-    "--no-daemon", "--dangerously-bypass-approvals-and-sandbox",
+    "--no-daemon", "-c", "check_for_update_on_startup=false", "--dangerously-bypass-approvals-and-sandbox",
   ]);
   assert.deepEqual(getProviderDefinition("codex", providerConfig).resumeArgs(enabled, "thread", null), [
-    "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "resume", "thread",
+    "--no-daemon", "-c", "check_for_update_on_startup=false", "--dangerously-bypass-approvals-and-sandbox", "resume", "thread",
   ]);
 });
 

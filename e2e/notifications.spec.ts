@@ -69,7 +69,7 @@ test('level filter narrows the list; category and project filters too; groups by
   await expect(page.getByRole('menuitemradio', { name: 'Cost' })).toHaveAttribute('aria-checked', 'true');
   await expect(rows).toHaveCount(1);
   await page.getByRole('menuitemradio', { name: 'All categories' }).click();
-  await page.getByRole('menuitemradio', { name: 'All projects' }).locator('xpath=following-sibling::*[1]').click();
+  await page.getByRole('menuitemradio', { name: 'Website' }).click();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Filters (1 active)' })).toBeVisible();
   await expect(rows).toHaveCount(1);

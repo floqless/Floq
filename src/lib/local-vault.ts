@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { LOCAL_HOST_COMMANDS, isLocalMode, type LocalVaultProof } from "@/lib/local-mode";
+import { isLocalMode, type LocalVaultProof } from "@/lib/local-mode";
 import type { RuntimeClient } from "@/lib/runtime/client";
 
 /**
@@ -10,7 +10,7 @@ export async function requestLocalVaultProof(): Promise<LocalVaultProof> {
     if (!isTauri()) {
         throw new Error("Confirming vault access in local mode requires the Floq desktop app.");
     }
-    return invoke<LocalVaultProof>(LOCAL_HOST_COMMANDS.vaultProof);
+    return invoke<LocalVaultProof>("local_vault_proof");
 }
 
 /** Unlocks the vault after the person confirms in the desktop's own prompt. Only for `vaultUnlockMode(...) === "proof"`. */

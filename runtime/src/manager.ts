@@ -73,6 +73,7 @@ import type { RuntimeProfile } from "./settings.js";
 import { PROVIDER_IDS, RECRUIT_PROVIDERS, type CreateSessionInput, type ProviderId, type RuntimeProject, type ProjectWorkspace, type SessionState, type SessionSummary } from "./types.js";
 import { PASTE_END, PASTE_START, screenOf, serialPerTarget, typeMessage } from "./messageDelivery.js";
 import { AgySwarmMirror, confinedFile, dbScriptCommand, isConversationId, readConfinedTail, readSummariesDb } from "./agySwarmMirror.js";
+import { terminalIsBusy } from "./ports.js";
 import { OPENCODE_SCRIPT, decodeTranscript, isTranscriptProvider, newestEntries, opencodeEntries, type TranscriptEntry } from "./agentTranscript.js";
 
 const GIT_URL = /^(https:\/\/|ssh:\/\/|git@)[\w.@:/~+-]+$/;
@@ -534,6 +535,8 @@ export class SessionManager {
   private readonly modelWarned = new Map<string, Set<string>>();
   private readonly specKitTasks = new Map<string, Promise<void>>();
   private readonly capacityReservations = new CapacityReservations();
+  /** Set by the server: an agent or terminal was removed. */
+  onRemoved?: (userId: string, sessionId: string) => void;
   /** Approval requests that are open (server.ts): their requester is waiting for an answer and is never put to sleep. */
   pendingApprovals?: (userId: string) => Array<{ requester: { id: string } }>;
   /** Tests replace how memory and process sizes are read. */
@@ -699,6 +702,17 @@ export class SessionManager {
   async cliModels(userId: string, provider: "opencode" | "antigravity"): Promise<ModelEntry[]> {
     if (provider === "opencode") return this.config.opencodeModelsOverridden ? this.config.models.opencode : this.opencodeCatalog.get(userId);
     return this.config.antigravityModelsOverridden ? this.config.models.antigravity : this.agyCatalog.get(userId);
+  }
+
+  /** The three model lists the app shows. Each one starts a CLI, so they are asked together and a known list is never waited for. */
+  async shownModels(userId: string, wait = true): Promise<Record<"codex" | "opencode" | "antigravity", ModelEntry[]>> {
+    const { models, codexModelsOverridden, opencodeModelsOverridden, antigravityModelsOverridden } = this.config;
+    const [codex, opencode, antigravity] = await Promise.all([
+      codexModelsOverridden ? models.codex : this.codexModelCatalog.shown(userId, wait),
+      opencodeModelsOverridden ? models.opencode : this.opencodeCatalog.shown(userId, wait),
+      antigravityModelsOverridden ? models.antigravity : this.agyCatalog.shown(userId, wait),
+    ]);
+    return { codex, opencode, antigravity };
   }
 
   /** Runs `opencode models` / `agy models` as the user inside their sandbox (their HOME, their logins). An empty or failed run falls back to the configured list. */
@@ -4610,7 +4624,15 @@ export class SessionManager {
     if (awake) { try { removeHomeTree(awake.mountPath, this.secretDir(awake, id)); } catch { /* best effort */ } }
     this.agyMirror?.forget(id);
     const session = this.live.get(id);
+    // A short-lived helper is often dismissed before the next look for its conversation id; without the id nobody can read it any more.
+    const uncaptured = session && awake && (this.cliProbes?.has(id) || (row.provider === "codex" && !row.provider_session_id));
+    if (uncaptured) {
+      this.vault.revokeSession(id);
+      await this.captureCodexId(id, awake, true).catch(() => false);
+    }
     if (session) {
+      this.cliProbes?.delete(id);
+      this.releaseAgyGate(id);
       this.intentionalSleep.add(id);
       this.live.delete(id);
       this.vault.revokeSession(id);
@@ -4622,6 +4644,7 @@ export class SessionManager {
     if (kept) await this.pool.query("UPDATE agent_sessions SET archived_at = COALESCE(archived_at, now()), queued_at = NULL, starting_at = NULL, queued_fresh = FALSE, queued_prompt = NULL, state = 'sleeping', slept_at = COALESCE(slept_at, now()), resume_on_boot = FALSE, interrupted_turn = FALSE WHERE id = $1 AND user_id = $2", [id, userId]);
     else await this.pool.query("DELETE FROM agent_sessions WHERE id = $1 AND user_id = $2", [id, userId]);
     this.scheduleLock(userId);
+    this.onRemoved?.(userId, id);
   }
 
   private withShardActivity<T>(userId: string, operation: () => Promise<T>): Promise<T> {
@@ -4683,6 +4706,8 @@ export class SessionManager {
       const lastActive = waitingSince === null ? session.lastActivity : Math.max(waitingSince, session.lastInputAt);
       const idle = this.config.idleTimeoutMs > 0 && now - lastActive > this.config.idleTimeoutMs;
       const old = this.config.maxLifetimeMs > 0 && now - session.startedAtMs > this.config.maxLifetimeMs;
+      // Quiet is not idle for a terminal: sleeping would kill the dev server or the build that runs in it.
+      if (idle && !old && session.provider === "shell" && await terminalIsBusy(session.pid)) continue;
       if (idle || old) {
         await this.sleepSession(session.id, idle ? "idle" : "lifetime").catch((error) =>
           log.error("session.sleep_failed", { sessionId: session.id, error: String(error) }),
@@ -4935,7 +4960,8 @@ export class SessionManager {
     if (assessment.level !== previous && (previous !== "unknown" || assessment.level !== "unknown")) {
       const body = this.diskSpaceBody(assessment.level, assessment.freeBytes);
       log[assessment.level === "critical" ? "error" : assessment.level === "refuse" || assessment.level === "warning" || assessment.level === "unknown" ? "warn" : "info"]("disk.space_level_changed", { previous, level: assessment.level, freeBytes: assessment.freeBytes, body });
-      for (const listener of this.diskSpaceListeners ?? []) {
+      // Enough room at the first look after a start is not news.
+      for (const listener of previous === "unknown" && assessment.level === "ok" ? [] : this.diskSpaceListeners ?? []) {
         try { listener(assessment.level, body); } catch (error) { log.warn("disk.space_notice_failed", { error: error instanceof Error ? error.message.slice(0, 120) : String(error) }); }
       }
     }

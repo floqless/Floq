@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // Screenshots for review: PROVIDER_SHOTS=<dir> npx playwright test e2e/provider-window-theme.spec.ts
 const SHOTS = process.env.PROVIDER_SHOTS ?? '.tmp/shots/provider-themes';
@@ -74,6 +74,22 @@ const xtermTheme = (page: Page, rootProvider: Provider) => page.evaluate((provid
   return terms.find((t) => t.element?.isConnected && t.element.closest(`[data-provider="${provider}"]`))?.options.theme ?? null;
 }, rootProvider);
 
+// The provider header tint is one flat colour: two equal stops. Different stops would draw a top strip.
+const FLAT_TINT = /^linear-gradient\((.+), \1\)$/;
+
+/** The chip carries its role's colour as text, inside an even 1 px border (no coloured strip on one side). */
+async function expectRoleChip(chip: Locator) {
+  for (const side of ['top', 'right', 'bottom', 'left']) await expect(chip).toHaveCSS(`border-${side}-width`, '1px');
+  const [colour, role] = await chip.evaluate((el) => {
+    const probe = el.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--role-accent)';
+    const result = [getComputedStyle(el).color, getComputedStyle(probe).color];
+    probe.remove();
+    return result;
+  });
+  expect(colour).toBe(role);
+}
+
 function contrast(a: number[], b: number[]) {
   const l = (c: number[]) => c.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
   const [hi, lo] = [l(a), l(b)].sort((x, y) => y - x);
@@ -99,10 +115,12 @@ for (const mode of ['light', 'dark'] as const) {
       await expect(page.locator(`${wrap} [data-testid="provider-mark"]`)).toBeVisible();
       await expect.poll(async () => (await xtermTheme(page, provider))?.selectionBackground).toContain(rgb(ACCENT[provider][mode]).slice(4, -1).replaceAll(' ', ''));
     }
-    // Selected card: full accent. Unselected: neutral card border (no coloured provider rim).
+    // Selected card: full accent. Unselected: each keeps its own provider rim, softer than the accent.
     await expect(page.locator('[data-provider="codex"] > .canvas-agent-card-material')).toHaveCSS('border-top-color', rgb(ACCENT.codex[mode]));
     const unselectedBorders = await page.locator('.canvas-node-wrap:not([data-selected="true"]) > .canvas-agent-card-material').evaluateAll((els) => els.map((el) => getComputedStyle(el).borderTopColor));
-    expect(new Set(unselectedBorders).size).toBe(1);
+    expect(unselectedBorders).toHaveLength(4);
+    expect(new Set(unselectedBorders).size).toBe(4);
+    for (const provider of PROVIDERS) expect(unselectedBorders).not.toContain(rgb(ACCENT[provider][mode]));
     await page.mouse.move(1179, 659);
     for (const provider of PROVIDERS) await page.locator(`.canvas-node-wrap[data-provider="${provider}"]`).screenshot({ path: `${SHOTS}/card-${provider}-${mode}.png` });
     await page.screenshot({ path: `${SHOTS}/canvas-all-${mode}.png` });
@@ -125,11 +143,11 @@ for (const mode of ['light', 'dark'] as const) {
       await open(page, `view=session&mode=${mode}`, order);
       const header = page.getByTestId('right-sidebar-header');
       await expect(header).toHaveAttribute('data-provider', provider);
-      await expect(header).toHaveCSS('background-image', 'none');
+      await expect(header).toHaveCSS('background-image', FLAT_TINT);
       expect(await cssVar(page, '[data-testid="right-sidebar-header"]')).toBe(ACCENT[provider][mode]);
       await expect(page.locator(`[data-testid="session-pane"][data-provider="${provider}"]:visible`)).toHaveCount(1);
       await expect(page.getByTestId('titlebar').locator('[data-active="true"]')).toHaveAttribute('data-provider', provider);
-      await expect(page.getByTestId('titlebar').locator('[data-active="true"]')).toHaveCSS('background-image', 'none');
+      await expect(page.getByTestId('titlebar').locator('[data-active="true"]')).toHaveCSS('background-image', FLAT_TINT);
       await expect.poll(async () => (await xtermTheme(page, provider))?.cursor).toBe(ACCENT[provider][mode]);
       await expect(page.locator('[data-testid="session-pane"]:visible .xterm-rows')).toContainText('is ready');
       await page.screenshot({ path: `${SHOTS}/session-${provider}-${mode}.png` });
@@ -140,13 +158,13 @@ for (const mode of ['light', 'dark'] as const) {
 const COMBOS: Roles = { claude: 'orchestrator', codex: 'implementer', opencode: 'reviewer', antigravity: 'planner' };
 
 for (const mode of ['light', 'dark'] as const) {
-  test(`cards show selected provider border and quiet neutral role chips (${mode})`, async ({ page }) => {
+  test(`cards show selected provider border and role-coloured chips (${mode})`, async ({ page }) => {
     await open(page, `view=cards&mode=${mode}`, PROVIDERS, COMBOS);
     for (const provider of Object.keys(COMBOS) as Provider[]) {
       const wrap = page.locator(`.canvas-node-wrap[data-provider="${provider}"]`);
       const chip = wrap.getByTestId('role-chip');
       await expect(chip).toBeVisible();
-      await expect(chip).toHaveCSS('border-top-width', '0px');
+      await expectRoleChip(chip);
       expect(await cssVar(page, `.canvas-node-wrap[data-provider="${provider}"]`)).toBe(ACCENT[provider][mode]);
     }
     await expect(page.locator('.canvas-node-wrap[data-provider="codex"] > .canvas-agent-card-material')).toHaveCSS('border-top-color', rgb(ACCENT.codex[mode]));
@@ -158,7 +176,7 @@ for (const mode of ['light', 'dark'] as const) {
   });
 
   for (const [provider, role] of [['claude', 'orchestrator'], ['codex', 'tester'], ['antigravity', 'researcher']] as [Provider, string][]) {
-    test(`dialog and session view render quiet role chip for ${provider} and ${role} (${mode})`, async ({ page }) => {
+    test(`dialog and session view render the role chip for ${provider} and ${role} (${mode})`, async ({ page }) => {
       const order = [provider, ...PROVIDERS.filter((p) => p !== provider)];
       await open(page, `view=dialog&mode=${mode}`, order, { [provider]: role });
       const dialog = page.getByRole('dialog');
@@ -169,14 +187,14 @@ for (const mode of ['light', 'dark'] as const) {
       await open(page, `view=session&mode=${mode}`, order, { [provider]: role });
       const sidebarChip = page.getByTestId('right-sidebar-header').getByTestId('role-chip');
       await expect(sidebarChip).toBeVisible();
-      await expect(sidebarChip).toHaveCSS('border-top-width', '0px');
+      await expectRoleChip(sidebarChip);
       await expect(page.locator('[data-testid="session-pane"]:visible .xterm-rows')).toContainText('is ready');
       await page.screenshot({ path: `${SHOTS}/roles-session-${provider}-${role}-${mode}.png` });
     });
   }
 }
 
-test('a role change updates the quiet role chip without drawing a top strip', async ({ page }) => {
+test('a role change updates the role chip without drawing a top strip', async ({ page }) => {
   await open(page, 'view=session&mode=dark');
   const header = page.getByTestId('right-sidebar-header');
   await expect(header).toHaveAttribute('data-provider', 'claude');
@@ -185,7 +203,7 @@ test('a role change updates the quiet role chip without drawing a top strip', as
     await page.evaluate((role) => (window as unknown as { __setRole: (id: string, role: string | null) => void }).__setRole('a-claude', role), role);
     if (label) await expect(header.getByTestId('role-chip')).toHaveText(label);
     else await expect(header.getByTestId('role-chip')).toHaveCount(0);
-    await expect(header).toHaveCSS('background-image', 'none');
+    await expect(header).toHaveCSS('background-image', FLAT_TINT);
   }
 });
 

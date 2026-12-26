@@ -130,7 +130,7 @@ The app needs a runtime to talk to. To prefill the runtime URL at build time set
 
 ## ✦ On this computer
 
-Choose **Run Floq on this computer** at sign-in. There is no email or password; a name is optional. Floq writes a Compose file, pulls the matching engine image and starts it with PostgreSQL on `127.0.0.1` only. For now this needs Docker with the Compose plugin, and its host must offer what the agent sandboxes need, which Docker Desktop may not: see the limits in [`docs/local-runtime.md`](docs/local-runtime.md).
+Choose **Run Floq on this computer** at sign-in, then where it runs: **WSL**, which needs nothing else on Windows, or **Docker**. There is no email or password; a name is optional. The engine and its PostgreSQL answer on `127.0.0.1` only. Details and limits are in [`docs/local-runtime.md`](docs/local-runtime.md).
 
 ## ✦ Self-hosting the runtime
 

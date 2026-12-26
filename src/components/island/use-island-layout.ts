@@ -44,7 +44,9 @@ export function useIslandLayout({ active, expanded, pinned, requestKey, content,
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    return () => observer.disconnect();
+    // A collapsed card is clamped to the pill's height, so a font that arrives late reflows it without resizing it.
+    document.fonts.addEventListener('loadingdone', measure);
+    return () => { observer.disconnect(); document.fonts.removeEventListener('loadingdone', measure); };
   }, [active, requestKey, content]);
   useLayoutEffect(() => {
     if (!active) { wasActive.current = false; controller.current?.reset(); return; }

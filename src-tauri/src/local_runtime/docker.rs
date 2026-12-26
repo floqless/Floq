@@ -1,9 +1,10 @@
 use super::memory_store::{self, MemoryStore};
 use super::owner;
-use serde::Serialize;
+use super::wsl;
+use serde::{Deserialize, Serialize};
 use std::{
     env,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
@@ -74,16 +75,95 @@ impl Engine {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalRuntimeStatus {
-    engine: Option<String>,
-    version: Option<String>,
-    installed: bool,
-    running: bool,
+    pub(super) engine: Option<String>,
+    pub(super) version: Option<String>,
+    pub(super) installed: bool,
+    pub(super) running: bool,
     pub healthy: bool,
-    url: String,
-    update_available: bool,
+    pub(super) url: String,
+    pub(super) update_available: bool,
+    /// What setup can offer. Only while nothing is installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) options: Option<SetupOptions>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupOptions {
+    wsl: WslOption,
+    docker: DockerOption,
+    /// Floq was set up in Docker before: its projects are there.
+    docker_data: bool,
+}
+
+/// `state`: "ready", "stopped" (installed, but its engine does not answer) or "missing".
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerOption {
+    state: &'static str,
+    name: Option<String>,
+    /// Floq can start it with `local_docker_open`.
+    can_open: bool,
+}
+
+/// `state`: "ready", or why WSL cannot be used (RuntimeState in host.rs; "unsupported" when this build or system has no image).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WslOption {
+    pub(super) state: &'static str,
+    pub(super) version: Option<String>,
+    pub(super) free_bytes: Option<u64>,
+}
+
+/// Where the runtime on this computer lives. Chosen at setup.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    Wsl,
+    Docker,
+}
+
+fn backend(dir: &Path) -> Backend {
+    match fs::read_to_string(dir.join("backend")) {
+        Ok(text) if text.trim() == "wsl" => Backend::Wsl,
+        _ => Backend::Docker,
+    }
+}
+
+fn save_backend(dir: &Path, backend: Backend) -> Result<(), String> {
+    let text = match backend {
+        Backend::Wsl => "wsl",
+        Backend::Docker => "docker",
+    };
+    fs::write(dir.join("backend"), text).map_err(|e| e.to_string())
+}
+
+pub(super) fn session(dir: &Path) -> Result<Option<owner::LocalRuntimeSession>, String> {
+    match backend(dir) {
+        Backend::Wsl => wsl::session().map(Some),
+        Backend::Docker => owner::open_session(dir),
+    }
+}
+
+/// The runtime this app opens, wherever it lives.
+fn chosen_status(dir: &Path) -> Result<LocalRuntimeStatus, String> {
+    let chosen = backend(dir);
+    let mut found = match chosen {
+        Backend::Wsl => wsl::status()?,
+        Backend::Docker => status(dir),
+    };
+    // Also when Docker is closed under an installed runtime: the app then offers to open it.
+    if !found.installed || (chosen == Backend::Docker && !found.running) {
+        found.options = Some(SetupOptions {
+            wsl: wsl::option(),
+            docker: docker_option(),
+            docker_data: paths(dir).2.exists(),
+        });
+    }
+    Ok(found)
 }
 
 pub(super) fn main_only(window: &WebviewWindow) -> Result<(), String> {
@@ -156,7 +236,7 @@ fn set_private_file(_path: &Path) -> Result<(), String> {
 pub(super) fn random_hex_32() -> Result<String, String> {
     let mut bytes = [0_u8; 32];
     #[cfg(unix)]
-    File::open("/dev/urandom")
+    fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut bytes))
         .map_err(|e| format!("Could not generate runtime credentials: {e}"))?;
     #[cfg(windows)]
@@ -192,6 +272,9 @@ fn hidden_command(program: &str) -> Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    if let Some(path) = search_path() {
+        command.env("PATH", path);
+    }
     command
 }
 
@@ -225,6 +308,9 @@ fn clean_command(program: &str) -> Command {
             command.env(key, value);
         }
     }
+    if let Some(path) = search_path() {
+        command.env("PATH", path);
+    }
     command
 }
 
@@ -232,6 +318,87 @@ fn run(command: &mut Command, what: &str) -> Result<Output, String> {
     command
         .output()
         .map_err(|e| format!("Could not run {what}: {e}"))
+}
+
+/// Docker Desktop's program, when it is installed.
+fn docker_desktop() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let places = [
+        ("ProgramFiles", "Docker/Docker/Docker Desktop.exe"),
+        ("LOCALAPPDATA", "Programs/DockerDesktop/Docker Desktop.exe"),
+    ]
+    .into_iter()
+    .filter_map(|(base, path)| env::var_os(base).map(|base| PathBuf::from(base).join(path)));
+    #[cfg(target_os = "macos")]
+    let places = [PathBuf::from("/Applications/Docker.app")].into_iter();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let places = std::iter::empty::<PathBuf>();
+    places.into_iter().find(|path| path.exists())
+}
+
+/// PATH plus Docker Desktop's own tools: an app started before Docker was installed still has the old PATH.
+fn search_path() -> Option<std::ffi::OsString> {
+    let path = env::var_os("PATH")?;
+    let tools = docker_desktop().and_then(|desktop| {
+        #[cfg(windows)]
+        let tools = desktop.parent()?.join("resources/bin");
+        #[cfg(not(windows))]
+        let tools = desktop.join("Contents/Resources/bin");
+        tools.is_dir().then_some(tools)
+    });
+    env::join_paths(env::split_paths(&path).chain(tools)).ok()
+}
+
+/// The commands exist without the engine: only an answer from the engine itself means it runs.
+fn engine_answers(engine: &Engine) -> bool {
+    let mut cmd = engine.command();
+    match engine {
+        Engine::Docker { .. } => cmd.args(["version", "--format", "{{.Server.Version}}"]),
+        Engine::Podman { .. } => cmd.args(["info", "--format", "{{.Host.Arch}}"]),
+    };
+    run(&mut cmd, "engine check").is_ok_and(|output| output.status.success())
+}
+
+fn docker_state(found: bool, answers: bool, desktop: bool) -> &'static str {
+    match (found, answers, desktop) {
+        (true, true, _) => "ready",
+        (true, false, _) | (false, _, true) => "stopped",
+        (false, _, false) => "missing",
+    }
+}
+
+fn docker_option() -> DockerOption {
+    let engine = find_engine();
+    let desktop = docker_desktop().is_some();
+    let state = docker_state(
+        engine.is_some(),
+        engine.as_ref().is_some_and(engine_answers),
+        desktop,
+    );
+    DockerOption {
+        state,
+        name: engine.map(|e| format!("{} {}", e.name(), e.version())),
+        can_open: state == "stopped" && desktop,
+    }
+}
+
+/// Opens Docker Desktop. The app then asks for the status until the engine answers.
+#[tauri::command]
+pub async fn local_docker_open(window: WebviewWindow) -> Result<(), String> {
+    main_only(&window)?;
+    let desktop = docker_desktop().ok_or("Docker Desktop is not installed on this computer")?;
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg("-a").arg(desktop);
+        command
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut command = Command::new(desktop);
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open Docker Desktop: {e}"))
 }
 
 fn docker_engine() -> Option<Engine> {
@@ -662,13 +829,8 @@ fn endpoint_healthy() -> bool {
 pub(super) fn status(dir: &Path) -> LocalRuntimeStatus {
     let Some(engine) = find_engine() else {
         return LocalRuntimeStatus {
-            engine: None,
-            version: None,
-            installed: false,
-            running: false,
-            healthy: false,
             url: URL.into(),
-            update_available: false,
+            ..Default::default()
         };
     };
     let (_, _, env_file) = paths(dir);
@@ -697,6 +859,7 @@ pub(super) fn status(dir: &Path) -> LocalRuntimeStatus {
         update_available: image_version
             .as_deref()
             .is_some_and(|v| version_lt(v, env!("CARGO_PKG_VERSION"))),
+        options: None,
     }
 }
 
@@ -706,15 +869,12 @@ pub async fn local_runtime_status(
     app: AppHandle,
 ) -> Result<LocalRuntimeStatus, String> {
     main_only(&window)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let dir = local_dir(&app)?;
-        Ok(status(&dir))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || chosen_status(&local_dir(&app)?))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
-fn emit(app: &AppHandle, line: &str) {
+pub(super) fn emit(app: &AppHandle, line: &str) {
     let _ = app.emit("local-runtime-progress", line.to_string());
 }
 
@@ -736,6 +896,12 @@ fn operation(
     let engine = find_engine().ok_or_else(|| {
         "Install Docker Desktop or Podman with Compose to manage a local Floq runtime".to_string()
     })?;
+    if !engine_answers(&engine) {
+        return Err(format!(
+            "{} is installed but not running. Open it and try again",
+            engine.name()
+        ));
+    }
     validate_compose(&engine, &dir)?;
     let listed = service_container(&engine, &dir);
     // With no container yet, setup never finished: a failed first try must not pin its (maybe unpublished) version.
@@ -1009,6 +1175,9 @@ pub async fn local_runtime_logs(window: WebviewWindow, app: AppHandle) -> Result
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let dir = local_dir(&app)?;
+        if backend(&dir) == Backend::Wsl {
+            return wsl::logs(TAIL_LINES);
+        }
         if !paths(&dir).2.exists() {
             return Ok(String::new());
         }
@@ -1070,7 +1239,7 @@ fn extract_setup_token(log: &str) -> Option<String> {
 
 /// The one-time token the runtime printed while it has no account.
 fn setup_token(dir: &Path) -> Result<Option<String>, String> {
-    if !paths(dir).2.exists() {
+    if backend(dir) == Backend::Wsl || !paths(dir).2.exists() {
         return Ok(None);
     }
     let Some(engine) = find_engine() else {
@@ -1116,9 +1285,16 @@ pub async fn local_runtime_pull(
     app: AppHandle,
     name: Option<String>,
     memory: Option<MemoryStore>,
+    backend: Backend,
 ) -> Result<(), String> {
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let dir = local_dir(&app)?;
+        if backend == Backend::Wsl {
+            wsl::install(&|line| emit(&app, line))?;
+            return save_backend(&dir, backend);
+        }
+        save_backend(&dir, backend)?;
         operation(&app, "pull", Some((name.as_deref(), memory.as_ref())))
     })
     .await
@@ -1127,23 +1303,43 @@ pub async fn local_runtime_pull(
 #[tauri::command]
 pub async fn local_runtime_start(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     main_only(&window)?;
-    tauri::async_runtime::spawn_blocking(move || operation(&app, "start", None))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || match backend(&local_dir(&app)?) {
+        Backend::Wsl => wsl::start(&|line| emit(&app, line)),
+        Backend::Docker => operation(&app, "start", None),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+/// Starts the runtime in WSL again after it stopped by itself (unused, or WSL was shut down). Docker restarts its own.
+#[tauri::command]
+pub async fn local_runtime_wake(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    main_only(&window)?;
+    tauri::async_runtime::spawn_blocking(move || match backend(&local_dir(&app)?) {
+        Backend::Wsl => wsl::wake(&|line| emit(&app, line)),
+        Backend::Docker => Ok(()),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn local_runtime_stop(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     main_only(&window)?;
-    tauri::async_runtime::spawn_blocking(move || operation(&app, "stop", None))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || match backend(&local_dir(&app)?) {
+        Backend::Wsl => wsl::stop(&|line| emit(&app, line)),
+        Backend::Docker => operation(&app, "stop", None),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn local_runtime_update(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     main_only(&window)?;
-    tauri::async_runtime::spawn_blocking(move || operation(&app, "update", None))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || match backend(&local_dir(&app)?) {
+        Backend::Wsl => wsl::update(&|line| emit(&app, line)),
+        Backend::Docker => operation(&app, "update", None),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1159,6 +1355,13 @@ pub async fn local_runtime_remove(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let dir = local_dir(&app)?;
+        if backend(&dir) == Backend::Wsl {
+            emit(&app, "Removing local Floq runtime");
+            wsl::remove(delete_data)?;
+            let _ = fs::remove_file(dir.join("backend"));
+            emit(&app, "Local runtime removed");
+            return Ok(());
+        }
         let engine =
             find_engine().ok_or_else(|| "No local container engine is available".to_string())?;
         validate_compose(&engine, &dir)?;
@@ -1186,6 +1389,29 @@ pub async fn local_runtime_remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_docker_is_not_a_missing_one() {
+        assert_eq!(docker_state(true, true, true), "ready");
+        assert_eq!(docker_state(true, false, true), "stopped");
+        // Just installed: its commands are not on this app's PATH yet.
+        assert_eq!(docker_state(false, false, true), "stopped");
+        assert_eq!(docker_state(false, false, false), "missing");
+        // Linux without Docker Desktop: the commands exist, the service does not run.
+        assert_eq!(docker_state(true, false, false), "stopped");
+    }
+
+    #[test]
+    fn setups_made_before_the_choice_existed_stay_in_docker() {
+        let dir = env::temp_dir().join(format!("floq-backend-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(backend(&dir), Backend::Docker);
+        save_backend(&dir, Backend::Wsl).unwrap();
+        assert_eq!(backend(&dir), Backend::Wsl);
+        save_backend(&dir, Backend::Docker).unwrap();
+        assert_eq!(backend(&dir), Backend::Docker);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn only_local_engine_endpoints_are_accepted() {

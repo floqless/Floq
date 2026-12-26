@@ -5,7 +5,7 @@ import { PROVIDER_LABEL } from "@/components/agents/provider";
 import { Button } from "@/components/ui/button";
 import { rowTime, useNow } from "@/components/inbox/format";
 import { agentName, conversationName, conversationState, lastActivity, partners, waitsForUser, type Asks, type BotRow } from "@/lib/bots";
-import { editBot, showConversation, useBots } from "@/lib/bots-store";
+import { editBot, showConversation, useBots, useFinishedChats } from "@/lib/bots-store";
 import { useRuntime } from "@/lib/runtime/store";
 import type { SessionSummary } from "@/lib/runtime/types";
 import { BotFace } from "./avatar-chooser";
@@ -19,6 +19,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
     const { info, projects, sessions, openSession, focusOnCanvas, navigate } = useRuntime();
     const { bots } = useBots();
     const now = useNow();
+    const finished = useFinishedChats();
     const { bot, conversations } = row;
     const modelLabel = bot.model && (info?.providers.find((p) => p.id === bot.provider)?.models?.find((m) => m.id === bot.model)?.label ?? bot.model);
     const project = projects.find((p) => p.id === (current?.projectId ?? bot.projectId));
@@ -58,7 +59,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
                                     <button type="button" className="bot-line" aria-current={s.id === current?.id ? "true" : undefined} onClick={() => showConversation(bot.id, s.id)}>
                                         <IconMessageCircle aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                                         <span className="min-w-0 flex-1 truncate" title={s.title}>{conversationName(s, bot)}</span>
-                                        {waitsForUser(state) ? <><span className="bot-dot" aria-hidden="true" /><span className="sr-only">, waiting for you</span></> : <span className="shrink-0 text-xs text-muted-foreground">{state === "working" ? "Working" : rowTime(new Date(lastActivity(s)).toISOString(), now)}</span>}
+                                        {waitsForUser(state) ? <><span className="bot-dot" aria-hidden="true" /><span className="sr-only">, waiting for you</span></> : finished.has(s.id) ? <span className="bot-pill" data-tone="good">Finished</span> : <span className="shrink-0 text-xs text-muted-foreground">{state === "working" ? "Working" : rowTime(new Date(lastActivity(s)).toISOString(), now)}</span>}
                                     </button>
                                 </li>
                             );

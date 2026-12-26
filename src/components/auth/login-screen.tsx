@@ -30,6 +30,7 @@ import {
     getLocalRuntimeSetupToken,
     getLocalRuntimeStatus,
     isLocalRuntimeUrl,
+    isLoopbackUrl,
     isVerifiedHealthyLocalUrl,
     loadPendingSetupEmail,
     opensLocalRuntime,
@@ -518,7 +519,7 @@ export default function LoginScreen() {
         if (!tauri) return "remote";
         if (changeServer && serverChangeTarget) return serverChangeTarget;
         // The runtime on this computer has no password: start it and open it again.
-        if (opensLocalRuntime() && (initialUrl === "" || isLocalRuntimeUrl(initialUrl))) return "local";
+        if (opensLocalRuntime() && (initialUrl === "" || isLoopbackUrl(initialUrl))) return "local";
         if (initialUrl === "") return "choose";
         return "remote";
     });
@@ -541,7 +542,7 @@ export default function LoginScreen() {
             .then((status) => {
                 if (cancelled) return;
                 setLocalStatus(status);
-                if (!changeServer && initialUrl === "" && pendingEmail && status.engine) {
+                if (!changeServer && initialUrl === "" && pendingEmail && status.installed) {
                     setMode("local");
                 }
             })
@@ -554,32 +555,32 @@ export default function LoginScreen() {
     }, [tauri, changeServer, initialUrl]);
 
     const localSubtitle =
-        localStage === "missing_docker"
-            ? "Install Docker to run Floq Runtime on this computer."
+        localStage === "docker_closed"
+            ? "Your projects on this computer are in Docker."
             : localStage === "needs_install"
               ? "Your projects and agents stay on this computer. No account needed."
               : localStage === "pulling"
-                ? "Pulling the Floq Runtime image."
+                ? "You can leave this open and do something else."
                 : localStage === "starting"
-                  ? "Starting the local runtime and checking health."
+                  ? "The first start takes a minute or two."
                   : localStage === "error"
-                    ? "Could not start the local runtime."
-                    : "Checking Docker and any existing local runtime.";
+                    ? "Floq could not start on this computer."
+                    : "Looking for WSL, Docker and an earlier setup.";
 
     const heading =
         mode === "choose"
             ? "Get started with Floq"
             : mode === "local"
-              ? localStage === "missing_docker"
-                  ? "Docker is required"
+              ? localStage === "docker_closed"
+                  ? "Docker is closed"
                   : localStage === "needs_install"
                     ? "Run Floq on this computer"
                     : localStage === "pulling"
-                      ? "Downloading local runtime"
+                      ? "Setting up Floq"
                       : localStage === "starting"
-                        ? "Starting local runtime"
+                        ? "Starting Floq"
                         : localStage === "error"
-                          ? "Local runtime unavailable"
+                          ? "Something went wrong"
                           : "Checking this computer"
               : step === "invite"
                 ? "Join an organization"
@@ -621,10 +622,10 @@ export default function LoginScreen() {
     const localChoiceSummary = localStatus
         ? localStatus.installed
             ? `${formatLocalRuntimeStatus(localStatus)} · ${localStatus.url || LOCAL_RUNTIME_URL}`
-            : localStatus.engine
-              ? `${localStatus.engine}${localStatus.version ? ` ${localStatus.version}` : ""} · ${LOCAL_RUNTIME_URL}`
-              : "Requires Docker · 127.0.0.1:8787"
-        : "Runs a local Floq Runtime in Docker on this machine.";
+            : localStatus.options?.wsl.state === "unsupported"
+              ? "Uses Docker. No account needed."
+              : "Uses WSL or Docker. No account needed."
+        : "No account needed.";
 
     return (
         <section className="auth-screen" aria-label="Floq sign in">
@@ -806,7 +807,7 @@ export default function LoginScreen() {
                 </div>
                 <footer className="auth-panel-bar">
                     <div ref={setFooter} className="auth-actions" />
-                    <div className="auth-card-footer"><IconServer size={14} aria-hidden="true" /><span>Connected through your Floq Runtime</span><span className="auth-credit">Powered by <IconBrandFlowless size={14} /> Flowless</span></div>
+                    <div className="auth-card-footer"><span className="auth-credit">Powered by <IconBrandFlowless size={14} /> Flowless</span></div>
                 </footer>
                 </div>
             </div>

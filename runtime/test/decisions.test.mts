@@ -47,3 +47,16 @@ test('a pending decision never expires on a clock; a gone waiter withdraws it; s
   const waited=await decisions.request('u',{sessionId:'s',projectId:null,sessionName:'A',wait:true,questions:[{id:'q',question:'?',options:[],allowText:true}]});
   now+=75000; decisions.sweep(); assert.equal((await decisions.status('u','s',waited.id,0)).status,'cancelled');
 });
+
+test('removing an agent withdraws its questions and leaves the others', async () => {
+  const frames:string[]=[];
+  const decisions = new Decisions();
+  const ask=(sessionId:string)=>decisions.request('u',{sessionId,projectId:null,sessionName:'Agent',questions:[{id:'q',question:'Direction?',options:[],multiSelect:false,allowText:true}]});
+  await ask('gone'); await ask('stays');
+  decisions.subscribe('u',(frame)=>{frames.push(frame.type);});
+  await decisions.cancelSession('someone else','gone');
+  assert.equal(decisions.list('u').length,2);
+  await decisions.cancelSession('u','gone');
+  assert.deepEqual(decisions.list('u').map(d=>d.sessionId),['stays']);
+  assert.deepEqual(frames,['decision-resolved']);
+});

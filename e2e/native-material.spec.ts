@@ -6,6 +6,14 @@ const DIALOGS = ['settings', 'app', 'plain', 'terminal', 'sheet', 'popover', 'me
 /** Lowest acceptable alpha (of 255) for a surface that must not show the desktop: 95%. */
 const SOLID_ENOUGH = 242;
 
+// Chromium reads the host's transparency setting (Windows "Transparency effects" off reports reduced transparency),
+// which would make Acrylic solid before any test starts. Pin it; the reduced-transparency test overrides it.
+async function transparency(page: Page, value: 'reduce' | 'no-preference') {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value }] });
+}
+test.beforeEach(({ page }) => transparency(page, 'no-preference'));
+
 /** Open the harness with a mocked Tauri bridge. window.__active is what Windows reports for "Floq is the foreground window". */
 async function open(page: Page, material: 'acrylic' | 'mica' | 'vibrancy', dialog?: string, active = true) {
   await page.addInitScript(({ material, active }) => {
@@ -110,8 +118,7 @@ for (const dialog of DIALOGS) {
 }
 
 test('reduced transparency makes acrylic solid', async ({ page }) => {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  await transparency(page, 'reduce');
   await open(page, 'acrylic');
   await page.waitForTimeout(500);
   expect(await attr(page)).toBeNull();

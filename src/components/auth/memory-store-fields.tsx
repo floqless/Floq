@@ -3,10 +3,11 @@ import type { UseFormReturn } from "react-hook-form";
 import { FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import type { MemoryStoreKind } from "@/lib/local-runtime";
+import type { LocalBackend, MemoryStoreKind } from "@/lib/local-runtime";
 
 export interface LocalSetupValues {
   name: string;
+  backend: LocalBackend;
   memoryKind: MemoryStoreKind;
   memoryUrl: string;
 }

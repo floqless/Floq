@@ -99,6 +99,8 @@ test("a PTY that misses bounded termination stays tracked and blocks manual resu
     nativeTitleSessions: new Map(),
     codexPollers: new Map(),
     cliProbes: new Map(),
+    checkpoints: { async flush() {}, forget() {} },
+    checkpointStamps: new Map(),
     intentionalSleep: new Set(),
     lifecycle: { assertOpen() {} },
     resumeTasks: new Map(),

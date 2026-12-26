@@ -84,7 +84,7 @@ test.describe('list view', () => {
     await expect(page.getByTestId('memory-empty')).toHaveAttribute('data-slot', 'empty');
 
     await page.goto(url('slow=1'));
-    await expect(page.locator('[data-slot="skeleton"]').first()).toBeVisible();
+    await expect(page.getByRole('status', { name: 'Loading memories…' })).toBeVisible();
     await expect(page.getByTestId('memory-list').locator('li').first()).toBeVisible();
 
     await page.getByRole('button', { name: 'New' }).click();
@@ -506,6 +506,7 @@ test.describe('graph view (canvas)', () => {
   });
 
   test('300 memories: median frame cost while panning, zooming and dragging a node stays under 16 ms', async ({ page }, info) => {
+    test.slow(); // about 30 s of real pointer input with video and trace recording; only the time limit is raised
     await openGraph(page, 'n=300');
     await page.getByLabel('Show forgotten').check();
     await expect.poll(() => gcount(page)).toBe(300);
@@ -614,11 +615,19 @@ test.describe('graph view (grouped)', () => {
     await openGrouped(page);
     await settle(page);
     const pos = await gapi(page, `Object.fromEntries(g.ids().map((i) => [i, g.node(i).world]))`) as Record<string, { x: number; y: number }>;
-    await page.getByTestId('group-none').click();
-    await expect.poll(() => gcount(page)).toBe(visible.length);
-    const near = await gapi(page, `(() => { const out = []; for (const id of g.ids()) { const n = g.node(id); out.push({ id, w: n.world, type: n.colorKey.slice(5) }); } return out; })()`) as any[];
+    // Read the layout in the first frame that has every member: it animates, so a later read measures how far they drifted.
+    const near = await page.evaluate((count) => new Promise<any[]>((resolve) => {
+      const g = (document.querySelector('canvas.memgraph') as any).__memgraph;
+      const read = () => {
+        const ids = g.ids();
+        if (ids.length !== count) return requestAnimationFrame(read);
+        resolve(ids.map((id: string) => { const n = g.node(id); return { id, w: n.world, type: n.colorKey.slice(5) }; }));
+      };
+      (document.querySelector('[data-testid="group-none"]') as HTMLElement).click();
+      requestAnimationFrame(read);
+    }), visible.length);
     const worst = Math.max(...near.map((n) => { const b = pos[gid(n.type)]; return Math.hypot(n.w.x - b.x, n.w.y - b.y); }));
-    expect(worst).toBeLessThan(160); // a fresh layout would scatter them over the whole canvas
+    expect(worst).toBeLessThan(60); // each starts on its bubble's disc; a fresh layout would scatter them over the whole canvas
   });
 
   test('group links fold into one edge per pair with the link count; hovering an edge shows it; supersedes stays distinct', async ({ page }) => {
@@ -747,6 +756,7 @@ test.describe('graph view (grouped)', () => {
   });
 
   test('300 memories grouped: collapsed bubbles and expand-all keep the frame work under 16 ms', async ({ page }, info) => {
+    test.slow(); // about 30 s of real pointer input with video and trace recording; only the time limit is raised
     await openGrouped(page, 'n=300');
     await page.getByLabel('Show forgotten').check();
     await expect.poll(() => gcount(page)).toBe(4);

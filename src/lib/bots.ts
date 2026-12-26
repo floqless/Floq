@@ -31,6 +31,23 @@ export function conversationState(s: SessionSummary, asks: Asks): BotState {
     : "ready";
 }
 
+/** Conversations at work at the last look, and the ones that ended their work since the user last opened them. */
+export interface Finishes { working: ReadonlySet<string>; finished: ReadonlySet<string> }
+export const NO_FINISHES: Finishes = { working: new Set(), finished: new Set() };
+
+/** The next look at the session list. `viewing`: the conversation on screen, which the user sees finish. Returns `before` when nothing changed. */
+export function trackFinishes(before: Finishes, sessions: readonly SessionSummary[], viewing: string | null): Finishes {
+  const working = new Set<string>();
+  const finished = new Set<string>();
+  for (const s of sessions) {
+    if (!s.botId || s.archived) continue;
+    if (isWorkingSession(s)) working.add(s.id);
+    else if (s.id !== viewing && !isErroredSession(s) && (before.working.has(s.id) || before.finished.has(s.id))) finished.add(s.id);
+  }
+  const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id));
+  return same(working, before.working) && same(finished, before.finished) ? before : { working, finished };
+}
+
 /** What the user must know first wins. An old failure is history: only the latest conversation can make a bot "failed". */
 export function botRow(bot: Bot, sessions: readonly SessionSummary[], asks: Asks): BotRow {
   const conversations = botConversations(bot.id, sessions);

@@ -17,6 +17,7 @@ const client = {
   async gitDiff(_s: string, path: string) { return { path, patch: `--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`, binary: false, tooLarge: false }; },
 } as never;
 const targets = [{ id: "w", label: "main", branch: "main", sessionId: "s" }];
+if (new URLSearchParams(location.search).get("folders") === "2") targets.push({ id: "w2", label: "docs", branch: "docs", sessionId: "s2" });
 setChangesCount(n);
 (window as unknown as { __tabs: unknown }).__tabs = { core: CORE_TABS, resolvedChanges: resolveRightSidebarTab("changes" as never, []) };
 

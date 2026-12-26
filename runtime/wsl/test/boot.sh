@@ -62,14 +62,29 @@ check "the data directory is the bound volume" inside findmnt /var/lib/floq
 check "PostgreSQL created its cluster there" inside test -f /mnt/wsl/floq-data/postgres/PG_VERSION
 
 # Fresh throwaway secrets, by stdin only.
+local_secret=$(openssl rand -hex 32)
 send_secrets() {
-  printf 'BETTER_AUTH_SECRET=%s\nFLOQ_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" \
+  printf 'BETTER_AUTH_SECRET=%s\nFLOQ_ENCRYPTION_KEY=%s\nFLOQ_LOCAL_SECRET=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$local_secret" \
     | docker exec -i "$name" floq-secrets
 }
 check "floq-secrets accepts stdin and starts the runtime" send_secrets
+# What the desktop app does before it trusts the runtime, then how it signs in (src-tauri/src/local_runtime/host.rs).
+sign() { printf '%s' "$1" | openssl dgst -sha256 -hmac "$local_secret" | sed 's/.*= *//'; }
+app_can_prove() {
+  inside curl -fsS "http://127.0.0.1:8787/healthz?nonce=boot-check-0123456789" | grep -q "$(sign 'floq-health-v1|boot-check-0123456789')"
+}
+app_can_open() {
+  nonce=$(inside curl -fsS http://127.0.0.1:8787/v1/local/challenge | sed 's/.*"nonce":"\([^"]*\)".*/\1/')
+  inside curl -fsS -H 'Content-Type: application/json' -d "{\"nonce\":\"$nonce\",\"proof\":\"$(sign "floq-session-v1|$nonce")\"}" \
+    http://127.0.0.1:8787/v1/local/session | grep -q '"token"'
+}
 answers=1
 check "/healthz answers" runtime_answers
 [ "$failed" = 0 ] || answers=0
+if [ "$answers" = 1 ]; then
+  check "the runtime proves itself to the app" app_can_prove
+  check "the app opens it without an account" app_can_open
+fi
 
 inside mkdir -p /opt/floq-test || true
 docker cp "$here/." "$name:/opt/floq-test" || true

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { BOTS_CAPABILITY } from "@/lib/bots";
+import { BOTS_CAPABILITY, NO_FINISHES, botRow, trackFinishes, type Finishes } from "@/lib/bots";
 import { subscribeConnect, subscribeFrames } from "@/lib/runtime/event-frames";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { readStartup, writeStartup } from "@/lib/runtime/startup-cache";
-import type { Bot, RuntimeInfo } from "@/lib/runtime/types";
+import type { Bot, RuntimeInfo, SessionSummary } from "@/lib/runtime/types";
 
 /** The user's bots, plus which bot is being edited and which conversation is open. One list for the sidebar, avatars, dialogs and pages. */
 export interface BotsState {
@@ -42,6 +42,20 @@ export const setFirstWords = (botId: string, text: string) => { firstWords.set(b
 export const takeFirstWords = (botId: string): string => { const text = firstWords.get(botId) ?? ""; firstWords.delete(botId); return text; };
 /** Which conversation the bot's page shows. Call before navigating there. */
 export const showConversation = (botId: string, sessionId: string | null) => set({ open: { ...state.open, [botId]: sessionId } });
+
+let finishes: Finishes = NO_FINISHES;
+/** Chats that finished while the user was elsewhere. */
+export const useFinishedChats = (): ReadonlySet<string> => useSyncExternalStore(subscribe, () => finishes.finished, () => NO_FINISHES.finished);
+/** `botOnScreen`: the bot whose page is open. The page shows the chosen conversation, or the one its state is about. */
+export function noteSessions(sessions: readonly SessionSummary[], botOnScreen: string | null): void {
+  const bot = state.bots.find((b) => b.id === botOnScreen);
+  const chosen = bot && state.open[bot.id];
+  const viewing = !bot || chosen === null || document.visibilityState === "hidden" ? null : chosen ?? botRow(bot, sessions, { requests: new Set(), questions: new Set() }).focus?.id ?? null;
+  const next = trackFinishes(finishes, sessions, viewing);
+  if (next === finishes) return;
+  finishes = next;
+  set({});
+}
 
 let cache: (() => void) | null = null;
 function setBots(bots: Bot[]) { revision++; set({ bots }); cache?.(); }

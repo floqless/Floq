@@ -12,6 +12,9 @@ const read = (page: import('@playwright/test').Page) => page.evaluate(() => [...
 for (const theme of ['light', 'dark']) {
   for (const native of ['acrylic', '']) {
     test(`Conversations headers are translucent with blur (${theme}${native ? ', native acrylic' : ', no native material'})`, async ({ page }) => {
+      // The computer's own "transparency effects" setting must not decide the result.
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }] });
       await page.goto(`/e2e/harness/conversations-head.html?theme=${theme}${native ? `&native=${native}` : ''}`);
       const heads = await read(page);
       expect(heads.length).toBe(2);

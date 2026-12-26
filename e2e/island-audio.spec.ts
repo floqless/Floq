@@ -340,6 +340,9 @@ test('reply and the other actions still work next to the player; a text message 
   await open(page);
   await expect(card(page).locator('.fq-audio')).toHaveCount(0);
   await frame(page, voice('v1'));
+  // The open card stays put when another message arrives: the user moves on to it.
+  await expect(card(page).locator('.island-notification-body')).toHaveText('Can you send me the quote today?');
+  await page.getByRole('button', { name: 'Next request' }).click();
   await expect(card(page).locator('.fq-audio')).toHaveCount(1);
   await expect(card(page).getByRole('textbox', { name: 'Reply to Marina Duarte' })).toBeVisible();
   await expect(card(page).getByRole('button', { name: 'Mark read' })).toBeVisible();
@@ -366,7 +369,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await aligned();
     // the island is dark in both schemes and follows the app's accent (--primary #f97316)
     expect(await card(page).locator('.fq-audio-play').evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(249, 115, 22)');
-    expect(await page.locator('.island').evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(0, 0, 0)');
+    expect(await page.locator('.island-shell').evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(0, 0, 0)');
     await page.mouse.move(220, 300);
     await page.screenshot({ path: path.join(shots, `island-audio-${scheme}-idle.png`) });
     await play(page).click();

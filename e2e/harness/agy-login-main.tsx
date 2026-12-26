@@ -66,6 +66,7 @@ const client = {
   deleteSession: async (id: string) => { w.__calls.push({ name: "delete", args: id }); },
   streamUrl: () => "ws://agy.test/stream",
   claudeAccounts: async () => [],
+  acpAgents: async () => [],
 };
 const info = {
   server: { providers: ["claude", "codex", "antigravity", ...(q.has("opencode") ? ["opencode"] : [])] },

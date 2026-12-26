@@ -23,6 +23,8 @@ ExecStartPost=/usr/local/bin/floq-payload recover --confirm --health-timeout 120
 KillMode=mixed
 TimeoutStopSec=30
 Restart=on-failure
+# An agent that runs out of memory ends alone (runtime/src/shard.ts marks agents to go first). systemd would stop every agent.
+OOMPolicy=continue
 RestartSec=5
 TasksMax=4096
 LimitNOFILE=1048576

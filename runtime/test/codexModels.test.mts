@@ -71,3 +71,20 @@ test("invalidating a user detaches an old account request and avoids stale cache
   assert.deepEqual(await oldAccountRequest, [{ id: "new-account", label: "New account" }]);
   assert.deepEqual(await catalog.get("user-a"), [{ id: "new-account", label: "New account" }]);
 });
+
+test("a list on screen never waits for a refresh", async () => {
+  let calls = 0;
+  let answer: (models: { id: string; label: string }[]) => void = () => undefined;
+  const catalog = new CodexModelCatalog(() => { calls++; return new Promise((resolve) => { answer = resolve; }); }, [], 0);
+  assert.deepEqual(await catalog.shown("u", false), [], "nothing known and no wish to wait: the built-in list");
+  const first = catalog.shown("u");
+  answer([{ id: "a", label: "A" }]);
+  assert.equal((await first)[0].id, "a", "nothing known: waits");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal((await catalog.shown("u"))[0].id, "a", "out of date, still shown at once");
+  assert.equal(calls, 2, "and asked for again");
+  answer([{ id: "b", label: "B" }]);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal((await catalog.shown("u"))[0].id, "b");
+  answer([]);
+});

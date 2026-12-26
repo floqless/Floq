@@ -23,7 +23,7 @@ const client = {
   baseUrl: "",
   async listArtifacts() { return { dir: "/home/user/Artifacts/p1", entries, truncated: false }; },
   async readArtifact(_s: string, path: string) { return { path, size: 12, binary: false, tooLarge: false, content: "# Hello report" }; },
-  async artifactDownloadUrl(_s: string, path: string) { links.push(path); return "#downloaded"; },
+  async artifactDownloadUrl(_s: string, path: string) { links.push(path); return path.endsWith(".md") ? "data:text/markdown,%23%20Hello%20report" : "#downloaded"; },
   async fileDownloadUrl() { throw new Error("workspace endpoint must not be used"); },
   async readFile() { throw new Error("workspace endpoint must not be used"); },
 } as never;

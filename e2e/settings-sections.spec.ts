@@ -27,7 +27,7 @@ test('Providers section holds the usage fallback chain', async ({ page }) => {
 });
 
 test('Permissions in Settings is a summary without switches, and opens the page', async ({ page }) => {
-  await page.goto('/e2e/harness/settings.html?section=permissions');
+  await page.goto('/e2e/harness/settings.html?section=permissions-summary');
   const dialog = page.locator('.settings-dialog');
   await expect(dialog.getByText('Claude, Codex, OpenCode, Antigravity')).toBeVisible();
   await expect(dialog.getByRole('switch')).toHaveCount(0);

@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { starters } from "@/lib/bots";
 import { showConversation, takeFirstWords } from "@/lib/bots-store";
 import { inboxMemory } from "@/lib/inbox-store";
-import { useRuntime } from "@/lib/runtime/store";
+import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { Bot } from "@/lib/runtime/types";
 import { BotFace } from "./avatar-chooser";
 import { useStartConversation } from "./use-start-conversation";
@@ -21,21 +21,37 @@ export function NewConversation({ bot }: { bot: Bot }) {
     const [picked, setPicked] = useState<{ projectId: string; workspaceId?: string } | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
     const [adding, setAdding] = useState(false);
+    const [making, setMaking] = useState(false);
     const field = useRef<HTMLTextAreaElement>(null);
     const change = (value: string) => {
         setText(value);
         if (value) inboxMemory.drafts.set(key, value); else inboxMemory.drafts.delete(key);
     };
-    const { start, busy, error, setup } = useStartConversation((session) => { inboxMemory.drafts.delete(key); showConversation(bot.id, session.id); });
+    const { start, busy: starting, error, setup } = useStartConversation((session) => { inboxMemory.drafts.delete(key); showConversation(bot.id, session.id); });
+    const busy = starting || making;
 
     const there = (id: string | null | undefined) => projects.find((p) => p.id === id)?.id;
     const projectId = there(picked?.projectId) ?? there(bot.projectId) ?? there(activeProjectId) ?? (projects.length === 1 ? projects[0].id : null);
 
-    function send(message = text) {
-        if (!message.trim() || busy) return;
-        if (!projectId) { setProblem(projects.length ? "Choose the project to work in." : "Add a project to work in first."); return; }
+    async function send(message = text) {
+        if (!message.trim() || busy || projectsLoading) return;
         setProblem(null);
-        start({ bot, projectId, workspaceId: picked?.workspaceId, message });
+        let target = projectId;
+        if (!target) {
+            if (projects.length) { setProblem("Choose the project to work in."); return; }
+            // The very first chat: an empty project to work in, instead of a question about one.
+            setMaking(true);
+            try {
+                target = (await createProject({ name: "My project" })).id;
+                setPicked({ projectId: target });
+            } catch (reason) {
+                setProblem(errorMessage(reason));
+                return;
+            } finally {
+                setMaking(false);
+            }
+        }
+        start({ bot, projectId: target, workspaceId: picked?.workspaceId, message });
     }
 
     // Words chosen before this page opened (first start) are sent at once, or wait in the field until a project is chosen.
@@ -44,7 +60,7 @@ export function NewConversation({ bot }: { bot: Bot }) {
         if (!first || projectsLoading) return;
         setFirst("");
         change(first);
-        send(first);
+        void send(first);
     }, [first, projectsLoading]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => { if (!window.matchMedia("(pointer: coarse)").matches) field.current?.focus({ preventScroll: true }); }, []);
 
@@ -60,13 +76,13 @@ export function NewConversation({ bot }: { bot: Bot }) {
                     </div>
                 </div>
             </div>
-            <form className="mx-auto w-full max-w-[700px] shrink-0 px-6 pt-2 pb-5" onSubmit={(e) => { e.preventDefault(); send(); }}>
-                {(problem || error) && <p role="alert" className="pb-2 text-xs text-destructive">{problem ?? error}</p>}
+            <form className="mx-auto w-full max-w-[700px] shrink-0 px-6 pt-2 pb-5" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+                {(problem || error) && <p role="alert" className={`pb-2 text-xs ${problem && projects.length && !projectId ? "text-muted-foreground" : "text-destructive"}`}>{problem ?? error}</p>}
                 <div className="composer">
                     <div className="flex items-end gap-1.5 p-2">
                         <Textarea ref={field} rows={1} value={text} readOnly={busy} maxLength={20000} aria-label={`Message ${bot.name}`} placeholder={`Message ${bot.name}`} className="max-h-48 min-h-8 flex-1 px-2 py-1.5 text-sm dark:bg-transparent"
                             onChange={(e) => { change(e.target.value); setProblem(null); }}
-                            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+                            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
                         <Button type="submit" size="icon" aria-label={`Send to ${bot.name}`} disabled={!text.trim()} loading={busy}>{!busy && <IconArrowUp aria-hidden="true" />}</Button>
                     </div>
                     <div className="composer-info">

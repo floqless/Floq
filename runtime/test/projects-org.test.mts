@@ -48,7 +48,7 @@ async function harness(t: test.TestContext) {
   await session(SA, PA); await session(SB, PB); await session(SS, null);
 
   const manager = Object.create(SessionManager.prototype) as any;
-  Object.assign(manager, { pool, live: new Map(), shards: { awakeHandle: () => null } });
+  Object.assign(manager, { pool, live: new Map(), shards: { awakeHandle: () => null }, userNoticeListeners: [] });
   const auth = { handler() {}, api: { getSession: async ({ headers }: any) => { const u = TOKENS[String(headers.get("authorization") ?? "").replace("Bearer ", "")]; return u ? { user: { id: u }, session: { id: "s" } } : null; } } };
   const port = await freePort();
   const config = { port, host: "127.0.0.1", allowedOrigins: [], maxBodyBytes: 1_000_000, version: "test", logLevel: "error", databaseUrl: "postgres://x/y", encryptionKey: Buffer.alloc(32, 7) };

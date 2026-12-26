@@ -83,9 +83,11 @@ test("ask across projects types a provenance header, the body and a reply path",
   const { orchestrator, typed, records } = harness();
   const r = await orchestrator.ask("u1", A, B, "I am building the API; will send OpenAPI", 10, false);
   assert.equal(r.status, "sent");
-  assert.match(typed[0], /^\[Message from agent Acme API \(project Acme Wrapper, session 11111111-1111-1111-1111-111111111111, hop 1\)\] I am building the API/);
-  assert.match(typed[0], /floq ask 11111111-1111-1111-1111-111111111111/);
-  assert.ok(!typed[0].includes("\n"));
+  // The message is pasted: its text comes between two paste markers.
+  const text = typed.join("").replace(/\x1b\[20[01]~/g, "").trim();
+  assert.match(text, /^\[Message from agent Acme API \(project Acme Wrapper, session 11111111-1111-1111-1111-111111111111, hop 1\)\] I am building the API/);
+  assert.match(text, /floq ask 11111111-1111-1111-1111-111111111111/);
+  assert.ok(!text.includes("\n"));
   const cross = records[0][7] as { toProject: string };
   assert.equal(cross.toProject, "Globex Console");
 });

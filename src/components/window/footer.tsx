@@ -3,8 +3,12 @@ import { MemoryUsageButton } from "@/components/window/memory-usage";
 import { StorageSenseFooterButton } from "@/components/window/storage-sense-footer";
 import { RequestsChip } from "@/components/window/approval-requests";
 import { NetworkStatus } from "@/components/window/forwarded-ports";
+import { useRuntime } from "@/lib/runtime/store";
 
 export default function Footer() {
+    const { user } = useRuntime();
+    // Usage, memory and storage belong to a runtime: nothing to show before one is open.
+    if (!user) return null;
     return (
         <footer
             data-slot="app-footer"

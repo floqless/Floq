@@ -1,8 +1,9 @@
 //! Host-side runtime lifecycle abstraction and the Windows WSL2 implementation.
 //!
 //! WSL is addressed only by exact Floq distribution names persisted in the runtime's
-//! private directory. This module deliberately has no unregister operation: unregistering
-//! a WSL distribution deletes its virtual disk and requires a separate, explicit UI choice.
+//! private directory. Unregistering a distribution deletes its virtual disk, so it happens only for
+//! a system without user data (an interrupted import, or the old one after an update) and in `remove`,
+//! which the user confirms.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,6 +22,13 @@ use zeroize::Zeroizing;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(120);
+/// A cold boot, or PostgreSQL creating its cluster on the very first start.
+const SERVICE_TIMEOUT: Duration = Duration::from_secs(180);
+/// The loader returns when the runtime has migrated its database and answers.
+const LOADER_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const SYS_PREFIX: &str = "floq-sys-";
+/// Ends the identity of a distribution whose import has not finished. It was never started, so it holds no user data.
+const IMPORTING: &str = ":importing";
 const WSL_NAME_DATA: &str = "floq-data";
 const FLOQ_PORT: u16 = 8787;
 
@@ -56,6 +64,11 @@ pub struct DistributionRecord {
     /// unrelated distribution that later reuses our name.
     pub identity: String,
 }
+impl DistributionRecord {
+    fn complete(&self) -> bool {
+        !self.identity.ends_with(IMPORTING)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeToken {
@@ -74,7 +87,6 @@ pub struct HostStatus {
 /// Operations shared by WSL and deterministic test fakes.
 pub trait RuntimeHost: Send + Sync {
     fn probe(&self) -> Result<Probe, HostError>;
-    fn install(&self, data_archive: &Path, base_archive: &Path) -> Result<(), HostError>;
     fn start(&self) -> Result<HostStatus, HostError>;
     fn stop(&self) -> Result<(), HostError>;
     fn logs(&self, max_lines: usize) -> Result<String, HostError>;
@@ -112,8 +124,14 @@ impl std::fmt::Display for HostError {
             Self::IdentityMismatch(name) => {
                 write!(f, "Refusing to act on unverified WSL distribution {name}")
             }
-            Self::HashMismatch => write!(f, "The bundled runtime archive failed its SHA-256 check"),
-            Self::PortUnavailable => write!(f, "No local Floq port is available"),
+            Self::HashMismatch => write!(
+                f,
+                "The download was damaged. Try again to download it once more"
+            ),
+            Self::PortUnavailable => write!(
+                f,
+                "Another app uses the port Floq needs on this computer. Close it and try again"
+            ),
             Self::HealthTimeout => write!(f, "The Floq runtime did not become healthy in time"),
             Self::Runtime(detail) => f.write_str(detail),
         }
@@ -165,7 +183,7 @@ pub struct WslHost<E: WslExecutor> {
     holder: std::sync::Mutex<Vec<Box<dyn HolderProcess>>>,
 }
 
-impl<E: WslExecutor> WslHost<E> {
+impl<E: WslExecutor + 'static> WslHost<E> {
     pub fn new(
         executor: Arc<E>,
         root: PathBuf,
@@ -184,14 +202,28 @@ impl<E: WslExecutor> WslHost<E> {
         }
     }
 
-    fn sys_name(&self) -> String {
-        format!("floq-sys-{}", self.base_id)
+    /// The system this version of the app was built with.
+    fn new_sys_name(&self) -> String {
+        format!("{SYS_PREFIX}{}", self.base_id)
     }
-    fn sys_path(&self) -> PathBuf {
-        self.root.join(self.sys_name())
+    /// The system in use: the last one imported. An app update keeps it until the user updates the runtime.
+    fn current_sys(&self) -> Result<Option<String>, HostError> {
+        Ok(self
+            .owned_records()?
+            .into_iter()
+            .rev()
+            .find(|r| r.name.starts_with(SYS_PREFIX) && r.complete())
+            .map(|r| r.name))
     }
-    fn data_path(&self) -> PathBuf {
-        self.root.join(WSL_NAME_DATA)
+    fn sys_name(&self) -> Result<String, HostError> {
+        self.current_sys()?.ok_or_else(|| {
+            HostError::Runtime("Floq has not been set up in WSL on this computer".into())
+        })
+    }
+    pub fn update_available(&self) -> Result<bool, HostError> {
+        Ok(self
+            .current_sys()?
+            .is_some_and(|name| name != self.new_sys_name()))
     }
     fn call(&self, args: &[&str], operation: &'static str) -> Result<Output, HostError> {
         self.call_timeout(args, CALL_TIMEOUT, operation)
@@ -211,7 +243,7 @@ impl<E: WslExecutor> WslHost<E> {
                 Err(HostError::CommandFailed {
                     operation,
                     code: output.status.code(),
-                    detail: decode_wsl_output(&output.stderr),
+                    detail: failure_detail(&output),
                 })
             }
         })
@@ -224,14 +256,16 @@ impl<E: WslExecutor> WslHost<E> {
         operation: &'static str,
     ) -> Result<Output, HostError> {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let output = self.executor.call_with_stdin(&args, stdin, CALL_TIMEOUT)?;
+        let output = self
+            .executor
+            .call_with_stdin(&args, stdin, LOADER_TIMEOUT)?;
         if output.status.success() {
             Ok(output)
         } else {
             Err(HostError::CommandFailed {
                 operation,
                 code: output.status.code(),
-                detail: decode_wsl_output(&output.stderr),
+                detail: self.executor.redact(&failure_detail(&output)),
             })
         }
     }
@@ -250,7 +284,8 @@ impl<E: WslExecutor> WslHost<E> {
         };
         if expected.identity != record.identity
             || expected.install_path != record.install_path
-            || !is_floq_name(&record.name, &self.base_id)
+            || record.install_path != self.root.join(&record.name)
+            || !is_floq_name(&record.name)
         {
             return Err(HostError::IdentityMismatch(record.name.clone()));
         }
@@ -264,17 +299,161 @@ impl<E: WslExecutor> WslHost<E> {
         read_records(&self.root)
     }
 
-    fn save_record(&self, name: &str) -> Result<DistributionRecord, HostError> {
+    /// Adds the record as the newest one.
+    fn save_record(&self, name: &str, identity: String) -> Result<DistributionRecord, HostError> {
         let record = DistributionRecord {
             name: name.to_owned(),
             install_path: self.root.join(name),
-            identity: format!("{}:{}", name, self.base_sha256),
+            identity,
         };
         let mut records = self.owned_records()?;
         records.retain(|item| item.name != name);
         records.push(record.clone());
         write_records(&self.root, &records)?;
         Ok(record)
+    }
+
+    fn forget_record(&self, name: &str) -> Result<(), HostError> {
+        let mut records = self.owned_records()?;
+        records.retain(|item| item.name != name);
+        write_records(&self.root, &records)
+    }
+
+    fn running(&self) -> HashSet<String> {
+        // Fails when nothing runs on some WSL versions, so a failure means the same as an empty list.
+        self.call(
+            &["--list", "--running", "--quiet"],
+            "list running distributions",
+        )
+        .map(|output| parse_running_names(&decode_wsl_output(&output.stdout)))
+        .unwrap_or_default()
+    }
+
+    /// Deletes a distribution and its disk. The disk must be the one in Floq's own folder.
+    fn unregister(&self, record: &DistributionRecord) -> Result<(), HostError> {
+        self.verify_owned(record)?;
+        if !record.install_path.join("ext4.vhdx").is_file() {
+            return Err(HostError::IdentityMismatch(record.name.clone()));
+        }
+        self.call_timeout(
+            &["--unregister", &record.name],
+            SERVICE_TIMEOUT,
+            "remove distribution",
+        )?;
+        self.forget_record(&record.name)?;
+        let _ = fs::remove_dir(&record.install_path);
+        Ok(())
+    }
+
+    fn needs_import(&self, name: &str) -> Result<bool, HostError> {
+        let complete = self
+            .owned_records()?
+            .iter()
+            .any(|r| r.name == name && r.complete());
+        Ok(!complete || !self.list()?.contains(name))
+    }
+
+    /// Which archives `install` needs: (data, system).
+    pub fn missing_archives(&self) -> Result<(bool, bool), HostError> {
+        Ok((
+            self.needs_import(WSL_NAME_DATA)?,
+            self.needs_import(&self.new_sys_name())?,
+        ))
+    }
+
+    fn import(&self, name: &str, archive: &Path, sha256: &str) -> Result<(), HostError> {
+        if !self.needs_import(name)? {
+            return Ok(());
+        }
+        let record = self.owned_records()?.into_iter().find(|r| r.name == name);
+        if self.list()?.contains(name) {
+            // Listed but not finished: only our own interrupted import may be replaced.
+            let Some(record) = record else {
+                return Err(HostError::IdentityMismatch(name.to_owned()));
+            };
+            self.unregister(&record)?;
+        } else if record.is_some_and(|r| !r.complete()) {
+            let _ = fs::remove_file(self.root.join(name).join("ext4.vhdx"));
+        }
+        if !sha256_file(archive)?.eq_ignore_ascii_case(sha256) {
+            return Err(HostError::HashMismatch);
+        }
+        self.save_record(name, format!("{name}:{sha256}{IMPORTING}"))?;
+        let archive = archive.to_string_lossy().into_owned();
+        let path = self.root.join(name).to_string_lossy().into_owned();
+        self.call_timeout(
+            &["--import", name, &path, &archive, "--version", "2"],
+            Duration::from_secs(45 * 60),
+            "import",
+        )?;
+        self.save_record(name, format!("{name}:{sha256}"))?;
+        Ok(())
+    }
+
+    /// Imports what is missing. The data distribution is kept when it exists, so an update keeps every project.
+    pub fn install(&self, data_archive: &Path, base_archive: &Path) -> Result<(), HostError> {
+        fs::create_dir_all(&self.root)?;
+        self.import(WSL_NAME_DATA, data_archive, &self.data_sha256)?;
+        self.import(&self.new_sys_name(), base_archive, &self.base_sha256)
+    }
+
+    /// Deletes systems an update replaced. They hold no user data.
+    pub fn remove_old_systems(&self) -> Result<(), HostError> {
+        let current = self.sys_name()?;
+        let listed = self.list()?;
+        for record in self.owned_records()? {
+            if !record.name.starts_with(SYS_PREFIX) || record.name == current {
+                continue;
+            }
+            if listed.contains(&record.name) {
+                self.unregister(&record)?;
+            } else {
+                self.forget_record(&record.name)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes Floq from WSL. Without `delete_data` the data distribution stays for a later setup.
+    pub fn remove(&self, delete_data: bool) -> Result<(), HostError> {
+        self.stop()?;
+        let listed = self.list()?;
+        for record in self.owned_records()? {
+            if record.name == WSL_NAME_DATA && !delete_data {
+                continue;
+            }
+            if listed.contains(&record.name) {
+                self.unregister(&record)?;
+            } else {
+                self.forget_record(&record.name)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs one command as root inside a distribution.
+    fn inside(
+        &self,
+        distro: &str,
+        command: &[&str],
+        operation: &'static str,
+    ) -> Result<Output, HostError> {
+        let mut args = vec!["--distribution", distro, "--user", "root", "--exec"];
+        args.extend_from_slice(command);
+        self.call_timeout(&args, SERVICE_TIMEOUT, operation)
+    }
+
+    fn stop_distribution(&self, record: &DistributionRecord) -> Result<(), HostError> {
+        self.verify_owned(record)?;
+        if record.name.starts_with(SYS_PREFIX) {
+            self.inside(
+                &record.name,
+                &["systemctl", "stop", "floq-runtime.service"],
+                "stop runtime",
+            )?;
+        }
+        self.call(&["--terminate", &record.name], "terminate distribution")?;
+        Ok(())
     }
 
     pub fn verified_health(&self) -> Result<Option<u16>, HostError> {
@@ -288,6 +467,14 @@ impl<E: WslExecutor> WslHost<E> {
         }
     }
 
+    pub fn port(&self) -> Result<Option<u16>, HostError> {
+        read_port(&self.root)
+    }
+
+    pub fn installed(&self) -> Result<bool, HostError> {
+        Ok(self.current_sys()?.is_some())
+    }
+
     pub fn vault_proof(&self, session_id: &str) -> Result<(String, String), HostError> {
         let port = read_port(&self.root)?
             .ok_or_else(|| HostError::Runtime("local runtime is not ready".into()))?;
@@ -296,12 +483,14 @@ impl<E: WslExecutor> WslHost<E> {
 
     fn choose_port(&self) -> Result<u16, HostError> {
         if let Some(port) = read_port(&self.root)? {
-            return TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
-                .map(|listener| {
-                    drop(listener);
-                    port
-                })
-                .map_err(|_| HostError::PortUnavailable);
+            // Windows may hold the port for a moment after the runtime in WSL stopped.
+            for _ in 0..20 {
+                if TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).is_ok() {
+                    return Ok(port);
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+            return Err(HostError::PortUnavailable);
         }
         for port in FLOQ_PORT..FLOQ_PORT + 128 {
             if let Ok(listener) = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))) {
@@ -364,29 +553,26 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
                 distributions: vec![],
             });
         }
-        let free = self.executor.free_bytes(&self.root)?;
-        if free < self.minimum_free_bytes {
-            return Ok(Probe {
-                state: RuntimeState::LowDisk { free_bytes: free },
-                wsl_version: Some(version_string),
-                distributions: vec![],
-            });
-        }
         let names = self.list()?;
-        let records = self.owned_records()?;
-        let distributions: Vec<_> = records
+        let distributions: Vec<_> = self
+            .owned_records()?
             .into_iter()
-            .filter(|r| names.contains(&r.name))
+            .filter(|r| r.complete() && names.contains(&r.name))
             .collect();
-        if !distributions.iter().any(|r| r.name == WSL_NAME_DATA)
-            || !distributions.iter().any(|r| r.name == self.sys_name())
-        {
+        let sys = self.current_sys()?;
+        let imported = |name: &str| distributions.iter().any(|r| r.name == name);
+        let Some(sys) = sys.filter(|sys| imported(sys) && imported(WSL_NAME_DATA)) else {
+            let free = self.executor.free_bytes(&self.root)?;
             return Ok(Probe {
-                state: RuntimeState::NotImported,
+                state: if free < self.minimum_free_bytes {
+                    RuntimeState::LowDisk { free_bytes: free }
+                } else {
+                    RuntimeState::NotImported
+                },
                 wsl_version: Some(version_string),
                 distributions,
             });
-        }
+        };
         if !self.executor.localhost_forwarding_enabled()? {
             return Ok(Probe {
                 state: RuntimeState::LocalhostForwardingDisabled,
@@ -394,15 +580,8 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
                 distributions,
             });
         }
-        let running = parse_running_names(&decode_wsl_output(
-            &self
-                .call(
-                    &["--list", "--running", "--quiet"],
-                    "list running distributions",
-                )?
-                .stdout,
-        ));
-        let state = if running.contains(WSL_NAME_DATA) && running.contains(&self.sys_name()) {
+        let running = self.running();
+        let state = if running.contains(WSL_NAME_DATA) && running.contains(&sys) {
             RuntimeState::Ready
         } else {
             RuntimeState::Stopped
@@ -414,104 +593,69 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
         })
     }
 
-    fn install(&self, data_archive: &Path, base_archive: &Path) -> Result<(), HostError> {
-        if !sha256_file(data_archive)?.eq_ignore_ascii_case(&self.data_sha256)
-            || !sha256_file(base_archive)?.eq_ignore_ascii_case(&self.base_sha256)
-        {
-            return Err(HostError::HashMismatch);
-        }
-        fs::create_dir_all(&self.root)?;
-        let existing = self.list()?;
-        let sys_name = self.sys_name();
-        if existing.contains(WSL_NAME_DATA) || existing.contains(&sys_name) {
-            return Err(HostError::IdentityMismatch(
-                "name already registered".into(),
-            ));
-        }
-        let data_archive = data_archive.to_string_lossy().into_owned();
-        let data_path = self.data_path().to_string_lossy().into_owned();
-        self.call(
-            &[
-                "--import",
-                WSL_NAME_DATA,
-                &data_path,
-                &data_archive,
-                "--version",
-                "2",
-            ],
-            "import data distribution",
-        )?;
-        self.save_record(WSL_NAME_DATA)?;
-        let archive = base_archive.to_string_lossy().into_owned();
-        let path = self.sys_path().to_string_lossy().into_owned();
-        self.call_timeout(
-            &["--import", &sys_name, &path, &archive, "--version", "2"],
-            Duration::from_secs(45 * 60),
-            "import system distribution",
-        )?;
-        self.save_record(&sys_name)?;
-        Ok(())
-    }
-
     fn start(&self) -> Result<HostStatus, HostError> {
         let probe = self.probe()?;
-        if probe.state == RuntimeState::WslNotInstalled || probe.state == RuntimeState::NotImported
-        {
-            return Err(HostError::Runtime(
-                "WSL runtime has not been installed".into(),
-            ));
+        match &probe.state {
+            RuntimeState::Ready | RuntimeState::Stopped => {}
+            RuntimeState::LocalhostForwardingDisabled => {
+                return Err(HostError::Runtime(
+                    "Your .wslconfig file turns off localhostForwarding, which Floq needs. Remove that line, run wsl --shutdown and try again".into(),
+                ));
+            }
+            _ => {
+                return Err(HostError::Runtime(
+                    "Floq has not been set up in WSL on this computer".into(),
+                ));
+            }
         }
+        let sys = self.sys_name()?;
+        if let Some(port) = self.verified_health()? {
+            self.executor.start_disk_monitor(&self.root, &sys)?;
+            return Ok(HostStatus {
+                probe,
+                port,
+                healthy: true,
+            });
+        }
+        let running = self.running();
         for record in &probe.distributions {
             self.verify_owned(record)?;
+            // Two systems must never work on the same data.
+            if record.name.starts_with(SYS_PREFIX)
+                && record.name != sys
+                && running.contains(&record.name)
+            {
+                self.stop_distribution(record)?;
+            }
+        }
+        if running.contains(&sys) {
+            self.inside(
+                &sys,
+                &["systemctl", "stop", "floq-runtime.service"],
+                "stop runtime",
+            )?;
         }
         let port = self.choose_port()?;
-        for distro in [WSL_NAME_DATA.to_owned(), self.sys_name()] {
-            let record = probe
-                .distributions
-                .iter()
-                .find(|r| r.name == distro)
-                .ok_or_else(|| HostError::IdentityMismatch(distro.clone()))?;
-            self.verify_owned(record)?;
-            let holder = self.executor.spawn_holder(&distro)?;
+        for distro in [WSL_NAME_DATA, sys.as_str()] {
+            let holder = self.executor.spawn_holder(distro)?;
             self.holder
                 .lock()
                 .map_err(|_| HostError::Runtime("holder state is unavailable".into()))?
                 .push(holder);
         }
-        let sys = self.sys_name();
-        self.call(
-            &[
-                "--distribution",
-                &sys,
-                "--user",
-                "root",
-                "--exec",
-                "systemctl",
-                "stop",
-                "floq-runtime.service",
-            ],
+        self.inside(
+            &sys,
+            &["systemctl", "stop", "floq-runtime.service"],
             "stop runtime before repairing data mount",
         )?;
-        self.call(
-            &[
-                "--distribution",
-                &sys,
-                "--user",
-                "root",
-                "--exec",
-                "systemctl",
-                "restart",
-                "floq-data.service",
-            ],
+        self.inside(
+            &sys,
+            &["systemctl", "restart", "floq-data.service"],
             "refresh data mount",
         )?;
-        self.call(
+        self.inside(
+            &sys,
             &[
-                "--distribution",
-                &sys,
-                "--user",
-                "root",
-                "--exec",
                 "systemctl",
                 "start",
                 "floq-postgres.service",
@@ -520,17 +664,9 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
             "start storage services",
         )?;
         let host_free = self.executor.free_bytes(&self.root)?;
-        self.call(
-            &[
-                "--distribution",
-                &sys,
-                "--user",
-                "root",
-                "--exec",
-                "floq-storage",
-                "host-space",
-                &host_free.to_string(),
-            ],
+        self.inside(
+            &sys,
+            &["floq-storage", "host-space", &host_free.to_string()],
             "report host disk space",
         )?;
         let loader_input = self.executor.loader_input(port);
@@ -544,13 +680,12 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
                 "floq-secrets",
             ],
             &loader_input,
-            "send runtime secrets to loader",
+            "start runtime",
         )?;
         let until = Instant::now() + HEALTH_TIMEOUT;
         while Instant::now() < until {
             if self.executor.runtime_health(port)? {
-                self.executor
-                    .start_disk_monitor(&self.root, &self.sys_name())?;
+                self.executor.start_disk_monitor(&self.root, &sys)?;
                 return Ok(HostStatus {
                     probe: Probe {
                         state: RuntimeState::Ready,
@@ -567,28 +702,12 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
 
     fn stop(&self) -> Result<(), HostError> {
         self.executor.stop_disk_monitor();
-        let records = self.owned_records()?;
-        for name in [self.sys_name(), WSL_NAME_DATA.to_owned()] {
-            let Some(record) = records.iter().find(|record| record.name == name) else {
-                continue;
-            };
-            self.verify_owned(record)?;
-            if name == self.sys_name() {
-                self.call(
-                    &[
-                        "--distribution",
-                        &record.name,
-                        "--user",
-                        "root",
-                        "--exec",
-                        "systemctl",
-                        "stop",
-                        "floq-runtime.service",
-                    ],
-                    "stop runtime",
-                )?;
-            }
-            self.call(&["--terminate", &record.name], "terminate distribution")?;
+        let running = self.running();
+        let mut records = self.owned_records()?;
+        // Systems first: they use the data distribution. One that does not run would only be booted to be stopped.
+        records.sort_by_key(|record| record.name == WSL_NAME_DATA);
+        for record in records.iter().filter(|r| running.contains(&r.name)) {
+            self.stop_distribution(record)?;
         }
         let mut holders = self
             .holder
@@ -601,11 +720,16 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
     }
 
     fn logs(&self, max_lines: usize) -> Result<String, HostError> {
+        let sys = self.sys_name()?;
+        // Reading would boot a stopped system.
+        if !self.running().contains(&sys) {
+            return Ok(String::new());
+        }
         let record = self
             .owned_records()?
             .into_iter()
-            .find(|r| r.name == self.sys_name())
-            .ok_or_else(|| HostError::IdentityMismatch(self.sys_name()))?;
+            .find(|r| r.name == sys)
+            .ok_or(HostError::IdentityMismatch(sys))?;
         self.verify_owned(&record)?;
         let output = self.call(
             &[
@@ -664,8 +788,11 @@ fn classify_wsl_failure(detail: &str) -> RuntimeState {
         || lower.contains("not recognized")
     {
         RuntimeState::WslNotInstalled
-    } else {
+    } else if lower.contains("0x8") {
         RuntimeState::PolicyBlocked
+    } else {
+        // The message is translated, so without an error code the likeliest cause is the common one.
+        RuntimeState::WslNotInstalled
     }
 }
 
@@ -707,8 +834,11 @@ fn parse_running_names(text: &str) -> HashSet<String> {
         .map(str::to_owned)
         .collect()
 }
-fn is_floq_name(name: &str, base_id: &str) -> bool {
-    name == WSL_NAME_DATA || name == format!("floq-sys-{base_id}")
+fn is_floq_name(name: &str) -> bool {
+    name == WSL_NAME_DATA
+        || name
+            .strip_prefix(SYS_PREFIX)
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 fn decode_wsl_output(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xff, 0xfe])
@@ -730,6 +860,16 @@ fn decode_wsl_output(bytes: &[u8]) -> String {
     } else {
         String::from_utf8_lossy(bytes).into_owned()
     }
+}
+/// wsl.exe writes its own errors to standard output, programs inside write theirs to standard error.
+fn failure_detail(output: &Output) -> String {
+    let text = format!(
+        "{} {}",
+        decode_wsl_output(&output.stderr),
+        decode_wsl_output(&output.stdout)
+    );
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.chars().take(600).collect()
 }
 fn read_records(root: &Path) -> Result<Vec<DistributionRecord>, HostError> {
     let path = root.join("wsl-distributions.json");
@@ -790,12 +930,8 @@ fn run_bounded(
     timeout: Duration,
     operation: &'static str,
 ) -> Result<Output, HostError> {
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    wait_child(&mut child, timeout, operation)?;
-    child.wait_with_output().map_err(Into::into)
+    command.stdin(Stdio::null());
+    collect(command, None, timeout, operation)
 }
 fn run_bounded_with_input(
     command: &mut Command,
@@ -803,16 +939,44 @@ fn run_bounded_with_input(
     timeout: Duration,
     operation: &'static str,
 ) -> Result<Output, HostError> {
+    command.stdin(Stdio::piped());
+    collect(command, Some(stdin), timeout, operation)
+}
+fn collect(
+    command: &mut Command,
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+    operation: &'static str,
+) -> Result<Output, HostError> {
     let mut child = command
-        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    if let Some(mut pipe) = child.stdin.take() {
-        pipe.write_all(stdin)?;
+    // Read while it runs: a full pipe (long logs) would block the program until the timeout.
+    let stdout = read_in_background(child.stdout.take());
+    let stderr = read_in_background(child.stderr.take());
+    if let Some(input) = stdin
+        && let Some(mut pipe) = child.stdin.take()
+    {
+        pipe.write_all(input)?;
     }
-    wait_child(&mut child, timeout, operation)?;
-    child.wait_with_output().map_err(Into::into)
+    let status = wait_child(&mut child, timeout, operation)?;
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+fn read_in_background<R: io::Read + Send + 'static>(
+    pipe: Option<R>,
+) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    })
 }
 
 fn http_request(
@@ -1242,9 +1406,39 @@ pub fn run_disk_monitor_process(root: &Path, distro: &str) {
         wsl: wsl.clone(),
         secrets,
     };
+    // One monitor per computer: a later start of the app finds the one that is already here.
+    // After an update the previous one leaves within a minute.
+    let lock = || {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(root.join("monitor.lock"))
+            .ok()
+    };
+    let Some(_only) = (0..10).find_map(|attempt| {
+        if attempt > 0 {
+            thread::sleep(Duration::from_secs(10));
+        }
+        lock()
+    }) else {
+        return;
+    };
     let mut unused_checks = 0;
     loop {
         thread::sleep(Duration::from_secs(60));
+        // Asking a stopped distribution anything would boot it.
+        let listed = executor.call(
+            &["--list".into(), "--running".into(), "--quiet".into()],
+            CALL_TIMEOUT,
+        );
+        if !listed.is_ok_and(|output| {
+            parse_running_names(&decode_wsl_output(&output.stdout)).contains(distro)
+        }) {
+            return;
+        }
         let mut active = Command::new(&wsl);
         active
             .creation_flags(CREATE_NO_WINDOW)
@@ -1526,7 +1720,7 @@ mod tests {
 
     #[test]
     fn never_accepts_non_floq_distributions() {
-        assert!(!is_floq_name("Ubuntu", "abc"));
+        assert!(!is_floq_name("Ubuntu"));
     }
 
     #[test]

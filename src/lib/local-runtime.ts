@@ -4,6 +4,7 @@ import { normalizeBaseUrl } from "./runtime/client.ts";
 
 export const LOCAL_RUNTIME_URL = "http://127.0.0.1:8787";
 export const DOCKER_INSTALL_URL = "https://docs.docker.com/get-docker/";
+export const WSL_INSTALL_URL = "https://learn.microsoft.com/windows/wsl/install";
 export const LOCAL_RUNTIME_PROGRESS_EVENT = "local-runtime-progress";
 const SETUP_EMAIL_STORAGE_KEY = "floq.localRuntimeSetupEmail";
 const LAST_URL_STORAGE_KEY = "floq.lastUrl";
@@ -11,6 +12,19 @@ const OWNER_STORAGE_KEY = "floq.localRuntimeOwner";
 /** The account Floq creates for a runtime on this computer (owner.rs). Internal: never shown to the user. */
 const OWNER_EMAIL = "owner@floq.invalid";
 export const MAX_OWNER_NAME = 80;
+
+/** Where the runtime on this computer lives. */
+export type LocalBackend = "wsl" | "docker";
+
+/** What setup can offer on this computer (docker.rs). Sent while nothing runs. */
+export interface SetupOptions {
+  /** "ready", or why WSL cannot be used. "unsupported": not on this system, or not in this build. */
+  wsl: { state: string; version: string | null; freeBytes: number | null };
+  /** "stopped": installed, but its engine does not answer. */
+  docker: { state: "ready" | "stopped" | "missing"; name: string | null; canOpen: boolean };
+  /** Floq was set up in Docker before, so its projects are there. */
+  dockerData: boolean;
+}
 
 export interface LocalRuntimeStatus {
   engine: string | null;
@@ -20,9 +34,10 @@ export interface LocalRuntimeStatus {
   healthy: boolean;
   url: string;
   updateAvailable: boolean;
+  options?: SetupOptions;
 }
 
-export type LocalRuntimePhase = "missing_docker" | "needs_install" | "stopped" | "starting" | "healthy";
+export type LocalRuntimePhase = "docker_closed" | "needs_install" | "stopped" | "starting" | "healthy";
 
 export type LocalRuntimeInvoker = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 export type LocalRuntimeProgressListener = (event: string, handler: (event: { payload: string }) => void) => Promise<UnlistenFn>;
@@ -103,6 +118,15 @@ export function isLoopbackHost(hostname: string): boolean {
   return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]" || lower === "::1";
 }
 
+/** A runtime in WSL takes the next free port when 8787 is in use, so the port says nothing. */
+export function isLoopbackUrl(raw: string): boolean {
+  try {
+    return isLoopbackHost(new URL(normalizeBaseUrl(raw)).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeLocalRuntimeUrl(raw: string | null | undefined): string {
   const trimmed = raw?.trim();
   return normalizeBaseUrl(trimmed || LOCAL_RUNTIME_URL);
@@ -144,8 +168,27 @@ export function clearLastUrlIfLocal(expectedUrl: string = LOCAL_RUNTIME_URL): vo
   }
 }
 
+/** Floq lives in Docker here and Docker is closed: opening it is all that is missing. */
+export function dockerIsClosed(status: LocalRuntimeStatus): boolean {
+  const { options } = status;
+  return !status.running && status.engine !== "WSL" && options?.dockerData === true && options.docker.state === "stopped";
+}
+
+export function wslProblem(wsl: SetupOptions["wsl"]): string | null {
+  switch (wsl.state) {
+    case "ready": return null;
+    case "wslNotInstalled": return "WSL is not installed on this PC.";
+    case "restartPending": return "Restart Windows to finish installing WSL.";
+    case "wslTooOld": return "WSL is out of date. Run wsl --update in a terminal.";
+    case "virtualizationUnavailable": return "Virtualization is turned off in this PC's BIOS or UEFI settings.";
+    case "lowDisk": return `Needs 15 GB of free disk space${wsl.freeBytes === null ? "" : `; this PC has ${Math.floor(wsl.freeBytes / 1024 ** 3)} GB`}.`;
+    case "localhostForwardingDisabled": return "Your .wslconfig file turns off localhostForwarding, which Floq needs.";
+    default: return "Windows did not let Floq use WSL.";
+  }
+}
+
 export function deriveLocalRuntimePhase(status: LocalRuntimeStatus): LocalRuntimePhase {
-  if (!status.engine) return "missing_docker";
+  if (dockerIsClosed(status)) return "docker_closed";
   if (!status.installed) return "needs_install";
   if (!status.running) return "stopped";
   if (!status.healthy) return "starting";
@@ -154,7 +197,8 @@ export function deriveLocalRuntimePhase(status: LocalRuntimeStatus): LocalRuntim
 
 export function formatLocalRuntimeStatus(status: LocalRuntimeStatus | null): string {
   if (!status) return "Checking local runtime…";
-  if (!status.engine) return "Docker not found";
+  if (dockerIsClosed(status)) return "Docker is closed";
+  if (!status.engine) return "Not set up";
   const engineLabel = status.version ? `${status.engine} ${status.version}` : status.engine;
   if (!status.installed) return `${engineLabel} · Not installed`;
   if (!status.running) return `${engineLabel} · Stopped`;
@@ -168,7 +212,14 @@ export function appendProgressLines(existing: string[], chunk: string, maxLines 
     .map((line) => line.trimEnd())
     .filter((line) => line.length > 0);
   if (incoming.length === 0) return existing;
-  const combined = [...existing, ...incoming];
+  // "Downloading: 12% (…)" replaces "Downloading: 11% (…)".
+  const step = (line: string) => /^(.+?): \d+%/.exec(line)?.[1];
+  const combined = [...existing];
+  for (const line of incoming) {
+    const last = combined[combined.length - 1];
+    if (last !== undefined && step(line) !== undefined && step(line) === step(last)) combined.pop();
+    combined.push(line);
+  }
   return combined.length > maxLines ? combined.slice(combined.length - maxLines) : combined;
 }
 
@@ -177,8 +228,23 @@ export async function getLocalRuntimeStatus(invoker: LocalRuntimeInvoker = defau
 }
 
 /** `name` is optional: empty lets Floq pick one. */
-export async function pullLocalRuntime(name: string, memory: MemoryStore, invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
-  await invoker<void>("local_runtime_pull", { name: name.trim() || null, memory });
+export async function pullLocalRuntime(name: string, memory: MemoryStore, backend: LocalBackend, invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
+  await invoker<void>("local_runtime_pull", { name: name.trim() || null, memory, backend });
+}
+
+/** Starts a runtime in WSL that stopped by itself. Does nothing for Docker, or after the user stopped it. */
+export async function wakeLocalRuntime(invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
+  await invoker<void>("local_runtime_wake");
+}
+
+export async function openDocker(invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
+  await invoker<void>("local_docker_open");
+}
+
+/** The percentage in the newest progress line, if it has one. */
+export function progressPercent(lines: string[]): number | null {
+  const found = /: (\d+)%/.exec(lines[lines.length - 1] ?? "");
+  return found ? Number(found[1]) : null;
 }
 
 export interface LocalRuntimeSession {

@@ -14,6 +14,9 @@ KillMode=mixed
 KillSignal=SIGINT
 TimeoutSec=120
 Restart=on-failure
+# Agents go first when memory runs out, never the database.
+OOMPolicy=continue
+OOMScoreAdjust=-800
 
 [Install]
 WantedBy=multi-user.target

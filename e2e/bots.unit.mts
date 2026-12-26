@@ -84,3 +84,18 @@ test("partners are the helpers a bot started and the agent that started it, each
   const all = [own, s("boss", null, "running", 1), s("h1", "b", "exited", 2, { parentSessionId: "own" }), s("h2", "b", "running", 3, { parentSessionId: "own" }), s("stranger", null, "running", 9), s("child", "a", "running", 9, { parentSessionId: "boss" })];
   assert.deepEqual(partners([own], all).map((x) => x.id), ["h2", "boss"]);
 });
+
+test("a chat that ends its work while the user is elsewhere stays marked until it is opened", async () => {
+  const { NO_FINISHES, trackFinishes } = await import("../src/lib/bots.ts");
+  const chat = (id: string, activity: string, more: object = {}) => ({ id, botId: "b", state: "running", activity, ...more }) as never;
+  const working = trackFinishes(NO_FINISHES, [chat("a", "working"), chat("b", "idle")], null);
+  assert.deepEqual([...working.finished], []);
+  const done = trackFinishes(working, [chat("a", "idle"), chat("b", "idle")], null);
+  assert.deepEqual([...done.finished], ["a"], "a chat that never worked is not news");
+  assert.equal(trackFinishes(done, [chat("a", "idle"), chat("b", "idle")], null), done, "nothing changed, nothing to draw");
+  assert.deepEqual([...trackFinishes(done, [chat("a", "idle")], "a").finished], [], "opened");
+  assert.deepEqual([...trackFinishes(working, [chat("a", "idle")], "a").finished], [], "the user saw it finish");
+  assert.deepEqual([...trackFinishes(done, [chat("a", "working")], null).finished], [], "at work again");
+  assert.deepEqual([...trackFinishes(working, [chat("a", "idle", { state: "exited", exitCode: 1 })], null).finished], [], "a failure is not a finish");
+  assert.deepEqual([...trackFinishes(done, [], null).finished], [], "removed");
+});

@@ -8,7 +8,7 @@ function make(lockMs = 20) {
   const slept: string[] = [];
   const stopped: string[] = [];
   const shards = { sleep: async (id: string) => { stopped.push("order:" + (stopped.length)); slept.push(id); }, driver: { name: "local" } };
-  const m = new SessionManager({ shardLockDelayMs: lockMs, models: { codex: [] } } as never, {} as never, shards as never, {} as never);
+  const m = new SessionManager({ shardLockDelayMs: lockMs, models: { codex: [] } } as never, { query: async () => ({ rows: [] }) } as never, shards as never, {} as never);
   const browser: { stop(u: string, r?: string): Promise<void>; onActivity?: (u: string, r: boolean) => void } = { stop: async (u, r) => { stopped.push(`stop:${u}:${r}`); } };
   m.attachBrowser(browser);
   return { m, browser, slept, stopped };
@@ -51,6 +51,23 @@ test("remove does not end browser sessions when provider switch refuses as busy"
   manager.row = async () => ({ provider: "claude" });
   await assert.rejects(manager.remove("agent", "user"), (error: unknown) => (error as { code?: string }).code === "session_busy");
   assert.equal(ended, 0);
+});
+
+test("a dismissed agent's conversation id is read before its process ends", async () => {
+  const order: string[] = [];
+  const manager = Object.create(SessionManager.prototype) as SessionManager & Record<string, unknown>;
+  Object.defineProperty(manager, "memory", { value: { release: () => undefined } });
+  Object.assign(manager, {
+    discardInput: () => undefined, scheduleLock: () => undefined, secretDir: () => "/nowhere",
+    shards: { awakeHandle: () => ({ mountPath: "/nowhere" }) },
+    vault: { revokeSession: () => { order.push("revoked"); } },
+    cliProbes: new Map([["agent", {}]]), intentionalSleep: new Set(),
+    live: new Map([["agent", { dispose: () => { order.push("ended"); } }]]),
+    pool: { query: async () => { order.push("archived"); return { rows: [] }; } },
+    captureCodexId: async (_id: string, _handle: unknown, final: boolean) => { order.push("captured:" + final); return true; },
+  });
+  await (manager as unknown as { removeOwned(id: string, user: string, row: object): Promise<void> }).removeOwned("agent", "user", { provider: "opencode", provider_session_id: null });
+  assert.deepEqual(order, ["revoked", "captured:true", "revoked", "ended", "archived"]);
 });
 
 test("late exit from a replaced PTY does not close the new launch's browser sessions", async (t) => {

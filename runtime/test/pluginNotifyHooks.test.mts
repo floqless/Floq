@@ -194,7 +194,7 @@ test("cleanPluginNote: text is cleaned, a bad avatar is dropped, actions and tar
   assert.ok(!/[\u0000\n]/.test(ok.plugin.subtitle!));
   assert.deepEqual(ok.priv, { route: "/notify/action", data: { session: "work", chatId: "1@c.us" } });
   assert.equal(cleanPluginNote({ plugin, note: note({ avatar: "data:image/svg+xml;base64,AAAA" }) }).plugin.avatar, null);
-  assert.equal(cleanPluginNote({ plugin, note: note({ avatar: "data:image/png;base64," + "A".repeat(60_000) }) }).plugin.avatar, null);
+  assert.equal(cleanPluginNote({ plugin, note: note({ avatar: "data:image/png;base64," + "A".repeat(300_000) }) }).plugin.avatar, null);
   const bad = (over: Record<string, unknown>) => assert.throws(() => cleanPluginNote({ plugin, note: note(over) }), (e: any) => e.status === 400);
   bad({ actionRoute: undefined });
   bad({ actionRoute: "/a/../b" });

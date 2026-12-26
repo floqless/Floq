@@ -294,7 +294,7 @@ jobs:
       # Needed by the SignPath action to read job details when the repo is private and the SignPath GitHub App is absent.
       actions: read
     env:
-      # Read at compile time (src-tauri/src/local_runtime/commands.rs). Empty when the image job did not succeed.
+      # Read at compile time (src-tauri/src/local_runtime/wsl.rs). Empty when the image job did not succeed.
       FLOQ_WSL_BASE_ID: ${{ needs.runtime-image.result == 'success' && needs.runtime-image.outputs.base-id || '' }}
       FLOQ_WSL_BASE_SHA256: ${{ needs.runtime-image.result == 'success' && needs.runtime-image.outputs.base-sha256 || '' }}
       FLOQ_WSL_DATA_SHA256: ${{ needs.runtime-image.result == 'success' && needs.runtime-image.outputs.data-sha256 || '' }}

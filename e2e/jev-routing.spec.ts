@@ -63,26 +63,32 @@ for (const theme of ["light", "dark"] as const) {
     const advisedText = "Auto → claude-sonnet-4-5 · strong · effort high (jev-router 0.87)";
     const timeoutText = "Auto → sonnet (role default; jev-router timeout)";
 
-    await expect(advisedNode.getByTestId("model-decision")).toContainText(advisedText);
+    // The badge shows only the pick; the reason is in its tooltip and accessible name.
+    const advisedBadge = "Auto → claude-sonnet-4-5";
+    const timeoutBadge = "Auto → sonnet";
+
+    await expect(advisedNode.getByTestId("model-decision")).toHaveText(advisedBadge);
     await expect(advisedNode.getByTestId("model-decision")).toHaveAttribute("title", advisedText);
     await expect(advisedNode.getByTestId("role-chip")).toHaveAttribute("title", `Implementer · ${advisedText}`);
 
-    await expect(timeoutNode.getByTestId("model-decision")).toContainText(timeoutText);
+    await expect(timeoutNode.getByTestId("model-decision")).toHaveText(timeoutBadge);
     await expect(timeoutNode.getByTestId("model-decision")).toHaveAttribute("title", timeoutText);
     await expect(timeoutNode.getByTestId("role-chip")).toHaveAttribute("title", `Implementer · ${timeoutText}`);
 
     // TerminalDialog shows the decision in its toolbar
     await page.getByRole("button", { name: "Open advised dialog" }).click();
-    await expect(page.getByRole("dialog").getByTestId("model-decision")).toContainText(advisedText);
+    await expect(page.getByRole("dialog").getByTestId("model-decision")).toHaveText(advisedBadge);
     await expect(page.getByRole("dialog").getByTestId("model-decision")).toHaveAttribute("title", advisedText);
     await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
 
     await page.getByRole("button", { name: "Open timeout dialog" }).click();
-    await expect(page.getByRole("dialog").getByTestId("model-decision")).toContainText(timeoutText);
+    await expect(page.getByRole("dialog").getByTestId("model-decision")).toHaveText(timeoutBadge);
+    await expect(page.getByRole("dialog").getByTestId("model-decision")).toHaveAttribute("title", timeoutText);
 
     // SessionTerminal titlebar slot shows the decision when full-view titlebarActions is active
     await page.goto(`/e2e/harness/jev-routing.html?view=terminal&theme=${theme}&mode=advised`);
-    await expect(page.getByTestId("titlebar").getByTestId("model-decision")).toContainText(advisedText);
+    await expect(page.getByTestId("titlebar").getByTestId("model-decision")).toHaveText(advisedBadge);
+    await expect(page.getByTestId("titlebar").getByTestId("model-decision")).toHaveAttribute("title", advisedText);
   });
 
   test(`Settings > Model routing says what leaves the computer, saves changes and never shows a key (${theme})`, async ({ page }) => {

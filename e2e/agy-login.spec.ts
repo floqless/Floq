@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 
 const calls = (page: import('@playwright/test').Page) => page.evaluate(() => (window as unknown as { __calls: Array<{ name: string; args: unknown }> }).__calls);
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/auth?client_id=x&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&code_challenge_method=S256';
+// Settings > Providers shows one provider at a time, each behind its tab.
+const openTab = (page: import('@playwright/test').Page, name: 'Codex' | 'OpenCode' | 'Antigravity') => page.getByRole('tab', { name }).click();
 
 test('Antigravity Google sign-in: URL, paste code, connected, disconnect', async ({ page }) => {
   await page.routeWebSocket('ws://agy.test/stream', (ws) => {
@@ -10,8 +12,9 @@ test('Antigravity Google sign-in: URL, paste code, connected, disconnect', async
   });
   await page.goto('/e2e/harness/agy-login.html');
   await expect(page.getByTestId('usable')).toHaveText('');
+  await openTab(page, 'Antigravity');
   await expect(page.getByText('Google account (Gemini subscription)')).toBeVisible();
-  await page.getByRole('button', { name: 'Sign in with Google' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Connect Antigravity')).toBeVisible();
   await expect(dialog.getByText(/copy the code shown on antigravity\.google/)).toBeVisible();
@@ -22,8 +25,9 @@ test('Antigravity Google sign-in: URL, paste code, connected, disconnect', async
   await expect(dialog).toBeHidden({ timeout: 10_000 });
   await expect(page.getByTestId('usable')).toHaveText('antigravity');
   await page.getByRole('button', { name: 'Disconnect' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click();
   await expect.poll(async () => (await calls(page)).some((c) => c.name === 'logout' && c.args === 'antigravity')).toBe(true);
-  await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in with Google' }).first()).toBeVisible();
 });
 
 test('Antigravity login failure text is shown', async ({ page }) => {
@@ -32,13 +36,15 @@ test('Antigravity login failure text is shown', async ({ page }) => {
     ws.send(JSON.stringify({ type: 'output', seq: 1, ts: 1, data: 'couldn\'t log in: token exchange failed: invalid_grant\r\n' }));
   });
   await page.goto('/e2e/harness/agy-login.html');
-  await page.getByRole('button', { name: 'Sign in with Google' }).click();
+  await openTab(page, 'Antigravity');
+  await page.getByRole('button', { name: 'Sign in with Google' }).first().click();
   await expect(page.getByRole('dialog').getByText(/couldn.t log in: token exchange failed/).first()).toBeVisible();
 });
 
 test('already signed in shows Connected and makes Antigravity usable without an API key', async ({ page }) => {
   await page.goto('/e2e/harness/agy-login.html?connected=1');
   await expect(page.getByTestId('usable')).toHaveText('antigravity');
+  await openTab(page, 'Antigravity');
   await expect(page.getByRole('button', { name: 'Disconnect' })).toBeVisible();
 });
 
@@ -47,7 +53,8 @@ test('Codex sign-in enables a mounted provider consumer and agent creation after
     ws.send(JSON.stringify({ type: 'output', seq: 1, ts: 1, data: 'https://auth.openai.com/codex/device\r\nEnter this one-time code: ABCD-EFGH\r\n' }));
   });
   await page.goto('/e2e/harness/agy-login.html?legacy');
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(1).click();
+  await openTab(page, 'Codex');
+  await page.getByRole('button', { name: 'Connect', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Connect Codex')).toBeVisible();
   await page.evaluate(() => {
@@ -69,8 +76,9 @@ test('Codex sign-in enables a mounted provider consumer and agent creation after
 test('adding a Codex account waits for that login attempt despite a connected primary', async ({ page }) => {
   await page.routeWebSocket('ws://agy.test/stream', () => {});
   await page.goto('/e2e/harness/agy-login.html?codex=1');
-  await expect(page.getByText('Primary account')).toBeVisible();
-  await page.getByRole('button', { name: 'Add Codex account' }).click();
+  await openTab(page, 'Codex');
+  await expect(page.getByText('Primary account').first()).toBeVisible();
+  await page.getByRole('region', { name: /^Codex accounts/ }).getByRole('button', { name: 'Add account' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Add Codex account')).toBeVisible();
   await expect.poll(async () => (await calls(page)).filter((call) => call.name === 'codexLoginStatus').length).toBeGreaterThan(1);
@@ -83,10 +91,13 @@ test('adding a Codex account waits for that login attempt despite a connected pr
 
 test('provider settings distinguish model configuration from installed CLIs and Google sign-in', async ({ page }) => {
   await page.goto('/e2e/harness/agy-login.html?opencode=missing&agyKey');
+  await openTab(page, 'OpenCode');
   await expect(page.getByText('API key required')).toBeVisible();
+  await openTab(page, 'Antigravity');
   await expect(page.getByText('Ready with API key')).toBeVisible();
   await expect(page.getByTestId('usable')).toHaveText('antigravity');
   await page.goto('/e2e/harness/agy-login.html?opencode=unknown');
+  await openTab(page, 'OpenCode');
   await expect(page.getByText('Model credentials managed by OpenCode')).toBeVisible();
   await expect(page.getByTestId('usable')).toHaveText('opencode');
 });

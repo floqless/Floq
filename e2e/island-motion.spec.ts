@@ -24,7 +24,8 @@ test.describe('island hover motion (rAF frame sampling)', () => {
     expect(dips(frames), 'height must be monotonic non-decreasing').toHaveLength(0);
     expect(Math.abs(frames.at(-1)!.h - final)).toBeLessThan(0.5);
     expect(bothAbove(frames), 'pill and content both > 0.6').toHaveLength(0);
-    expect(maxFrameStep(frames)).toBeLessThan((final - 40) * 0.5);
+    // The box jumps to its open size by design; the capsule the user sees must still grow over several frames.
+    expect(maxFrameStep(frames, 'seen')).toBeLessThan((final - 40) * 0.5);
     expect(frames.at(-1)!.hc).toBeCloseTo(1, 1); expect(frames.at(-1)!.hp).toBeCloseTo(0, 1);
     await page.screenshot({ path: `${SHOTS}/a-expanded.png` });
   });

@@ -30,8 +30,8 @@ pub(super) fn display_name(raw: Option<&str>) -> Result<String, String> {
 
 #[derive(Serialize)]
 pub struct LocalRuntimeSession {
-    token: String,
-    user: Value,
+    pub(super) token: String,
+    pub(super) user: Value,
 }
 
 fn post(path: &str, body: &Value, bearer: Option<&str>) -> Result<(u16, Value), String> {
@@ -63,7 +63,7 @@ fn sign_in(password: &str) -> Result<(u16, Value), String> {
     )
 }
 
-fn open_session(dir: &Path) -> Result<Option<LocalRuntimeSession>, String> {
+pub(super) fn open_session(dir: &Path) -> Result<Option<LocalRuntimeSession>, String> {
     let Some(password) = docker::env_value(dir, PASSWORD_KEY) else {
         return Ok(None);
     };
@@ -93,7 +93,7 @@ pub async fn local_runtime_session(
     app: AppHandle,
 ) -> Result<Option<LocalRuntimeSession>, String> {
     docker::main_only(&window)?;
-    tauri::async_runtime::spawn_blocking(move || open_session(&docker::local_dir(&app)?))
+    tauri::async_runtime::spawn_blocking(move || docker::session(&docker::local_dir(&app)?))
         .await
         .map_err(|e| e.to_string())?
 }

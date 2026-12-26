@@ -2,16 +2,15 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { IconArrowLeft, IconArrowRight, IconExternalLink, IconRefresh } from "@/components/icons";
+import { IconArrowLeft, IconArrowRight, IconRefresh } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { openExternal } from "@/lib/open-external";
 import { RuntimeClient, normalizeBaseUrl } from "@/lib/runtime/client";
 import { useRuntime } from "@/lib/runtime/store";
 import {
-  DOCKER_INSTALL_URL,
   LOCAL_RUNTIME_URL,
   MAX_OWNER_NAME,
   appendProgressLines,
@@ -20,34 +19,43 @@ import {
   getLocalRuntimeStatus,
   listenLocalRuntimeProgress,
   loadPendingSetupEmail,
+  openDocker,
   openLocalRuntimeSession,
+  progressPercent,
   pullLocalRuntime,
   resolveLocalRuntimeAuthStep,
   savePendingSetupEmail,
   setOpensLocalRuntime,
   startLocalRuntime,
   validateMemoryUrl,
+  wslProblem,
   type LocalRuntimeAuthResolution,
   type LocalRuntimeStatus,
 } from "@/lib/local-runtime";
 import { AuthActions } from "./auth-actions";
+import BackendChoice from "./backend-choice";
 import MemoryStoreFields, { type LocalSetupValues } from "./memory-store-fields";
 
 const setupSchema = z
   .object({
     name: z.string().trim().max(MAX_OWNER_NAME, `Use ${MAX_OWNER_NAME} characters or fewer`),
+    backend: z.enum(["wsl", "docker"]),
     memoryKind: z.enum(["dragonfly", "external", "off"]),
     memoryUrl: z.string(),
   })
   .superRefine((values, ctx) => {
-    const message = values.memoryKind === "external" ? validateMemoryUrl(values.memoryUrl) : null;
+    const message = values.backend === "docker" && values.memoryKind === "external" ? validateMemoryUrl(values.memoryUrl) : null;
     if (message) ctx.addIssue({ code: "custom", path: ["memoryUrl"], message });
   });
 
-export type LocalOnboardingStage = "checking" | "missing_docker" | "needs_install" | "pulling" | "starting" | "error";
+export type LocalOnboardingStage = "checking" | "docker_closed" | "needs_install" | "pulling" | "starting" | "error";
 
 const HEALTH_POLL_MS = 1000;
 const HEALTH_TIMEOUT_MS = 120_000;
+/** While setup shows what this computer has: slow, then quick once Docker was asked to open. */
+const OPTIONS_POLL_MS = 10_000;
+const DOCKER_POLL_MS = 3000;
+const DOCKER_OPEN_TIMEOUT_MS = 180_000;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -69,14 +77,26 @@ export default function LocalRuntimeOnboarding({
   const [status, setStatus] = useState<LocalRuntimeStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progressLines, setProgressLines] = useState<string[]>([]);
+  const [openingDocker, setOpeningDocker] = useState(false);
   const mountedRef = useRef(true);
   const formId = useId();
   const runIdRef = useRef(0);
 
   const form = useForm<LocalSetupValues>({
     resolver: zodResolver(setupSchema),
-    defaultValues: { name: "", memoryKind: "dragonfly", memoryUrl: "" },
+    defaultValues: { name: "", backend: "wsl", memoryKind: "dragonfly", memoryUrl: "" },
   });
+
+  const backend = form.watch("backend");
+  // Until the person picks one: what holds their projects, else what works right now.
+  const picked = useRef(false);
+  const showStatus = useCallback((next: LocalRuntimeStatus) => {
+    setStatus(next);
+    if (!next.options || picked.current) return;
+    const { wsl, docker, dockerData } = next.options;
+    const useDocker = dockerData || wsl.state === "unsupported" || (wslProblem(wsl) !== null && docker.state !== "missing");
+    form.setValue("backend", useDocker ? "docker" : "wsl");
+  }, [form]);
 
   const updateStage = useCallback(
     (next: LocalOnboardingStage) => {
@@ -136,7 +156,7 @@ export default function LocalRuntimeOnboarding({
           return;
         }
         if (Date.now() >= deadline) {
-          throw new Error("Local runtime did not become healthy in time. Check Docker and try again.");
+          throw new Error("Local runtime did not answer in time. Try again.");
         }
         await new Promise((resolve) => setTimeout(resolve, HEALTH_POLL_MS));
       }
@@ -152,10 +172,10 @@ export default function LocalRuntimeOnboarding({
     try {
       const current = await getLocalRuntimeStatus();
       if (!mountedRef.current || runIdRef.current !== runId) return;
-      setStatus(current);
+      showStatus(current);
       const phase = deriveLocalRuntimePhase(current);
-      if (phase === "missing_docker") {
-        updateStage("missing_docker");
+      if (phase === "docker_closed") {
+        updateStage("docker_closed");
         return;
       }
       if (phase === "needs_install") {
@@ -184,11 +204,52 @@ export default function LocalRuntimeOnboarding({
     } finally {
       unlisten?.();
     }
-  }, [finishHealthy, updateStage, waitForHealthy]);
+  }, [finishHealthy, showStatus, updateStage, waitForHealthy]);
 
   useEffect(() => {
     void inspectAndProceed();
   }, [inspectAndProceed]);
+
+  // Keep what this computer offers up to date, so installing or opening something needs no button here.
+  const choosing = stage === "needs_install" || stage === "docker_closed";
+  useEffect(() => {
+    if (!choosing) return;
+    let active = true;
+    let timer = 0;
+    const giveUp = Date.now() + DOCKER_OPEN_TIMEOUT_MS;
+    const look = async () => {
+      const next = document.visibilityState === "hidden" ? null : await getLocalRuntimeStatus().catch(() => null);
+      if (!active) return;
+      if (next) showStatus(next);
+      if (openingDocker && (next?.running || next?.options?.docker.state === "ready")) {
+        setOpeningDocker(false);
+        if (stage === "docker_closed") void inspectAndProceed();
+        return;
+      }
+      if (openingDocker && Date.now() > giveUp) {
+        setOpeningDocker(false);
+        setError("Docker did not start. Open Docker Desktop and look for a message there.");
+        return;
+      }
+      timer = window.setTimeout(() => void look(), openingDocker ? DOCKER_POLL_MS : OPTIONS_POLL_MS);
+    };
+    timer = window.setTimeout(() => void look(), openingDocker ? DOCKER_POLL_MS : OPTIONS_POLL_MS);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [choosing, stage, openingDocker, showStatus, inspectAndProceed]);
+
+  async function startDocker() {
+    setError(null);
+    setOpeningDocker(true);
+    try {
+      await openDocker();
+    } catch (e) {
+      setOpeningDocker(false);
+      setError(messageOf(e));
+    }
+  }
 
   async function onPullSubmit(values: LocalSetupValues) {
     const runId = ++runIdRef.current;
@@ -208,6 +269,7 @@ export default function LocalRuntimeOnboarding({
       await pullLocalRuntime(
         values.name,
         values.memoryKind === "external" ? { kind: "external", url: values.memoryUrl.trim() } : { kind: values.memoryKind },
+        values.backend,
       );
       if (!mountedRef.current || runIdRef.current !== runId) return;
 
@@ -229,8 +291,10 @@ export default function LocalRuntimeOnboarding({
     } catch (e) {
       if (!mountedRef.current || runIdRef.current !== runId) return;
       // Refused before anything was set up (for example the database address): stay on the form, next to what to fix.
-      const installed = await getLocalRuntimeStatus().then((s) => s.installed, () => true);
+      const after = await getLocalRuntimeStatus().catch(() => null);
+      const installed = after ? after.installed : true;
       if (!mountedRef.current || runIdRef.current !== runId) return;
+      if (after) setStatus(after);
       if (!installed) setOpensLocalRuntime(false);
       setError(messageOf(e));
       updateStage(installed ? "error" : "needs_install");
@@ -239,16 +303,16 @@ export default function LocalRuntimeOnboarding({
     }
   }
 
-  const engineInfo = status?.engine
-    ? `${status.engine}${status.version ? ` ${status.version}` : ""} · ${status.url || LOCAL_RUNTIME_URL}`
-    : LOCAL_RUNTIME_URL;
+  const options = status?.options;
+  const ready = backend === "wsl" ? options?.wsl.state === "ready" : options?.docker.state === "ready";
+  const percent = progressPercent(progressLines);
 
   if (stage === "checking") {
     return (
       <div className="flex flex-col gap-4" role="status" aria-live="polite">
         <div className="flex items-center gap-2.5 rounded-xl bg-panel px-4 py-3 text-sm text-muted-foreground">
           <Spinner />
-          <span>Checking Docker and local runtime…</span>
+          <span>Checking this computer…</span>
         </div>
         <AuthActions>
           <Button type="button" size="lg" variant="secondary" onClick={onBack}>
@@ -260,31 +324,32 @@ export default function LocalRuntimeOnboarding({
     );
   }
 
-  if (stage === "missing_docker") {
+  if (stage === "docker_closed") {
     return (
       <div className="flex flex-col gap-4">
-        <div className="space-y-1.5 rounded-xl bg-panel p-4 text-sm">
-          <p className="font-medium text-foreground">Docker is not available</p>
+        <div className="space-y-1.5 rounded-xl bg-panel p-4 text-sm" role="status">
+          <p className="flex items-center gap-2 font-medium text-foreground">
+            {openingDocker && <Spinner />}
+            {openingDocker ? "Opening Docker" : "Docker is installed, but closed"}
+          </p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Running Floq on this computer requires Docker Desktop or Docker Engine running locally. Install Docker, start it, and check again.
+            {openingDocker
+              ? "This can take a minute. Floq continues by itself."
+              : options?.docker.canOpen ? "Open it and Floq continues by itself." : "Start its service. Floq continues by itself."}
           </p>
         </div>
         <AuthActions>
-          <Button type="button" size="lg" className="w-full" onClick={() => void openExternal(DOCKER_INSTALL_URL)}>
-            Install Docker
-            <IconExternalLink aria-hidden="true" className="size-4" />
-          </Button>
-          <Button type="button" variant="secondary" onClick={() => void inspectAndProceed()}>
-            <IconRefresh aria-hidden="true" className="size-4" />
-            Check again
-          </Button>
-          <Button type="button" variant="ghost" onClick={onConnectRemote}>
-            Connect to a server instead
-          </Button>
-          <Button type="button" size="lg" variant="secondary" onClick={onBack}>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <Button type="button" size="lg" variant="secondary" disabled={openingDocker} onClick={onBack}>
             <IconArrowLeft aria-hidden="true" className="size-4" />
             Back
           </Button>
+          {options?.docker.canOpen && (
+            <Button type="button" size="lg" className="auth-submit" disabled={openingDocker} onClick={() => void startDocker()}>
+              {openingDocker && <Spinner />}
+              Open Docker
+            </Button>
+          )}
         </AuthActions>
       </div>
     );
@@ -294,24 +359,40 @@ export default function LocalRuntimeOnboarding({
     return (
       <Form {...form}>
         <form id={formId} onSubmit={form.handleSubmit(onPullSubmit)} noValidate className="flex flex-col gap-4">
-          <p className="text-xs text-muted-foreground">{engineInfo}</p>
-          <FormField
-            control={form.control}
-            name="name"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Your name (optional)</FormLabel>
-                <FormControl>
-                  <Input autoComplete="given-name" autoFocus {...field} />
-                </FormControl>
-                <FormDescription>
-                  No email or password needed. You can change your name later in Settings.
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <MemoryStoreFields form={form} />
+          {options && (
+            <BackendChoice
+              options={options}
+              value={backend}
+              onChange={(next) => {
+                picked.current = true;
+                setError(null);
+                form.setValue("backend", next);
+              }}
+              openingDocker={openingDocker}
+              onOpenDocker={() => void startDocker()}
+            />
+          )}
+          {backend === "docker" && (
+            <>
+              <FormField
+                control={form.control}
+                name="name"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Your name (optional)</FormLabel>
+                    <FormControl>
+                      <Input autoComplete="given-name" {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      No email or password needed. You can change your name later in Settings.
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <MemoryStoreFields form={form} />
+            </>
+          )}
           <AuthActions>
             {error && (
               <p role="alert" className="text-sm text-destructive">
@@ -322,7 +403,7 @@ export default function LocalRuntimeOnboarding({
               <IconArrowLeft aria-hidden="true" className="size-4" />
               Back
             </Button>
-            <Button type="submit" form={formId} size="lg" className="auth-submit" disabled={form.formState.isSubmitting}>
+            <Button type="submit" form={formId} size="lg" className="auth-submit" disabled={form.formState.isSubmitting || !ready}>
               Download and start
               <IconArrowRight aria-hidden="true" className="size-4" />
             </Button>
@@ -333,20 +414,16 @@ export default function LocalRuntimeOnboarding({
   }
 
   if (stage === "pulling" || stage === "starting") {
-    const label =
-      stage === "pulling"
-        ? "Downloading local runtime image…"
-        : status?.running
-          ? `Waiting for health check at ${status?.url || LOCAL_RUNTIME_URL}…`
-          : "Starting local runtime…";
+    const label = stage === "starting" ? "Starting Floq…" : progressLines[progressLines.length - 1] ?? "Preparing…";
 
     return (
       <div className="flex flex-col gap-4">
         <div role="status" aria-live="polite" className="flex items-center gap-2.5 rounded-xl bg-panel px-4 py-3 text-sm text-foreground">
           <Spinner />
-          <span>{label}</span>
+          <span className="tabular-nums">{label}</span>
         </div>
-        {progressLines.length > 0 && (
+        {stage === "pulling" && percent !== null && <Progress value={percent} aria-label="Download" />}
+        {progressLines.length > 1 && (
           <pre
             aria-label="Local runtime progress"
             className="max-h-40 overflow-y-auto rounded-xl bg-panel p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
@@ -375,7 +452,7 @@ export default function LocalRuntimeOnboarding({
   return (
     <div className="flex flex-col gap-4">
       <div role="alert" className="space-y-1 rounded-xl border border-destructive/40 bg-destructive/5 p-4">
-        <p className="text-sm font-medium text-foreground">Local runtime could not be started</p>
+        <p className="text-sm font-medium text-foreground">Floq could not start</p>
         <p className="text-xs leading-relaxed text-muted-foreground">{error ?? "Unknown error"}</p>
       </div>
       {progressLines.length > 0 && (

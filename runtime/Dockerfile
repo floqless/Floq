@@ -353,15 +353,15 @@ COPY wsl/floq-seccomp wsl/floq-secrets wsl/floq-storage wsl/floq-payload /usr/lo
 COPY wsl/floq-data wsl/floq-postgres-setup /usr/local/lib/floq/
 RUN set -eu; \
     cd /etc; \
-    sed -i 's/\r$//' floq/*.env floq/*.conf wsl.conf wsl-distribution.conf systemd/system/floq-* /usr/local/bin/floq-seccomp /usr/local/bin/floq-secrets /usr/local/bin/floq-storage /usr/local/bin/floq-payload /usr/local/lib/floq/*; \
+    sed -i 's/\r$//' floq/*.env floq/*.conf wsl.conf wsl-distribution.conf systemd/system/floq-* systemd/system/user@0.service /usr/local/bin/floq-seccomp /usr/local/bin/floq-secrets /usr/local/bin/floq-storage /usr/local/bin/floq-payload /usr/local/lib/floq/*; \
     chmod 755 /usr/local/bin/floq-seccomp /usr/local/bin/floq-secrets /usr/local/bin/floq-storage /usr/local/bin/floq-payload /usr/local/lib/floq/*; \
     mkdir -p /opt/floq/app; ln -s /app /opt/floq/app/current; \
     chmod 644 floq/* wsl.conf wsl-distribution.conf; \
-    systemctl enable floq-data.service floq-postgres.service; \
+    systemctl enable floq-data.service floq-postgres.service user@0.service; \
     systemctl set-default multi-user.target; \
     systemctl mask postgresql.service systemd-resolved.service systemd-networkd.service systemd-networkd-wait-online.service \
       systemd-tmpfiles-setup.service systemd-tmpfiles-clean.service systemd-tmpfiles-clean.timer systemd-tmpfiles-setup-dev.service \
-      tmp.mount console-getty.service apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer e2scrub_all.timer fstrim.timer; \
+      kmod-static-nodes.service tmp.mount console-getty.service apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer e2scrub_all.timer fstrim.timer; \
     : > /etc/machine-id
 
 # Default target stays the slim runtime image.

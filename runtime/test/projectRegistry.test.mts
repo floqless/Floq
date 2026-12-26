@@ -227,10 +227,12 @@ test("a session created for a plain project binds to its Main workspace", async 
         launchedRows.push(row);
         return { rows: [row] };
       }
+      if (sql.startsWith("UPDATE agent_sessions SET starting_at")) return { rows: [] };
       return originalQuery(sql, values);
     };
     manager.config = { providers: { claude: "claude" }, models: { claude: [] }, defaultCols: 80, defaultRows: 24, maxSessions: 10 };
     manager.capacityReservations = { reserve: () => () => {} };
+    manager.assertProviderConnected = async () => {};
     manager.launch = async (row) => ({ toSummary: () => ({ cwd: row.cwd }) });
 
     const session = await manager.create("user-a", {}, { provider: "claude", projectId: project.id });

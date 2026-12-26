@@ -54,7 +54,7 @@ async function database(config) {
 }
 
 async function start(config, auth, pool, agentCalls = []) {
-  const manager = { activeCount: 0, displays: { subscribe: () => () => {} }, codexModels: async () => [], cliModels: async () => [], workingAgentCount: async (userId, approvals) => (userId === LOCAL_OWNER.id && Array.isArray(approvals()) ? "unknown" : 0) };
+  const manager = { activeCount: 0, displays: { subscribe: () => () => {} }, codexModels: async () => [], cliModels: async () => [], shownModels: async () => ({ codex: [], opencode: [], antigravity: [] }), workingAgentCount: async (userId, approvals) => (userId === LOCAL_OWNER.id && Array.isArray(approvals()) ? "unknown" : 0) };
   const vault = { list: async () => [], view: async () => "value", authenticate: (header) => { agentCalls.push(header); return { userId: LOCAL_OWNER.id, sessionId: "s" }; } };
   const server = createRuntimeServer({ config, manager, auth, settings: { profile: async () => ({ acpAgents: [] }) }, github: {}, vault, orchestrator: {}, links: { hub: { subscribe: () => () => {} } }, pool, credentials: {}, claudeOauth: {}, usage: {}, skills: {}, gitReview: {} });
   await server.listen();

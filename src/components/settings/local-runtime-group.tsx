@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { IconCopy, IconExternalLink, IconTerminal2 } from "@/components/icons";
+import { IconCopy, IconTerminal2 } from "@/components/icons";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -17,15 +17,16 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { copyText } from "@/lib/clipboard";
 import {
-  DOCKER_INSTALL_URL,
   LOCAL_RUNTIME_URL,
   appendProgressLines,
   clearLastUrlIfLocal,
+  dockerIsClosed,
   formatLocalRuntimeStatus,
   getLocalRuntimeLogs,
   getLocalRuntimeStatus,
   isLocalRuntimeUrl,
   listenLocalRuntimeProgress,
+  openDocker,
   removeLocalRuntime,
   savePendingSetupEmail,
   startLocalRuntime,
@@ -33,7 +34,6 @@ import {
   updateLocalRuntime,
   type LocalRuntimeStatus,
 } from "@/lib/local-runtime";
-import { openExternal } from "@/lib/open-external";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import { SettingRow, SettingsGroup } from "./ui";
 
@@ -177,11 +177,11 @@ export default function LocalRuntimeGroup() {
   const statusDescription = statusError ? (
     <span className="text-destructive">{statusError}</span>
   ) : !status ? (
-    "Checking Docker and local runtime…"
-  ) : !status.engine ? (
-    "Docker is required to run Floq on this computer."
+    "Checking this computer…"
+  ) : dockerIsClosed(status) ? (
+    "Docker is closed. Open it to use your projects on this computer."
   ) : !status.installed ? (
-    `${formatLocalRuntimeStatus(status)} · ${localUrl}`
+    "Not set up on this computer."
   ) : (
     `${formatLocalRuntimeStatus(status)} · ${localUrl}${status.updateAvailable ? " · Update available" : ""}`
   );
@@ -196,16 +196,12 @@ export default function LocalRuntimeGroup() {
             </Button>
           ) : !status ? (
             <Spinner />
-          ) : !status.engine ? (
-            <>
-              <Button type="button" variant="secondary" size="sm" onClick={() => void openExternal(DOCKER_INSTALL_URL)}>
-                Install Docker
-                <IconExternalLink aria-hidden="true" className="size-3.5" />
+          ) : dockerIsClosed(status) ? (
+            status.options?.docker.canOpen && (
+              <Button type="button" variant="secondary" size="sm" onClick={() => void openDocker().catch((error) => toast.error("Could not open Docker", { description: errorMessage(error) }))}>
+                Open Docker
               </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => void refreshStatus()}>
-                Check again
-              </Button>
-            </>
+            )
           ) : !status.installed ? (
             <Button type="button" variant="secondary" size="sm" onClick={() => void requestServerChange("local")}>
               Set up
@@ -228,7 +224,7 @@ export default function LocalRuntimeGroup() {
             <SettingRow
               settingId="runtime-local-logs"
               label="Local runtime logs"
-              description="View recent redacted output from the local runtime container."
+              description="Recent output, with secrets removed."
             >
               <Button type="button" variant="secondary" size="sm" onClick={() => setLogsOpen(true)}>
                 View logs
@@ -237,8 +233,8 @@ export default function LocalRuntimeGroup() {
 
             <SettingRow
               settingId="runtime-local-update"
-              label="Local runtime image"
-              description={status.updateAvailable ? "A newer local runtime image is available." : "Your local runtime image is up to date."}
+              label="Local runtime version"
+              description={status.updateAvailable ? "A newer version is available." : "Matches this version of Floq."}
             >
               {status.updateAvailable ? (
                 <Button type="button" size="sm" disabled={busy !== null} onClick={() => setConfirmUpdateOpen(true)}>
@@ -253,7 +249,7 @@ export default function LocalRuntimeGroup() {
             <SettingRow
               settingId="runtime-local-remove"
               label="Remove local runtime"
-              description="Stops and removes the local runtime container and image from this computer."
+              description="Stops the runtime and deletes it from this computer. You choose whether its data goes too."
             >
               <Button
                 type="button"
@@ -333,7 +329,7 @@ export default function LocalRuntimeGroup() {
           <AlertDialogHeader>
             <AlertDialogTitle>Update local runtime?</AlertDialogTitle>
             <AlertDialogDescription>
-              Pulls the latest local runtime image and restarts the local container. Active agent sessions will stop during the restart.
+              Downloads the version that matches this app and restarts the runtime. Running agents stop during the restart; projects are kept.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -354,7 +350,7 @@ export default function LocalRuntimeGroup() {
           <AlertDialogHeader>
             <AlertDialogTitle>Remove local runtime?</AlertDialogTitle>
             <AlertDialogDescription>
-              Stops and removes the local Floq Runtime container from this computer.
+              Stops Floq on this computer and deletes its {status?.engine === "WSL" ? "WSL system" : "container"}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <label
@@ -370,7 +366,7 @@ export default function LocalRuntimeGroup() {
             <span className="flex flex-col gap-0.5">
               <span className="font-medium">Delete local runtime data</span>
               <span className="text-xs text-muted-foreground">
-                Also deletes local database, projects, and workspace volumes. Cannot be undone.
+                Also deletes the projects, agents and secrets kept on this computer. Cannot be undone.
               </span>
             </span>
           </label>

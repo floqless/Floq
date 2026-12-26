@@ -190,6 +190,7 @@ test('the New browser button opens a second node with its own stream', async ({ 
 
 test('page dialogs show in the node and the answer goes back to the page', async ({ page }) => {
   await open(page);
+  await expect(page.getByTestId('browser-frame')).toBeVisible(); // the page is bound: its arrival closes any earlier dialog
   const push = (m: unknown) => page.evaluate((x) => (window as unknown as { __push: (m: unknown) => void }).__push(x), m);
   await push({ type: 'dialog', targetId: 't1', kind: 'prompt', message: 'Your name?', defaultPrompt: 'bob' });
   const dlg = page.getByTestId('browser-dialog');

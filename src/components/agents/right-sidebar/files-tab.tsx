@@ -410,7 +410,7 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
                 const { rel: itemRel } = splitTreePath(item.path);
                 const dir = itemRel.includes("/") ? itemRel.slice(0, itemRel.lastIndexOf("/")) : "";
                 return (
-                  <div key={item.path} id={`files-row-${index}`} data-tree-path={item.path} role="treeitem" aria-selected={selected === item.path} title={splitTreePath(item.path).rel || item.name} onClick={() => activate(item)} className={cn("group flex h-6 min-w-0 cursor-pointer items-center gap-1.5 px-2 text-xs hover:bg-muted/60", selected === item.path && "bg-accent text-accent-foreground", treeFocused && cursor === item.path && "ring-1 ring-ring ring-inset")}>
+                  <div key={item.path} id={`files-row-${index}`} data-tree-path={item.path} role="treeitem" aria-label={item.type === "dir" ? item.name : undefined} aria-selected={selected === item.path} title={splitTreePath(item.path).rel || item.name} onClick={() => activate(item)} className={cn("group flex h-6 min-w-0 cursor-pointer items-center gap-1.5 px-2 text-xs hover:bg-muted/60", selected === item.path && "bg-accent text-accent-foreground", treeFocused && cursor === item.path && "ring-1 ring-ring ring-inset")}>
                     {item.type === "dir" ? <FolderIcon /> : <FileIcon name={item.name} />}
                     <span className={cn("min-w-0 flex-1 truncate", nameTone(statusOf(item)))}>{item.name}</span>
                     {dir && <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{dir}</span>}
@@ -449,6 +449,8 @@ export default function FilesTab({ client, targets, projectId }: { client: Runti
                   id={`files-row-${nodeIndex}`}
                   data-tree-path={item.path}
                   role="treeitem"
+                  // A folder row holds its own buttons, which would otherwise be read as part of its name.
+                  aria-label={isDir ? (statusOf(item) ? `${item.name}, contains changes` : item.name) : undefined}
                   aria-level={depth + 1}
                   aria-expanded={isDir ? open : undefined}
                   aria-selected={selected === item.path}

@@ -24,6 +24,7 @@ const client = {
   browserStatus: async () => ({ state: "running", agents: 1, tabs: 2, profile: "~/.floq/browser/profile" }),
   browserData: async () => ({ domains: [], bookmarks: 0 }),
   fallbackAction: async () => ({ applied: true }),
+  acpAgents: async () => [],
 };
 
 function App() {

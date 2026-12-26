@@ -120,10 +120,15 @@ test('mark read runs the plugin action; open chat and the card itself open the c
 
 test('a message without actions or target is a plain card; an approval still comes first', async ({ page }) => {
   await boot(page, { items: [approval('a1'), message('m1', {}, { actions: [], target: null })] });
-  await expect(page.locator('.island-count')).toHaveText('2');
-  await open(page);
+  // Requests and messages have a pill each; the island opens on the request.
+  await expect(page.locator('.island-count')).toHaveText('1');
+  await page.getByRole('button', { name: '1 agent item waiting' }).hover();
+  await expect(page.locator('.island.expanded')).toBeVisible();
   await expect(page.locator('.island-title-command')).toBeVisible();
-  await page.getByRole('button', { name: 'Next request' }).click();
+  await page.mouse.move(220, 580);
+  await expect(page.locator('.island.collapsed.island-phase-collapsed')).toBeVisible();
+  await page.getByRole('button', { name: '1 message', exact: true }).hover();
+  await expect(page.locator('.island.expanded')).toBeVisible();
   const card = page.locator('.island-message');
   await expect(card).toBeVisible();
   await expect(card.locator('.island-reply')).toHaveCount(0);

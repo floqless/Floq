@@ -260,6 +260,12 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   const memoryOff = () => new HttpError(503, "memory_disabled", "Memory is disabled on this Floq server (set FLOQ_REDIS_URL)");
   const decisions = new Decisions({ pool, deliver: (userId, sessionId, text) => orchestrator.deliverApproval(userId, sessionId, text) });
   const decisionsReady = decisions.init();
+  // What a removed agent still asked for is withdrawn: nobody would hear the answer.
+  manager.onRemoved = (userId, sessionId) => {
+    approvals.cancelSession(sessionId);
+    portRequests.cancelSession(sessionId);
+    void decisions.cancelSession(userId, sessionId);
+  };
   // Approvals, and questions waiting for the user: the agent that asked is never put to sleep.
   manager.pendingApprovals = (userId) => [...approvals.list(userId), ...decisions.list(userId).map((decision) => ({ requester: { id: decision.sessionId } })), ...portRequests.list(userId).map((request) => ({ requester: { id: request.sessionId } }))];
   const notifications = sharedNotifications ?? new Notifications({ pool });
@@ -1363,18 +1369,20 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
 
     if (method === "GET" && url.pathname === "/v1/info") {
       const providers = listProviders(config);
+      // ?models=known: the app's first look, which must not wait for the CLIs to list their models. It asks again for the full lists.
+      const shown = await manager.shownModels(userId, url.searchParams.get("models") !== "known");
       if (!config.codexModelsOverridden) {
         const codex = providers.find((provider) => provider.id === "codex");
         if (codex) {
           codex.models = [
             { id: "default", label: "Default", description: "Uses the CLI's default model", default: true },
-            ...(await manager.codexModels(userId)),
+            ...shown.codex,
           ];
         }
       }
       for (const id of ["opencode", "antigravity"] as const) {
         const entry = providers.find((provider) => provider.id === id);
-        if (entry) entry.models = [{ id: "default", label: "Default", description: "Uses the CLI's default model", default: true }, ...(await manager.cliModels(userId, id))];
+        if (entry) entry.models = [{ id: "default", label: "Default", description: "Uses the CLI's default model", default: true }, ...shown[id]];
       }
       const acp = providers.find((provider) => provider.id === "acp");
       if (acp) {

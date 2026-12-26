@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('toolbar New file creates in the root, selects it and opens the dialog', async ({ page }) => {
-  await page.getByRole('button', { name: 'New file' }).click();
+  await page.getByRole('button', { name: 'New file', exact: true }).click();
   const input = page.getByLabel('New file name');
   await expect(input).toBeFocused();
   await input.fill('notes.md');
@@ -23,7 +23,7 @@ test('toolbar New file creates in the root, selects it and opens the dialog', as
 
 test('toolbar New folder uses the selected folder, expands it and selects the new folder', async ({ page }) => {
   await page.getByRole('treeitem', { name: 'src', exact: true }).click();
-  await page.getByRole('button', { name: 'New folder' }).click();
+  await page.getByRole('button', { name: 'New folder', exact: true }).click();
   await page.getByLabel('New folder name').fill('components');
   await page.getByLabel('New folder name').press('Enter');
   const item = page.getByRole('treeitem', { name: 'components' });
@@ -54,7 +54,7 @@ test('context menu on a folder creates inside it; on a file creates next to it',
 });
 
 test('validation: empty, separators, dot names and duplicates stay inline; Escape and empty blur cancel', async ({ page }) => {
-  await page.getByRole('button', { name: 'New file' }).click();
+  await page.getByRole('button', { name: 'New file', exact: true }).click();
   const input = page.getByLabel('New file name');
   await input.press('Enter');
   await expect(page.getByRole('alert')).toHaveText('Enter a name.');
@@ -68,14 +68,14 @@ test('validation: empty, separators, dot names and duplicates stay inline; Escap
   await input.press('Escape');
   await expect(input).toHaveCount(0);
   await expect(page.getByLabel('Workspace files')).toBeFocused();
-  await page.getByRole('button', { name: 'New folder' }).click();
+  await page.getByRole('button', { name: 'New folder', exact: true }).click();
   await expect(page.getByLabel('New folder name')).toBeFocused();
   await page.getByLabel('Filter loaded files').focus();
   await expect(page.getByLabel('New folder name')).toHaveCount(0);
 });
 
 test('a server error is shown inline and the field stays editable', async ({ page }) => {
-  await page.getByRole('button', { name: 'New file' }).click();
+  await page.getByRole('button', { name: 'New file', exact: true }).click();
   const input = page.getByLabel('New file name');
   await input.fill('boom');
   await input.press('Enter');
@@ -89,7 +89,7 @@ test('a server error is shown inline and the field stays editable', async ({ pag
 
 test('typing in the name field does not trigger tree navigation', async ({ page }) => {
   await page.getByRole('treeitem', { name: 'src', exact: true }).click();
-  await page.getByRole('button', { name: 'New file' }).click();
+  await page.getByRole('button', { name: 'New file', exact: true }).click();
   const input = page.getByLabel('New file name');
   await input.pressSequentially('a b');
   await expect(input).toHaveValue('a b');

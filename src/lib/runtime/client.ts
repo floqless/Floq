@@ -528,7 +528,8 @@ export class RuntimeClient {
   // --- runtime ---
 
   health = () => this.call<{ ok: boolean }>("GET", "/healthz");
-  info = () => this.call<RuntimeInfo>("GET", "/v1/info");
+  /** `quick`: does not wait for model lists the runtime still has to ask the CLIs for. */
+  info = (options: { quick?: boolean } = {}) => this.call<RuntimeInfo>("GET", options.quick ? "/v1/info?models=known" : "/v1/info");
   agentRoles = async () => (await this.call<{ roles: AgentRole[] }>("GET", "/v1/agent-roles")).roles;
 
   // --- bots (runtime capability "bots") ---

@@ -1,4 +1,5 @@
-import { readdir, readFile, readlink } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import { connect } from "node:net";
 import type { Duplex } from "node:stream";
 import type { WebSocket } from "ws";
@@ -117,34 +118,89 @@ export function tunnelTarget(
   return { host, port };
 }
 
-async function descendants(root: number): Promise<number[]> {
-  const children = new Map<number, number[]>();
-  for (const name of await readdir("/proc")) {
-    if (!/^\d+$/.test(name)) continue;
+interface Process { pid: number; name: string }
+
+/** `root` and every process below it, parents first. */
+async function processTree(root: number): Promise<Process[]> {
+  const children = new Map<number, Process[]>();
+  let first: Process = { pid: root, name: "" };
+  for (const entry of await readdir("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
     try {
-      const stat = await readFile(`/proc/${name}/stat`, "utf8");
-      const ppid = Number.parseInt(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1], 10);
+      const line = await readFile(`/proc/${entry}/stat`, "utf8");
+      const end = line.lastIndexOf(")");
+      const process = { pid: Number(entry), name: line.slice(line.indexOf("(") + 1, end) };
+      if (process.pid === root) first = process;
+      const ppid = Number.parseInt(line.slice(end + 2).split(" ")[1], 10);
       const list = children.get(ppid) ?? [];
-      list.push(Number(name));
+      list.push(process);
       children.set(ppid, list);
     } catch { /* process exited */ }
   }
-  const all = [root];
-  for (let i = 0; i < all.length; i++) all.push(...(children.get(all[i]) ?? []));
+  const all = [first];
+  for (let i = 0; i < all.length; i++) all.push(...(children.get(all[i].pid) ?? []));
   return all;
 }
 
+const descendants = async (root: number): Promise<number[]> => (await processTree(root)).map((p) => p.pid);
+
+/** Whether a terminal runs something besides its sandbox and its shell: a build, a dev server, also one in the background. */
+export const hasPrograms = (tree: readonly { name: string }[]): boolean => tree.filter((p) => !/^(floq-)?bwrap$/.test(p.name)).length > 1;
+
+export async function terminalIsBusy(pid: number | null): Promise<boolean> {
+  if (pid === null || process.platform !== "linux") return false;
+  try { return hasPrograms(await processTree(pid)); } catch { return false; }
+}
+
+const SOCKET = /socket:\[(\d+)\]/;
+
+/** The sockets one process holds; null when Linux does not let this process look. */
+async function ownSockets(pid: number): Promise<string[] | null> {
+  let fds: string[];
+  try { fds = await readdir(`/proc/${pid}/fd`); } catch (error) { return refused(error) ? null : []; }
+  const inodes: string[] = [];
+  for (const fd of fds) {
+    try {
+      const match = SOCKET.exec(await readlink(`/proc/${pid}/fd/${fd}`));
+      if (match) inodes.push(match[1]);
+    } catch (error) { if (refused(error)) return null; /* otherwise the fd was closed */ }
+  }
+  return inodes;
+}
+const refused = (error: unknown) => ["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** How to list the sockets of `pids` as their own user. Never as root: that would be this process again. */
+export function socketHelperArgv(uid: number, gid: number, pids: readonly number[]): { file: string; args: string[] } {
+  if (![uid, gid, ...pids].every((n) => Number.isInteger(n) && n > 0)) throw new Error("invalid id");
+  return {
+    file: "setpriv",
+    args: [`--reuid=${uid}`, `--regid=${gid}`, "--clear-groups", "--no-new-privs", "--inh-caps=-all", "--bounding-set=-all", "find", ...pids.map((pid) => `/proc/${pid}/fd`), "-maxdepth", "1", "-lname", "socket:*", "-printf", "%l\\n"],
+  };
+}
+
+/**
+ * Sockets held by these processes. Reading another user's /proc/<pid>/fd takes CAP_SYS_PTRACE, which the runtime does not
+ * have (docker-compose.yml, floq-runtime.service): agents run as their own user, so that user is asked instead.
+ */
 async function socketInodes(pids: number[]): Promise<Set<string>> {
   const inodes = new Set<string>();
+  const others = new Map<string, { uid: number; gid: number; pids: number[] }>();
   for (const pid of pids) {
-    let fds: string[];
-    try { fds = await readdir(`/proc/${pid}/fd`); } catch { continue; }
-    for (const fd of fds) {
-      try {
-        const match = /^socket:\[(\d+)\]$/.exec(await readlink(`/proc/${pid}/fd/${fd}`));
-        if (match) inodes.add(match[1]);
-      } catch { /* fd closed */ }
-    }
+    const found = await ownSockets(pid);
+    if (found) { for (const inode of found) inodes.add(inode); continue; }
+    try {
+      const { uid, gid } = await stat(`/proc/${pid}`);
+      if (!uid || !gid) continue;
+      const group = others.get(`${uid}:${gid}`) ?? { uid, gid, pids: [] };
+      group.pids.push(pid);
+      others.set(`${uid}:${gid}`, group);
+    } catch { /* process exited */ }
+  }
+  for (const group of others.values()) {
+    const { file, args } = socketHelperArgv(group.uid, group.gid, group.pids);
+    // find exits with 1 when a process ended meanwhile; what it printed until then still counts.
+    const out = await new Promise<string>((resolve) => execFile(file, args, { timeout: 5000, maxBuffer: 4 * 1024 * 1024, env: { PATH: process.env.PATH } }, (_error, stdout) => resolve(stdout)));
+    for (const line of out.split("\n")) { const match = SOCKET.exec(line); if (match) inodes.add(match[1]); }
   }
   return inodes;
 }

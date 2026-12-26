@@ -126,14 +126,19 @@ test("changes Codex accounts without changing model and surfaces a server-side c
     })));
 });
 
-test("blocks restarting an agent with a pending prompt", async ({ page }) => {
+test("warns before restarting an agent with a pending prompt, and switches only on confirmation", async ({ page }) => {
     const requests = await openAgent(page, { activity: "waiting-for-input" });
     await page.getByRole("button", { name: "Switch provider for Planner" }).click();
     const dialog = page.getByRole("dialog", { name: "Switch provider" });
     await dialog.getByRole("button", { name: /OpenCode.*Ready/ }).click();
-    await expect(dialog.getByText("Answer the pending prompt before switching.")).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Switch and restart" })).toBeDisabled();
+    await expect(dialog.getByText("This agent is waiting at a permission or choice prompt. Switching will dismiss it.")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Switch and restart" })).toHaveCount(0);
+    const confirm = dialog.getByRole("button", { name: "Switch anyway" });
+    await expect(confirm).toBeEnabled();
     expect(requests).toEqual([]);
+    await confirm.click();
+    await expect(dialog).toBeHidden();
+    expect(requests).toEqual([{ path: "/v1/sessions/a1/provider", body: { provider: "opencode", model: null } }]);
 });
 
 test("keeps provider switching hidden on older runtimes", async ({ page }) => {

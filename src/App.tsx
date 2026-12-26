@@ -14,6 +14,7 @@ import { PortRequestHost } from "./components/window/port-requests";
 import { ApprovalHost } from "./components/window/approval-requests";
 import { StandingApprovalHost } from "./components/window/standing-approvals";
 import { usePendingApprovals } from "./lib/approvals";
+import { useAttentionState } from "./lib/attention";
 import { titleWithPending } from "./lib/approval-format";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -67,14 +68,14 @@ function App() {
   useNativeMaterial(material);
 
   const islandReady = useIslandBridge();
-  const pendingApprovals = usePendingApprovals();
+  const waitingForUser = usePendingApprovals() + useAttentionState().decisions.length;
   useInboxSync(user ? client : null);
   useEffect(() => {
-    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "bot" ? `${botName ?? "Bots"} — Floq` : view === "inbox" ? "Inbox — Floq" : view === "channels" ? "Channels — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "permissions" ? "Permissions — Floq" : view === "canvas" ? "Canvas — Floq" : view === "chat" ? "Chat — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", pendingApprovals);
+    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "bot" ? `${botName ?? "Bots"} — Floq` : view === "inbox" ? "Inbox — Floq" : view === "channels" ? "Channels — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "permissions" ? "Permissions — Floq" : view === "canvas" ? "Canvas — Floq" : view === "chat" ? "Chat — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", waitingForUser);
     document.title = title;
     // Native window title too, so the taskbar shows "(1) Floq" while the window is minimized or unfocused.
     if (isTauri()) void getCurrentWindow().setTitle(title).catch(() => undefined);
-  }, [view, pendingApprovals, pluginViewLabel, botName]);
+  }, [view, waitingForUser, pluginViewLabel, botName]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("floq-reduced-motion", performancePrefs.reduceMotion);

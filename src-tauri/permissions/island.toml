@@ -11,6 +11,8 @@ commands.allow = [
   "local_runtime_status",
   "local_runtime_pull",
   "local_runtime_start",
+  "local_runtime_wake",
+  "local_docker_open",
   "local_runtime_stop",
   "local_runtime_update",
   "local_runtime_remove",

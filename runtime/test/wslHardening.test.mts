@@ -77,3 +77,9 @@ print("loaded")
   if (result.stdout === "loaded\n") return; // only a privileged runner can load it
   assert.match(result.stderr, /seccomp_load failed/);
 });
+
+test("an agent that runs out of memory does not take the engine or the database with it", () => {
+  assert.match(runtimeUnit, /^OOMPolicy=continue$/m);
+  assert.match(read("wsl/units/floq-postgres.service"), /^OOMPolicy=continue$/m);
+  assert.match(read("wsl/units/floq-postgres.service"), /^OOMScoreAdjust=-\d+$/m);
+});

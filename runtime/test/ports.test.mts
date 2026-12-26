@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
-import { databasePort, listSessionPorts, manualPortOwned, parseProcNetTcp, pipeTunnel, selectSessionPorts, tunnelTarget } from "../dist/ports.js";
+import { databasePort, hasPrograms, listSessionPorts, manualPortOwned, parseProcNetTcp, pipeTunnel, selectSessionPorts, socketHelperArgv, tunnelTarget } from "../dist/ports.js";
 
 const HEADER = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
 const V4 = HEADER +
@@ -130,4 +131,28 @@ test("pipeTunnel closes the websocket when the target refuses", async (t) => {
   const client = new WebSocket(url);
   const code = await new Promise<number>((r) => client.once("close", (c) => r(c)));
   assert.equal(code, 1011);
+});
+
+test("sockets of another user's processes are read as that user, never as root", () => {
+  const { file, args } = socketHelperArgv(20000, 20000, [41, 42]);
+  assert.equal(file, "setpriv");
+  assert.ok(args.includes("--reuid=20000") && args.includes("--no-new-privs") && args.includes("/proc/41/fd") && args.includes("/proc/42/fd"));
+  assert.throws(() => socketHelperArgv(0, 20000, [41]));
+  assert.throws(() => socketHelperArgv(20000, 0, [41]));
+  assert.throws(() => socketHelperArgv(20000, 20000, [-1]));
+});
+
+test("a port opened by a process of another user is found", { skip: process.platform !== "linux" || process.getuid?.() !== 0 }, async () => {
+  const server = spawn("setpriv", ["--reuid=20001", "--regid=20001", "--clear-groups", process.execPath, "-e", 'const s = require("net").createServer().listen(0, "127.0.0.1", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const port = Number(await new Promise((resolve) => server.stdout.once("data", (d) => resolve(String(d)))));
+    assert.deepEqual((await listSessionPorts(server.pid ?? null)).map((p) => p.port), [port]);
+  } finally { server.kill(); }
+});
+
+test("a terminal is busy while something besides its shell runs", () => {
+  const tree = (...names: string[]) => names.map((name) => ({ name }));
+  assert.equal(hasPrograms(tree("floq-bwrap", "floq-bwrap", "bash")), false);
+  assert.equal(hasPrograms(tree("bash")), false);
+  assert.equal(hasPrograms(tree("floq-bwrap", "floq-bwrap", "bash", "python3")), true);
 });

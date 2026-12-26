@@ -43,7 +43,12 @@ export async function boot(page: Page, opts: { layoutDelay?: number; items?: Ret
       const el = document.querySelector('.island') as HTMLElement | null;
       if (el) {
         const hd = el.querySelector('.island-bubble-face'), ct = el.querySelector('.island-content');
-        frames.push({ t: performance.now(), h: el.getBoundingClientRect().height,
+        // What is seen: the box takes its open size at once and the shell's clip-path is what grows. `inset()` leaves out repeated values.
+        const h = el.getBoundingClientRect().height, shell = el.querySelector('.island-shell');
+        const inset = shell ? getComputedStyle(shell).clipPath.match(/^inset\((.*?)(?: round .*)?\)$/)?.[1].match(/calc\([^)]*\)|\S+/g) : null;
+        const px = (v: string) => (v.match(/-?[\d.]+(px|%)/g) ?? []).reduce((sum, part) => sum + parseFloat(part) * (part.endsWith('%') ? h / 100 : 1) * (v.includes(' - ' + part) ? -1 : 1), 0);
+        const seen = inset ? h - px(inset[0]) - px(inset[2] ?? inset[0]) : h;
+        frames.push({ t: performance.now(), h, seen,
           hp: hd ? +getComputedStyle(hd).opacity : 0, hc: ct ? +getComputedStyle(ct).opacity : 0, cls: el.classList.contains('expanded') ? 'E' : 'C' });
       }
       requestAnimationFrame(tick);
@@ -55,7 +60,7 @@ export async function boot(page: Page, opts: { layoutDelay?: number; items?: Ret
   await expect(page.locator('.island')).toBeVisible();
   await page.waitForTimeout(500);
 }
-export type Frame = { t: number; h: number; hp: number; hc: number; cls: 'E' | 'C' };
+export type Frame = { t: number; h: number; seen: number; hp: number; hc: number; cls: 'E' | 'C' };
 export const startSampling = (page: Page) => page.evaluate(() => (window as any).__sample.start());
 export const stopSampling = (page: Page) => page.evaluate(() => (window as any).__sample.stop() as Frame[]);
 export const mark = (page: Page) => page.evaluate(() => (window as any).__sample.mark() as number);
@@ -67,7 +72,7 @@ export const pointer = (page: Page, p: { x: number; y: number }) => page.mouse.m
 /** Never both the pill and the content visibly opaque in the same frame. */
 export const maxOverlap = (frames: Frame[]) => frames.reduce((m, f) => Math.max(m, Math.min(f.hp, f.hc)), 0);
 export const bothAbove = (frames: Frame[], limit = 0.6) => frames.filter(f => f.hp > limit && f.hc > limit);
-export const maxFrameStep = (frames: Frame[]) => frames.slice(1).reduce((m, f, i) => Math.max(m, Math.abs(f.h - frames[i].h)), 0);
+export const maxFrameStep = (frames: Frame[], key: 'h' | 'seen' = 'h') => frames.slice(1).reduce((m, f, i) => Math.max(m, Math.abs(f[key] - frames[i][key])), 0);
 export const dips = (frames: Frame[], tolerance = 0.5) => frames.slice(1).filter((f, i) => f.h < frames[i].h - tolerance);
 export const summary = (frames: Frame[]) => ({ frames: frames.length, hMin: +Math.min(...frames.map(f => f.h)).toFixed(1), hMax: +Math.max(...frames.map(f => f.h)).toFixed(1),
   maxStep: +maxFrameStep(frames).toFixed(1), maxOverlap: +maxOverlap(frames).toFixed(2), dips: dips(frames).length });

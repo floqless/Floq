@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { defaultFilter } from "cmdk";
 import {
     IconBrandGithub, IconBuilding, IconCreditCard, IconDeviceDesktop, IconFolder, IconHome, IconInbox,
     IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlus, IconRefresh, IconRobot, IconRoute, IconServer, IconSettings, IconShieldLock, IconShieldPlus, IconSparkles, IconTerminal2, IconUser, IconUsers,
@@ -35,6 +36,13 @@ const SECTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
     account: IconUser, organization: IconBuilding, accounts: IconCreditCard, appearance: IconPalette, terminal: IconTerminal2, voice: IconMicrophone,
     "model-routing": IconRoute, agui: IconKey, plugins: IconPlug, agents: IconRobot, permissions: IconShieldLock, browser: IconWorldWww, git: IconBrandGithub, desktop: IconDeviceDesktop, runtime: IconServer,
     about: IconRefresh, users: IconUsers,
+};
+
+// cmdk also scores letters scattered across a row's keywords ("avatar" in "approvals requests auto-approve"), and it does
+// not move the Settings group, which mounts while typing, above "Go to": such a match would take the first row and Enter.
+const matchScore: typeof defaultFilter = (value, search, keywords) => {
+    const score = defaultFilter!(value, search, keywords);
+    return score < 0.01 ? 0 : score;
 };
 
 /** Ctrl/Cmd+K palette to jump to views, sessions and settings. */
@@ -100,7 +108,7 @@ export default function CommandPalette() {
             description="Jump to anything"
             className="top-[10vh] max-h-[calc(90dvh-1rem)] w-[calc(100vw-2rem)] max-w-[640px] translate-y-0 sm:max-w-[640px]"
         >
-            <Command>
+            <Command filter={matchScore}>
                 <div className="relative">
                     <CommandInput ref={inputRef} value={query} onValueChange={setQuery} aria-label="Search workspace" placeholder="Search sessions, projects and settings…" className="pr-9" />
                     {query && <Button type="button" variant="ghost" size="icon-xs" aria-label="Clear workspace search" className="absolute top-1.5 right-2" onClick={() => { setQuery(""); inputRef.current?.focus(); }}><IconX /></Button>}

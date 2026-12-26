@@ -30,6 +30,11 @@ const {
   openLocalRuntimeSession,
   opensLocalRuntime,
   pullLocalRuntime,
+  wakeLocalRuntime,
+  openDocker,
+  progressPercent,
+  wslProblem,
+  isLoopbackUrl,
   setOpensLocalRuntime,
   removeLocalRuntime,
   resolveLocalRuntimeAuthStep,
@@ -103,8 +108,8 @@ test("URL verification accepts only verified healthy loopback local runtime URLs
 });
 
 test("phase derivation and status formatting cover all lifecycle states", () => {
-  assert.equal(deriveLocalRuntimePhase(makeStatus({ engine: null, installed: false, running: false, healthy: false })), "missing_docker");
-  assert.equal(formatLocalRuntimeStatus(makeStatus({ engine: null, version: null, installed: false, running: false, healthy: false })), "Docker not found");
+  assert.equal(deriveLocalRuntimePhase(makeStatus({ engine: null, installed: false, running: false, healthy: false })), "needs_install");
+  assert.equal(formatLocalRuntimeStatus(makeStatus({ engine: null, version: null, installed: false, running: false, healthy: false })), "Not set up");
 
   assert.equal(deriveLocalRuntimePhase(makeStatus({ installed: false, running: false, healthy: false })), "needs_install");
   assert.equal(formatLocalRuntimeStatus(makeStatus({ installed: false, running: false, healthy: false })), "Docker 27.5.1 · Not installed");
@@ -139,8 +144,11 @@ test("IPC wrappers pass exact command names and argument contracts", async () =>
   const status = await getLocalRuntimeStatus(invoker);
   assert.equal(status.url, LOCAL_RUNTIME_URL);
 
-  await pullLocalRuntime("  Ana ", { kind: "dragonfly" }, invoker);
-  await pullLocalRuntime(" ", { kind: "external", url: "redis://:pw@localhost:6379" }, invoker);
+  await pullLocalRuntime("  Ana ", { kind: "dragonfly" }, "docker", invoker);
+  await pullLocalRuntime(" ", { kind: "external", url: "redis://:pw@localhost:6379" }, "docker", invoker);
+  await pullLocalRuntime("", { kind: "off" }, "wsl", invoker);
+  await wakeLocalRuntime(invoker);
+  await openDocker(invoker);
   await startLocalRuntime(invoker);
   await stopLocalRuntime(invoker);
   await updateLocalRuntime(invoker);
@@ -160,8 +168,11 @@ test("IPC wrappers pass exact command names and argument contracts", async () =>
 
   assert.deepEqual(calls, [
     { command: "local_runtime_status", args: undefined },
-    { command: "local_runtime_pull", args: { name: "Ana", memory: { kind: "dragonfly" } } },
-    { command: "local_runtime_pull", args: { name: null, memory: { kind: "external", url: "redis://:pw@localhost:6379" } } },
+    { command: "local_runtime_pull", args: { name: "Ana", memory: { kind: "dragonfly" }, backend: "docker" } },
+    { command: "local_runtime_pull", args: { name: null, memory: { kind: "external", url: "redis://:pw@localhost:6379" }, backend: "docker" } },
+    { command: "local_runtime_pull", args: { name: null, memory: { kind: "off" }, backend: "wsl" } },
+    { command: "local_runtime_wake", args: undefined },
+    { command: "local_docker_open", args: undefined },
     { command: "local_runtime_start", args: undefined },
     { command: "local_runtime_stop", args: undefined },
     { command: "local_runtime_update", args: undefined },
@@ -314,4 +325,39 @@ test("RuntimeClient.setupLookup passes setupToken to /v1/setup/lookup", async ()
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("a closed Docker, a missing one and a first setup are told apart", () => {
+  const options = (state: "ready" | "stopped" | "missing", dockerData: boolean) => ({
+    wsl: { state: "ready", version: "3.0.5", freeBytes: null }, docker: { state, name: null, canOpen: true }, dockerData,
+  });
+  const off = { running: false, healthy: false };
+  assert.equal(deriveLocalRuntimePhase(makeStatus({ ...off, options: options("stopped", true) })), "docker_closed");
+  assert.equal(deriveLocalRuntimePhase(makeStatus({ ...off, installed: false, engine: null, options: options("stopped", true) })), "docker_closed");
+  assert.equal(deriveLocalRuntimePhase(makeStatus({ ...off, options: options("ready", true) })), "stopped");
+  assert.equal(deriveLocalRuntimePhase(makeStatus({ ...off, installed: false, engine: null, options: options("missing", true) })), "needs_install");
+  assert.equal(deriveLocalRuntimePhase(makeStatus({ ...off, installed: false, engine: null, options: options("stopped", false) })), "needs_install");
+  assert.equal(deriveLocalRuntimePhase(makeStatus({ ...off, engine: "WSL", options: options("stopped", true) })), "stopped");
+});
+
+test("why WSL cannot be used is said in words", () => {
+  const wsl = (state: string, freeBytes: number | null = null) => wslProblem({ state, version: null, freeBytes });
+  assert.equal(wsl("ready"), null);
+  assert.match(wsl("lowDisk", 3 * 1024 ** 3)!, /15 GB.*has 3 GB/);
+  assert.match(wsl("wslTooOld")!, /wsl --update/);
+  assert.ok(wsl("something new"));
+});
+
+test("a download shows one moving line", () => {
+  let lines = appendProgressLines([], "Preparing: 100% (3 of 3 MB)");
+  for (const n of [1, 2, 3]) lines = appendProgressLines(lines, `Downloading: ${n}% (${n} of 100 MB)`);
+  assert.deepEqual(lines, ["Preparing: 100% (3 of 3 MB)", "Downloading: 3% (3 of 100 MB)"]);
+  assert.equal(progressPercent(lines), 3);
+  assert.equal(progressPercent(["Starting"]), null);
+});
+
+test("a runtime in WSL may be on another port", () => {
+  assert.equal(isLoopbackUrl("http://127.0.0.1:8790"), true);
+  assert.equal(isLoopbackUrl("https://runtime.example.com"), false);
+  assert.equal(isLoopbackUrl("nonsense url"), false);
 });

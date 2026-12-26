@@ -73,6 +73,13 @@ export class CodexModelCatalog {
     return request;
   }
 
+  /** For showing a list: the last one known at once, refreshed for the next look. Without one it waits, or gives the built-in list when `wait` is false. */
+  shown(userId: string, wait = true): Promise<ModelEntry[]> {
+    const known = this.cache.get(userId);
+    const fresh = this.get(userId);
+    return known ? Promise.resolve(known.models) : wait ? fresh : Promise.resolve(this.fallback);
+  }
+
   invalidate(userId: string): void {
     this.generations.set(userId, (this.generations.get(userId) ?? 0) + 1);
     this.cache.delete(userId);

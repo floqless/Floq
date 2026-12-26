@@ -31,7 +31,7 @@ test('expanding a day lists its files; opening one shows the viewer', async ({ p
   await page.screenshot({ path: '.tmp/shots/artifacts-expanded.png' });
   await today.getByRole('button').first().click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await expect(page.getByLabel('Contents of report.md')).toContainText('Hello report');
+  await expect(page.getByRole('article', { name: 'Markdown preview' }).getByRole('heading', { name: 'Hello report' })).toBeVisible();
 });
 
 test('an opened day stays open across a refresh and closes again on click', async ({ page }) => {
