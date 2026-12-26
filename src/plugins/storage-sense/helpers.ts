@@ -1,20 +1,9 @@
-// Pure helpers for Storage Sense: formatting, sorting, plain-English explanations, virtual windowing, and throttling.
+// Pure helpers for Storage Sense: what the engine reports, grouped and worded for people.
 // Dependency-free so unit tests can import it directly under `node --experimental-strip-types --test`.
 
 export type CategoryId =
-  | "worktree"
-  | "branch"
-  | "scratchpad"
-  | "attachment"
-  | "tmp"
-  | "build"
-  | "history"
-  | "checkpoint"
-  | "pkgcache"
-  | "orphan"
-  | "sibling"
-  | "gradle"
-  | "idleCheckout";
+  | "worktree" | "branch" | "scratchpad" | "attachment" | "tmp" | "build" | "history" | "checkpoint"
+  | "pkgcache" | "orphan" | "sibling" | "gradle" | "idleCheckout" | "agentCache" | "removedHomes";
 
 export interface Entry {
   category: string;
@@ -27,95 +16,40 @@ export interface Entry {
   attention?: boolean;
 }
 
-export interface CategoryProgress {
-  status: "done" | "partial" | "skipped" | "off" | "timeout";
-  scanned: number;
-  removed: number;
-  kept: number;
-  bytes: number;
-  ms: number;
-}
-
-export interface ByCategorySummary {
-  category?: string;
-  count: number;
-  bytes: number;
-  truncated?: boolean;
-}
-
 export interface Report {
   at: string;
   dryRun: boolean;
   trigger: string;
-  durationMs: number;
   partial: boolean;
   cancelled?: boolean;
   freedBytes: number;
-  scanned?: number;
-  byCategory?: Record<string, ByCategorySummary>;
+  byCategory?: Record<string, { count: number; bytes: number; truncated?: boolean }>;
   counts: { removed: number; kept: number; failed: number; attention: number };
-  progress?: Record<string, CategoryProgress>;
   entries: Entry[];
 }
 
-export interface UsageItem {
-  key: string;
-  label: string;
-  bytes: number;
-  protected: boolean;
-  partial?: boolean;
-}
-
-export interface FolderEntry {
-  label: string;
-  path: string;
-  bytes: number;
-  root: "home" | "tmp";
-}
-
-export interface TopFolders {
-  at: number;
-  entries: FolderEntry[];
-  partial: boolean;
-  unreadable: number;
-  durationMs: number;
-}
-
-export interface Thresholds {
-  worktreeDays: number;
-  branchDays: number;
-  scratchpadDays: number;
-  buildDays: number;
-  attachmentDays: number;
-  tmpDays: number;
-  historyDays: number;
-  checkpointDays: number;
-  cacheMaxMB: number;
-  orphanDays: number;
-  siblingDays?: number;
-  gradleDays?: number;
-  idleCheckoutDays?: number;
-  lowSpacePercent: number;
-}
+export interface UsageItem { key: string; label: string; bytes: number; protected: boolean; partial?: boolean }
+export interface FolderEntry { label: string; path: string; bytes: number; root: "home" | "tmp" }
 
 export interface HistoryItem {
   at: string;
   trigger: string;
   dryRun: boolean;
   status: "ok" | "partial" | "failed" | "error" | "cancelled";
-  durationMs: number;
-  scanned: number;
   removed: number;
   failed: number;
   freedBytes: number;
-  freeBefore: number | null;
-  freeAfter: number | null;
-  cancelled?: boolean;
   error?: string;
 }
 
+export type Mode = "off" | "report" | "clean";
+export type SettingKey =
+  | "worktreeDays" | "branchDays" | "scratchpadDays" | "buildDays" | "attachmentDays" | "tmpDays" | "historyDays" | "checkpointDays"
+  | "cacheMaxMB" | "orphanDays" | "siblingDays" | "gradleDays" | "idleCheckoutDays" | "agentCacheDays" | "removedHomesDays";
+export type Limits = Partial<Record<SettingKey | "lowSpacePercent", number>>;
+
 export interface StorageSenseState {
-  mode: "off" | "report" | "clean";
+  mode: Mode;
   awake: boolean;
   freePercent: number | null;
   disk: { totalBytes: number; freeBytes: number } | null;
@@ -124,779 +58,254 @@ export interface StorageSenseState {
   report: Report | null;
   analysis: { at: string; report: Report } | null;
   usage: { at: number; items: UsageItem[]; totalBytes: number; pending?: string[] } | null;
-  config?: Thresholds;
-  folders?: TopFolders | null;
+  config?: Limits;
+  folders?: { at: number; entries: FolderEntry[]; partial: boolean; unreadable: number } | null;
   history: HistoryItem[];
   lastError: { at: string; trigger: string; message: string } | null;
-  activity: {
-    kind: "clean" | "preview" | "scan";
-    trigger: string;
-    startedAt: number;
-    progress?: Record<string, CategoryProgress>;
-  } | null;
+  activity: { kind: "clean" | "preview" | "scan"; trigger: string; startedAt: number } | null;
   lowSpace: boolean;
   lowSpaceUnfixable?: boolean;
 }
 
-export interface ReportEventPayload {
+export interface ProgressEvent {
   running?: boolean;
   phase?: "usage" | "analyze" | "clean" | "idle";
-  category?: string;
   categoriesDone?: number;
   categoriesTotal?: number;
-  items?: number;
-  bytes?: number;
   freedBytes?: number;
   startedAt?: number;
-  at?: number | string;
-  cancelled?: boolean;
-  error?: string;
 }
 
-export interface CategoryMeta {
-  key: CategoryId;
+export type GroupId = "work" | "temp" | "build" | "leftovers" | "packages" | "dependencies" | "conversations" | "uploads";
+
+export interface Group {
+  id: GroupId;
   label: string;
+  /** What it is, in the clean up list. */
   description: string;
-  settingKey: keyof Thresholds;
+  /** "leftover": ticked from the start. "choice": the user's own content, or slow to get back: ticked only by the user. */
+  kind: "leftover" | "choice";
+  /** The engine's categories in this group, with their setting and the recommended limit. */
+  parts: { category: CategoryId; setting: SettingKey; recommended: number }[];
   unit: "days" | "MB";
-  defaultValue: number;
-  defaultOff?: boolean;
+  /** Off for automatic cleanups until the user turns it on. */
+  offByDefault?: boolean;
 }
+
+/** The engine works with 15 categories; people decide about these eight. */
+export const GROUPS: readonly Group[] = [
+  {
+    id: "work", label: "Finished agent work", kind: "leftover", unit: "days",
+    description: "Working copies and branches of agents that are done. Only when everything is saved in git.",
+    parts: [
+      { category: "worktree", setting: "worktreeDays", recommended: 30 },
+      { category: "sibling", setting: "siblingDays", recommended: 7 },
+      { category: "orphan", setting: "orphanDays", recommended: 14 },
+      { category: "branch", setting: "branchDays", recommended: 30 },
+    ],
+  },
+  {
+    id: "build", label: "Build output", kind: "leftover", unit: "days",
+    description: "Compiled files that the next build makes again.",
+    parts: [
+      { category: "build", setting: "buildDays", recommended: 14 },
+      { category: "gradle", setting: "gradleDays", recommended: 30 },
+    ],
+  },
+  {
+    id: "temp", label: "Temporary files", kind: "leftover", unit: "days",
+    description: "Files agents wrote while working and no longer use.",
+    parts: [
+      { category: "tmp", setting: "tmpDays", recommended: 3 },
+      { category: "scratchpad", setting: "scratchpadDays", recommended: 7 },
+    ],
+  },
+  {
+    id: "leftovers", label: "Data of removed agents", kind: "leftover", unit: "days",
+    description: "Settings, caches and old restore points that no agent needs any more.",
+    parts: [
+      { category: "agentCache", setting: "agentCacheDays", recommended: 3 },
+      { category: "checkpoint", setting: "checkpointDays", recommended: 30 },
+      { category: "removedHomes", setting: "removedHomesDays", recommended: 30 },
+    ],
+  },
+  {
+    id: "packages", label: "Downloaded packages", kind: "choice", unit: "MB",
+    description: "npm and pip downloads. The next install fetches them again and takes longer.",
+    parts: [{ category: "pkgcache", setting: "cacheMaxMB", recommended: 2048 }],
+  },
+  {
+    id: "dependencies", label: "Dependencies in unused working copies", kind: "choice", unit: "days", offByDefault: true,
+    description: "node_modules and similar folders. You need to install again before using that copy.",
+    parts: [{ category: "idleCheckout", setting: "idleCheckoutDays", recommended: 7 }],
+  },
+  {
+    id: "conversations", label: "Old conversations", kind: "choice", unit: "days", offByDefault: true,
+    description: "What was said with agents that stopped long ago. You cannot open or continue them afterwards.",
+    parts: [{ category: "history", setting: "historyDays", recommended: 60 }],
+  },
+  {
+    id: "uploads", label: "Old uploads", kind: "choice", unit: "days", offByDefault: true,
+    description: "Files you attached to messages long ago.",
+    parts: [{ category: "attachment", setting: "attachmentDays", recommended: 60 }],
+  },
+];
 
 export const ACTIVITY_MAX_MS = 15 * 60_000;
 export const ANALYSIS_MAX_AGE_MS = 30 * 60_000;
 
-/** True when an existing report should be refreshed after the visible panel opens. */
-export function analysisNeedsRefresh(
-  analysis: { at: string } | null | undefined,
-  now = Date.now(),
-  maxAgeMs = ANALYSIS_MAX_AGE_MS,
-): boolean {
-  if (!analysis) return false;
-  const at = Date.parse(analysis.at);
-  return !Number.isFinite(at) || now - at >= maxAgeMs;
+/** Whether opening the panel should start a check: there is none yet, or it is old. */
+export function needsCheck(state: Pick<StorageSenseState, "analysis" | "awake" | "activity">, now = Date.now()): boolean {
+  if (!state.awake || state.activity) return false;
+  const at = state.analysis ? Date.parse(state.analysis.at) : NaN;
+  return !Number.isFinite(at) || now - at >= ANALYSIS_MAX_AGE_MS;
 }
-
-export const CATEGORY_LIST: readonly CategoryMeta[] = [
-  {
-    key: "idleCheckout",
-    label: "Idle checkout build data",
-    description: "node_modules, .next, .turbo, dist, and target folders in inactive worktrees.",
-    settingKey: "idleCheckoutDays",
-    unit: "days",
-    defaultValue: 7,
-    defaultOff: true,
-  },
-  {
-    key: "worktree",
-    label: "Merged worktrees",
-    description: "Ended agent worktrees whose changes are already merged.",
-    settingKey: "worktreeDays",
-    unit: "days",
-    defaultValue: 30,
-  },
-  {
-    key: "sibling",
-    label: "Sibling worktrees",
-    description: "Linked git worktrees beside your checkouts with no unsaved work.",
-    settingKey: "siblingDays",
-    unit: "days",
-    defaultValue: 7,
-  },
-  {
-    key: "orphan",
-    label: "Leftover worktree folders",
-    description: "Old worktree folders that git no longer tracks and have no unpushed commits.",
-    settingKey: "orphanDays",
-    unit: "days",
-    defaultValue: 14,
-  },
-  {
-    key: "branch",
-    label: "Orphan branches",
-    description: "Merged agent branches that no longer belong to any session.",
-    settingKey: "branchDays",
-    unit: "days",
-    defaultValue: 30,
-  },
-  {
-    key: "build",
-    label: "Build output",
-    description: "Cached build folders (such as Rust target/) that regenerate on the next build.",
-    settingKey: "buildDays",
-    unit: "days",
-    defaultValue: 14,
-  },
-  {
-    key: "pkgcache",
-    label: "Package caches",
-    description: "Shared npm, npx, and pip caches when they grow above your size cap.",
-    settingKey: "cacheMaxMB",
-    unit: "MB",
-    defaultValue: 2048,
-  },
-  {
-    key: "gradle",
-    label: "Gradle caches",
-    description: "Older Gradle cache generations, daemon logs, and wrapper distributions.",
-    settingKey: "gradleDays",
-    unit: "days",
-    defaultValue: 30,
-  },
-  {
-    key: "scratchpad",
-    label: "Agent scratchpads",
-    description: "Temporary task output left behind by sessions that have finished.",
-    settingKey: "scratchpadDays",
-    unit: "days",
-    defaultValue: 7,
-  },
-  {
-    key: "tmp",
-    label: "Temporary files",
-    description: "Unused entries in persistent /tmp not opened by any running process.",
-    settingKey: "tmpDays",
-    unit: "days",
-    defaultValue: 3,
-  },
-  {
-    key: "checkpoint",
-    label: "Old checkpoints",
-    description: "Superseded checkpoints and checkpoints for deleted sessions (newest always kept).",
-    settingKey: "checkpointDays",
-    unit: "days",
-    defaultValue: 30,
-  },
-  {
-    key: "history",
-    label: "Session history",
-    description: "Saved transcripts from inactive sessions after your retention period.",
-    settingKey: "historyDays",
-    unit: "days",
-    defaultValue: 60,
-  },
-  {
-    key: "attachment",
-    label: "Uploaded attachments",
-    description: "Older uploaded files from past conversations.",
-    settingKey: "attachmentDays",
-    unit: "days",
-    defaultValue: 60,
-  },
-];
-
-export const CATEGORY_BY_KEY: Record<string, CategoryMeta> = Object.fromEntries(
-  CATEGORY_LIST.map((item) => [item.key, item]),
-);
-
-export const CATEGORY: Record<string, string> = Object.fromEntries(
-  CATEGORY_LIST.map((item) => [item.key, item.label]),
-);
 
 export function formatBytes(n?: number | null): string {
   if (n === null || n === undefined || !Number.isFinite(n) || n <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let v = n;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v >= 10 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  if (Math.round(v) >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 10 || i === 0 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")} ${units[i]}`;
 }
 
-export const size = formatBytes;
-
-export function formatRelativeTime(ms: number, now = Date.now()): string {
-  if (!Number.isFinite(ms)) return "—";
-  const s = Math.max(0, Math.round((now - ms) / 1000));
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
+export function formatAgo(ms: number, now = Date.now()): string {
+  if (!Number.isFinite(ms)) return "";
+  const min = Math.max(0, Math.round((now - ms) / 60_000));
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return h === 1 ? "1 hour ago" : `${h} hours ago`;
+  const d = Math.round(h / 24);
+  return d === 1 ? "yesterday" : `${d} days ago`;
 }
 
-export const ago = formatRelativeTime;
-
-export function formatAbsoluteDate(
-  input: number | string | null | undefined,
-  opts: { locale?: string; timeZone?: string } = {},
-): string {
-  if (input === null || input === undefined || input === "") return "—";
-  const ms = typeof input === "number" ? input : Date.parse(input);
-  if (!Number.isFinite(ms) || ms <= 0) return "—";
-  try {
-    return new Intl.DateTimeFormat(opts.locale, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZone: opts.timeZone,
-    }).format(new Date(ms));
-  } catch {
-    return "—";
-  }
+export interface GroupRow {
+  group: Group;
+  bytes: number;
+  count: number;
+  /** A size in it is only a lower bound. */
+  approx: boolean;
+  /** What can go, largest first. */
+  items: Entry[];
 }
 
-export function formatDuration(ms?: number | null): string {
-  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return "—";
-  if (ms < 1000) return "< 1 s";
-  const totalSec = ms / 1000;
-  if (totalSec < 60) return `${totalSec < 10 ? totalSec.toFixed(1) : Math.round(totalSec)} s`;
-  const mins = Math.floor(totalSec / 60);
-  const remSec = Math.round(totalSec % 60);
-  if (mins < 60) return remSec > 0 ? `${mins} min ${remSec} s` : `${mins} min`;
-  const hours = Math.floor(mins / 60);
-  const remMin = mins % 60;
-  return remMin > 0 ? `${hours} h ${remMin} min` : `${hours} h`;
-}
+const bySize = (a: Entry, b: Entry): number => (b.bytes ?? 0) - (a.bytes ?? 0) || a.label.localeCompare(b.label);
 
-export function formatWhen(ms: number, now = Date.now(), locale?: string): string {
-  if (!Number.isFinite(ms)) return "—";
-  if (ms - now < 60_000) return "soon";
-  const d = new Date(ms);
-  const sameDay = d.toDateString() === new Date(now).toDateString();
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(d);
-  if (sameDay) return `today at ${time}`;
-  const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" }).format(d);
-  return `${weekday} ${time}`;
-}
-
-export function getThresholdValue(key: string, config: Thresholds | undefined): number | undefined {
-  if (!config) return undefined;
-  const meta = CATEGORY_BY_KEY[key];
-  if (!meta) return undefined;
-  const v = config[meta.settingKey];
-  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
-}
-
-export function rule(key: string, config: Thresholds | undefined): string | null {
-  const v = getThresholdValue(key, config);
-  if (v === undefined) return null;
-  if (v <= 0) return "Off";
-  const meta = CATEGORY_BY_KEY[key];
-  if (meta?.unit === "MB") return `Over ${formatBytes(v * 1024 * 1024)}`;
-  return `After ${v} ${v === 1 ? "day" : "days"}`;
-}
-
-export function isCategoryAutoCleanEnabled(key: string, config: Thresholds | undefined): boolean {
-  const v = getThresholdValue(key, config);
-  if (v === undefined) {
-    return !CATEGORY_BY_KEY[key]?.defaultOff;
-  }
-  return v > 0;
-}
-
-export function explainEntryReason(entry: Entry): string {
-  const detail = (entry.detail ?? "").trim();
-  if (entry.action === "would-remove") {
-    return detail ? `Ready to clean — ${lowercaseFirst(detail)}` : "Ready to clean";
-  }
-  if (entry.action === "removed") {
-    return detail ? `Cleaned — ${lowercaseFirst(detail)}` : "Cleaned";
-  }
-  if (entry.action === "failed") {
-    return detail ? `Could not clean — ${lowercaseFirst(detail)}` : "Could not clean";
-  }
-
-  // action === "kept": always frame clearly as "Kept because..."
-  if (detail) {
-    if (/^kept because\b/i.test(detail)) return detail;
-    if (/^kept[:\s—-]+/i.test(detail)) {
-      return `Kept because ${lowercaseFirst(detail.replace(/^kept[:\s—-]+/i, ""))}`;
+/** The groups that have something to remove, largest first within "leftover" and "choice". */
+export function groupRows(report: Report | null | undefined): GroupRow[] {
+  if (!report) return [];
+  const rows = GROUPS.map((group): GroupRow => {
+    const items = report.entries.filter((e) => e.action === "would-remove" && group.parts.some((p) => p.category === e.category)).sort(bySize);
+    let bytes = 0;
+    let count = 0;
+    for (const { category } of group.parts) {
+      const mine = items.filter((e) => e.category === category);
+      // The list may be cut short; the summary is not.
+      const sum = report.byCategory?.[category];
+      count += Math.max(sum?.count ?? 0, mine.length);
+      bytes += Math.max(sum?.bytes ?? 0, mine.reduce((n, e) => n + (e.bytes ?? 0), 0));
     }
-    const reasonPrefix = mapKeptDetail(entry.reason, detail);
-    if (reasonPrefix) return reasonPrefix;
-  }
-
-  const fallback: Record<string, string> = {
-    disabled: "Kept because automatic cleanup is turned off for this category",
-    too_recent: "Kept because it was used recently",
-    agent_live: "Kept because an active session or process is using it",
-    agent_exists: "Kept because its session or workspace still exists",
-    unsaved_work: "Kept because it has uncommitted or unsaved work",
-    not_merged: "Kept because it has commits not merged into the base branch",
-    unpushed: "Kept because it has commits not pushed to a remote",
-    unknown_state: "Kept because its safety state could not be verified",
-    symlink: "Kept because symbolic links are never removed",
-    other_device: "Kept because it lives on a different filesystem",
-    walk_incomplete: "Kept because the folder was too large to verify in one pass",
-    lock_file: "Kept because a lock file indicates it may be in use",
-    protected_path: "Kept because this location is protected",
-    checked_out: "Kept because this branch is currently checked out",
-    in_use: "Kept because a running process has files open here",
-    under_cap: "Kept because it is under the size threshold",
-    unverifiable: "Kept because its history could not be verified against a branch",
-    newest_kept: "Kept because the newest generation is always preserved",
-    deferred: "Kept for now because the run hit its time limit",
-  };
-  return fallback[entry.reason] ?? "Kept for safety";
+    return { group, bytes, count, approx: items.some((e) => e.bytesApprox), items };
+  });
+  return rows.filter((r) => r.count > 0).sort((a, b) => b.bytes - a.bytes);
 }
 
-function mapKeptDetail(reason: string, detail: string): string {
-  const lower = lowercaseFirst(detail);
-  switch (reason) {
-    case "unsaved_work":
-    case "not_merged":
-    case "unpushed":
-      if (/^has unsaved work:\s*/i.test(detail)) {
-        return `Kept because it ${lower}`;
-      }
-      return `Kept because ${lower}`;
-    case "too_recent":
-      if (/^(used|active|changed|last commit)\b/i.test(detail)) {
-        return `Kept because it was ${lower}`;
-      }
-      return `Kept because ${lower}`;
-    case "agent_live":
-    case "in_use":
-    case "agent_exists":
-      return `Kept because ${lower}`;
-    case "newest_kept":
-      return "Kept because the newest version of its kind is always preserved";
-    case "under_cap":
-      return `Kept because ${lower}`;
-    case "deferred":
-      return "Kept for now because the run reached its time limit";
-    default:
-      return `Kept because ${lower}`;
-  }
+/** Kept on purpose because the user may still need them: worth a look, never removed. */
+export function keptForUser(report: Report | null | undefined): Entry[] {
+  return (report?.entries ?? []).filter((e) => e.action === "kept" && e.attention).sort(bySize);
 }
 
-function lowercaseFirst(s: string): string {
-  if (!s) return s;
-  // Preserve leading acronyms/paths/tokens like "Git", "Cargo", "Gradle", "node_modules", ".floq"
-  if (/^(Git|Gradle|Cargo|Artifacts|Floq|npm|npx|pip|node_modules|\.|\/|~)/.test(s)) return s;
-  return s.charAt(0).toLowerCase() + s.slice(1);
+export function defaultPicks(rows: GroupRow[]): GroupId[] {
+  return rows.filter((r) => r.group.kind === "leftover").map((r) => r.group.id);
 }
 
-export function explainError(raw: string): { summary: string; detail?: string } {
+export function categoriesOf(ids: Iterable<GroupId>): CategoryId[] {
+  const wanted = new Set(ids);
+  return GROUPS.filter((g) => wanted.has(g.id)).flatMap((g) => g.parts.map((p) => p.category));
+}
+
+export interface DiskView { totalBytes: number; freeBytes: number; usedPercent: number; /** Share of the disk the current selection would free. */ pickedPercent: number }
+
+export function diskView(state: Pick<StorageSenseState, "disk">, pickedBytes: number): DiskView | null {
+  const disk = state.disk;
+  if (!disk || disk.totalBytes <= 0) return null;
+  const free = Math.min(disk.totalBytes, Math.max(0, disk.freeBytes));
+  const used = disk.totalBytes - free;
+  const picked = Math.min(used, Math.max(0, pickedBytes));
+  const pct = (n: number): number => Math.round((n / disk.totalBytes) * 1000) / 10;
+  return { totalBytes: disk.totalBytes, freeBytes: free, usedPercent: pct(used), pickedPercent: pct(picked) };
+}
+
+/** One sentence under the disk bar. */
+export function statusLine(state: StorageSenseState, rows: GroupRow[], now = Date.now()): { tone: "normal" | "attention" | "error"; text: string } {
+  if (!state.awake) return { tone: "normal", text: "Your workspace is asleep. This is what the last check found." };
+  if (state.lastError) return { tone: "error", text: `The last cleanup stopped ${formatAgo(Date.parse(state.lastError.at), now)}. ${explainError(state.lastError.message)}` };
+  if (state.lowSpace && state.analysis && rows.length === 0) return { tone: "attention", text: "Space is low, but nothing here can be removed safely. See what uses the most space." };
+  if (state.lowSpace) return { tone: "attention", text: "Space is low. Agents may stop working when the disk is full." };
+  const last = lastCleanup(state.history);
+  if (last) return { tone: "normal", text: last.freedBytes > 0 ? `Last cleanup ${formatAgo(Date.parse(last.at), now)} freed ${formatBytes(last.freedBytes)}.` : `Last cleanup ${formatAgo(Date.parse(last.at), now)}. Nothing needed removing.` };
+  return { tone: "normal", text: state.mode === "clean" ? "Floq cleans up once a day." : "Floq does not clean up by itself." };
+}
+
+/** Real cleanups only: checks and runs that ended in an error freed nothing. */
+export function lastCleanup(history: HistoryItem[]): HistoryItem | null {
+  return history.find((h) => !h.dryRun && h.status !== "error") ?? null;
+}
+
+export function historyText(h: HistoryItem): string {
+  if (h.status === "error") return "Stopped by an error";
+  const freed = h.freedBytes > 0 ? `Freed ${formatBytes(h.freedBytes)}` : h.removed > 0 ? `Removed ${h.removed} ${h.removed === 1 ? "item" : "items"}` : "Nothing to remove";
+  if (h.failed > 0) return `${freed}, ${h.failed} could not be removed`;
+  return h.status === "partial" ? `${freed}, not finished` : freed;
+}
+
+export function triggerText(trigger: string): string {
+  return trigger === "manual" ? "By you" : trigger === "low-space" ? "Space was low" : "Daily";
+}
+
+export function explainError(raw: string): string {
   const text = (raw ?? "").trim();
-  if (!text) return { summary: "Something went wrong during the last run. Try again." };
-  if (/home_asleep|asleep or locked/i.test(text)) {
-    return { summary: "Your workspace is asleep or locked. Wake it up, then retry." };
-  }
-  if (/already_running|already running/i.test(text)) {
-    return { summary: "A scan or cleanup is already in progress. Wait a moment or cancel it first." };
-  }
-  if (/not responding|timed out|timeout/i.test(text)) {
-    return {
-      summary: "The scan timed out because the filesystem or git took too long to respond. Try analyzing again.",
-      detail: text,
-    };
-  }
-  if (/EACCES|permission denied/i.test(text)) {
-    return {
-      summary: "Some folders could not be read due to file permissions.",
-      detail: text,
-    };
-  }
-  return { summary: text };
+  if (/home_asleep|asleep or locked/i.test(text)) return "Your workspace is asleep. Open a project, then try again.";
+  if (/already_running|already running/i.test(text)) return "A cleanup is already running.";
+  if (/not responding|timed out|timeout/i.test(text)) return "The disk or git took too long to answer.";
+  if (/EACCES|EPERM|permission denied/i.test(text)) return "Some files could not be read.";
+  if (/ENOSPC|no space/i.test(text)) return "The disk is completely full.";
+  return text || "Something went wrong.";
 }
 
-export interface DiskSummary {
-  totalBytes: number;
-  freeBytes: number;
-  usedBytes: number;
-  usedPercent: number;
-  freePercent: number;
-  level: "ok" | "warning" | "critical";
+/** A path as people know it: /tmp for the persistent temp folder, ~ for the home, and long ids cut to their start. */
+export function prettyPath(label: string): string {
+  const short = label.replace(/([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "$1");
+  if (short.startsWith(".floq/tmp/")) return `/tmp/${short.slice(10)}`;
+  return /^(\.|workspace\/)/.test(short) ? `~/${short}` : short;
 }
 
-export function computeDiskSummary(state: StorageSenseState): DiskSummary | null {
-  if (state.disk && state.disk.totalBytes > 0) {
-    const totalBytes = state.disk.totalBytes;
-    const freeBytes = Math.max(0, Math.min(totalBytes, state.disk.freeBytes));
-    const usedBytes = Math.max(0, totalBytes - freeBytes);
-    const usedPercent = Math.round((usedBytes / totalBytes) * 1000) / 10;
-    const freePercent = state.freePercent !== null ? Math.round(state.freePercent * 10) / 10 : Math.round((100 - usedPercent) * 10) / 10;
-    const level: DiskSummary["level"] =
-      state.lowSpace || usedPercent >= 90 ? "critical" : usedPercent >= 80 ? "warning" : "ok";
-    return { totalBytes, freeBytes, usedBytes, usedPercent, freePercent, level };
-  }
-  if (state.freePercent !== null) {
-    const freePercent = Math.round(state.freePercent * 10) / 10;
-    const usedPercent = Math.round((100 - freePercent) * 10) / 10;
-    const level: DiskSummary["level"] =
-      state.lowSpace || usedPercent >= 90 ? "critical" : usedPercent >= 80 ? "warning" : "ok";
-    return { totalBytes: 0, freeBytes: 0, usedBytes: 0, usedPercent, freePercent, level };
-  }
-  return null;
+export type LimitChoice = "off" | "recommended" | "custom" | number;
+
+/** What the "Automatic" tab shows for a group: off, the recommended limits, one limit for all of it, or a mix set elsewhere. */
+export function limitChoice(group: Group, config: Limits | undefined): LimitChoice {
+  const values = group.parts.map((p) => config?.[p.setting] ?? (group.offByDefault ? 0 : p.recommended));
+  if (values.every((v) => v <= 0)) return "off";
+  if (group.parts.every((p, i) => values[i] === p.recommended)) return "recommended";
+  return values.every((v) => v === values[0]) ? values[0]! : "custom";
 }
 
-export interface CategoryRowModel {
-  key: CategoryId;
-  label: string;
-  description: string;
-  reclaimableBytes: number;
-  reclaimableCount: number;
-  keptCount: number;
-  attentionCount: number;
-  truncated: boolean;
-  autoCleanEnabled: boolean;
-  /** True when the user can include this category in a real cleanup right now (enabled in settings and has reclaimable items). */
-  canCleanNow: boolean;
-  /** True when preview found items for a category whose auto-clean switch is currently off (e.g. idleCheckout by default). */
-  previewOnly: boolean;
-  ruleText: string | null;
-  progress?: CategoryProgress;
-  entries: Entry[];
+export function limitSettings(group: Group, choice: "off" | "recommended" | number): Partial<Record<SettingKey, number>> {
+  return Object.fromEntries(group.parts.map((p) => [p.setting, choice === "off" ? 0 : choice === "recommended" ? p.recommended : choice]));
 }
 
-/** The biggest reclaimable categories first, for the compact popover summary. */
-export function topReclaimable(rows: CategoryRowModel[], limit = 3): { top: CategoryRowModel[]; more: number } {
-  const withBytes = rows.filter((r) => r.reclaimableBytes > 0).sort((a, b) => b.reclaimableBytes - a.reclaimableBytes);
-  return { top: withBytes.slice(0, limit), more: Math.max(0, withBytes.length - limit) };
+export function limitLabel(group: Group, value: number): string {
+  return group.unit === "MB" ? `When over ${formatBytes(value * 1024 * 1024)}` : `Unused for ${value} ${value === 1 ? "day" : "days"}`;
 }
 
-/** One short status sentence for the compact popover. */
-export function compactStatusLine(input: {
-  awake: boolean;
-  lowSpace: boolean;
-  lowSpaceUnfixable: boolean;
-  hasAnalysis: boolean;
-  selectedBytes: number;
-  previewOnlyBytes: number;
-}): string {
-  const low = input.lowSpace ? "Low on space. " : "";
-  if (!input.awake) return "Workspace is asleep. Showing cached data.";
-  if (input.lowSpaceUnfixable) return "Low on space, and nothing of yours is safe to remove.";
-  if (input.selectedBytes > 0) return `${low}${formatBytes(input.selectedBytes)} can be freed.`;
-  if (input.hasAnalysis) {
-    if (input.previewOnlyBytes > 0) return `${low}${formatBytes(input.previewOnlyBytes)} found, preview only.`;
-    return `${low}Nothing to clean right now.`;
-  }
-  return `${low}Analyze to see what can be freed.`;
+/** The choices of a group's menu. A single limit names itself; several different ones are just "Recommended". */
+export function limitOptions(group: Group): number[] {
+  const all = group.unit === "MB" ? [512, 1024, 2048, 5120, 10240] : [1, 3, 7, 14, 30, 60, 90];
+  return group.parts.length === 1 ? all.filter((v) => v !== group.parts[0]!.recommended) : all;
 }
-
-export function sortEntriesLargestFirst(entries: Entry[]): Entry[] {
-  return [...entries].sort((a, b) => {
-    const bytesA = typeof a.bytes === "number" && Number.isFinite(a.bytes) ? a.bytes : -1;
-    const bytesB = typeof b.bytes === "number" && Number.isFinite(b.bytes) ? b.bytes : -1;
-    if (bytesB !== bytesA) return bytesB - bytesA;
-    const rank = (e: Entry) => (e.action === "would-remove" ? 0 : e.attention ? 1 : e.action === "failed" ? 2 : 3);
-    const rDiff = rank(a) - rank(b);
-    if (rDiff !== 0) return rDiff;
-    return a.label.localeCompare(b.label);
-  });
-}
-
-export function buildCategoryRows(
-  state: StorageSenseState,
-  progressMap?: Record<string, CategoryProgress> | null,
-): CategoryRowModel[] {
-  const analysis = state.analysis?.report ?? null;
-  const entriesByCat = new Map<string, Entry[]>();
-  if (analysis?.entries) {
-    for (const entry of analysis.entries) {
-      const list = entriesByCat.get(entry.category) ?? [];
-      list.push(entry);
-      entriesByCat.set(entry.category, list);
-    }
-  }
-
-  const rows: CategoryRowModel[] = CATEGORY_LIST.map((meta) => {
-    const rawEntries = entriesByCat.get(meta.key) ?? [];
-    const sortedEntries = sortEntriesLargestFirst(rawEntries);
-    const summary = analysis?.byCategory?.[meta.key];
-
-    let fallbackReclaimBytes = 0;
-    let fallbackReclaimCount = 0;
-    let keptCount = 0;
-    let attentionCount = 0;
-    for (const e of sortedEntries) {
-      if (e.action === "would-remove" || e.action === "removed") {
-        fallbackReclaimCount++;
-        fallbackReclaimBytes += e.bytes ?? 0;
-      } else if (e.action === "kept") {
-        keptCount++;
-      }
-      if (e.attention) attentionCount++;
-    }
-
-    const reclaimableCount = summary ? summary.count : fallbackReclaimCount;
-    const reclaimableBytes = summary ? summary.bytes : fallbackReclaimBytes;
-    const truncated = Boolean(summary?.truncated);
-    const autoCleanEnabled = isCategoryAutoCleanEnabled(meta.key, state.config);
-    const canCleanNow = autoCleanEnabled && reclaimableCount > 0;
-    const previewOnly = !autoCleanEnabled && reclaimableCount > 0;
-
-    return {
-      key: meta.key,
-      label: meta.label,
-      description: meta.description,
-      reclaimableBytes,
-      reclaimableCount,
-      keptCount,
-      attentionCount,
-      truncated,
-      autoCleanEnabled,
-      canCleanNow,
-      previewOnly,
-      ruleText: rule(meta.key, state.config),
-      progress: progressMap?.[meta.key],
-      entries: sortedEntries,
-    };
-  });
-
-  // Sort: largest reclaimable first, then categories with kept/preview items, then empty enabled, then empty off
-  return rows.sort((a, b) => {
-    if (b.reclaimableBytes !== a.reclaimableBytes) return b.reclaimableBytes - a.reclaimableBytes;
-    if (b.reclaimableCount !== a.reclaimableCount) return b.reclaimableCount - a.reclaimableCount;
-    if (b.entries.length !== a.entries.length) return b.entries.length - a.entries.length;
-    if (a.autoCleanEnabled !== b.autoCleanEnabled) return a.autoCleanEnabled ? -1 : 1;
-    return 0;
-  });
-}
-
-export interface VirtualRange {
-  start: number;
-  end: number;
-  offsetTop: number;
-  totalHeight: number;
-}
-
-export function computeVirtualRange(input: {
-  totalCount: number;
-  scrollTop: number;
-  viewportHeight: number;
-  rowHeight: number;
-  overscan?: number;
-}): VirtualRange {
-  const totalCount = Math.max(0, Math.floor(input.totalCount));
-  const rowHeight = Math.max(1, input.rowHeight);
-  const overscan = Math.max(0, input.overscan ?? 4);
-  const totalHeight = totalCount * rowHeight;
-  if (totalCount === 0) {
-    return { start: 0, end: 0, offsetTop: 0, totalHeight: 0 };
-  }
-  const scrollTop = Math.max(0, input.scrollTop);
-  const viewportHeight = Math.max(rowHeight, input.viewportHeight);
-  const rawStart = Math.floor(scrollTop / rowHeight);
-  const visibleCount = Math.ceil(viewportHeight / rowHeight);
-  const start = Math.max(0, rawStart - overscan);
-  const end = Math.min(totalCount, rawStart + visibleCount + overscan);
-  return {
-    start,
-    end,
-    offsetTop: start * rowHeight,
-    totalHeight,
-  };
-}
-
-export function partitionCategoryRows(
-  rows: CategoryRowModel[],
-  hasAnalysis: boolean,
-): { active: CategoryRowModel[]; empty: CategoryRowModel[] } {
-  if (!hasAnalysis) {
-    return { active: rows, empty: [] };
-  }
-  const active: CategoryRowModel[] = [];
-  const empty: CategoryRowModel[] = [];
-  for (const row of rows) {
-    if (row.reclaimableCount > 0 || row.reclaimableBytes > 0 || row.entries.length > 0) {
-      active.push(row);
-    } else {
-      empty.push(row);
-    }
-  }
-  return { active, empty };
-}
-
-export interface FullStatusMessage {
-  tone: "critical" | "warning" | "error" | "muted" | "normal";
-  text: string;
-  isError?: boolean;
-}
-
-export function fullViewStatusLine(input: {
-  awake: boolean;
-  lowSpace: boolean;
-  lowSpaceUnfixable: boolean;
-  hasAnalysis: boolean;
-  selectedBytes: number;
-  selectedCategories: number;
-  previewOnlyBytes: number;
-  lastError: { at: string; trigger: string; message: string } | null;
-  now?: number;
-}): FullStatusMessage {
-  if (input.lastError) {
-    const explained = explainError(input.lastError.message);
-    const when = formatRelativeTime(Date.parse(input.lastError.at), input.now);
-    return {
-      tone: "error",
-      isError: true,
-      text: `${triggerLabel(input.lastError.trigger)} failed (${when}): ${explained.summary}`,
-    };
-  }
-  if (!input.awake) {
-    return {
-      tone: "muted",
-      text: "Your workspace is asleep or locked. Showing cached results until it wakes up.",
-    };
-  }
-  if (input.lowSpaceUnfixable) {
-    return {
-      tone: "critical",
-      text: "Disk space is low, and nothing of yours is safe to remove. Space is held by protected folders (Projects, Artifacts) or other users sharing this disk.",
-    };
-  }
-  if (input.lowSpace) {
-    if (input.selectedBytes > 0) {
-      return {
-        tone: "critical",
-        text: `Disk space is low — ${formatBytes(input.selectedBytes)} can be freed safely below.`,
-      };
-    }
-    if (input.previewOnlyBytes > 0) {
-      return {
-        tone: "critical",
-        text: `Disk space is low — ${formatBytes(input.previewOnlyBytes)} found in preview-only categories. Enable auto-clean on a category to include it.`,
-      };
-    }
-    return {
-      tone: "critical",
-      text: "Disk space is low. Run Analyze to see what unused agent data can be freed.",
-    };
-  }
-  if (input.selectedBytes > 0) {
-    const catCount = input.selectedCategories;
-    return {
-      tone: "normal",
-      text: `${formatBytes(input.selectedBytes)} ready to clean across ${catCount} ${catCount === 1 ? "category" : "categories"}.`,
-    };
-  }
-  if (input.hasAnalysis) {
-    if (input.previewOnlyBytes > 0) {
-      return {
-        tone: "muted",
-        text: `Nothing auto-cleanable right now — ${formatBytes(input.previewOnlyBytes)} found in preview-only categories.`,
-      };
-    }
-    return {
-      tone: "muted",
-      text: "Nothing to clean right now.",
-    };
-  }
-  return {
-    tone: "muted",
-    text: "Run Analyze to find safe-to-remove agent leftovers.",
-  };
-}
-
-export function formatLastRunLine(state: StorageSenseState, now = Date.now()): string | null {
-  const lastReport = state.report;
-  const lastHistory = state.history.find((h) => !h.dryRun) ?? state.history[0] ?? null;
-  if (lastReport) {
-    const freed =
-      lastReport.freedBytes > 0 ? `freed ${formatBytes(lastReport.freedBytes)}` : "nothing needed removing";
-    const statusNote = lastReport.cancelled
-      ? "cancelled"
-      : lastReport.partial
-        ? "partial"
-        : lastReport.counts.failed > 0
-          ? `${lastReport.counts.failed} failed`
-          : freed;
-    return `Last run ${formatRelativeTime(Date.parse(lastReport.at), now)} (${statusNote})`;
-  }
-  if (lastHistory) {
-    if (lastHistory.status === "error") {
-      if (state.lastError) return null;
-      return `Last run failed ${formatRelativeTime(Date.parse(lastHistory.at), now)}`;
-    }
-    if (lastHistory.cancelled) {
-      return `Last run cancelled ${formatRelativeTime(Date.parse(lastHistory.at), now)}`;
-    }
-    if (lastHistory.status === "partial") {
-      return `Last run ${formatRelativeTime(Date.parse(lastHistory.at), now)} (partial)`;
-    }
-    const freed =
-      lastHistory.freedBytes > 0 ? `freed ${formatBytes(lastHistory.freedBytes)}` : "nothing removed";
-    return `Last run ${formatRelativeTime(Date.parse(lastHistory.at), now)} (${freed})`;
-  }
-  if (state.lastError) return null;
-  return "No cleanup has run yet";
-}
-
-export interface ThrottledFn<T extends (...args: never[]) => void> {
-  (...args: Parameters<T>): void;
-  cancel: () => void;
-  flush: () => void;
-}
-
-/**
- * Leading + trailing throttle (default 250ms = max 4 updates/sec) for high-frequency progress events.
- */
-export function createThrottle<T extends (...args: never[]) => void>(
-  fn: T,
-  intervalMs = 250,
-  nowFn: () => number = () => Date.now(),
-): ThrottledFn<T> {
-  let lastRunAt = -Infinity;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let pendingArgs: Parameters<T> | null = null;
-
-  const invoke = (args: Parameters<T>) => {
-    lastRunAt = nowFn();
-    fn(...args);
-  };
-
-  const throttled = ((...args: Parameters<T>) => {
-    const elapsed = nowFn() - lastRunAt;
-    if (elapsed >= intervalMs) {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      pendingArgs = null;
-      invoke(args);
-      return;
-    }
-    pendingArgs = args;
-    if (!timer) {
-      timer = setTimeout(() => {
-        timer = null;
-        if (pendingArgs) {
-          const next = pendingArgs;
-          pendingArgs = null;
-          invoke(next);
-        }
-      }, Math.max(0, intervalMs - elapsed));
-    }
-  }) as ThrottledFn<T>;
-
-  throttled.cancel = () => {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    pendingArgs = null;
-  };
-
-  throttled.flush = () => {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    if (pendingArgs) {
-      const next = pendingArgs;
-      pendingArgs = null;
-      invoke(next);
-    }
-  };
-
-  return throttled;
-}
-
-export function triggerLabel(trigger: string): string {
-  switch (trigger) {
-    case "schedule":
-      return "Daily run";
-    case "low-space":
-      return "Low-space run";
-    case "manual":
-      return "Manual";
-    default:
-      return trigger || "Run";
-  }
+export function recommendedLabel(group: Group): string {
+  return group.parts.length === 1 ? `${limitLabel(group, group.parts[0]!.recommended)}` : "Recommended";
 }

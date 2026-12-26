@@ -48,7 +48,41 @@ export interface StorageSenseConfig {
   lowSpacePercent: number;
 }
 
-export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 60, tmpDays: 3, historyDays: 60, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, idleCheckoutDays: 0, agentCacheDays: 3, removedHomesDays: 30, removedHomesLargeDays: 7, removedHomesMaxMB: 512, lowSpacePercent: 15 };
+/**
+ * Conversations and uploads are the user's own content, so nothing removes them unless the user turns it on or ticks them in a manual
+ * cleanup (Windows Storage Sense treats Downloads the same way). Everything else here is left over or can be made again.
+ */
+export const DEFAULT_CONFIG: StorageSenseConfig = { worktreeDays: 30, branchDays: 30, scratchpadDays: 7, buildDays: 14, attachmentDays: 0, tmpDays: 3, historyDays: 0, checkpointDays: 30, cacheMaxMB: 2048, orphanDays: 14, siblingDays: 7, gradleDays: 30, idleCheckoutDays: 0, agentCacheDays: 3, removedHomesDays: 30, removedHomesLargeDays: 7, removedHomesMaxMB: 512, lowSpacePercent: 15 };
+
+/** What a category uses when it is off for automatic runs but the user looks at it, or ticks it, by hand. */
+export const REVIEW_LIMITS: Pick<StorageSenseConfig, "historyDays" | "attachmentDays" | "idleCheckoutDays"> = { historyDays: 60, attachmentDays: 60, idleCheckoutDays: 7 };
+/** A package cache cap this small means "offer all of it" (a manual cleanup), not "keep it under a size". */
+const REVIEW_CACHE_MB = 1;
+
+/**
+ * The rules for a check or cleanup started by the user: every category is looked at, also those that automatic runs leave alone, and
+ * package caches are offered whatever their size. The safety rules are the same; only "is this category switched on" differs.
+ */
+export function reviewConfig(config: StorageSenseConfig): StorageSenseConfig {
+  const next = { ...config, cacheMaxMB: REVIEW_CACHE_MB };
+  for (const key of ["worktreeDays", "branchDays", "scratchpadDays", "buildDays", "attachmentDays", "tmpDays", "historyDays", "checkpointDays", "orphanDays", "siblingDays", "gradleDays", "idleCheckoutDays", "agentCacheDays", "removedHomesDays"] as const) {
+    if (!(next[key] > 0)) next[key] = DEFAULT_CONFIG[key] || (REVIEW_LIMITS as Partial<StorageSenseConfig>)[key] || 0;
+  }
+  return next;
+}
+
+/** When space is short, what can simply be made again goes sooner. Nothing that is off is switched on, and git work and conversations keep their limits. */
+export function lowSpaceConfig(config: StorageSenseConfig): StorageSenseConfig {
+  const sooner = (value: number, limit: number): number => (value > 0 ? Math.min(value, limit) : value);
+  return { ...config, buildDays: sooner(config.buildDays, 3), gradleDays: sooner(config.gradleDays, 14), agentCacheDays: sooner(config.agentCacheDays, 1), idleCheckoutDays: sooner(config.idleCheckoutDays, 3), cacheMaxMB: sooner(config.cacheMaxMB, 512) };
+}
+
+/** With this much room left the disk is not "low", whatever the percentage says (15 % of a 2 TB disk is 300 GB). */
+export const ROOMY_BYTES = 50 * 1024 ** 3;
+/** The free percentage that counts for warnings and low-space runs: 100 when there is plenty of room in absolute terms. */
+export function effectiveFreePercent(freePercent: number | null, freeBytes: number | null | undefined): number | null {
+  return freePercent !== null && typeof freeBytes === "number" && freeBytes >= ROOMY_BYTES ? Math.max(freePercent, 100) : freePercent;
+}
 
 export type ReasonCode =
   | "eligible"
@@ -57,6 +91,8 @@ export type ReasonCode =
   | "agent_live"
   | "agent_exists"
   | "unsaved_work"
+  | "local_files"
+  | "not_ignored"
   | "not_merged"
   | "unknown_state"
   | "symlink"
@@ -102,12 +138,14 @@ export interface WorktreeCandidate {
   /** Null when git could not be inspected. */
   git: {
     uncommittedFiles: number | null;
+    /** Files git ignores that exist only here, such as an edited .env (see localFiles.ts). undefined: not checked, null: the check failed. */ localFiles?: number | null;
     /** Commits whose patch is not in the base branch (git cherry '+'). null: no base to compare with. */ unmergedPatches: number | null;
     /** Commits not present on any remote-tracking ref. null: no remote or check failed. */ unpushedCommits: number | null;
     /** True when at least one local branch ref remains after removal; false for a detached HEAD. */ branchRetained: boolean | null;
     hasRemote: boolean | null;
     missing: boolean;
   } | null;
+  bytes?: number;
 }
 
 export interface BranchCandidate {
@@ -210,6 +248,13 @@ function threshold(config: StorageSenseConfig, category: Category): number {
   return Number.isFinite(value) && value > 0 ? value * DAY_MS : 0;
 }
 
+/** `git worktree remove` deletes ignored files without a word, so a worktree holding its own settings or data files is kept. */
+function localFilesReason(count: number | null | undefined): { reason: ReasonCode; detail: string } | null {
+  if (count === undefined || count === 0) return null;
+  if (count === null) return { reason: "unknown_state", detail: "Could not check for files that git ignores" };
+  return { reason: "local_files", detail: `Has ${count} file${count === 1 ? "" : "s"} that exist${count === 1 ? "s" : ""} only here and that git ignores, such as .env` };
+}
+
 export function decideWorktree(c: WorktreeCandidate, config: StorageSenseConfig, now: number): Decision<WorktreeCandidate> {
   const limit = threshold(config, "worktree");
   if (!limit) return keep(c, c.path, "disabled", "Worktree cleanup is off");
@@ -221,8 +266,10 @@ export function decideWorktree(c: WorktreeCandidate, config: StorageSenseConfig,
   if (c.git.uncommittedFiles > 0) return keep(c, c.path, "unsaved_work", `Has unsaved work: ${c.git.uncommittedFiles} uncommitted file(s)`, true);
   if (c.git.branchRetained === null) return keep(c, c.path, "unknown_state", "Could not tell whether a local branch will retain its commits", true);
   if (c.git.branchRetained === false) return keep(c, c.path, "unpushed", "Detached commits have no local branch and are kept", true);
+  const local = c.git.missing ? null : localFilesReason(c.git.localFiles);
+  if (local) return keep(c, c.path, local.reason, local.detail, true, c.bytes);
   if (c.git.missing) return remove(c, c.path, "Directory is already gone; drops the stale git entry");
-  return remove(c, c.path, "No unsaved files; every commit remains reachable by a local branch after worktree removal");
+  return remove(c, c.path, "No unsaved files; every commit remains reachable by a local branch after worktree removal", c.bytes);
 }
 
 export function decideBranch(c: BranchCandidate, config: StorageSenseConfig, now: number): Decision<BranchCandidate> {
@@ -290,13 +337,14 @@ export function decidePkgCaches(items: PkgCacheCandidate[], config: StorageSense
     return null;
   };
   let left = total;
+  const review = config.cacheMaxMB <= REVIEW_CACHE_MB;
   const order = [...items].sort((a, b) => rankPkg(a) - rankPkg(b) || (a.topMs ?? 0) - (b.topMs ?? 0));
   for (const c of order) {
     const blocked = bad(c);
     if (blocked) { out.set(c, blocked); continue; }
     if (left <= cap) { out.set(c, keep(c, c.path, "under_cap", `Package caches use ${formatBytes(total)}, under the ${formatBytes(cap)} cap`, false, c.bytes)); continue; }
     left -= c.bytes;
-    out.set(c, remove(c, c.path, `Package caches use ${formatBytes(total)}, over the ${formatBytes(cap)} cap; rebuilt on demand`, c.bytes));
+    out.set(c, remove(c, c.path, review ? "Downloaded packages; fetched again when needed" : `Package caches use ${formatBytes(total)}, over the ${formatBytes(cap)} cap; rebuilt on demand`, c.bytes));
   }
   return items.map((c) => out.get(c)!);
 }
@@ -356,6 +404,7 @@ export interface SiblingCandidate {
   /** Null when git could not inspect it. */
   git: {
     uncommittedFiles: number | null;
+    /** See WorktreeCandidate. */ localFiles?: number | null;
     /** Commits of HEAD that no remote-tracking ref contains. null: unknown. */ unpushed: number | null;
     /** Commits of HEAD whose patch is not in the base branch. null: no base to compare with. */ unmerged: number | null;
     hasRemote: boolean | null;
@@ -381,6 +430,8 @@ export function decideSibling(c: SiblingCandidate, config: StorageSenseConfig, n
   if (now - c.lastActivityMs < limit) return keep(c, c.path, "too_recent", `Active ${days(now - c.lastActivityMs)} days ago (threshold ${days(limit)})`, false, bytes);
   if (c.git.uncommittedFiles === null) return keep(c, c.path, "unknown_state", "Could not check for uncommitted files", true, bytes);
   if (c.git.uncommittedFiles > 0) return keep(c, c.path, "unsaved_work", `Has unsaved work: ${c.git.uncommittedFiles} uncommitted file(s)`, true, bytes);
+  const local = localFilesReason(c.git.localFiles);
+  if (local) return keep(c, c.path, local.reason, local.detail, true, bytes);
   if (c.git.stashes === null) return keep(c, c.path, "unknown_state", "Could not check for stashed work", true, bytes);
   if (c.git.stashes > 0) return keep(c, c.path, "stashed_work", `Has ${c.git.stashes} stashed change(s)`, true, bytes);
   if (c.git.branchRetained === null) return keep(c, c.path, "unknown_state", "Could not tell whether another local branch will retain commits", true, bytes);
@@ -463,9 +514,9 @@ export function formatBytes(n: number): string {
   return `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
 }
 
-/** Cap the report so it stays small enough to store and send: keeps every attention entry first, then removals, then the rest. */
+/** Cap the report so it stays small enough to store and send: per category, what can go or needs a look comes first, then the largest of the rest. */
 export function trimEntries(entries: ReportEntry[], maxPerCategory = 500): ReportEntry[] {
   const groups = new Map<Category, ReportEntry[]>();
   for (const entry of entries) { const group = groups.get(entry.category) ?? []; group.push(entry); groups.set(entry.category, group); }
-  return [...groups.values()].flatMap((group) => [...group].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, maxPerCategory));
+  return [...groups.values()].flatMap((group) => [...group].sort((a, b) => Number(a.action === "kept" && !a.attention) - Number(b.action === "kept" && !b.attention) || (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, maxPerCategory));
 }

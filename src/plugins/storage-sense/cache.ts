@@ -1,7 +1,7 @@
 import type { PluginSettingValues } from "@/plugins/kit";
 import type { StorageSenseState } from "./helpers";
 
-const STORAGE_KEY_PREFIX = "floq:storage-sense:v2:";
+const STORAGE_KEY_PREFIX = "floq:storage-sense:v3:";
 
 const stateCache = new Map<string, StorageSenseState>();
 const settingsCache = new Map<string, PluginSettingValues>();

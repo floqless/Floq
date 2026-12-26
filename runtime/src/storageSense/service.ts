@@ -7,6 +7,7 @@ import { mayHoldGit, removeFsEntry, scanFs, scanSiblingDirs, topNewest, type Sca
 import { duBytes } from "./usage.js";
 import { CATEGORY_KEY } from "./schedule.js";
 import { gatherOrphans } from "./orphans.js";
+import { countLocalFiles, isIgnoredByGit } from "./localFiles.js";
 import { isHeld, scanProcUse, type ProcUse } from "./procUse.js";
 
 export interface SessionRow {
@@ -159,6 +160,7 @@ export class StorageSense {
   private async worktrees(userId: string, home: string, config: StorageSenseConfig, options: RunOptions, sessions: SessionRow[], workspaces: WorkspaceRow[], now: number, record: (d: Decision, o: "removed" | "failed" | null, extra?: string) => void, timeUp: () => boolean): Promise<void> {
     if (!(config.worktreeDays > 0)) return;
     const run: RunGit = (cwd, args) => this.host.git(userId, cwd, args);
+    let sizeBudget = 20_000;
     for (const w of workspaces) {
       if (timeUp()) return;
       if (!w.isWorktree || !w.available) continue;
@@ -168,6 +170,12 @@ export class StorageSense {
       try {
         const facts = await this.worktreeFacts(userId, home, w, cwd, projectCwd, sessions, run);
         const decision = decideWorktree(facts, config, now);
+        if (decision.action === "remove" && !facts.git?.missing && sizeBudget > 500) {
+          const t = Date.now();
+          const size = await duBytes(join(home, cwd), Math.min(8_000, sizeBudget));
+          sizeBudget -= Date.now() - t;
+          facts.bytes = decision.bytes = size.bytes;
+        }
         if (decision.action === "keep" || options.dryRun) { record(decision, null); continue; }
         // Remove: under the project lock, from fresh facts, with the same refusal rules as the user's own delete.
         const outcome = await this.host.withProject<{ kept: Decision } | { removed: Awaited<ReturnType<typeof deleteWorktree>> }>(userId, w.projectId, async () => {
@@ -213,6 +221,7 @@ export class StorageSense {
       const hasRemote = remote.exitCode === 0 ? remote.stdout.trim().length > 0 : null;
       return { ...base, git: {
         uncommittedFiles: inspection.uncommittedFiles,
+        localFiles: inspection.missing ? 0 : await countLocalFiles(run, home, cwd, projectCwd),
         unmergedPatches: patches,
         unpushedCommits: hasRemote ? (inspection.unsavedCommits > 0 ? inspection.unpushedCommits : 0) : null,
         // A floq/<id> ref may still exist in Git, but the checked-out worktree is detached. Keep it until it is
@@ -285,6 +294,27 @@ export class StorageSense {
     const caches = candidates.filter((c): c is PkgCacheCandidate => c.category === "pkgcache");
     const cacheDecisions = new Map<FsCandidate, Decision<FsCandidate>>(decidePkgCaches(caches, config, now).map((d) => [d.item, d]));
     const decided = candidates.map((c) => ({ c, decision: c.category === "pkgcache" ? cacheDecisions.get(c)! : decideFs(c, effective, now) }));
+    const git: RunGit = (cwd, args) => bounded(this.host.git(userId, cwd, args), 15_000);
+    let sizeBudget = Math.min(20_000, Math.max(0, deadline - Date.now()) / 2);
+    for (const d of decided) {
+      if (d.decision.action !== "remove") continue;
+      if (d.c.category === "idleCheckout" && !(await this.regenerable(git, d.c.path, checkouts))) {
+        d.decision = { ...d.decision, action: "keep", reason: "not_ignored", detail: "Git does not ignore this folder, so it may hold your own files" };
+        continue;
+      }
+      // A walk that was cut short knows only a part of the size; the user decides by it, so measure what can go.
+      if (d.c.approx && d.c.isDirectory && sizeBudget > 500) {
+        const t = Date.now();
+        const size = await duBytes(join(home, d.c.path), Math.min(5_000, sizeBudget));
+        sizeBudget -= Date.now() - t;
+        if (size.bytes >= d.c.bytes) { d.c.bytes = d.decision.bytes = size.bytes; if (!size.partial && size.bytes > 0) d.c.approx = undefined; }
+      }
+    }
+    // The same folder can qualify twice (a removed agent's home is also its history, and holds its cache): count and remove it once.
+    const going = decided.filter((d) => d.decision.action === "remove").map((d) => d.c);
+    const covered = (c: FsCandidate): boolean => going.some((o) => o !== c && (c.path.startsWith(o.path + "/") || (o.path === c.path && going.indexOf(o) < going.indexOf(c))));
+    const nested = new Set(going.filter(covered));
+    for (let i = decided.length - 1; i >= 0; i--) if (nested.has(decided[i].c)) decided.splice(i, 1);
     // Largest proven removals first: when time runs short, the most space is freed.
     decided.sort((x, y) => Number(y.decision.action === "remove") - Number(x.decision.action === "remove") || (y.decision.bytes ?? 0) - (x.decision.bytes ?? 0));
     for (const { c, decision } of decided) {
@@ -294,7 +324,9 @@ export class StorageSense {
         // Re-inspect right before deleting: a file touched since the scan postpones the removal to the next run.
         if (Date.now() - useAt > 15_000) { use = await scanProcUse(Math.min(deadline, Date.now() + 5_000)); useAt = Date.now(); }
         const fresh = await this.recheck(userId, home, c, effective, sessionMap, deadline, options.now ?? Date.now(), flags(c.category), use, limits);
-        if (!fresh || fresh.action !== "remove") { record(fresh ?? decision, null); continue; }
+        if (!fresh) continue; // gone in the meantime: nothing to do and nothing to report
+        if (fresh.action !== "remove") { record(fresh, null); continue; }
+        if (c.category === "idleCheckout" && !(await this.regenerable(git, c.path, checkouts))) continue;
         // Package caches hold .git folders of their own and are judged by size, not as someone's work.
         if (fresh.item.isDirectory && c.category !== "pkgcache" && await mayHoldGit(join(home, c.path), Math.min(deadline, Date.now() + 10_000))) {
           record({ ...fresh, action: "keep", reason: "contains_git_metadata", detail: "Contains a Git repository, or is too large to rule one out", attention: false }, null);
@@ -304,6 +336,16 @@ export class StorageSense {
         record(decision, "removed");
       } catch (error) { record(decision, "failed", `Could not remove: ${msg(error)}`); }
     }
+  }
+
+  /** A generated folder of a checkout may go only when git ignores it and tracks nothing inside. */
+  private async regenerable(run: RunGit, path: string, checkouts: Array<{ path: string }>): Promise<boolean> {
+    for (const { path: raw } of checkouts) {
+      let root: string;
+      try { root = safeRelative(raw); } catch { continue; }
+      if (path.startsWith(root + "/")) return isIgnoredByGit(run, root, path.slice(root.length + 1)).catch(() => false);
+    }
+    return false;
   }
 
   private async recheck(userId: string, home: string, c: FsCandidate, config: StorageSenseConfig, sessions: ScanContext["sessions"], deadline: number, now: number, flags: Partial<ScanContext>, use: ProcUse, limits: ScanContext["limits"]): Promise<Decision<FsCandidate> | null> {
@@ -393,6 +435,7 @@ export class StorageSense {
       base.git = {
         uncommittedFiles: status.exitCode === 0 ? status.stdout.split(/\r?\n/).filter(Boolean).length : null,
         unpushed: branch.exitCode === 0 && Boolean(branch.stdout.trim()) && branch.stdout.trim() !== "HEAD" ? 0 : remotes.exitCode === 0 && remotes.stdout.trim().length > 0 && unpushed.exitCode === 0 && /^\d+$/.test(unpushed.stdout.trim()) ? Number(unpushed.stdout.trim()) : null,
+        localFiles: await countLocalFiles(run, home, f.path, f.mainRepo),
         unmerged, mainRepo: f.mainRepo,
         hasRemote: remotes.exitCode === 0 ? remotes.stdout.trim().length > 0 : null,
         branchRetained: branch.exitCode === 0 ? Boolean(branch.stdout.trim()) && branch.stdout.trim() !== "HEAD" : null,

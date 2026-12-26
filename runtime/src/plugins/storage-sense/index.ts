@@ -1,5 +1,5 @@
 import { definePlugin } from "../sdk.js";
-import { CATEGORIES, summarize, trimEntries, type StorageSenseReport } from "../../storageSense/plan.js";
+import { CATEGORIES, effectiveFreePercent, lowSpaceConfig, reviewConfig, summarize, summarizeByCategory, trimEntries, type StorageSenseReport } from "../../storageSense/plan.js";
 import { nextAlert, type AlertState } from "../../storageSense/diskAlerts.js";
 import { dueTrigger, effectiveConfig, nextRunAt, nothingReclaimable, restrictConfig, type LastRunSummary } from "../../storageSense/schedule.js";
 
@@ -15,7 +15,7 @@ export const storageSenseManifest = {
   version: "1.0.0",
   apiVersion: 1,
   tier: "core",
-  description: "Automatically and safely removes what agents leave behind in your home: merged worktrees, orphan branches, old scratchpads, uploads, temp files, build output, history of ended sessions, package caches over a size cap and leftover worktree folders. Never touches Artifacts, running sessions or unsaved work (commits that are not on a remote are always kept). Warns you when the disk passes 80% and 90%.",
+  description: "Keeps your disk from filling up. Removes what agents leave behind: finished worktrees, temp files, build output and caches. Conversations and uploads are only removed when you choose to. Work that is not saved in git is never touched.",
   icon: "IconTrash",
   scope: "user",
   settings: [
@@ -24,13 +24,13 @@ export const storageSenseManifest = {
     { key: "branchDays", type: "number", label: "Orphan branches idle for (days)", description: "floq/<agent> branches with no agent or worktree, only when merged. Default 30, 0 = never." },
     { key: "scratchpadDays", type: "number", label: "Agent scratchpads of ended sessions (days)", description: "Default 7, 0 = never." },
     { key: "buildDays", type: "number", label: "Build output unused for (days)", description: "Folders marked with a CACHEDIR.TAG, such as Rust target/, in projects and workspaces. They are rebuilt on the next build. In agent scratchpads one day is enough. Default 14, 0 = never." },
-    { key: "attachmentDays", type: "number", label: "Uploaded attachments (days)", description: "Default 60, 0 = never." },
+    { key: "attachmentDays", type: "number", label: "Uploaded attachments (days)", description: "Your own files, so off by default. 0 = never." },
     { key: "tmpDays", type: "number", label: "Old temp files (days)", description: "Entries in your persistent /tmp older than 3 days that no running session owns. Default 3, 0 = never." },
     { key: "agentCacheDays", type: "number", label: "Agent CLI caches (days)", description: "Regenerable per-session and shared Codex/OpenCode caches, only when no owning session is active. Default 3, 0 = never." },
     { key: "removedHomesDays", type: "number", label: "Homes of removed agents (days)", description: "Codex and OpenCode homes whose session no longer exists. Homes of existing sessions are kept for resume. Default 30, 0 = never." },
     { key: "removedHomesMaxMB", type: "number", label: "Large removed-agent home size (MB)", description: "Homes of removed agents larger than this use the shorter age below. Default 512 MB, 0 = use the normal age for every home." },
     { key: "removedHomesLargeDays", type: "number", label: "Large removed-agent home age (days)", description: "Minimum inactive age before a removed-agent home above the size cap can be cleaned. Default 7 days, 0 = use the normal removed-home age." },
-    { key: "historyDays", type: "number", label: "History of sessions not running (days)", description: "Codex session folders and Claude Code transcripts of sessions that are not running or sleeping, idle this long. A removed session can no longer be resumed. Default 60, 0 = never." },
+    { key: "historyDays", type: "number", label: "History of sessions not running (days)", description: "Conversations of agents that are not running or asleep, idle this long. A removed conversation cannot be continued, so this is off by default. 0 = never." },
     { key: "checkpointDays", type: "number", label: "Old checkpoints (days)", description: "Superseded checkpoint generations, and checkpoints of sessions that no longer exist. The newest checkpoint of an existing session is always kept. Default 30, 0 = never." },
     { key: "cacheMaxMB", type: "number", label: "Package caches size cap (MB)", description: "npm, npx and pip caches together. Emptied (they refill on demand) only when over this size and not in use. Default 2048, 0 = never." },
     { key: "orphanDays", type: "number", label: "Leftover worktree folders (days)", description: "Folders in .floq/worktrees that git no longer lists, idle this long. Kept (and reported) when they hold commits that are not on a remote or uncommitted files. Also runs git worktree prune. Default 14, 0 = never." },
@@ -39,7 +39,7 @@ export const storageSenseManifest = {
     { key: "idleCheckoutDays", type: "number", label: "Dependencies & build output in idle checkouts (days)", description: "Generated node_modules, .next, .turbo, dist and target folders in linked worktrees after no source changes. Dry-run previews use 7 days; real cleanup is off by default (0). Checkouts with live sessions, recent changes, or under 50 MB are kept." },
     { key: "diskAlerts", type: "boolean", label: "Warn me when the disk is nearly full", description: "A warning at 80% used and an error at 90%, at most once a day each. Default on." },
     { key: "notify", type: "boolean", label: "Notify me after cleanups", description: "Send a notification when a run removes something or keeps something that needs your attention. Default off; the footer button always shows the last report." },
-    { key: "lowSpacePercent", type: "number", label: "Also clean when free space is below (%)", description: "Checked every 5 minutes, at most one extra run per hour, and not repeated when the last complete run found nothing to remove (the disk may be shared with others). Default 15, 0 = never." },
+    { key: "lowSpacePercent", type: "number", label: "Also clean when free space is below (%)", description: "Checked every 5 minutes, at most one extra run per hour, and not repeated when the last complete run found nothing to remove (the disk may be shared with others). Never while more than 50 GB is free. Default 15, 0 = never." },
   ],
   // No sidebar view: the app shows Storage Sense as a footer button next to memory usage.
   contributes: { routes: true },
@@ -51,6 +51,7 @@ const HISTORY_MAX = 20;
 const USAGE_BUDGET_MS = 45_000;
 const FOLDERS_BUDGET_MS = 40_000;
 const EVENT_INTERVAL_MS = 250;
+const PREEMPT_MS = 25_000; // how long a cleanup waits for a running check to stop
 
 export interface HistoryItem { at: string; trigger: StorageSenseReport["trigger"]; dryRun: boolean; status: "ok" | "partial" | "failed" | "error"; durationMs: number; scanned: number; removed: number; failed: number; freedBytes: number; freeBefore: number | null; freeAfter: number | null; error?: string }
 interface Activity { kind: "clean" | "preview" | "scan"; trigger: StorageSenseReport["trigger"]; startedAt: number; progress?: StorageSenseReport["progress"] }
@@ -91,6 +92,15 @@ export default definePlugin({
     const history = async (userId: string): Promise<HistoryItem[]> => { const h = await ctx.kv.get(userId, "history"); return Array.isArray(h) ? (h as HistoryItem[]) : []; };
     const addHistory = async (userId: string, item: HistoryItem): Promise<void> => { await ctx.kv.set(userId, "history", [item, ...(await history(userId))].slice(0, HISTORY_MAX)); };
 
+    /** Takes what a cleanup removed out of the stored check, so the panel never offers it again while the next check is still running. */
+    const forgetRemoved = async (userId: string, done: StorageSenseReport): Promise<void> => {
+      const stored = (await ctx.kv.get(userId, "analysis")) as { at: string; report: StorageSenseReport } | null | undefined;
+      if (!stored?.report?.entries) return;
+      const gone = new Set(done.entries.filter((e) => e.action === "removed").map((e) => `${e.category}\0${e.label}`));
+      const entries = stored.report.entries.filter((e) => !gone.has(`${e.category}\0${e.label}`));
+      await ctx.kv.set(userId, "analysis", { at: stored.at, report: { ...stored.report, entries, byCategory: summarizeByCategory(entries), counts: { ...stored.report.counts, removed: entries.filter((e) => e.action === "would-remove").length } } });
+    };
+
     /**
      * One run, start to finish, always leaving a trace: a log line when it starts and when it ends, a history entry (ok, partial or
      * the error text), the report of the last real run, and for previews the analysis the popover shows. Nothing here can end without
@@ -100,6 +110,9 @@ export default definePlugin({
       const { mode, config } = effectiveConfig(await ctx.settings.get(userId));
       if (mode === "off" && trigger !== "manual") return null;
       const dryRun = opts.dryRun ?? mode !== "clean";
+      // By hand, every category is looked at and the ticked ones are cleaned, also those automatic runs leave alone. When space is short,
+      // what can be made again goes sooner.
+      const rules = trigger === "manual" && (dryRun || opts.categories) ? restrictConfig(reviewConfig(config), opts.categories) : trigger === "low-space" ? lowSpaceConfig(config) : config;
       const startedAt = Date.now();
       let wasCancelled = false;
       if (activity.has(userId)) return null;
@@ -112,7 +125,7 @@ export default definePlugin({
           await writeKv(userId, "lastAttemptAt", startedAt);
           if ((await ctx.kv.get(userId, "lastAttemptAt")) !== startedAt) ctx.log.error("storage sense state is not persisting; falling back to memory until restart", { key: "lastAttemptAt" });
         }
-        const report = await ctx.storageSense.run(userId, restrictConfig(config, opts.categories), {
+        const report = await ctx.storageSense.run(userId, rules, {
           dryRun, trigger, budgetMs: trigger === "manual" ? MANUAL_BUDGET_MS : undefined,
           onProgress: (progress) => { const a = activity.get(userId); if (a) { a.progress = progress; const done = Object.values(progress).filter((x) => x && ["done", "partial", "timeout", "off"].includes(x.status)).length; const entries = Object.values(progress).filter(Boolean); emitProgress(userId, { running: true, phase: dryRun ? "analyze" : "clean", categoriesDone: done, categoriesTotal: CATEGORIES.length, items: entries.reduce((n, x) => n + x.scanned, 0), bytes: entries.reduce((n, x) => n + x.bytes, 0), freedBytes: dryRun ? undefined : entries.reduce((n, x) => n + x.bytes, 0), startedAt, at: Date.now() }); } },
         });
@@ -123,20 +136,25 @@ export default definePlugin({
         wasCancelled = report.cancelled === true;
         const freeAfter = await ctx.storageSense.freePercent(userId).catch(() => null);
         const capped = trimEntries(report.entries, 500);
+        // Only what can go (or went) counts; this used to add up everything that was looked at, kept items included.
         const totals = { ...(report.byCategory ?? {}) };
         for (const category of CATEGORIES) {
-          const count = report.entries.filter((e) => e.category === category).length;
-          if (count) totals[category] = { count, bytes: report.entries.filter((e) => e.category === category).reduce((n, e) => n + (e.bytes ?? 0), 0), truncated: count > 500 };
+          const slot = totals[category];
+          const listed = capped.filter((e) => e.category === category && (e.action === "removed" || e.action === "would-remove")).length;
+          if (slot && slot.count > listed) totals[category] = { ...slot, truncated: true };
         }
         const stored = { ...report, byCategory: totals, entries: capped };
         // A preview is the analysis (what could be reclaimed); it never counts as the daily run, so pressing Preview cannot postpone cleaning.
-        if (dryRun) await ctx.kv.set(userId, "analysis", { at: report.at, report: stored });
+        if (dryRun && !report.cancelled) await ctx.kv.set(userId, "analysis", { at: report.at, report: stored });
         if (!dryRun || trigger !== "manual") {
           // An automatic run counts as the daily run even when it only previewed (mode "report") or stopped at its time budget (partial):
           // the next one is due tomorrow, not in five minutes.
-          await writeKv(userId, "lastRunAt", Date.parse(report.at)); await ctx.kv.set(userId, "report", stored);
-          if (!dryRun) await writeKv(userId, "lastResult", { at: Date.parse(report.at), partial: report.partial, removed: report.counts.removed, failed: report.counts.failed } satisfies LastRunSummary);
+          // A cleanup of only some categories is not the daily run and says nothing about the rest.
+          if (trigger !== "manual") await writeKv(userId, "lastRunAt", Date.parse(report.at));
+          await ctx.kv.set(userId, "report", stored);
+          if (!dryRun && !opts.categories) await writeKv(userId, "lastResult", { at: Date.parse(report.at), partial: report.partial, removed: report.counts.removed, failed: report.counts.failed } satisfies LastRunSummary);
         }
+        if (!dryRun && report.counts.removed > 0) await forgetRemoved(userId, report);
         await ctx.kv.set(userId, "lastError", null);
         await addHistory(userId, { at: report.at, trigger, dryRun, status: report.counts.failed ? "failed" : report.partial ? "partial" : "ok", durationMs: report.durationMs, scanned: report.scanned ?? report.entries.length, removed: report.counts.removed, failed: report.counts.failed, freedBytes: report.freedBytes, freeBefore: report.freePercentBefore ?? freeBefore, freeAfter });
         const note = !dryRun && (await ctx.settings.get(userId)).notify === true ? summarize(report) : null; // notifications are opt-in
@@ -198,7 +216,7 @@ export default definePlugin({
         mode, config, awake, freePercent: free, disk,
         lastRunAt: lastRun, nextRunAt: nextRunAt({ now: Date.now(), mode, lastRunAt: lastRun }),
         report: report ?? null, analysis: analysis ?? null, usage: usage ?? null, history: hist, lastError: lastError ?? null, activity: running, folders: folders ?? null,
-        lowSpace: free !== null && config.lowSpacePercent > 0 && free < Math.max(config.lowSpacePercent, 15),
+        lowSpace: free !== null && config.lowSpacePercent > 0 && (effectiveFreePercent(free, disk?.freeBytes) ?? 100) < Math.max(config.lowSpacePercent, 15),
         // The disk is low but a complete run found nothing of this user's to remove: the space is held by others (shared host disk) or by protected data.
         lowSpaceUnfixable: nothingReclaimable(last),
       };
@@ -212,9 +230,15 @@ export default definePlugin({
       const categories = Array.isArray(b.categories) ? b.categories.filter((c): c is string => typeof c === "string" && (CATEGORIES as readonly string[]).includes(c)) : undefined;
       const dryRun = b.dryRun !== false;
       if (dryRun) { await analyze(userId); const a = (await ctx.kv.get(userId, "analysis")) as { report: StorageSenseReport } | null; if (!a) throw ctx.httpError(409, "already_running", "A cleanup is already running"); return a.report; }
+      // A check in progress gives way to the cleanup the user asked for (it used to be refused as "already running").
+      if (activity.get(userId)?.kind === "preview") {
+        ctx.storageSense.cancel(userId);
+        for (const until = Date.now() + PREEMPT_MS; activity.get(userId)?.kind === "preview" && Date.now() < until;) await new Promise<void>((r) => setTimeout(r, 100));
+      }
       const report = await runFor(userId, "manual", { dryRun: false, categories }).catch((e) => { throw ctx.httpError(500, "run_failed", shortError(e)); });
       if (!report) throw ctx.httpError(409, "already_running", "A cleanup is already running");
-      void analyze(userId); // refresh what is left to reclaim and the sizes
+      // Refresh what is left and the sizes; a measurement that was already running started before this cleanup, so it does not count.
+      void (analyzing.get(userId) ?? Promise.resolve()).then(() => analyze(userId));
       return report;
     });
 
@@ -230,10 +254,16 @@ export default definePlugin({
       return { started: true };
     });
 
+    /** Free space as the warnings see it: a large disk with plenty of room left is never "low". */
+    const freeForAlerts = async (userId: string): Promise<number | null> => {
+      const [free, disk] = await Promise.all([ctx.storageSense.freePercent(userId).catch(() => null), (ctx.storageSense.disk?.(userId) ?? Promise.resolve(null)).catch(() => null)]);
+      return effectiveFreePercent(free, disk?.freeBytes);
+    };
+
     /** Warning at 80 % used, error at 90 %; each at most once per day (see diskAlerts.ts). Never wakes a sleeping home. */
     const checkDiskAlerts = async (userId: string): Promise<void> => {
       if ((await ctx.settings.get(userId)).diskAlerts === false) return;
-      const free = await ctx.storageSense.freePercent(userId).catch(() => null);
+      const free = await freeForAlerts(userId);
       const used = free === null ? null : Math.round((100 - free) * 10) / 10;
       const prev = (await readKv(userId, "alerts")) as AlertState | null | undefined;
       const { notify, state } = nextAlert(prev, used, Date.now());
@@ -260,9 +290,12 @@ export default definePlugin({
           const lastRunAt = (await readKv(userId, "lastRunAt")) as number | null | undefined;
           const lastAttemptAt = (await readKv(userId, "lastAttemptAt")) as number | null | undefined;
           const last = (await readKv(userId, "lastResult")) as LastRunSummary | null | undefined;
-          const free = await ctx.storageSense.freePercent(userId).catch(() => null);
+          const free = await freeForAlerts(userId);
           const trigger = dueTrigger({ now: Date.now(), lastRunAt: typeof lastRunAt === "number" ? lastRunAt : null, lastAttemptAt: typeof lastAttemptAt === "number" ? lastAttemptAt : null, freePercent: free, lowSpacePercent: config.lowSpacePercent, last: last ?? null });
-          if (trigger) await runFor(userId, trigger).catch(() => undefined); // already logged and stored by runFor
+          if (!trigger) continue;
+          const done = await runFor(userId, trigger).catch(() => undefined); // already logged and stored by runFor
+          // The stored check still lists what was just removed.
+          if (done && !done.dryRun && done.counts.removed > 0) await analyze(userId);
         } catch (error) {
           ctx.log.warn("scheduled storage sense failed", { error: shortError(error) });
         }

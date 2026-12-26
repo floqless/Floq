@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DAY_MS, DEFAULT_CONFIG, decideBranch, decideFs, decideWorktree, isAllowedFsPath, planCleanup, summarize, trimEntries, type BranchCandidate, type FsCandidate, type ReportEntry, type StorageSenseReport, type WorktreeCandidate } from "../src/storageSense/plan.js";
+import { DAY_MS, DEFAULT_CONFIG as SHIPPED, decideBranch, decideFs, decideWorktree, isAllowedFsPath, planCleanup, summarize, trimEntries, type BranchCandidate, type FsCandidate, type ReportEntry, type StorageSenseReport, type WorktreeCandidate } from "../src/storageSense/plan.js";
+
+/** Conversations and uploads are off by default; these tests check their rules with the limits a user would pick. */
+const DEFAULT_CONFIG = { ...SHIPPED, historyDays: 60, attachmentDays: 60 };
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 const ID = "11111111-2222-3333-4444-555555555555";

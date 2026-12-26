@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DAY_MS, DEFAULT_CONFIG, decideFs, decideOrphan, decidePkgCaches, isAllowedFsPath, type FsCandidate, type OrphanCandidate, type PkgCacheCandidate, type StorageSenseConfig } from "../src/storageSense/plan.js";
+import { DAY_MS, DEFAULT_CONFIG as SHIPPED, decideFs, decideOrphan, decidePkgCaches, isAllowedFsPath, type FsCandidate, type OrphanCandidate, type PkgCacheCandidate, type StorageSenseConfig } from "../src/storageSense/plan.js";
 import { effectiveConfig, restrictConfig } from "../src/storageSense/schedule.js";
 import { alertLevel, nextAlert, EMPTY_ALERT_STATE } from "../src/storageSense/diskAlerts.js";
 import { parseDu, pickBiggest, topFolders, type DuRunner } from "../src/storageSense/folders.js";
 import { differsFromTree, parseLsTree } from "../src/storageSense/orphans.js";
 import { isHeld, pathAliases } from "../src/storageSense/procUse.js";
+
+/** Conversations and uploads are off by default; these tests check their rules with the limits a user would pick. */
+const DEFAULT_CONFIG = { ...SHIPPED, historyDays: 60, attachmentDays: 60 };
 
 const NOW = Date.UTC(2026, 11, 5, 12);
 const ID = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -126,11 +129,11 @@ test("orphan comparison: files not in the branch tree or with another size are u
 
 test("config: new categories have defaults, clamp, and restrictConfig switches the others off", () => {
   const { config } = effectiveConfig({});
-  assert.deepEqual([config.historyDays, config.checkpointDays, config.cacheMaxMB, config.orphanDays, config.tmpDays], [60, 30, 2048, 14, 3]);
+  assert.deepEqual([config.historyDays, config.checkpointDays, config.cacheMaxMB, config.orphanDays, config.tmpDays], [0, 30, 2048, 14, 3]);
   assert.deepEqual([config.removedHomesDays, config.removedHomesLargeDays, config.removedHomesMaxMB], [30, 7, 512]);
   assert.equal(effectiveConfig({ historyDays: -5, cacheMaxMB: "x" }).config.historyDays, 0);
   assert.equal(effectiveConfig({ cacheMaxMB: 512 }).config.cacheMaxMB, 512);
-  const only = restrictConfig(config, ["history"]);
+  const only = restrictConfig({ ...config, historyDays: 60 }, ["history"]);
   assert.equal(only.historyDays, 60); assert.equal(only.cacheMaxMB, 0); assert.equal(only.orphanDays, 0); assert.equal(only.checkpointDays, 0);
 });
 

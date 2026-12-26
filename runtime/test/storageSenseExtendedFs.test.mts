@@ -4,8 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DAY_MS, DEFAULT_CONFIG, type StorageSenseConfig } from "../src/storageSense/plan.js";
+import { DAY_MS, DEFAULT_CONFIG as SHIPPED, type StorageSenseConfig } from "../src/storageSense/plan.js";
 import { StorageSense, sessionIndex, type SessionRow, type StorageSenseHost, type WorkspaceRow } from "../src/storageSense/service.js";
+
+/** Conversations and uploads are off by default; these tests check their rules with the limits a user would pick. */
+const DEFAULT_CONFIG = { ...SHIPPED, historyDays: 60, attachmentDays: 60 };
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: GIT_ENV, encoding: "utf8" }).trim();
@@ -68,6 +71,8 @@ test("idle checkout generated dirs are previewed by default, protected when live
     mkdirSync(target, { recursive: true });
     writeFileSync(join(target, "bundle.bin"), Buffer.alloc(51 * MB, 1));
     writeFileSync(join(f.home, checkout, "source.ts"), "old source");
+    git(join(f.home, checkout), "init", "-q");
+    writeFileSync(join(f.home, checkout, ".gitignore"), "node_modules\ndist\n");
     const small = join(f.home, checkout, "dist");
     mkdirSync(small, { recursive: true });
     writeFileSync(join(small, "small.js"), "small");
@@ -82,6 +87,12 @@ test("idle checkout generated dirs are previewed by default, protected when live
     assert.equal(preview.progress!.idleCheckout!.status, "done", "the preview category runs by default even with other categories off");
     assert.equal(find(preview, "p1-wt-idle/dist")!.reason, "under_cap", "generated directories smaller than 50 MB are kept");
     assert.equal(find(preview, "projects/p1/node_modules"), undefined, "the main checkout is excluded");
+    writeFileSync(join(f.home, checkout, ".gitignore"), "dist\n");
+    assert.equal(find((await run(f, only({}), true))!, "p1-wt-idle/node_modules")!.reason, "not_ignored", "a folder git does not ignore may be the user's own");
+    writeFileSync(join(f.home, checkout, ".gitignore"), "node_modules\ndist\n");
+    git(join(f.home, checkout), "add", "-f", "node_modules/bundle.bin");
+    assert.equal(find((await run(f, only({}), true))!, "p1-wt-idle/node_modules")!.reason, "not_ignored", "committed files inside protect it too");
+    git(join(f.home, checkout), "rm", "-q", "--cached", "-r", "node_modules");
     const longerThreshold = (await run(f, only({ idleCheckoutDays: 300 }), true))!;
     assert.equal(find(longerThreshold, "p1-wt-idle/node_modules")!.reason, "too_recent", "the configured idle threshold is honored");
     const defaultClean = (await run(f, only({}), false))!;

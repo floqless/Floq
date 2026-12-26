@@ -4,9 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DAY_MS, DEFAULT_CONFIG } from "../src/storageSense/plan.js";
+import { DAY_MS, DEFAULT_CONFIG as SHIPPED } from "../src/storageSense/plan.js";
 import { restrictConfig } from "../src/storageSense/schedule.js";
 import { StorageSense, type SessionRow, type StorageSenseHost, type WorkspaceRow } from "../src/storageSense/service.js";
+
+/** Conversations and uploads are off by default; these tests check their rules with the limits a user would pick. */
+const DEFAULT_CONFIG = { ...SHIPPED, historyDays: 60, attachmentDays: 60 };
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: GIT_ENV, encoding: "utf8" }).trim();
@@ -61,7 +64,7 @@ test("Storage Sense preview lists only stale removed CLI homes and cache entries
     f.sessions.push({ id: B, workspaceId: null, state: "running", lastActiveMs: Date.now() });
     const config = restrictConfig(DEFAULT_CONFIG, ["agentCache", "removedHomes"]);
     const r = (await f.svc.run("u", config, { dryRun: true, trigger: "manual", now: FUTURE }))!;
-    assert.ok(r.entries.some((e) => e.category === "agentCache" && e.label.includes(A) && e.action === "would-remove"));
+    assert.ok(!r.entries.some((e) => e.category === "agentCache" && e.label.includes(A)), "its cache goes with the home and is not counted twice");
     assert.ok(r.entries.some((e) => e.category === "agentCache" && e.label.includes(B) && e.reason === "agent_live"));
     assert.ok(r.entries.some((e) => e.category === "removedHomes" && e.label.includes(A) && e.action === "would-remove"));
     assert.ok(r.entries.some((e) => e.category === "removedHomes" && e.label.includes(B) && e.reason === "agent_live"));

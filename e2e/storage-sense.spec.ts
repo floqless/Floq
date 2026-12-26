@@ -1,148 +1,104 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from "@playwright/test";
 
-test.use({ viewport: { width: 520, height: 1100 } });
-const ART = process.env.FLOQ_ARTIFACTS_DIR ?? '/home/agent/Artifacts/1151cd0e-3578-48c7-8816-0d0c82f16a7f';
+const open = async (page: Page, name: string) => {
+  await page.goto(`/e2e/harness/storage-sense.html?case=${name}`);
+  await expect(page.getByRole("dialog", { name: "Storage" })).toBeVisible();
+};
+const log = (page: Page) => page.evaluate(() => (window as unknown as { __log: { cleaned: string[][]; checks: number; saved: unknown[] } }).__log);
+const group = (page: Page, id: string) => page.locator(`[data-group="${id}"]`);
 
-async function open(page: Page, theme: string, query: string) {
-  await page.goto('/e2e/harness/storage-sense.html?' + query);
-  await page.evaluate((t) => { document.documentElement.dataset.nativeMaterial = 'acrylic'; if (t === 'dark') document.documentElement.classList.add('dark'); }, theme);
-  await expect(page.getByTestId('storage-sense-panel')).toBeVisible();
-}
-
-for (const theme of ['light', 'dark']) {
-  test(`low space: disk bar, sorted usage, reclaimable with checkboxes, confirmation with the total (${theme})`, async ({ page }) => {
-    await open(page, theme, 'case=rich');
-    await expect(page.getByTestId('ss-free')).toContainText('11.8% free');
-    await expect(page.getByRole('progressbar', { name: 'Disk used' })).toHaveAttribute('aria-valuenow', '88.2');
-    const rows = page.getByTestId('ss-usage').locator('li');
-    await expect(rows.first()).toContainText('Projects and checkouts');
-    const sizes = await rows.evaluateAll((els) => els.map((e) => e.textContent ?? ''));
-    expect(sizes.length).toBe(7);
-    await expect(page.getByTestId('ss-reclaim-list').locator('li')).toHaveCount(6);
-    await expect(page.getByRole('button', { name: /^Clean 19 GB/ })).toBeVisible();
-    // each category shows its own rule
-    await expect(page.getByTestId('ss-reclaim-list')).toContainText('idle 60 d');
-    await expect(page.getByTestId('ss-reclaim-list')).toContainText('over 2.0 GB');
-    // untick builds: the total follows
-    await page.getByRole('checkbox', { name: 'Build output' }).click();
-    await expect(page.getByRole('button', { name: /^Clean 15 GB/ })).toBeVisible();
-    await expect(page.getByTestId('ss-last')).toContainText('freed 2.4 GB');
-    await expect(page.getByTestId('ss-schedule')).toContainText('Cleaning automatically');
-    await page.screenshot({ path: `${ART}/storage-sense-popover-${theme}.png`, fullPage: true });
-    await page.getByRole('button', { name: /^Clean 15 GB/ }).click();
-    const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('Clean 15 GB?');
-    await expect(dialog).toContainText('commits that are not on a remote');
-    await dialog.getByRole('button', { name: /^Clean 15 GB/ }).click();
-    expect(await page.evaluate(() => (window as any).__cleaned)).toEqual([['worktree', 'history', 'pkgcache', 'scratchpad', 'attachment']]);
-  });
-}
-
-for (const theme of ['light', 'dark']) {
-  test(`biggest folders: top rows sorted by size with hidden folders and /tmp, attention list and per-category rules (${theme})`, async ({ page }) => {
-    await open(page, theme, 'case=rich');
-    const rows = page.getByTestId('ss-folders-list').locator('li');
-    await expect(rows).toHaveCount(10);
-    await expect(rows.first()).toContainText('~/.floq/projects');
-    await expect(rows.first()).toContainText('61 GB');
-    await expect(page.getByTestId('ss-folders-list')).toContainText('~/.cache/ms-playwright');
-    await expect(page.getByTestId('ss-folders-list')).toContainText('/tmp/skills-4f9a2c');
-    const sizes = await rows.evaluateAll((els) => els.map((e) => e.querySelector('.tabular-nums')?.textContent ?? ''));
-    expect(sizes[0]).toBe('61 GB'); expect(sizes[sizes.length - 1]).toBe('640 MB');
-    await expect(page.getByTestId('ss-attention')).toContainText('not on any remote');
-    await expect(page.getByTestId('ss-rules-list')).toContainText('Session history');
-    await expect(page.getByTestId('ss-rules-list')).toContainText('Leftover worktree folders');
-    await expect(page.getByTestId('ss-rules-list').locator('li', { hasText: 'Leftover worktree folders' })).toContainText('off');
-    await expect(page.locator('[data-level]')).toHaveAttribute('data-level', 'warning');
-    await page.screenshot({ path: `${ART}/storage-sense-biggest-folders-${theme}.png`, fullPage: true });
-  });
-}
-
-test('a partial biggest-folders measurement says so', async ({ page }) => {
-  await open(page, 'light', 'case=partial');
-  await expect(page.getByTestId('ss-folders-note')).toContainText('lower bounds');
-  await expect(page.getByTestId('ss-folders-note')).toContainText('2 folder(s) could not be read');
+test("only leftovers are ticked, the total follows the ticks, and the cleanup asks first", async ({ page }) => {
+  await open(page, "rich");
+  await expect(page.getByTestId("ss-free")).toHaveText("95 GB free of 250 GB");
+  for (const id of ["work", "build", "temp", "leftovers"]) await expect(group(page, id).getByRole("checkbox")).toBeChecked();
+  for (const id of ["packages", "dependencies", "conversations"]) await expect(group(page, id).getByRole("checkbox")).not.toBeChecked();
+  await expect(group(page, "work")).toContainText("4.3 GB");
+  const go = page.getByRole("button", { name: /^Free up/ });
+  await expect(go).toHaveText("Free up 8.5 GB");
+  await group(page, "build").getByRole("checkbox").click();
+  await expect(go).toHaveText("Free up 5.2 GB");
+  await go.click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("Free up 5.2 GB?");
+  await expect(ask).not.toContainText("Build output");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  expect((await log(page)).cleaned).toEqual([]);
+  await go.click();
+  await ask.getByRole("button", { name: /^Free up/ }).click();
+  expect((await log(page)).cleaned).toEqual([["worktree", "sibling", "orphan", "branch", "tmp", "scratchpad", "agentCache", "checkpoint", "removedHomes"]]);
 });
 
-test('a failed automatic run shows its reason as the last result, and the history', async ({ page }) => {
-  await open(page, 'light', 'case=error');
-  await expect(page.getByTestId('ss-error')).toContainText('not responding');
-  // the failed run is the last result (never "No automatic cleanup has finished yet" while the history knows better)
-  await expect(page.getByTestId('ss-last-run')).toContainText('failed: Storage Sense stopped after 150 s');
-  await expect(page.getByTestId('ss-never')).toHaveCount(0);
-  await expect(page.getByTestId('ss-history')).toContainText('error');
-  await page.screenshot({ path: `${ART}/storage-sense-error-light.png`, fullPage: true });
+test("removing conversations is spelled out before it happens", async ({ page }) => {
+  await open(page, "rich");
+  await group(page, "conversations").getByRole("checkbox").click();
+  await page.getByRole("button", { name: /^Free up/ }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("2 of your old conversations. They cannot be brought back.");
 });
 
-test('nothing to clean, running, asleep and first-open states are explicit', async ({ page }) => {
-  await open(page, 'dark', 'case=nothing');
-  await expect(page.getByTestId('ss-nothing')).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Clean / })).toHaveCount(0);
-  await page.screenshot({ path: `${ART}/storage-sense-nothing-dark.png`, fullPage: true });
-  await open(page, 'light', 'case=running');
-  await expect(page.getByTestId('ss-running')).toHaveText('Scanning…');
-  await expect(page.getByRole('button', { name: /Preview/ })).toBeDisabled();
-  await open(page, 'dark', 'case=asleep');
-  await expect(page.getByTestId('ss-asleep')).toContainText('asleep or locked');
-  await expect(page.getByTestId('ss-schedule')).toContainText('when your workspace wakes');
-  await page.screenshot({ path: `${ART}/storage-sense-asleep-dark.png`, fullPage: true });
-  await open(page, 'light', 'case=fresh');
-  await expect(page.getByText('Press Preview to see what Storage Sense could remove')).toBeVisible();
-  await page.getByRole('button', { name: /Preview/ }).click();
-  expect(await page.evaluate(() => (window as any).__scans)).toBe(1);
+test("items open in place with readable paths, and kept work says why", async ({ page }) => {
+  await open(page, "rich");
+  await group(page, "work").getByRole("button", { name: "3 items" }).click();
+  await expect(group(page, "work").getByTestId("ss-items")).toContainText("~/.floq/worktrees/11111111");
+  const kept = page.getByTestId("ss-kept");
+  await kept.getByRole("button").click();
+  await expect(kept).toContainText("2 uncommitted file(s)");
+  await expect(kept).toContainText("such as .env");
+  await expect(page.getByRole("dialog")).not.toContainText("/tmp/running");
 });
 
-test('expanded view lists the preview entries', async ({ page }) => {
-  await open(page, 'light', 'case=rich&expanded=1');
-  await expect(page.getByTestId('ss-entries')).toContainText('Has uncommitted changes');
-  await page.screenshot({ path: `${ART}/storage-sense-expanded-light.png`, fullPage: true });
+test("the dialog keeps its size, and the action stays in view, on every tab", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 620 });
+  await open(page, "rich");
+  const box = () => page.getByRole("dialog").boundingBox();
+  await page.getByRole("dialog").evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const before = await box();
+  await expect(page.getByRole("button", { name: /^Free up/ })).toBeInViewport();
+  await page.getByRole("tab", { name: "What uses space" }).click();
+  await expect(page.getByRole("list", { name: "Space by kind" })).toContainText("over 11 GB");
+  await expect(page.getByRole("list", { name: "Largest folders" })).toContainText("/tmp/skills-4f9a2c");
+  expect(await box()).toEqual(before);
+  await page.getByRole("tab", { name: "Automatic" }).click();
+  expect(await box()).toEqual(before);
 });
 
-test('a stale "Cleaning…" never shows: an activity older than 15 minutes is ignored and the last run is shown instead', async ({ page }) => {
-  await open(page, 'light', 'case=staleActivity');
-  await expect(page.getByTestId('ss-running')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /Preview/ })).toBeEnabled();
-  await expect(page.getByTestId('ss-last')).toContainText('Last cleanup');
+test("automatic: own files are off, a choice saves at once for the whole group", async ({ page }) => {
+  await open(page, "rich");
+  await page.getByRole("tab", { name: "Automatic" }).click();
+  await expect(page.getByRole("combobox", { name: "Old conversations" })).toHaveText("Never");
+  await expect(page.getByRole("combobox", { name: "Finished agent work" })).toHaveText("Recommended");
+  await page.getByRole("combobox", { name: "Finished agent work" }).click();
+  await page.getByRole("option", { name: "Unused for 60 days" }).click();
+  await expect(page.getByRole("combobox", { name: "Finished agent work" })).toHaveText("Unused for 60 days");
+  await page.getByRole("combobox", { name: "Clean up automatically" }).click();
+  await page.getByRole("option", { name: "Off" }).click();
+  await expect(page.getByRole("combobox", { name: "Old conversations" })).toBeDisabled();
+  expect((await log(page)).saved).toEqual([{ worktreeDays: 60, siblingDays: 60, orphanDays: 60, branchDays: 60 }, { mode: "off" }]);
+  await expect(page.getByRole("list", { name: "Recent cleanups" })).toContainText("Freed 1.1 GB, 1 could not be removed");
 });
 
-test('while a cleaning runs: partial usage rows instead of "Measuring…", per-category progress', async ({ page }) => {
-  await open(page, 'light', 'case=runningCleaning');
-  await expect(page.getByTestId('ss-running')).toHaveText('Cleaning…');
-  await expect(page.getByTestId('ss-usage')).toContainText('Transcripts and agent history');
-  await expect(page.getByTestId('ss-usage')).toContainText('4.3 GB');
-  await expect(page.getByTestId('ss-usage')).not.toContainText('Measuring…');
-  await expect(page.getByTestId('ss-usage-pending')).toHaveCount(2);
-  await expect(page.getByTestId('ss-usage')).toContainText('≥ 4.7 GB · measuring…');
-  const list = page.getByTestId('ss-progress-list');
-  await expect(list.locator('li', { hasText: 'Temp files' })).toContainText('5 removed');
-  await expect(list.locator('li', { hasText: 'Old checkpoints' })).toContainText('2.3 GB');
-  await expect(list).toContainText('Still working on the rest');
-  await page.screenshot({ path: `${ART}/storage-sense-running-light.png`, fullPage: true });
-});
-
-test('a partial run: last result with per-category status (done, partial, timed out, not reached, off) and the low-disk-but-nothing-to-free note', async ({ page }) => {
-  await open(page, 'dark', 'case=partialRun');
-  await expect(page.getByTestId('ss-running')).toHaveCount(0);
-  await expect(page.getByTestId('ss-last')).toContainText('stopped at its time limit');
-  const list = page.getByTestId('ss-progress-list');
-  await expect(list.locator('li[data-status="done"]')).toHaveCount(1);
-  await expect(list.locator('li[data-status="partial"]')).toContainText('Old checkpoints');
-  await expect(list.locator('li[data-status="timeout"]')).toContainText('Sibling git worktrees');
-  await expect(list.locator('li[data-status="timeout"]')).toContainText('timed out');
-  await expect(list.locator('li[data-status="skipped"]')).toContainText('not reached');
-  await expect(list.locator('li[data-status="off"]')).toContainText('Build output');
-  await expect(page.getByTestId('ss-unfixable')).toContainText('nothing of yours');
-  await page.screenshot({ path: `${ART}/storage-sense-partial-run-dark.png`, fullPage: true });
-});
-
-test('with no stored report the history still shows the last finished run instead of "No automatic cleanup has finished yet"', async ({ page }) => {
-  await open(page, 'light', 'case=failedOnly');
-  await expect(page.getByTestId('ss-last-run')).toContainText('stopped at its time limit');
-  await expect(page.getByTestId('ss-never')).toHaveCount(0);
-});
-
-test('the new categories have rules shown', async ({ page }) => {
-  await open(page, 'light', 'case=rich');
-  await expect(page.getByTestId('ss-rules-list').locator('li', { hasText: 'Sibling git worktrees' })).toContainText('idle 7 d');
-  await expect(page.getByTestId('ss-rules-list').locator('li', { hasText: 'Gradle caches' })).toContainText('idle 30 d');
+test("every state says what is going on and what to do", async ({ page }) => {
+  await open(page, "low");
+  await expect(page.getByTestId("ss-status")).toContainText("Space is low");
+  await open(page, "lowNothing");
+  await expect(page.getByTestId("ss-status")).toContainText("nothing here can be removed safely");
+  await open(page, "nothing");
+  await expect(page.getByTestId("ss-nothing")).toContainText("Nothing to clean up");
+  await expect(page.getByRole("button", { name: /^Free up/ })).toHaveCount(0);
+  await open(page, "error");
+  await expect(page.getByTestId("ss-status")).toContainText("took too long to answer");
+  await open(page, "checking");
+  await expect(page.getByTestId("ss-footer")).toHaveText("Checking your disk");
+  await expect(page.getByRole("button", { name: /^Free up/ })).toBeEnabled();
+  await open(page, "cleaning");
+  await expect(page.getByTestId("ss-footer")).toHaveText("Cleaning up, 2.1 GB so far");
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect(group(page, "work").getByRole("checkbox")).toBeDisabled();
+  await open(page, "asleep");
+  await expect(page.getByTestId("ss-status")).toContainText("asleep");
+  await expect(page.getByRole("button", { name: /^Free up/ })).toBeDisabled();
+  await open(page, "fresh");
+  await page.getByRole("button", { name: "Check now" }).click();
+  expect((await log(page)).checks).toBe(1);
+  await open(page, "failed");
+  await expect(page.getByRole("alert")).toContainText("could not be loaded");
 });

@@ -4,9 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DAY_MS, DEFAULT_CONFIG, decideFs, decideSibling, isSiblingWorktreePath, type FsCandidate, type SiblingCandidate } from "../src/storageSense/plan.js";
+import { DAY_MS, DEFAULT_CONFIG as SHIPPED, decideFs, decideSibling, isSiblingWorktreePath, type FsCandidate, type SiblingCandidate } from "../src/storageSense/plan.js";
 import { scanFs, mayHoldGit, shallowNewest } from "../src/storageSense/scan.js";
 import { StorageSense, type SessionRow, type StorageSenseHost, type WorkspaceRow } from "../src/storageSense/service.js";
+
+/** Conversations and uploads are off by default; these tests check their rules with the limits a user would pick. */
+const DEFAULT_CONFIG = { ...SHIPPED, historyDays: 60, attachmentDays: 60 };
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: GIT_ENV, encoding: "utf8" }).trim();
@@ -61,7 +64,7 @@ test("a huge old temp entry is judged by its top-level times (no deep walk) and 
     const r = (await run(f))!;
     const e = find(r, "huge-build")!;
     assert.equal(e.action, "removed", JSON.stringify(e));
-    assert.equal(e.bytesApprox, true, "its size is flagged as not measured in full");
+    assert.ok(e.bytes! >= 4000 && !e.bytesApprox, "its size is measured in full although the walk was cut short");
     assert.equal(existsSync(big), false);
     assert.equal(find(r, "checkpoints")!.action, "removed", "a later category is reached too");
     for (const c of ["tmp", "checkpoint", "attachment", "gradle", "pkgcache"] as const) assert.ok(r.progress?.[c], "progress for " + c);

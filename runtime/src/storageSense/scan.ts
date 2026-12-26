@@ -157,6 +157,7 @@ async function oldestFirst(home: string, rel: string, names: string[], deadline:
 async function candidate(ctx: ScanContext, category: FsCandidate["category"], rel: string, device: number, session?: FsCandidate["session"]): Promise<FsCandidate> {
   const abs = join(ctx.home, rel);
   const now = ctx.now ?? Date.now();
+  // (Homes of removed agents have a second, shorter limit for large ones, so their size is always looked at.)
   const limit = category === "build" && ctx.limits?.build ? buildLimitMs(rel, ctx.limits.build) : ctx.limits?.[category] ?? 0;
   let top;
   try { top = await lstat(abs); } catch { top = null; }
@@ -173,6 +174,8 @@ async function candidate(ctx: ScanContext, category: FsCandidate["category"], re
       w.newestMs = await topNewest(abs, Math.min(ctx.deadline, Date.now() + 1_500));
       approx = true;
     } else if (w.isDirectory && w.newestMs === null) approx = true;
+    // The size decides which limit applies, and a cut-short walk only knows a part of it.
+    if (approx && category === "removedHomes") w.bytes = Math.max(w.bytes, (await duBytes(abs, Math.max(500, Math.min(5_000, ctx.deadline - Date.now())))).bytes);
   }
   return { category, path: rel, isSymlink: w.isSymlink, isDirectory: w.isDirectory, sameDevice: w.sameDevice, newestMs: w.newestMs, hasLock: w.hasLock, hasGit: w.hasGit, bytes: w.bytes, session, topMs, inUse: ctx.use ? isHeld(ctx.use, ctx.home, rel) : undefined, approx: approx || undefined };
 }
@@ -277,6 +280,8 @@ async function scanIdleCheckouts(ctx: ScanContext, out: FsCandidate[]): Promise<
       if (!dir) continue;
       const c = await candidate({ ...ctx, deadline: Math.min(ctx.deadline, Date.now() + 1_500) }, "idleCheckout", rel, dir.device);
       c.idleCheckoutSafe = true;
+      // Dependency folders hold far more files than the bounded walk visits: without this a 2 GB node_modules counted as "under 50 MB".
+      c.bytes = Math.max(c.bytes, (await duBytes(abs, Math.max(500, Math.min(8_000, ctx.deadline - Date.now())))).bytes);
       c.newestMs = newestOutside;
       c.approx = false;
       out.push(c);

@@ -1188,7 +1188,7 @@ footer.auth-panel-bar { border-top: 1px solid var(--border); padding-block: 16px
 .settings-dialog { border-radius: 14px !important; }
 /* A page in a dialog: the sheet tone, so its panels read the same as in the workspace. */
 .floq-surface.settings-dialog[data-slot="dialog-content"] { background-color: var(--background); }
-.dark [data-slot="dialog-content"]:not(.settings-dialog) { --panel: #233037; --panel-line: #33424a; }
+.dark [data-slot="dialog-content"]:not(.settings-dialog) { --panel: #25282c; --panel-line: #34383d; }
 .settings-nav { background: var(--frame) !important; }
 .settings-group { overflow: hidden; border-radius: 12px; background-color: var(--panel); }
 .settings-group > * + *, .settings-group > ul > li + li { border-color: var(--panel-line); }

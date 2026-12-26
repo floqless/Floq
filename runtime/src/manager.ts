@@ -39,7 +39,7 @@ import { countPlainFiles, countPorcelain, planCheckouts, removeManagedCheckout, 
 import { moveProjectsInFolders, pruneProjectFromFolders } from "./projectFolders.js";
 import type { StorageSenseHost } from "./storageSense/service.js";
 import { statfs } from "node:fs/promises";
-import { applyDiskSpaceHysteresis, assessDiskSpace, readHostFreeBytes, type DiskSpaceLevel } from "./diskAdmission.js";
+import { applyDiskSpaceHysteresis, assessDiskSpace, readHostFreeBytes, usableDisk, type DiskSpaceLevel } from "./diskAdmission.js";
 import { SessionGate } from "./transitions.js";
 import { MemoryAdmission, QueueFullError, WAITING_FOR_MEMORY, type Hooks as MemoryHooks, type Ticket } from "./capacity.js";
 import { assertCanDelete, deleteWorktree, inspectWorktree, type WorktreeDeleteResult, type WorktreeStatus } from "./worktreeDelete.js";
@@ -1720,13 +1720,15 @@ export class SessionManager {
         const handle = this.shards.awakeHandle(userId);
         if (!handle) return null;
         const st = await statfs(this.hostHome(handle));
-        return st.blocks > 0 ? { totalBytes: st.blocks * st.bsize, freeBytes: st.bavail * st.bsize } : null;
+        return st.blocks > 0 ? usableDisk(st, readHostFreeBytes()) : null;
       },
       freePercent: async (userId) => {
         const handle = this.shards.awakeHandle(userId);
         if (!handle) return null;
         const st = await statfs(this.hostHome(handle));
-        return st.blocks > 0 ? Math.round((st.bavail / st.blocks) * 1000) / 10 : null;
+        if (!(st.blocks > 0)) return null;
+        const disk = usableDisk(st, readHostFreeBytes());
+        return Math.round((disk.freeBytes / disk.totalBytes) * 1000) / 10;
       },
     };
   }

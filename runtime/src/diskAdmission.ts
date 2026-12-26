@@ -68,3 +68,14 @@ export function applyDiskSpaceHysteresis(previous: DiskSpaceLevel, current: Disk
   }
   return current;
 }
+
+/**
+ * Size and room of the home's disk. In WSL and Docker Desktop the Linux disk is a file that may claim far more room than the computer's
+ * drive has left; the drive is then the real limit, so the room is what the drive has and the size is what is used plus that.
+ */
+export function usableDisk(st: { blocks: number; bfree: number; bavail: number; bsize: number }, hostFreeBytes: number | null): { totalBytes: number; freeBytes: number } {
+  const totalBytes = st.blocks * st.bsize;
+  const freeBytes = st.bavail * st.bsize;
+  if (hostFreeBytes === null || hostFreeBytes >= freeBytes) return { totalBytes, freeBytes };
+  return { totalBytes: Math.max(1, (st.blocks - st.bfree) * st.bsize + hostFreeBytes), freeBytes: hostFreeBytes };
+}
