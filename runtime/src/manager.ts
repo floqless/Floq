@@ -2320,15 +2320,16 @@ export class SessionManager {
       }
       const configPath = this.shards.driver.hostPath(handle, ".claude.json");
       const config = readClaudeProjectConfig(configPath);
+      const ready = claudeFirstStartDone(config, this.config.claudeCodeMode);
       if (!profile.claudeAutoApprove) {
-        if (config.hasCompletedOnboarding !== true) writeFileOwned(handle.mountPath, configPath, JSON.stringify(claudeFirstStartDone(config), null, 2), handle.uid, 0o600);
+        if (Object.keys(ready).some((key) => ready[key] !== config[key])) writeFileOwned(handle.mountPath, configPath, JSON.stringify(ready, null, 2), handle.uid, 0o600);
       } else {
         const directories = managedTrustDirectories(
           this.shards.driver.homePath(handle),
           this.shards.driver.name === "linux" ? handle.mountPath : null,
           [row.cwd, row.project_cwd],
         );
-        writeFileOwned(handle.mountPath, configPath, JSON.stringify(claudeProjectTrust(claudeFirstStartDone(config), directories), null, 2), handle.uid, 0o600);
+        writeFileOwned(handle.mountPath, configPath, JSON.stringify(claudeProjectTrust(ready, directories), null, 2), handle.uid, 0o600);
       }
     }
     // Antigravity: one fresh start at a time per (user, cwd) until its conversation id is captured (or 45 s pass), and the id

@@ -90,11 +90,16 @@ export function readClaudeProjectConfig(path: string): Record<string, unknown> {
 }
 
 /**
- * Claude Code's first start asks for a theme and a login before it reads any prompt. Signing in through Floq does not go through
- * that screen, so without this mark the first message of a new user waits behind it for ever.
+ * Screens Claude Code shows before it reads any prompt, answered here so the first message of a user does not wait behind them:
+ * the choice of a theme and a login (signing in through Floq skips that screen), and the question whether to turn on Code Mode.
+ * Floq starts Claude in Code Mode by itself; with FLOQ_CLAUDE_CODE_MODE=0 nothing is accepted.
  */
-export function claudeFirstStartDone(config: Record<string, unknown>): Record<string, unknown> {
-  return { ...config, hasCompletedOnboarding: true };
+export function claudeFirstStartDone(config: Record<string, unknown>, codeMode: boolean): Record<string, unknown> {
+  return {
+    ...config,
+    hasCompletedOnboarding: true,
+    ...(codeMode ? { codeModeCaveatsAcceptedV1: true, codeModeAutoModeCaveatAcceptedV1: true } : {}),
+  };
 }
 
 /** Trust only the exact managed checkouts selected for this launch. */

@@ -10,7 +10,7 @@
  * - model-routing: GET/PUT /v1/model-routing (Jev model routing; it was the plugin "jev-router").
  * - bots: /v1/bots and /v1/bot-templates, and `botId` on POST /v1/sessions and in session summaries.
  */
-export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view", "vault-transfer", "inbox", "model-routing", "bots"];
+export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view", "vault-transfer", "inbox", "model-routing", "bots", "ag-ui-bots"];
 
 /** The agent browser in this runtime's image: "available", "disabled" (FLOQ_AGENT_BROWSER=off) or "missing" (image built without it). */
 export type BrowserCapability = "available" | "disabled" | "missing";

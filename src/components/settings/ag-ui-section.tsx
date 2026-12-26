@@ -28,16 +28,24 @@ import {
     formatTokenTimestamp,
     isAgUiUnavailableError,
     openBotAcpCommand,
-    selectableAgUiAgents,
+    AG_UI_BOTS_CAPABILITY,
+    agUiTargets,
+    type AgUiTarget,
 } from "@/lib/ag-ui";
+import { BotFace } from "@/components/bots/avatar-chooser";
+import { useBots } from "@/lib/bots-store";
 import { copyText } from "@/lib/clipboard";
 import { saveFile } from "@/lib/file-download";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { AgUiToken, CreateAgUiTokenResult } from "@/lib/runtime/types";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 
+const TargetFace = ({ target }: { target: AgUiTarget }) =>
+    target.avatarSeed ? <BotFace seed={target.avatarSeed} className="size-[18px] shrink-0" /> : <AgentAvatar session={target.session!} size={18} />;
+
 export default function AgUiSection() {
-    const { client, baseUrl, sessions, projects } = useRuntime();
+    const { client, baseUrl, sessions, projects, info } = useRuntime();
+    const { bots } = useBots();
     const [tokens, setTokens] = useState<AgUiToken[] | null>(null);
     const [unavailable, setUnavailable] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -88,7 +96,9 @@ export default function AgUiSection() {
         void load();
     }, [load]);
 
-    const agents = useMemo(() => selectableAgUiAgents(sessions), [sessions]);
+    const botAddresses = Boolean(info?.server.capabilities?.includes(AG_UI_BOTS_CAPABILITY));
+    const agents = useMemo(() => agUiTargets(bots, sessions, botAddresses), [bots, sessions, botAddresses]);
+    const detail = (agent: AgUiTarget) => [PROVIDER_LABEL[agent.provider], agent.projectId && projectNames.get(agent.projectId), !agent.session && "No chat yet. Start one first."].filter(Boolean).join(" · ");
     const projectNames = useMemo(
         () => new Map(projects.map((p) => [p.id, p.displayName?.trim() || p.name])),
         [projects],
@@ -318,9 +328,8 @@ export default function AgUiSection() {
                                     </Button>
                                 </div>
                                 {agents.length > 0 && (
-                                    <div role="list" aria-label="OpenBot ACP commands" className="divide-y divide-(--panel-line) rounded-xl bg-panel">
+                                    <div role="list" aria-label="OpenBot ACP commands" className="divide-y divide-(--panel-line) rounded-xl border border-border">
                                         {agents.map((agent) => {
-                                            const projectLabel = agent.projectId ? projectNames.get(agent.projectId) : null;
                                             const isCopied = copiedAgentId === agent.id;
                                             return (
                                                 <div
@@ -329,12 +338,11 @@ export default function AgUiSection() {
                                                     className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
                                                 >
                                                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                                        <AgentAvatar session={agent} size={18} />
+                                                        <TargetFace target={agent} />
                                                         <div className="min-w-0 flex-1">
-                                                            <p className="truncate text-sm font-medium">{agent.title}</p>
+                                                            <p className="truncate text-sm font-medium">{agent.name}</p>
                                                             <p className="truncate text-xs text-muted-foreground">
-                                                                {PROVIDER_LABEL[agent.provider]}
-                                                                {projectLabel ? ` · ${projectLabel}` : ""}
+                                                                {detail(agent)}
                                                             </p>
                                                         </div>
                                                     </div>
@@ -497,7 +505,7 @@ export default function AgUiSection() {
                                     <span className="flex flex-col gap-0.5">
                                         <span className="font-medium">Selected agents</span>
                                         <span className="text-xs text-muted-foreground">
-                                            Restrict this token to specific agents.
+                                            Only the bots and agents you choose.
                                         </span>
                                     </span>
                                 </label>
@@ -517,7 +525,6 @@ export default function AgUiSection() {
                                     <div className="max-h-48 divide-y divide-border overflow-y-auto rounded-xl border border-border">
                                         {agents.map((agent) => {
                                             const checked = selectedIds.includes(agent.id);
-                                            const projectLabel = agent.projectId ? projectNames.get(agent.projectId) : null;
                                             return (
                                                 <label
                                                     key={agent.id}
@@ -528,12 +535,11 @@ export default function AgUiSection() {
                                                         disabled={creating}
                                                         onCheckedChange={(value) => toggleAgent(agent.id, value === true)}
                                                     />
-                                                    <AgentAvatar session={agent} size={18} />
+                                                    <TargetFace target={agent} />
                                                     <span className="min-w-0 flex-1">
-                                                        <span className="block truncate text-sm font-medium">{agent.title}</span>
+                                                        <span className="block truncate text-sm font-medium">{agent.name}</span>
                                                         <span className="block truncate text-xs text-muted-foreground">
-                                                            {PROVIDER_LABEL[agent.provider]}
-                                                            {projectLabel ? ` · ${projectLabel}` : ""}
+                                                            {detail(agent)}
                                                         </span>
                                                     </span>
                                                 </label>

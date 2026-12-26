@@ -115,6 +115,7 @@ test("Claude startup disables transcript cleanup and a user value cannot lower i
 });
 
 test("the first message never waits behind Claude Code's first-start screens", () => {
-  assert.deepEqual(claudeFirstStartDone({}), { hasCompletedOnboarding: true });
-  assert.deepEqual(claudeFirstStartDone({ theme: "light", projects: { "/w": {} } }), { theme: "light", projects: { "/w": {} }, hasCompletedOnboarding: true });
+  assert.deepEqual(claudeFirstStartDone({}, false), { hasCompletedOnboarding: true });
+  assert.deepEqual(claudeFirstStartDone({}, true), { hasCompletedOnboarding: true, codeModeCaveatsAcceptedV1: true, codeModeAutoModeCaveatAcceptedV1: true });
+  assert.deepEqual(claudeFirstStartDone({ theme: "light", projects: { "/w": {} } }, false), { theme: "light", projects: { "/w": {} }, hasCompletedOnboarding: true });
 });

@@ -1,4 +1,4 @@
-// Test harness: full SettingsDialog with a stub client. ?section=browser|accounts|agents|permissions
+// Test harness: full SettingsDialog with a stub client. ?section=browser|accounts|agents|permissions   ?bots=1 a bot with two chats, and an agent without a bot
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "@/index.css";
@@ -7,6 +7,7 @@ import { PermissionsView, permissionsClient, useSettingsNav } from "./settings-n
 import { Toaster } from "@/components/ui/sonner";
 import { RuntimeContext } from "@/lib/runtime/store";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { putBot } from "@/lib/bots-store";
 import SettingsDialog from "@/components/settings/settings-dialog";
 
 const q = new URLSearchParams(location.search);
@@ -25,12 +26,19 @@ const client = {
   browserData: async () => ({ domains: [], bookmarks: 0 }),
   fallbackAction: async () => ({ applied: true }),
   acpAgents: async () => [],
+  agUiTokens: async () => [],
+  baseUrl: "http://127.0.0.1:8787",
 };
+
+const chat = (id: string, title: string, botId: string | null) => ({ id, title, botId, provider: "claude", state: "running", projectId: "p1", createdAt: "2026-12-26T12:00:00Z" });
+const sessions = q.has("bots") ? [chat("c1", "oi", "nova"), chat("c2", "Second chat", "nova"), chat("a1", "Solo agent", null)] : [];
+if (q.has("bots")) putBot({ id: "nova", name: "Nova", job: "Helps with anything", avatarSeed: "face:1", provider: "claude", projectId: null } as never);
+const info = { server: { capabilities: ["bots", "ag-ui-bots"] } };
 
 function App() {
   const nav = useSettingsNav({ open: true, section: q.get("section") ?? "account" });
   return (
-    <RuntimeContext.Provider value={{ client, sessions: [], projects: [], ...nav } as never}>
+    <RuntimeContext.Provider value={{ client, sessions, projects: q.has("bots") ? [{ id: "p1", name: "My project" }] : [], ...(q.has("bots") ? { info } : {}), ...nav } as never}>
       <TooltipProvider><PermissionsView view={nav.view} /><SettingsDialog /><Toaster /></TooltipProvider>
     </RuntimeContext.Provider>
   );

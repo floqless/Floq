@@ -9,9 +9,9 @@ import {
     formatTokenTimestamp,
     isAgUiUnavailableError,
     openBotAcpCommand,
-    selectableAgUiAgents,
+    agUiTargets,
 } from "../src/lib/ag-ui.ts";
-import type { AgUiToken, SessionSummary } from "../src/lib/runtime/types.ts";
+import type { AgUiToken, Bot, SessionSummary } from "../src/lib/runtime/types.ts";
 
 const store = new Map<string, string>();
 (globalThis as unknown as { localStorage: unknown }).localStorage = {
@@ -109,17 +109,20 @@ test("buildAgUiTokenPayload validates name, scope, and selected agent IDs", () =
     });
 });
 
-test("selectableAgUiAgents excludes shell and archived sessions", () => {
+test("agUiTargets lists each bot once, never its chats, and agents without a bot", () => {
+    const bots = [{ id: "nova", name: "Nova", provider: "claude", projectId: null, avatarSeed: "face:1" }, { id: "new", name: "New", provider: "codex", projectId: "p", avatarSeed: "face:2" }] as unknown as Bot[];
     const list = [
-        makeSession({ id: "a1", provider: "claude" }),
+        makeSession({ id: "c1", title: "oi", botId: "nova" }),
+        makeSession({ id: "c2", title: "later", botId: "nova", startedAt: "2026-02-01T00:00:00Z" }),
+        makeSession({ id: "a1", title: "Agent" }),
         makeSession({ id: "s1", provider: "shell" }),
         makeSession({ id: "a2", provider: "codex", archived: true }),
-        makeSession({ id: "a3", provider: "opencode", state: "sleeping" }),
+        makeSession({ id: "a3", provider: "opencode", state: "sleeping", botId: "removed-bot" }),
     ];
-    assert.deepEqual(
-        selectableAgUiAgents(list).map((s) => s.id),
-        ["a1", "a3"],
-    );
+    const show = (addresses: boolean) => agUiTargets(bots, list, addresses).map((t) => [t.id, t.name]);
+    assert.deepEqual(show(true), [["nova", "Nova"], ["new", "New"], ["a1", "Agent"], ["a3", "Agent"]]);
+    // An older runtime does not know bot addresses: the latest chat stands in.
+    assert.deepEqual(show(false), [["c2", "Nova"], ["a1", "Agent"], ["a3", "Agent"]]);
 });
 
 test("isAgUiUnavailableError detects 404 RuntimeError only", () => {

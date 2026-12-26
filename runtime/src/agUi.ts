@@ -15,7 +15,7 @@ export class AgUiTokens {
     if (typeof name !== "string" || !name.trim() || name.length > 80) throw Object.assign(new Error("name must be 1-80 characters"), { code: "bad_request", status: 400 });
     if (agentIds !== null && (!Array.isArray(agentIds) || agentIds.some((id) => typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)))) throw Object.assign(new Error("agentIds must be null or an array of agent UUIDs"), { code: "bad_request", status: 400 });
     if (agentIds && agentIds.length) {
-      const found = await this.pool.query("SELECT id FROM agent_sessions WHERE user_id=$1 AND archived_at IS NULL AND provider <> 'shell' AND id = ANY($2::uuid[])", [userId, agentIds]);
+      const found = await this.pool.query("SELECT id FROM agent_sessions WHERE user_id=$1 AND archived_at IS NULL AND provider <> 'shell' AND id = ANY($2::uuid[]) UNION SELECT id FROM floq_bots WHERE user_id=$1 AND id = ANY($2::uuid[])", [userId, agentIds]);
       if (found.rows.length !== new Set(agentIds).size) throw Object.assign(new Error("agentIds must belong to your agents"), { code: "bad_request", status: 400 });
     }
     const secret = "flq_agui_" + randomBytes(32).toString("base64url");
@@ -35,6 +35,31 @@ export class AgUiTokens {
     await this.pool.query("UPDATE agui_tokens SET last_used_at=now() WHERE id=$1", [row.id]);
     return { userId: row.user_id, tokenId: row.id, agentIds: row.agent_ids };
   }
+}
+
+export interface AgUiGrant { userId: string; agentIds: string[] | null }
+type Db = Pick<pg.Pool, "query">;
+const OWN = "user_id=$1 AND provider <> 'shell' AND archived_at IS NULL";
+
+/** What a token may talk to: bots, then agents without a bot. A chat of a bot is listed by itself only when the token names it. */
+export async function agUiAgents(db: Db, grant: AgUiGrant): Promise<{ id: string; name: string; provider: string; state: string }[]> {
+  const all = grant.agentIds === null;
+  const params = all ? [grant.userId] : [grant.userId, grant.agentIds];
+  const bots = await db.query(`SELECT b.id, b.name, b.provider, COALESCE((SELECT s.state FROM agent_sessions s WHERE s.bot_id=b.id AND s.user_id=$1 AND s.archived_at IS NULL ORDER BY s.last_active_at DESC LIMIT 1), 'sleeping') AS state FROM floq_bots b WHERE b.user_id=$1${all ? "" : " AND b.id = ANY($2::uuid[])"} ORDER BY b.created_at`, params);
+  const agents = await db.query(`SELECT id, title AS name, provider, state FROM agent_sessions WHERE ${OWN}${all ? " AND bot_id IS NULL" : " AND id = ANY($2::uuid[])"} ORDER BY last_active_at DESC`, params);
+  return [...bots.rows, ...agents.rows].map((r) => ({ id: r.id, name: r.name, provider: r.provider, state: r.state }));
+}
+
+/** The agent session behind an address. A bot's address is its latest chat, so it stays valid when a chat is removed. */
+export async function agUiTarget(db: Db, grant: AgUiGrant, id: string): Promise<{ status: "ok"; sessionId: string } | { status: "forbidden" | "missing" } | { status: "no-chat"; name: string }> {
+  const session = (await db.query(`SELECT id, bot_id FROM agent_sessions WHERE ${OWN} AND id=$2`, [grant.userId, id])).rows[0] as { id: string; bot_id: string | null } | undefined;
+  const may = (...ids: (string | null)[]) => grant.agentIds === null || ids.some((x) => x !== null && grant.agentIds!.includes(x));
+  if (session) return may(session.id, session.bot_id) ? { status: "ok", sessionId: session.id } : { status: "forbidden" };
+  const bot = (await db.query("SELECT id, name FROM floq_bots WHERE user_id=$1 AND id=$2", [grant.userId, id])).rows[0] as { id: string; name: string } | undefined;
+  if (!bot) return { status: "missing" };
+  if (!may(bot.id)) return { status: "forbidden" };
+  const latest = (await db.query(`SELECT id FROM agent_sessions WHERE ${OWN} AND bot_id=$2 ORDER BY last_active_at DESC LIMIT 1`, [grant.userId, bot.id])).rows[0] as { id: string } | undefined;
+  return latest ? { status: "ok", sessionId: latest.id } : { status: "no-chat", name: bot.name };
 }
 
 /** The events after RUN_STARTED (the server sends that one first): one assistant message, then RUN_FINISHED. AG-UI rejects an empty

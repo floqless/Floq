@@ -58,7 +58,7 @@ import { TasksService } from "./tasks.js";
 import { ADAPTIVE_MIN_SAMPLES, computeScorecard, formatScorecard, listOutcomes } from "./modelOutcomes.js";
 import { OrganizationsService, organizationLimitsFromEnv, routeOrganizations } from "./organizations.js";
 import { expireStaleCursors } from "./taskPresence.js";
-import { AgUiTokens, agUiText } from "./agUi.js";
+import { AgUiTokens, agUiAgents, agUiTarget, agUiText } from "./agUi.js";
 import { registerWithInvitation } from "./invitationRegistration.js";
 import { LOCAL_CAPABILITY, LocalMode } from "./localMode.js";
 import { WEBHOOK_MAX_BYTES, type PluginHost } from "./plugins/host.js";
@@ -513,18 +513,14 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       const grant = await agUiTokens.authenticate(Array.isArray(req.headers.authorization) ? req.headers.authorization[0] : req.headers.authorization);
       if (!grant) throw unauthorized();
       if (agUiAgentRoute[1] === undefined && method === "GET") {
-        const params: unknown[] = [grant.userId];
-        const scope = grant.agentIds === null ? "" : (params.push(grant.agentIds), " AND id = ANY($2::uuid[])");
-        const rows = await pool.query(`SELECT id,title,provider,state FROM agent_sessions WHERE user_id=$1 AND provider <> 'shell' AND archived_at IS NULL${scope} ORDER BY last_active_at DESC`, params);
-        return send(res, 200, { agents: rows.rows.map((r) => ({ id: r.id, name: r.title, provider: r.provider, state: r.state })) });
+        return send(res, 200, { agents: await agUiAgents(pool, grant) });
       }
       if (agUiAgentRoute[1] !== undefined && method === "POST") {
-        const id = agUiAgentRoute[1];
-        if (!/^[0-9a-f-]{36}$/i.test(id)) throw notFound();
-        const rows = await pool.query("SELECT id,title FROM agent_sessions WHERE user_id=$1 AND id=$2 AND provider <> 'shell' AND archived_at IS NULL", [grant.userId, id]);
-        const agent = rows.rows[0] as { id: string; title: string } | undefined;
-        if (!agent) throw notFound();
-        if (grant.agentIds !== null && !grant.agentIds.includes(id)) throw new HttpError(403, "forbidden", "This token is not scoped to that agent");
+        const id = agUiAgentRoute[1].toLowerCase();
+        if (!/^[0-9a-f-]{36}$/.test(id)) throw notFound();
+        const target = await agUiTarget(pool, grant, id);
+        if (target.status === "missing") throw notFound();
+        if (target.status === "forbidden") throw new HttpError(403, "forbidden", "This token is not scoped to that agent");
         const hits = (agUiRuns.get(grant.tokenId) ?? []).filter((n) => Date.now() - n < 60_000);
         if (hits.length >= 30) throw new HttpError(429, "rate_limited", "Too many AG-UI runs; retry shortly");
         hits.push(Date.now()); agUiRuns.set(grant.tokenId, hits);
@@ -542,8 +538,9 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         keepalive.unref();
         write({ type: "RUN_STARTED", threadId: input.threadId, runId: input.runId });
         try {
-          const result = await orchestrator.askExternal(grant.userId, agent.id, prompt);
-          if (result.status === "busy") write({ type: "RUN_ERROR", threadId: input.threadId, runId: input.runId, code: "busy", message: "This agent is busy with another turn." });
+          const result = target.status === "ok" ? await orchestrator.askExternal(grant.userId, target.sessionId, prompt) : null;
+          if (!result) write({ type: "RUN_ERROR", threadId: input.threadId, runId: input.runId, code: "no_chat", message: `${target.status === "no-chat" ? target.name : "This bot"} has no chat yet. Start one in Floq first.` });
+          else if (result.status === "busy") write({ type: "RUN_ERROR", threadId: input.threadId, runId: input.runId, code: "busy", message: "This agent is busy with another turn." });
           else if (result.status === "timeout") write({ type: "RUN_ERROR", threadId: input.threadId, runId: input.runId, code: "timeout", message: "The agent turn exceeded the 10 minute limit." });
           else if (result.status === "waiting-for-input") {
             for (const event of agUiText(result.output, input.threadId, input.runId)) write(event);

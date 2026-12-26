@@ -1,4 +1,4 @@
-import type { CreateAgUiTokenInput, SessionSummary } from "./runtime/types.ts";
+import type { Bot, CreateAgUiTokenInput, ProviderId, SessionSummary } from "./runtime/types.ts";
 
 export const MAX_AG_UI_TOKEN_NAME_LEN = 100;
 
@@ -60,9 +60,24 @@ export function buildAgUiTokenPayload(
     return { input: { name: trimmed, agentIds: unique } };
 }
 
-/** Active agents from the store that can be scoped in an AG-UI token (excludes shell terminals and archived sessions). */
-export function selectableAgUiAgents(sessions: readonly SessionSummary[]): SessionSummary[] {
-    return sessions.filter((session) => session.provider !== "shell" && !session.archived);
+/** The runtime takes a bot's id as an address and answers with its latest chat. */
+export const AG_UI_BOTS_CAPABILITY = "ag-ui-bots";
+export interface AgUiTarget { id: string; name: string; provider: ProviderId; projectId: string | null; /** Seed of the face; a session shows its own avatar. */ avatarSeed: string | null; session: SessionSummary | null }
+
+/**
+ * Who an outside app can talk to: every bot once, then the agents that belong to no bot. Never the single chats of a bot.
+ * A runtime without bot addresses gets the bot's latest chat instead, and a bot without a chat is left out there.
+ */
+export function agUiTargets(bots: readonly Bot[], sessions: readonly SessionSummary[], botAddresses: boolean): AgUiTarget[] {
+    const agents = sessions.filter((session) => session.provider !== "shell" && !session.archived);
+    const active = (s: SessionSummary) => Math.max(...[s.createdAt, s.startedAt, s.endedAt].map((at) => (at ? Date.parse(at) || 0 : 0)));
+    const fromBots = bots.flatMap((bot): AgUiTarget[] => {
+        const latest = agents.filter((s) => s.botId === bot.id).sort((a, b) => active(b) - active(a))[0] ?? null;
+        if (!botAddresses && !latest) return [];
+        return [{ id: botAddresses ? bot.id : latest!.id, name: bot.name, provider: bot.provider, projectId: latest?.projectId ?? bot.projectId ?? null, avatarSeed: bot.avatarSeed, session: latest }];
+    });
+    const known = new Set(bots.map((bot) => bot.id));
+    return [...fromBots, ...agents.filter((s) => !s.botId || !known.has(s.botId)).map((s): AgUiTarget => ({ id: s.id, name: s.title, provider: s.provider, projectId: s.projectId ?? null, avatarSeed: null, session: s }))];
 }
 
 /** Older runtimes without AG-UI routes respond with HTTP 404. */

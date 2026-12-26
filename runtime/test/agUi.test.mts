@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { AgUiTokens, agUiText } from "../dist/agUi.js";
+import { AgUiTokens, agUiTarget, agUiText } from "../dist/agUi.js";
 
 test("AG-UI token creation stores only a hash and list/revoke are owner scoped", async () => {
   const rows = new Map<string, any>();
@@ -45,4 +45,23 @@ test("AG-UI text events follow RUN_STARTED (sent by the server) with start/conte
 
 test("an empty AG-UI reply finishes the run without an empty content event", () => {
   assert.deepEqual(agUiText("", "thread", "run").map((e) => e.type), ["RUN_FINISHED"]);
+});
+
+test("a bot's address is its latest chat, and a token reaches only what it names", async () => {
+  const chats = [{ id: "c-new", bot_id: "nova" }, { id: "c-old", bot_id: "nova" }, { id: "solo", bot_id: null }]; // latest first
+  const bots = [{ id: "nova", name: "Nova" }, { id: "fresh", name: "Fresh" }];
+  const db = { async query(sql: string, params: unknown[]) {
+    assert.equal(params[0], "owner");
+    if (sql.includes("FROM floq_bots")) return { rows: bots.filter((b) => b.id === params[1]) };
+    return { rows: chats.filter((c) => (sql.includes("bot_id=$2") ? c.bot_id : c.id) === params[1]).slice(0, 1) };
+  } } as never;
+  const target = (id: string, agentIds: string[] | null = null) => agUiTarget(db, { userId: "owner", agentIds }, id);
+  assert.deepEqual(await target("nova"), { status: "ok", sessionId: "c-new" });
+  assert.deepEqual(await target("c-old"), { status: "ok", sessionId: "c-old" });
+  assert.deepEqual(await target("fresh"), { status: "no-chat", name: "Fresh" });
+  assert.deepEqual(await target("other"), { status: "missing" });
+  assert.deepEqual(await target("nova", ["nova"]), { status: "ok", sessionId: "c-new" });
+  assert.deepEqual(await target("c-old", ["nova"]), { status: "ok", sessionId: "c-old" });
+  assert.deepEqual(await target("nova", ["c-new"]), { status: "forbidden" });
+  assert.deepEqual(await target("solo", ["nova"]), { status: "forbidden" });
 });
