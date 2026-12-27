@@ -93,7 +93,8 @@ export function readLocalSecret(path: string): Buffer {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw refuse("is not a regular file");
-    if (stat.mode & 0o077) throw refuse("is readable by others (it must be mode 0600)");
+    // Windows has no such modes: the app keeps the folder to the user's own account.
+    if (process.platform !== "win32" && stat.mode & 0o077) throw refuse("is readable by others (it must be mode 0600)");
     if (process.getuid && stat.uid !== 0 && stat.uid !== process.getuid()) throw refuse("belongs to another user");
     if (stat.size > 4096) throw refuse("is too long");
     const secret = Buffer.from(readFileSync(fd, "utf8").trimEnd(), "utf8");
@@ -147,7 +148,7 @@ export class LocalMode {
     private readonly now: () => number = () => Date.now(),
   ) {
     this.secret = readLocalSecret(config.localMode.secretFile);
-    if (config.localMode.unsandboxed) log.warn("local.unsandboxed", { message: "Local mode without the agent sandbox: agents can read the app secret (development only)" });
+    if (config.localMode.unsandboxed) log.warn("local.unsandboxed", { message: "Local mode without the agent sandbox: agents run as the user of this computer" });
     this.hosts = new Set([`127.0.0.1:${config.port}`, `localhost:${config.port}`]);
     this.origins = new Set(config.allowedOrigins);
   }

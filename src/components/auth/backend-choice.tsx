@@ -3,10 +3,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
-import { DOCKER_INSTALL_URL, WSL_INSTALL_URL, wslProblem, type LocalBackend, type SetupOptions } from "@/lib/local-runtime";
+import { DOCKER_INSTALL_URL, GIT_INSTALL_URL, WSL_INSTALL_URL, nativeProblem, suggestedBackend, wslProblem, type LocalBackend, type SetupOptions } from "@/lib/local-runtime";
 import { openExternal } from "@/lib/open-external";
 
-/** Where Floq runs on this computer: its own WSL system or Docker. Each says whether it can be used right now. */
+/** Where Floq runs on this computer: its own WSL system, Windows itself or Docker. Each says whether it can be used right now. */
 export default function BackendChoice({
   options,
   value,
@@ -22,17 +22,30 @@ export default function BackendChoice({
 }) {
   const id = useId();
   const problem = wslProblem(options.wsl);
+  const nativeIssue = nativeProblem(options.native);
+  const suggested = suggestedBackend(options);
   const { docker } = options;
   const choices = [
     ...(options.wsl.state === "unsupported" ? [] : [{
       backend: "wsl" as const,
       label: "WSL",
-      recommended: problem === null && !options.dockerData,
+      recommended: problem === null && suggested === "wsl",
       status: problem ?? "Ready. Nothing else to install.",
       ok: problem === null,
-      detail: "Downloads about 1.4 GB. Agents do not keep memories between sessions here yet.",
+      detail: "Agents run in a sandbox, apart from your files. Downloads about 1.4 GB. They do not keep memories between sessions here yet.",
       action: options.wsl.state === "wslNotInstalled" && (
         <Button type="button" size="sm" variant="secondary" onClick={() => void openExternal(WSL_INSTALL_URL)}>Install WSL</Button>
+      ),
+    }]),
+    ...(options.native.state === "unsupported" ? [] : [{
+      backend: "native" as const,
+      label: "Native",
+      recommended: nativeIssue === null && suggested === "native",
+      status: nativeIssue ?? "Ready. Runs directly on Windows, without WSL or Docker.",
+      ok: nativeIssue === null,
+      detail: "No sandbox: agents run as you and can reach your files. Downloads about 700 MB. No agent browser, and no memories between sessions yet.",
+      action: options.native.state === "gitMissing" && (
+        <Button type="button" size="sm" variant="secondary" onClick={() => void openExternal(GIT_INSTALL_URL)}>Install Git</Button>
       ),
     }]),
     {
@@ -44,7 +57,7 @@ export default function BackendChoice({
         : openingDocker ? "Opening Docker. This can take a minute."
         : docker.state === "stopped" ? "Installed, but closed." : "Not installed on this computer.",
       ok: docker.state === "ready",
-      detail: options.dockerData ? "Your earlier projects on this computer are here." : "Agents can keep memories between sessions.",
+      detail: options.dockerData ? "Your earlier projects on this computer are here." : "Agents run in a sandbox and can keep memories between sessions.",
       action: docker.state === "missing"
         ? <Button type="button" size="sm" variant="secondary" onClick={() => void openExternal(DOCKER_INSTALL_URL)}>Install Docker</Button>
         : docker.state === "stopped" && docker.canOpen && (

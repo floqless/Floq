@@ -97,6 +97,7 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "runtime", id: "runtime-mode-remote", label: "Connect to a server", description: "Connect to a self-hosted Floq Runtime server by URL.", keywords: "remote server url host" },
     { section: "runtime", id: "runtime-time-zone", label: "Time zone", description: "See the runtime server's time zone.", keywords: "timezone server clock schedule" },
     { section: "runtime", id: "runtime-local-status", label: "Local runtime", description: "Status and start/stop controls for Floq on this computer.", keywords: "docker wsl start stop status local" },
+    { section: "runtime", id: "runtime-local-engine", label: "Engine", description: "Where Floq runs on this computer: WSL, Docker or directly on Windows.", keywords: "native wsl docker windows engine change switch sandbox local" },
     { section: "runtime", id: "runtime-local-logs", label: "Local runtime logs", description: "View recent redacted output from the local runtime.", keywords: "logs tail debug docker wsl local" },
     { section: "runtime", id: "runtime-local-update", label: "Local runtime version", description: "Check for and apply updates to the local runtime.", keywords: "update upgrade docker wsl image local" },
     { section: "runtime", id: "runtime-local-remove", label: "Remove local runtime", description: "Remove the local runtime and optionally delete its data.", keywords: "remove uninstall delete data docker wsl local" },

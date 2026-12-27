@@ -2,6 +2,7 @@
 const w = window as unknown as Record<string, any>;
 const q = new URLSearchParams(location.search);
 const wslState = q.get("wsl") ?? "ready";
+const nativeState = q.get("native") ?? "ready";
 const dockerState = q.get("docker") ?? "missing";
 w.__calls = [];
 /** How often the engine does not answer before it does. */
@@ -9,6 +10,8 @@ w.__silent = Number(q.get("silent") ?? 0);
 w.__pc = {
   engine: null, version: null, installed: false, running: false, healthy: false, url: "http://127.0.0.1:8787", updateAvailable: false,
   options: {
+    native: { state: nativeState, freeBytes: nativeState === "lowDisk" ? 3 * 1024 ** 3 : null },
+    choosing: q.get("choosing") === "1",
     wsl: { state: wslState, version: "3.0.5", freeBytes: wslState === "lowDisk" ? 3 * 1024 ** 3 : null },
     docker: { state: dockerState, name: dockerState === "missing" ? null : "Docker 29.1.3", canOpen: dockerState === "stopped" },
     dockerData: q.get("data") === "1",

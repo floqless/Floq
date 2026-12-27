@@ -329,7 +329,7 @@ test("RuntimeClient.setupLookup passes setupToken to /v1/setup/lookup", async ()
 
 test("a closed Docker, a missing one and a first setup are told apart", () => {
   const options = (state: "ready" | "stopped" | "missing", dockerData: boolean) => ({
-    wsl: { state: "ready", version: "3.0.5", freeBytes: null }, docker: { state, name: null, canOpen: true }, dockerData,
+    wsl: { state: "ready", version: "3.0.5", freeBytes: null }, docker: { state, name: null, canOpen: true }, dockerData, native: { state: "ready", freeBytes: null }, choosing: false,
   });
   const off = { running: false, healthy: false };
   assert.equal(deriveLocalRuntimePhase(makeStatus({ ...off, options: options("stopped", true) })), "docker_closed");

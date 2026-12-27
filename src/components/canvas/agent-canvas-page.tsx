@@ -609,12 +609,12 @@ function AgentCanvas() {
   // ---- wake sleeping agents ----
   const [waking, setWaking] = useState<Set<string>>(new Set());
   const wakingRef = useRef(waking);
-  const wake = useCallback(async (session: SessionSummary): Promise<void> => {
+  /** Throws when it fails: a message that needs the agent says so itself. */
+  const wakeToSend = useCallback(async (session: SessionSummary): Promise<void> => {
     if (!client || wakingRef.current.has(session.id)) return;
     wakingRef.current = new Set(wakingRef.current).add(session.id);
     setWaking(wakingRef.current);
     try { upsertSession(await client.resumeSession(session.id)); }
-    catch (error) { toast.error(`Could not ${session.state === "sleeping" ? "wake" : "restart"} ${session.title}`, { description: errorMessage(error) }); }
     finally {
       const next = new Set(wakingRef.current);
       next.delete(session.id);
@@ -622,6 +622,10 @@ function AgentCanvas() {
       setWaking(next);
     }
   }, [client, upsertSession]);
+  const wake = useCallback(async (session: SessionSummary): Promise<void> => {
+    try { await wakeToSend(session); }
+    catch (error) { toast.error(`Could not ${session.state === "sleeping" ? "wake" : "restart"} ${session.title}`, { description: errorMessage(error) }); }
+  }, [wakeToSend]);
   const sleepingCount = projectSessions.filter((session) => session.state === "sleeping").length;
   const wakeAll = useCallback(async () => {
     const queue = projectSessions.filter((session) => session.state === "sleeping");
@@ -633,10 +637,10 @@ function AgentCanvas() {
 
   const sendMessage = useCallback(async (session: SessionSummary, text: string, attachments: Attachment[], onProgress: (id: string, fraction: number) => void) => {
     if (!client) return false;
-    const result = await sendToTargets({ client, targets: [session], text, attachments, wake, getSession: (id) => sessionsRef.current.find((item) => item.id === id), onProgress });
+    const result = await sendToTargets({ client, targets: [session], text, attachments, wake: wakeToSend, getSession: (id) => sessionsRef.current.find((item) => item.id === id), onProgress });
     if (result.delivered.length) markSent(result.delivered, text);
     return result.delivered.length > 0;
-  }, [client, wake, markSent]);
+  }, [client, wakeToSend, markSent]);
 
   const recruits = useMemo(
     () => recruitCounts(projectSessions, allLinks.filter((link) => link.kind === "recruit").map((link) => ({ from: link.fromSessionId, to: link.toSessionId }))),
@@ -1289,7 +1293,7 @@ function AgentCanvas() {
                 client={client}
                 sessions={projectSessions}
                 selectedIds={nodes.filter((node) => node.selected).map((node) => node.id)}
-                wake={wake}
+                wake={wakeToSend}
                 onSent={markSent}
                 focusRef={composerFocus}
               />

@@ -1,35 +1,45 @@
 import { useEffect, useRef, useState } from "react";
-import { IconBox, IconChevronDown, IconGitCompare, IconMessage, IconPlus, IconTerminal2, IconX } from "@/components/icons";
+import { IconArrowLeft, IconBox, IconGitCompare, IconMessage, IconPlus, IconTerminal2, IconUsersGroup, IconX } from "@/components/icons";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { ChangesPanel } from "@/components/agents/changes-panel";
 import { AgentChat } from "@/components/inbox/agent-chat";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
 import { PageTitle } from "@/components/window/page-title";
-import { agentName } from "@/lib/bots";
+import { agentName, NEW_BOT } from "@/lib/bots";
 import { useBots } from "@/lib/bots-store";
 import { projectAgents, setChatAgent, useProjectChat } from "@/lib/project-chat";
 import { useRuntime } from "@/lib/runtime/store";
+import type { GroupMember } from "@/lib/runtime/types";
 import { useTitlebarEnd } from "@/lib/titlebar-end";
+import { GroupChat, MemberFace, useProjectGroup } from "./project-group";
 import "@/components/bots/bots.css";
+import "./project-group.css";
 
 const ROOMY = 900;
+const STATE: Record<string, string> = { running: "Ready", starting: "Starting", sleeping: "Asleep, wakes when named", failed: "Stopped" };
 
-/** A project as a conversation: one of its agents at a time, chosen in the title bar. The switch beside it goes to the canvas. */
+/** A project as a group chat with everyone who works on it. Someone's own chat opens over it and leads back to the group. */
 export default function ProjectChatPage() {
-  const { chatProjectId, projects, sessions, loaded, activateSession, selectProject, setNewAgentOpen } = useRuntime();
+  const { chatProjectId, projects, sessions, loaded, info, activateSession, selectProject, setNewAgentOpen, navigate } = useRuntime();
   const { agents: chosen } = useProjectChat();
   const { bots } = useBots();
-  const [changes, setChanges] = useState(false);
+  const [side, setSide] = useState<"people" | "changes" | null>(null);
   const [roomy, setRoomy] = useState(true);
   const page = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
+  const toggles = { people: useRef<HTMLButtonElement>(null), changes: useRef<HTMLButtonElement>(null) };
+  const grouped = !!info?.server.capabilities?.includes("project-group");
+  const { group, error, reload } = useProjectGroup(grouped ? chatProjectId : null);
   const project = projects.find((p) => p.id === chatProjectId);
+  const title = project?.displayName?.trim() || project?.name || "Project";
   const agents = projectAgents(chatProjectId ?? "", sessions);
-  const current = agents.find((s) => s.id === chosen[chatProjectId ?? ""]) ?? agents.find((s) => !s.parentSessionId) ?? agents[0];
-  const shown = changes && !!current;
+  const main = agents.find((s) => !s.parentSessionId) ?? agents[0];
+  // A runtime without groups shows one agent at a time, as before.
+  const own = agents.find((s) => s.id === chosen[chatProjectId ?? ""]) ?? (grouped || !info ? undefined : main);
+  const changesOf = own ?? main;
+  const shown = side === "changes" ? !!changesOf : side === "people";
   useTitlebarEnd(panel, shown);
   useEffect(() => {
     if (!page.current) return;
@@ -37,41 +47,52 @@ export default function ProjectChatPage() {
     watch.observe(page.current);
     return () => watch.disconnect();
   }, []);
-  // The agent on screen stays, also when another one becomes the latest.
-  const currentId = current?.id;
-  useEffect(() => { if (chatProjectId && currentId) setChatAgent(chatProjectId, currentId); }, [chatProjectId, currentId]);
+  const open = (sessionId: string | null) => { if (chatProjectId) setChatAgent(chatProjectId, sessionId); };
   const newAgent = () => { if (project) { selectProject(project.id); setNewAgentOpen(true); } };
-  const close = () => { setChanges(false); toggle.current?.focus(); };
+  const close = () => { if (side) toggles[side].current?.focus(); setSide(null); };
+  const toggle = (next: "people" | "changes") => setSide(side === next ? null : next);
+  const people: GroupMember[] = group?.members ?? agents.map((s) => ({ id: s.id, name: agentName(s, bots), botId: s.botId ?? null, sessionId: s.id, provider: s.provider }));
+  const doing = (m: GroupMember) => {
+    const s = sessions.find((x) => x.id === m.sessionId);
+    return !s ? "Joins when named" : s.activity === "waiting-for-input" ? "Waiting for you" : s.activity === "working" ? "Working" : STATE[s.state] ?? "Stopped";
+  };
 
   return (
     <div ref={page} className="bot-page">
-      <PageTitle icon={<IconBox aria-hidden="true" />} title={project?.displayName?.trim() || project?.name || "Project"}
-        detail={current && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="sm" className="max-w-64 gap-1.5 text-foreground" aria-label={`Agent: ${agentName(current, bots)}. Choose another`}><AgentAvatar session={current} size={20} badge={false} className="[&_svg]:block [&_svg]:size-full!" /><span className="truncate">{agentName(current, bots)}</span><IconChevronDown aria-hidden="true" /></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72">
-              <DropdownMenuRadioGroup value={current.id} onValueChange={(id) => setChatAgent(project!.id, id)}>
-                {agents.map((s) => {
-                  const name = agentName(s, bots);
-                  return <DropdownMenuRadioItem key={s.id} value={s.id} className="gap-2"><AgentAvatar session={s} size={20} badge={false} /><span className="min-w-0 flex-1 truncate">{name}{name !== s.title && <span className="text-muted-foreground"> · {s.title}</span>}</span></DropdownMenuRadioItem>;
-                })}
-              </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={newAgent}><IconPlus aria-hidden="true" />New agent</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}>
-        {current && <Button type="button" variant="ghost" size="icon-sm" aria-label="Open terminal" title="Open terminal" onClick={() => activateSession(current)}><IconTerminal2 aria-hidden="true" /></Button>}
-        {current && <Button ref={toggle} type="button" variant="ghost" size="icon-sm" aria-label="Changes" title={shown ? "Hide changes" : "Show changes"} aria-expanded={shown} onClick={() => setChanges(!shown)}><IconGitCompare aria-hidden="true" /></Button>}
+      <PageTitle icon={own ? <AgentAvatar session={own} size={24} badge={false} className="block" /> : <IconBox aria-hidden="true" />} title={own ? agentName(own, bots) : title} detail={own ? `In ${title}` : undefined}>
+        {own && grouped && <Button type="button" variant="ghost" size="sm" onClick={() => open(null)}><IconArrowLeft aria-hidden="true" />Group</Button>}
+        {own && <Button type="button" variant="ghost" size="icon-sm" aria-label="Open terminal" title="Open terminal" onClick={() => activateSession(own)}><IconTerminal2 aria-hidden="true" /></Button>}
+        {people.length > 0 && (
+          <Button ref={toggles.people} type="button" variant="ghost" size="sm" className="gap-2" aria-label={`People: ${people.length}`} title={side === "people" ? "Hide people" : "Show people"} aria-expanded={side === "people"} onClick={() => toggle("people")}>
+            <span className="group-faces" aria-hidden="true">{people.slice(0, 3).map((m) => <MemberFace key={m.id} member={m} size={20} />)}</span>{people.length}
+          </Button>
+        )}
+        {changesOf && <Button ref={toggles.changes} type="button" variant="ghost" size="icon-sm" aria-label="Changes" title={side === "changes" ? "Hide changes" : "Show changes"} aria-expanded={side === "changes"} onClick={() => toggle("changes")}><IconGitCompare aria-hidden="true" /></Button>}
       </PageTitle>
       <div className="bot-page-main">
-        {current ? <AgentChat key={current.id} sessionId={current.id} hideHeader name={agentName(current, bots)} />
-          : loaded && <Empty className="absolute inset-0"><EmptyHeader><EmptyMedia variant="icon"><IconMessage /></EmptyMedia><EmptyTitle>No agents here yet</EmptyTitle><EmptyDescription>Start one to talk about this project.</EmptyDescription></EmptyHeader><EmptyContent><Button type="button" onClick={newAgent}><IconPlus aria-hidden="true" />New agent</Button></EmptyContent></Empty>}
+        {own ? <AgentChat key={own.id} sessionId={own.id} hideHeader name={agentName(own, bots)} />
+          : group ? <GroupChat key={group.id} group={group} onOpen={open} onNewBot={() => navigate("bot", NEW_BOT)} />
+          : error ? <Empty className="absolute inset-0"><EmptyHeader><EmptyMedia variant="icon"><IconUsersGroup /></EmptyMedia><EmptyTitle>Could not open the group</EmptyTitle><EmptyDescription>{error}</EmptyDescription></EmptyHeader><EmptyContent><Button type="button" variant="secondary" onClick={reload}>Try again</Button></EmptyContent></Empty>
+          : info && !grouped && loaded ? <Empty className="absolute inset-0"><EmptyHeader><EmptyMedia variant="icon"><IconMessage /></EmptyMedia><EmptyTitle>No agents here yet</EmptyTitle><EmptyDescription>Start one to talk about this project.</EmptyDescription></EmptyHeader><EmptyContent><Button type="button" onClick={newAgent}><IconPlus aria-hidden="true" />New agent</Button></EmptyContent></Empty>
+          : <div role="status" aria-label="Loading the group" className="mx-auto w-full max-w-[700px] space-y-6 px-6 py-8"><Skeleton rows={2} className="h-12 w-3/5" /><Skeleton rows={1} className="ml-auto h-8 w-2/5" /></div>}
       </div>
       {shown && (
-        <aside ref={panel} aria-label="Changes" className="bot-panel" data-over={!roomy} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) close(); }}>
-          <header className="flex shrink-0 items-center gap-2 py-3 pr-3 pl-4"><h2 className="flex-1 text-sm font-semibold">Changes</h2><Button type="button" variant="ghost" size="icon-sm" aria-label="Close the changes" onClick={close}><IconX aria-hidden="true" /></Button></header>
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden"><ChangesPanel key={current.id} sessionId={current.id} /></div>
+        <aside ref={panel} aria-label={side === "people" ? "People" : "Changes"} className="bot-panel" data-over={!roomy} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) close(); }}>
+          <header className="flex shrink-0 items-center gap-2 py-3 pr-3 pl-4"><h2 className="flex-1 text-sm font-semibold">{side === "people" ? "People" : "Changes"}</h2><Button type="button" variant="ghost" size="icon-sm" aria-label={side === "people" ? "Close the list" : "Close the changes"} onClick={close}><IconX aria-hidden="true" /></Button></header>
+          {side === "changes" ? <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden"><ChangesPanel key={changesOf!.id} sessionId={changesOf!.id} /></div> : (
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+              <ul>
+                {people.map((m) => (
+                  <li key={m.id}>
+                    <button type="button" className="group-person" aria-current={own && own.id === m.sessionId ? "true" : undefined} title={m.sessionId ? `Open the chat with ${m.name}` : `Open ${m.name}`} onClick={() => (m.sessionId ? open(m.sessionId) : m.botId && navigate("bot", m.botId))}>
+                      <MemberFace member={m} size={34} badge /><span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium">{m.name}</span><span className="block truncate text-xs text-muted-foreground">{doing(m)}</span></span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-3 flex gap-2 px-2"><Button type="button" variant="secondary" className="flex-1" onClick={() => navigate("bot", NEW_BOT)}><IconPlus aria-hidden="true" />New bot</Button><Button type="button" variant="secondary" className="flex-1" onClick={newAgent}><IconPlus aria-hidden="true" />New agent</Button></div>
+            </div>
+          )}
         </aside>
       )}
     </div>

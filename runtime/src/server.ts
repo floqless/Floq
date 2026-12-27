@@ -75,6 +75,7 @@ import { neutralizeDeep } from "./approvalText.js";
 import { visibleDebugLinks } from "./debugLinks.js";
 import { displayStatus, portIsFreeInNetns, stopDisplayServer } from "./display.js";
 import { acquireTunnelSlot, connectInNetns } from "./netns.js";
+import { NATIVE_ENGINE } from "./imagePaths.js";
 import { databasePort, listAllListeners, listSessionPorts, MANUAL_DENY_PORTS, manualPortOwned, pipeTunnel, tunnelTarget } from "./ports.js";
 import { UpdateService, updatesConfigFromEnv } from "./updates.js";
 import { ProjectTasks } from "./projectTasks.js";
@@ -229,6 +230,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   const bots = new Bots(pool);
   // Agent "open a port" requests: the user answers in the app; the runtime enforces the 60s deadline itself.
   const portRequests = new PortRequests({
+    hostPorts: NATIVE_ENGINE,
     isDenied: (port) => port === config.port || port === databasePort(config.databaseUrl) || MANUAL_DENY_PORTS.includes(port),
     isAlive: (userId, sessionId) => { try { manager.getLive(sessionId, userId); return true; } catch { return false; } },
   });
@@ -275,7 +277,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   // Optional call: test harnesses build the server around partial fake managers.
   manager.onUserNotice?.((userId, n) => { void notifications.create(userId, { title: n.title, body: n.body, level: "warning", category: "agent", projectId: n.projectId, sessionId: n.sessionId, action: { kind: "canvas", target: n.sessionId, label: "Open agent" } }).catch((error) => log.warn("session.notice_failed", { error: String(error).slice(0, 120) })); });
   manager.onSessionReady?.((userId, sessionId) => { void orchestrator.deliverPending(userId, sessionId).catch((error) => log.warn("agent.outbox_ready_failed", { userId, sessionId, error: String(error).slice(0, 120) })); });
-  const updates = new UpdateService({ ...updatesConfigFromEnv(process.env, { version: config.version, providers: config.providers }), pool }, () => manager.activeCount);
+  const updates = new UpdateService({ ...updatesConfigFromEnv(process.env, { version: config.version, providers: config.providers }), pool, bundledClis: NATIVE_ENGINE }, () => manager.activeCount);
   updates.startBackground();
 
   const setupToken = setupTokenDep ?? new SetupToken(pool);
@@ -328,7 +330,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     providers: listProviders(config).filter((p) => p.available).map((p) => p.id),
     maxSessions: config.maxSessions,
     activeSessions: manager.activeCount,
-    capabilities: [...runtimeCapabilities(browser?.capability() ?? "missing"), ...(local ? [LOCAL_CAPABILITY] : [])],
+    capabilities: [...runtimeCapabilities(browser?.capability() ?? "missing", NATIVE_ENGINE), ...(local ? [LOCAL_CAPABILITY] : [])],
     browser: browser?.capability() ?? "missing",
     timeZone: resolveTimeZone(),
   });
@@ -1244,6 +1246,11 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       const input = await readJson<{ schedule?: unknown; catchUp?: unknown }>(req);
       if (input.catchUp !== undefined) checkRoutineCatchUp(input.catchUp);
       return send(res, 200, routinePreview(input.schedule));
+    }
+    const groupMatch = /^\/v1\/projects\/([0-9a-f-]{36})\/group$/i.exec(url.pathname);
+    if (groupMatch && method === "GET") {
+      await manager.requireProject(userId, await activeOrg(), groupMatch[1]!);
+      return send(res, 200, await channels.group(userId, groupMatch[1]!));
     }
     if (url.pathname === "/v1/channels" && method === "GET") return send(res, 200, await channels.list(userId, url.searchParams.get("projectId")));
     if (url.pathname === "/v1/channels" && method === "POST") {

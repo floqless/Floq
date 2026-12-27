@@ -1091,6 +1091,7 @@ pub fn run() {
             local_runtime::local_runtime_pull,
             local_runtime::local_runtime_start,
             local_runtime::local_runtime_wake,
+            local_runtime::local_runtime_leave,
             local_runtime::local_docker_open,
             local_runtime::local_runtime_stop,
             local_runtime::local_runtime_update,

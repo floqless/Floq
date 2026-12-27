@@ -23,23 +23,80 @@ async function open(page: Page) {
   await page.goto('/');
 }
 
+const GROUP = { id: 'g1', name: 'Storefront', projectId: 'p1', members: [
+  { id: 'b-nova', name: 'Nova', botId: 'b-nova', sessionId: 's-main', provider: 'claude' }, { id: 'b-rex', name: 'Rex', botId: 'b-rex', sessionId: null, provider: 'codex' }, { id: 's-helper', name: 'Helper', botId: null, sessionId: 's-helper', provider: 'claude' }] };
+const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+
+async function openGroup(page: Page, theme = 'dark') {
+  const sent: string[] = [];
+  const messages: Record<string, unknown>[] = [
+    { id: 'm1', seq: 1, authorKind: 'user', authorId: null, body: '@Nova plan the checkout page, then get it built', mentions: ['s-main'], createdAt: at(9) },
+    { id: 'm2', seq: 2, authorKind: 'agent', authorId: 's-main', body: 'Plan:\n\n1. A `CartSummary` with totals\n2. The address form\n3. Payment with Stripe\n\n@Rex please build step 1 and 2. Tests go in `checkout.spec.ts`.', mentions: ['b-rex'], createdAt: at(7) },
+  ];
+  await page.addInitScript((theme) => localStorage.setItem('theme', theme), theme);
+  await open(page);
+  await page.route('http://synthetic-runtime.invalid/**', async (route) => {
+    const request = route.request(), path = new URL(request.url()).pathname, headers = { 'access-control-allow-origin': '*' };
+    if (path === '/v1/info') return route.fulfill({ headers, json: { server: { name: 'floq-runtime', version: '9.9.9', providers: ['claude', 'codex'], capabilities: ['bots', 'project-group', 'session-provider-switch', 'session-model-switch'] },
+      providers: [{ id: 'claude', available: true, models: [{ id: 'default', label: 'Default' }, { id: 'opus', label: 'Opus' }] }, { id: 'codex', available: true, models: [{ id: 'gpt', label: 'GPT' }] }] } });
+    if (path === '/v1/projects/p1/group') return route.fulfill({ headers, json: { group: GROUP } });
+    if (path === '/v1/bots') return route.fulfill({ headers, json: { bots: ['nova', 'rex'].map((n) => ({ id: `b-${n}`, name: n === 'nova' ? 'Nova' : 'Rex', job: '', instructions: '', avatarSeed: `face:${n}`, provider: n === 'nova' ? 'claude' : 'codex', model: null, effort: null, canRecruit: true, projectId: null, createdAt: now, updatedAt: now })) } });
+    if (path === '/v1/channels/g1/messages' && request.method() === 'POST') {
+      const body = request.postDataJSON().body as string; sent.push(body);
+      const message = { id: `m${messages.length + 1}`, seq: messages.length + 1, authorKind: 'user', authorId: null, body, mentions: [], createdAt: at(0) }; messages.push(message);
+      return route.fulfill({ status: 201, headers, json: { message } });
+    }
+    if (path === '/v1/channels/g1/messages') return route.fulfill({ headers, json: { messages, working: ['b-rex'] } });
+    if (request.method() === 'OPTIONS') return route.fulfill({ headers: { ...headers, 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+    return route.fallback();
+  });
+  await page.reload();
+  await page.locator('[data-slot=sidebar-inner]').getByText('Storefront', { exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Group chat of Storefront' })).toBeVisible();
+  return sent;
+}
+
+for (const theme of ['dark', 'light']) test(`a project opens as a group chat with everyone in it (${theme})`, async ({ page }) => {
+  const sent = await openGroup(page, theme);
+  const log = page.getByRole('log');
+  await expect(log.getByRole('article', { name: 'Nova' })).toContainText('Plan:');
+  await expect(log.locator('strong', { hasText: '@Rex' })).toBeVisible();
+  await expect(log.getByText('Joining the group')).toBeVisible();
+  await page.getByRole('button', { name: 'People: 3' }).click();
+  await expect(page.getByRole('complementary', { name: 'People' })).toContainText('Joins when named');
+  await page.screenshot({ path: `.tmp/shots/group-${theme}.png` });
+  // Names are offered while they are written.
+  const field = page.getByRole('textbox', { name: 'Message Storefront' });
+  await field.pressSequentially('@re');
+  await expect(page.getByRole('option', { name: 'Rex' })).toHaveAttribute('aria-selected', 'true');
+  await page.screenshot({ path: `.tmp/shots/group-names-${theme}.png` });
+  await page.keyboard.press('Enter');
+  await expect(field).toHaveValue('@Rex ');
+  await field.pressSequentially('how is it going?');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => sent).toEqual(['@Rex how is it going?']);
+  await expect(field).toHaveValue('');
+  // Someone's own chat, and back.
+  await page.getByRole('complementary', { name: 'People' }).getByRole('button', { name: /Helper/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Message Helper' })).toBeVisible();
+  await page.getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(field).toBeVisible();
+});
+
 test('chat and canvas are two views of a project, and it opens in the one used last', async ({ page }) => {
   await open(page);
   const views = page.getByRole('group', { name: 'View of the project' });
   const project = page.locator('[data-slot=sidebar-inner]').getByText('Storefront', { exact: true });
   await project.click();
-  await expect(views.getByRole('button', { name: 'Canvas' })).toHaveAttribute('aria-pressed', 'true');
-  await views.getByRole('button', { name: 'Chat' }).focus();
-  await page.keyboard.press('Enter');
+  await expect(views.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('main')).toHaveAttribute('data-workspace-view', 'chat');
-  // The main agent, not its helper; another one is a menu away.
-  await page.getByRole('button', { name: /^Agent: Main agent/ }).click();
-  await page.getByRole('menuitemradio', { name: /Helper/ }).click();
-  await expect(page.getByRole('button', { name: /^Agent: Helper/ })).toBeVisible();
+  await views.getByRole('button', { name: 'Canvas' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('main')).toHaveAttribute('data-workspace-view', 'canvas');
   await page.locator('.app-rail').getByRole('button', { name: /^Home/ }).click();
   await expect(views).toHaveCount(0);
   await project.click();
-  await expect(page.getByRole('button', { name: /^Agent: Helper/ })).toBeVisible();
-  await views.getByRole('button', { name: 'Canvas' }).click();
   await expect(page.locator('main')).toHaveAttribute('data-workspace-view', 'canvas');
+  await views.getByRole('button', { name: 'Chat' }).click();
+  await expect(page.locator('main')).toHaveAttribute('data-workspace-view', 'chat');
 });

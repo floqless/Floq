@@ -355,6 +355,7 @@ export {
     IconUserCircle,
     IconUserMinus,
     IconUsers,
+    IconUsersGroup,
     IconVaccine,
     IconVariable,
     IconVector,

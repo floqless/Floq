@@ -57,7 +57,7 @@ function BotView({ bot }: { bot: Bot }) {
 
     const wanted = open[bot.id];
     const current = wanted === null ? null : row.conversations.find((s) => s.id === wanted) ?? row.focus;
-    const project = projects.find((p) => p.id === (current?.projectId ?? bot.projectId));
+    const project = projects.find((p) => p.id === current?.projectId);
     const place = project && (project.displayName?.trim() || project.name);
     const close = () => { setChoice(false); toggle.current?.focus(); };
 

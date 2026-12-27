@@ -2,13 +2,16 @@
 // The agents run on OpenCode's free model: no account is used.
 //   node scripts/engine-check.mjs wsl floq-sys-<id>
 //   node scripts/engine-check.mjs docker <folder with the .env that Floq wrote>
+//   node scripts/engine-check.mjs native <JSON file with the "port" and "localSecret" that runtime/native/engine.mjs was given>
 import { createHmac, randomUUID, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 const [mode, where] = process.argv.slice(2);
-if (!where || !["wsl", "docker"].includes(mode)) { console.error("usage: engine-check.mjs wsl DISTRIBUTION | docker FOLDER"); process.exit(2); }
-const B = "http://127.0.0.1:8787", wsl = mode === "wsl";
-const secret = wsl ? execFileSync("wsl.exe", ["-d", where, "-u", "root", "--exec", "cat", "/run/floq/local-secret"], { stdio: ["ignore", "pipe", "ignore"] }) : "";
+if (!where || !["wsl", "docker", "native"].includes(mode)) { console.error("usage: engine-check.mjs wsl DISTRIBUTION | docker FOLDER | native FILE"); process.exit(2); }
+const native = mode === "native" && JSON.parse(readFileSync(where, "utf8"));
+// WSL and Native both know the app by its secret; only Docker has a password.
+const B = `http://127.0.0.1:${native ? native.port : 8787}`, wsl = mode !== "docker";
+const secret = native ? native.localSecret : wsl ? execFileSync("wsl.exe", ["-d", where, "-u", "root", "--exec", "cat", "/run/floq/local-secret"], { stdio: ["ignore", "pipe", "ignore"] }) : "";
 const password = wsl ? "" : /^FLOQ_LOCAL_OWNER_PASSWORD="?([^"\r\n]+)/m.exec(readFileSync(where + "/.env", "utf8"))[1];
 const sign = (t) => createHmac("sha256", secret.toString("utf8").trimEnd()).update(t).digest("hex");
 let token = "", org = "", sid = "";
@@ -32,9 +35,9 @@ await t("a wrong proof is refused", async () => { if (!wsl) { const r = await fe
 await t("organization", async () => { const r = await call("GET", "/v1/organizations"); org = r.organizations[0].id; });
 await t("info", async () => { const i = await call("GET", "/v1/info"); return `${i.server?.version ?? ""} ${i.providers.map((p) => p.id + (p.available === false ? " missing" : "")).join(", ")}`; });
 await t("create project", async () => { const r = await call("POST", "/v1/projects", { name: "engine-check" }); project = r.project ?? r; must(project.id, JSON.stringify(r)); });
-await t("terminal opens", async () => { shell = await session({ provider: "shell", projectId: project.id }); term = new Term(shell.id); await sleep(1500); const r = await term.run("pwd; id -un"); must(r.code === 0, r.text); return r.text.match(/\/\S+/)?.[0]; });
+await t("terminal opens", async () => { shell = await session({ provider: "shell", projectId: project.id }); term = new Term(shell.id); await sleep(1500); const r = await term.run("pwd; id -un"); must(r.code === 0, r.text); if (native) await term.run("python3() { python \"$@\"; }"); return r.text.match(/\/\S+/)?.[0]; });
 await t("git, node, python and the internet work inside", async () => { const r = await term.run("git --version && node --version && python3 --version && curl -sS -o /dev/null -w '%{http_code}\\n' https://registry.npmjs.org/"); must(r.code === 0 && /200/.test(r.text), r.text.slice(-400)); });
-await t("an agent cannot read the engine's secrets", async () => { const r = await term.run("cat /run/floq/local-secret /run/floq/env /etc/floq/pg_hba.conf; ls /mnt/c"); must(r.code !== 0 && !/FLOQ_ENCRYPTION|BETTER/.test(r.text), "readable"); });
+await t("an agent cannot read the engine's secrets", async () => { if (native) { const r = await term.run("env | grep -cE 'ENCRYPTION_KEY|BETTER_AUTH|DATABASE_URL|LOCAL_SECRET'"); must(/\n0\r?\n/.test(r.text), "in its environment: " + r.text); return "no sandbox here; at least they are not in its environment"; } const r = await term.run("cat /run/floq/local-secret /run/floq/env /etc/floq/pg_hba.conf; ls /mnt/c"); must(r.code !== 0 && !/FLOQ_ENCRYPTION|BETTER/.test(r.text), "readable"); });
 await t("files and changes are listed", async () => { await term.run("git init -q . ; echo hello > note.txt && git add note.txt"); const f = await call("GET", `/v1/projects/${project.id}/files?path=`); const c = await call("GET", `/v1/projects/${project.id}/changes`); must(JSON.stringify(f).includes("note.txt"), "file"); must(JSON.stringify(c).includes("note.txt"), "change " + JSON.stringify(c).slice(0, 200)); });
 await t("port is found", async () => { await term.run("python3 -m http.server 5123 >/dev/null 2>&1 & sleep 1"); await sleep(1500); const p = await call("GET", `/v1/sessions/${shell.id}/ports`); must(JSON.stringify(p).includes("5123"), JSON.stringify(p)); });
 await t("secrets: save, use, view", async () => { const v = randomBytes(8).toString("hex"); await call("PUT", "/v1/vault/ENGINE_CHECK", { value: v, description: "test" }); const l = await call("GET", "/v1/vault"); must(!JSON.stringify(l).includes(v), "value in list"); const c = wsl && await call("GET", "/v1/local/challenge"); const u = await call("POST", "/v1/vault/unlock", wsl ? { nonce: c.nonce, proof: sign("floq-vault-v1|" + c.nonce + "|" + sid) } : { password }); const g = await call("POST", "/v1/vault/ENGINE_CHECK/view", { unlockToken: u.unlockToken }); must(g.value === v, "other value"); });

@@ -1,4 +1,5 @@
 use super::memory_store::{self, MemoryStore};
+use super::native;
 use super::owner;
 use super::wsl;
 use serde::{Deserialize, Serialize};
@@ -93,10 +94,13 @@ pub struct LocalRuntimeStatus {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupOptions {
+    native: NativeOption,
     wsl: WslOption,
     docker: DockerOption,
     /// Floq was set up in Docker before: its projects are there.
     docker_data: bool,
+    /// The user left the engine they had to choose another one.
+    choosing: bool,
 }
 
 /// `state`: "ready", "stopped" (installed, but its engine does not answer) or "missing".
@@ -118,16 +122,27 @@ pub struct WslOption {
     pub(super) free_bytes: Option<u64>,
 }
 
+/// `state`: "ready", "gitMissing", "lowDisk" or "unsupported" (not on this system, or not in this build).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeOption {
+    pub(super) state: &'static str,
+    pub(super) free_bytes: Option<u64>,
+}
+
 /// Where the runtime on this computer lives. Chosen at setup.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
+    /// Directly on Windows, without WSL, Docker or a sandbox.
+    Native,
     Wsl,
     Docker,
 }
 
 fn backend(dir: &Path) -> Backend {
     match fs::read_to_string(dir.join("backend")) {
+        Ok(text) if text.trim() == "native" => Backend::Native,
         Ok(text) if text.trim() == "wsl" => Backend::Wsl,
         _ => Backend::Docker,
     }
@@ -135,32 +150,58 @@ fn backend(dir: &Path) -> Backend {
 
 fn save_backend(dir: &Path, backend: Backend) -> Result<(), String> {
     let text = match backend {
+        Backend::Native => "native",
         Backend::Wsl => "wsl",
         Backend::Docker => "docker",
     };
-    fs::write(dir.join("backend"), text).map_err(|e| e.to_string())
+    fs::write(dir.join("backend"), text).map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(dir.join(CHOOSING));
+    Ok(())
+}
+
+/// While this file exists the app has no engine and setup asks for one. What the engines hold stays.
+const CHOOSING: &str = "choosing";
+
+fn is_choosing(dir: &Path) -> bool {
+    dir.join(CHOOSING).exists()
 }
 
 pub(super) fn session(dir: &Path) -> Result<Option<owner::LocalRuntimeSession>, String> {
     match backend(dir) {
+        Backend::Native => native::session().map(Some),
         Backend::Wsl => wsl::session().map(Some),
         Backend::Docker => owner::open_session(dir),
+    }
+}
+
+pub(super) fn vault_proof(app: &AppHandle) -> Result<(String, String), String> {
+    match backend(&local_dir(app)?) {
+        Backend::Native => native::vault_proof(),
+        _ => wsl::vault_proof(),
     }
 }
 
 /// The runtime this app opens, wherever it lives.
 fn chosen_status(dir: &Path) -> Result<LocalRuntimeStatus, String> {
     let chosen = backend(dir);
+    let choosing = is_choosing(dir);
     let mut found = match chosen {
+        _ if choosing => LocalRuntimeStatus {
+            url: URL.into(),
+            ..Default::default()
+        },
+        Backend::Native => native::status()?,
         Backend::Wsl => wsl::status()?,
         Backend::Docker => status(dir),
     };
     // Also when Docker is closed under an installed runtime: the app then offers to open it.
     if !found.installed || (chosen == Backend::Docker && !found.running) {
         found.options = Some(SetupOptions {
+            native: native::option(),
             wsl: wsl::option(),
             docker: docker_option(),
             docker_data: paths(dir).2.exists(),
+            choosing,
         });
     }
     Ok(found)
@@ -1254,8 +1295,10 @@ pub async fn local_runtime_logs(window: WebviewWindow, app: AppHandle) -> Result
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let dir = local_dir(&app)?;
-        if backend(&dir) == Backend::Wsl {
-            return wsl::logs(TAIL_LINES);
+        match backend(&dir) {
+            Backend::Native => return native::logs(TAIL_LINES),
+            Backend::Wsl => return wsl::logs(TAIL_LINES),
+            Backend::Docker => {}
         }
         if !paths(&dir).2.exists() {
             return Ok(String::new());
@@ -1318,7 +1361,7 @@ fn extract_setup_token(log: &str) -> Option<String> {
 
 /// The one-time token the runtime printed while it has no account.
 fn setup_token(dir: &Path) -> Result<Option<String>, String> {
-    if backend(dir) == Backend::Wsl || !paths(dir).2.exists() {
+    if backend(dir) != Backend::Docker || !paths(dir).2.exists() {
         return Ok(None);
     }
     let Some(engine) = find_engine() else {
@@ -1369,8 +1412,13 @@ pub async fn local_runtime_pull(
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let dir = local_dir(&app)?;
-        if backend == Backend::Wsl {
-            wsl::install(&|line| emit(&app, line))?;
+        let say = |line: &str| emit(&app, line);
+        match backend {
+            Backend::Native => native::install(&say)?,
+            Backend::Wsl => wsl::install(&say)?,
+            Backend::Docker => {}
+        }
+        if backend != Backend::Docker {
             return save_backend(&dir, backend);
         }
         save_backend(&dir, backend)?;
@@ -1383,18 +1431,45 @@ pub async fn local_runtime_pull(
 pub async fn local_runtime_start(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || match backend(&local_dir(&app)?) {
+        Backend::Native => native::start(&|line| emit(&app, line)),
         Backend::Wsl => wsl::start(&|line| emit(&app, line)),
         Backend::Docker => operation(&app, "start", None),
     })
     .await
     .map_err(|e| e.to_string())?
 }
-/// Starts the runtime in WSL again after it stopped by itself (unused, or WSL was shut down). Docker restarts its own.
+/// Leaves the engine in use, so setup can offer the others. It is stopped; its projects stay where they are.
+#[tauri::command]
+pub async fn local_runtime_leave(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    main_only(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = local_dir(&app)?;
+        let say = |line: &str| emit(&app, line);
+        let stopped = match backend(&dir) {
+            Backend::Native => native::stop(&say),
+            Backend::Wsl => wsl::stop(&say),
+            Backend::Docker => operation(&app, "stop", None),
+        };
+        // An engine that cannot be asked (Docker is closed) does not run either.
+        if let Err(error) = stopped {
+            if chosen_status(&dir).is_ok_and(|status| status.running) {
+                return Err(error);
+            }
+        }
+        fs::write(dir.join(CHOOSING), "").map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+/// Starts a runtime in WSL or on Windows again after it stopped by itself (unused, WSL or Windows was shut down).
+/// Docker restarts its own.
 #[tauri::command]
 pub async fn local_runtime_wake(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || match backend(&local_dir(&app)?) {
         Backend::Wsl => wsl::wake(&|line| emit(&app, line)),
+        _ if is_choosing(&local_dir(&app)?) => Ok(()),
+        Backend::Native => native::wake(&|line| emit(&app, line)),
         Backend::Docker => Ok(()),
     })
     .await
@@ -1404,6 +1479,7 @@ pub async fn local_runtime_wake(window: WebviewWindow, app: AppHandle) -> Result
 pub async fn local_runtime_stop(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || match backend(&local_dir(&app)?) {
+        Backend::Native => native::stop(&|line| emit(&app, line)),
         Backend::Wsl => wsl::stop(&|line| emit(&app, line)),
         Backend::Docker => operation(&app, "stop", None),
     })
@@ -1414,6 +1490,7 @@ pub async fn local_runtime_stop(window: WebviewWindow, app: AppHandle) -> Result
 pub async fn local_runtime_update(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || match backend(&local_dir(&app)?) {
+        Backend::Native => native::update(&|line| emit(&app, line)),
         Backend::Wsl => wsl::update(&|line| emit(&app, line)),
         Backend::Docker => operation(&app, "update", None),
     })
@@ -1434,9 +1511,13 @@ pub async fn local_runtime_remove(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let dir = local_dir(&app)?;
-        if backend(&dir) == Backend::Wsl {
+        let chosen = backend(&dir);
+        if chosen != Backend::Docker {
             emit(&app, "Removing local Floq runtime");
-            wsl::remove(delete_data)?;
+            match chosen {
+                Backend::Native => native::remove(delete_data)?,
+                _ => wsl::remove(delete_data)?,
+            }
             let _ = fs::remove_file(dir.join("backend"));
             emit(&app, "Local runtime removed");
             return Ok(());
@@ -1521,6 +1602,13 @@ mod tests {
         assert_eq!(backend(&dir), Backend::Docker);
         save_backend(&dir, Backend::Wsl).unwrap();
         assert_eq!(backend(&dir), Backend::Wsl);
+        save_backend(&dir, Backend::Native).unwrap();
+        assert_eq!(backend(&dir), Backend::Native);
+        fs::write(dir.join(CHOOSING), "").unwrap();
+        let left = chosen_status(&dir).unwrap();
+        assert!(!left.installed && left.options.unwrap().choosing);
+        save_backend(&dir, Backend::Native).unwrap();
+        assert!(!is_choosing(&dir));
         save_backend(&dir, Backend::Docker).unwrap();
         assert_eq!(backend(&dir), Backend::Docker);
         fs::remove_dir_all(&dir).unwrap();

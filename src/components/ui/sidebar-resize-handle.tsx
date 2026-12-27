@@ -50,9 +50,15 @@ export function SidebarResizeHandle({ className, onHide }: { className?: string;
     else setSidebarWidth(getEffectiveSidebarWidth())
   }, [])
 
-  React.useEffect(() => () => {
-    window.clearTimeout(hideTimer.current)
-    if (drag.current) endDrag(true)
+  // A drag whose end never arrives (the window lost the pointer) must not leave the whole app without text selection.
+  React.useEffect(() => {
+    const stop = () => { if (drag.current) endDrag(true) }
+    window.addEventListener("blur", stop)
+    return () => {
+      window.removeEventListener("blur", stop)
+      window.clearTimeout(hideTimer.current)
+      stop()
+    }
   }, [endDrag])
 
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {

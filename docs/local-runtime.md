@@ -2,18 +2,20 @@
 
 Floq can run its engine on the same computer as the desktop app. Choose **Run Floq on this computer** and then where it runs:
 
-| | WSL (Windows only) | Docker |
-| --- | --- | --- |
-| Needs | Windows 10 or 11 with WSL 2 | Docker Engine or Docker Desktop with Compose v2 |
-| Floq installs | Two WSL systems of its own: `floq-sys-<id>` (the engine) and `floq-data` (your data) | The Compose project `floq-local` with the image `ghcr.io/floqless/floq-runtime:<version>` |
-| Memories between sessions | Not yet | Yes, with Dragonfly or your own Redis |
+| | WSL (Windows only) | Native (Windows only) | Docker |
+| --- | --- | --- | --- |
+| Needs | Windows 10 or 11 with WSL 2 | Windows 10 or 11, 64-bit, with [Git for Windows](https://git-scm.com/download/win) | Docker Engine or Docker Desktop with Compose v2 |
+| Floq installs | Two WSL systems of its own: `floq-sys-<id>` (the engine) and `floq-data` (your data) | Programs in `%LOCALAPPDATA%\FloqNative` | The Compose project `floq-local` with the image `ghcr.io/floqless/floq-runtime:<version>` |
+| Agents have a sandbox | Yes | **No** | Yes |
+| Agent browser | Yes | No | Yes |
+| Memories between sessions | Not yet | Not yet | Yes, with Dragonfly or your own Redis |
 
-Floq checks both. It tells a Docker that is installed but closed, which it can open for you, from one that is not installed. An installation that already runs in Docker stays there.
+Floq checks each of them. It tells a Docker that is installed but closed, which it can open for you, from one that is not installed. An installation that already runs in Docker stays there until you choose another engine.
 
 ## First setup
 
 1. At sign-in or in **Settings → Runtime**, choose **Run Floq on this computer**. You can type your name; it is optional. There is no email, password or sign-in.
-2. Choose WSL or Docker and start. The first start downloads about 1.4 GB. A download that was interrupted goes on where it stopped.
+2. Choose WSL, Native or Docker and start. The first start downloads about 1.4 GB, or 700 MB for Native. A download that was interrupted goes on where it stopped.
 3. Connect the providers you use (Claude, Codex, Gemini, or an API key for OpenCode) or skip.
 
 Showing a vault secret asks for Windows Hello, or a system question, instead of a password.
@@ -24,6 +26,17 @@ Showing a vault secret asks for Windows Hello, or a system question, instead of 
 - The engine answers on `127.0.0.1` only, on port 8787 or the next free one. The app checks a signed answer before it trusts what listens there.
 - An update installs a new system, starts it on the same data and removes the old one afterwards. The data system is never replaced.
 - Floq only touches the WSL systems it created. Your other distributions are left alone.
+
+## Native, directly on Windows
+
+Floq runs its engine and a private PostgreSQL as ordinary programs of your Windows account, without WSL and without Docker.
+
+- **There is no sandbox.** Agents run as you: they can read and change every file you can, and reach your network. They get a home folder of their own, so they do not find the logins and settings in your Windows profile by accident, but nothing stops them from looking there. Choose WSL or Docker for work you would not run yourself.
+- Everything is in `%LOCALAPPDATA%\FloqNative`: the programs in `engine-<id>`, your data in `data`, and the secrets, encrypted for your Windows account, in `secrets.bin`.
+- The engine and its database answer on `127.0.0.1` only.
+- The engine ends with the app: when you quit Floq, its agents and its database stop too, and they start again when you open it. While Floq is only hidden in the tray, agents keep working.
+- Agents use this computer's connection as it is, with its VPN and the proxy set in Windows. A port they open is at `localhost` at once: nothing is forwarded or asked.
+- Agent terminals are Git Bash. The commit guard and the `floq` command work as in the other engines. The agent browser and Spec Kit are not included.
 
 ## In Docker
 
@@ -41,4 +54,6 @@ The runtime uses bubblewrap, FUSE, AppArmor settings and a seccomp profile to cr
 
 In **Settings → Runtime**, use **Start**, **Stop**, or **Logs** to manage the local server. After a desktop upgrade, choose **Update** when available to get the matching engine and restart it. Updates keep your data.
 
-**Remove** requires confirmation. Leave **Delete data** unchecked to keep your data (the Docker volumes, or `floq-data` in WSL) and the keys needed to reopen it. Checking it permanently removes the database, your agents' files and the local configuration. With Docker, keep the managed `.env` in the app data directory private and back it up securely alongside any volume backups. Losing its encryption key can make the data unreadable.
+**Change…** beside **Engine** stops the engine in use and asks where to run instead. Projects are not moved between engines: they stay with the engine they were made in, and are back when you choose it again.
+
+**Remove** requires confirmation. Leave **Delete data** unchecked to keep your data (the Docker volumes, `floq-data` in WSL, or the `data` folder of Native) and the keys needed to reopen it. Checking it permanently removes the database, your agents' files and the local configuration. With Docker, keep the managed `.env` in the app data directory private and back it up securely alongside any volume backups. Losing its encryption key can make the data unreadable.

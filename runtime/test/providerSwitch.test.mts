@@ -121,6 +121,18 @@ test("provider switching preserves agent metadata, history and other rows throug
   assert.match(events.at(-1)?.[4].prompt, /\/home\/agent\/\.floq\/handoff\//);
   assert.ok(events.some(([kind, text]) => kind === "handoff" && String(text).includes("Existing task summary")));
   assert.equal(events.filter(([kind]) => kind === "handoff").at(-1)?.[1], "# Provider handoff\n\nSource provider: codex\nWorking directory: /workspace\n\nExisting task summary");
+  // Another model of the same provider: the same conversation goes on, nothing is handed over.
+  const handoffs = events.filter(([kind]) => kind === "handoff").length;
+  manager.providerModelList = async () => [{ id: "opus", label: "Opus" }];
+  const opus = await change({ provider: "claude", model: "opus" });
+  assert.equal(opus.model, "opus");
+  assert.deepEqual([(await stored()).claude_conversation_id, events.at(-1)[4].fresh, events.at(-1)[4].prompt], [claudeId, false, undefined]);
+  assert.equal(events.filter(([kind]) => kind === "handoff").length, handoffs);
+  const launches = events.length;
+  await change({ provider: "claude", model: "opus" });
+  assert.equal(events.length, launches, "the model it already runs on changes nothing");
+  await change({ provider: "claude", model: null });
+  assert.equal((await stored()).model, null);
 
   failLaunch = true;
   await assert.rejects(change({ provider: "opencode" }), { code: "provider_switch_failed" });

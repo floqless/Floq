@@ -69,16 +69,17 @@ function Previews({ links, client, sessionId }: { links: SessionDebugLink[]; cli
  */
 export function NetworkStatus() {
     const [open, setOpen] = useState(false);
-    const { forwarded, ports, links: allLinks } = usePortForwarding();
+    const { forwarded, ports, links: allLinks, onHost } = usePortForwarding();
     const { client, sessionId } = useActiveForwardSession();
-    const forwardedPorts = Object.keys(forwarded).map(Number).sort((a, b) => a - b);
+    // In the Native engine a port an agent opens is open here: the list is what the session listens on now.
+    const forwardedPorts = onHost ? (sessionId ? ports[sessionId] ?? [] : []).map(({ port }) => port) : Object.keys(forwarded).map(Number).sort((a, b) => a - b);
     const count = forwardedPorts.length;
-    const detected = (sessionId ? ports[sessionId] ?? [] : []).filter(({ port }) => !forwarded[port]);
+    const detected = (sessionId && !onHost ? ports[sessionId] ?? [] : []).filter(({ port }) => !forwarded[port]);
     const links = sessionId ? allLinks[sessionId] ?? [] : [];
     const requests = usePortRequests();
     const waiting = requests.filter((item) => item.state === "pending").length;
     const egress = useEgressIndicator();
-    const label = `Network: ${count} port${count === 1 ? "" : "s"} forwarded${egress ? `, ${egress.label.toLowerCase()}${egress.streams ? ` (${egress.streams} connection${egress.streams === 1 ? "" : "s"})` : ""}` : ""}${waiting ? `, ${waiting} request${waiting === 1 ? "" : "s"} waiting for your answer` : ""}`;
+    const label = `Network: ${count} port${count === 1 ? "" : "s"} ${onHost ? "open" : "forwarded"}${egress ? `, ${egress.label.toLowerCase()}${egress.streams ? ` (${egress.streams} connection${egress.streams === 1 ? "" : "s"})` : ""}` : ""}${waiting ? `, ${waiting} request${waiting === 1 ? "" : "s"} waiting for your answer` : ""}`;
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
@@ -107,8 +108,8 @@ export function NetworkStatus() {
             <PopoverContent align="end" side="top" sideOffset={8} className="w-80 gap-3 p-3" aria-label="Network">
                 <EgressSection client={client} open={open} />
                 <div className="space-y-0.5">
-                    <p className="text-xs font-medium">Port forwarding</p>
-                    <p className="text-[10px] text-muted-foreground">Reach ports from your sessions on this computer.</p>
+                    <p className="text-xs font-medium">{onHost ? "Ports" : "Port forwarding"}</p>
+                    <p className="text-[10px] text-muted-foreground">{onHost ? "Agents run on this computer, so a port they open is ready at localhost by itself." : "Reach ports from your sessions on this computer."}</p>
                 </div>
                 {requests.length > 0 && (
                     <div className="flex flex-col gap-3" aria-label="Port requests from agents" role="group">
@@ -124,19 +125,19 @@ export function NetworkStatus() {
                     <>
                         {count > 0 && (
                             <div className="flex flex-col gap-0.5">
-                                <p className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">Forwarded</p>
+                                <p className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">{onHost ? "Open now" : "Forwarded"}</p>
                                 {forwardedPorts.map((port) => (
                                     <div key={port} className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs hover:bg-muted/50">
-                                        <span className="min-w-0 flex-1 truncate font-medium tabular-nums">:{port} <span className="font-normal text-muted-foreground"><IconChevronRight size={12} aria-hidden className="mr-0.5 inline align-[-1px]" />localhost:{port}</span></span>
+                                        <span className="min-w-0 flex-1 truncate font-medium tabular-nums">{onHost ? `localhost:${port}` : <>:{port} <span className="font-normal text-muted-foreground"><IconChevronRight size={12} aria-hidden className="mr-0.5 inline align-[-1px]" />localhost:{port}</span></>}</span>
                                         <Button type="button" variant="ghost" size="icon-xs" title="Open in browser" aria-label={`Open localhost:${port} in browser`} onClick={() => void openUrl(`http://localhost:${port}`)}>
                                             <IconExternalLink />
                                         </Button>
                                         <Button type="button" variant="ghost" size="icon-xs" title="Copy URL" aria-label={`Copy URL for port ${port}`} onClick={() => copyUrl(port)}>
                                             <IconCopy />
                                         </Button>
-                                        <Button type="button" variant="ghost" size="icon-xs" title="Stop forwarding" aria-label={`Stop forwarding port ${port}`} onClick={() => void stopPort(port)}>
+                                        {!onHost && <Button type="button" variant="ghost" size="icon-xs" title="Stop forwarding" aria-label={`Stop forwarding port ${port}`} onClick={() => void stopPort(port)}>
                                             <IconX />
-                                        </Button>
+                                        </Button>}
                                     </div>
                                 ))}
                             </div>
@@ -159,8 +160,9 @@ export function NetworkStatus() {
                                 ))}
                             </div>
                         )}
-                        {(count > 0 || detected.length > 0) && <Separator />}
-                        <ManualForwardForm client={client} sessionId={sessionId} />
+                        {onHost && count === 0 && <p className="text-[10px] text-muted-foreground">Nothing is open in this session.</p>}
+                        {!onHost && (count > 0 || detected.length > 0) && <Separator />}
+                        {!onHost && <ManualForwardForm client={client} sessionId={sessionId} />}
                     </>
                 )}
             </PopoverContent>

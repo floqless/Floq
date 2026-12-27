@@ -8,6 +8,7 @@ async function open(page: Page, query = '') {
 }
 const calls = (page: Page, cmd: string) => page.evaluate((c) => (window as any).__calls.filter((x: any) => x.cmd === c), cmd);
 const wsl = (page: Page) => page.getByRole('radio', { name: /WSL/ });
+const native = (page: Page) => page.getByRole('radio', { name: 'Native' });
 const docker = (page: Page) => page.getByRole('radio', { name: /Docker/ });
 const go = (page: Page) => page.getByRole('button', { name: 'Download and start' });
 
@@ -16,7 +17,7 @@ test('the first screen has no app footer and claims no connection', async ({ pag
   await expect(page.getByRole('heading', { name: 'Get started with Floq' })).toBeVisible();
   await expect(page.locator('[data-slot="app-footer"]')).toHaveCount(0);
   await expect(page.getByText(/Connected through/)).toHaveCount(0);
-  await expect(page.getByText('Uses WSL or Docker. No account needed.')).toBeVisible();
+  await expect(page.getByText('With WSL, Docker or directly on Windows. No account needed.')).toBeVisible();
 });
 
 test('WSL is offered first, downloads with one moving line and opens by itself', async ({ page }) => {
@@ -76,8 +77,9 @@ test('a WSL that cannot be used says why, and Docker is chosen when it is there'
 });
 
 test('without WSL support only Docker is shown', async ({ page }) => {
-  await open(page, 'wsl=unsupported&docker=ready');
+  await open(page, 'wsl=unsupported&native=unsupported&docker=ready');
   await expect(wsl(page)).toHaveCount(0);
+  await expect(native(page)).toHaveCount(0);
   await expect(docker(page)).toBeChecked();
 });
 
@@ -104,4 +106,35 @@ test('an engine that misses the first answers still opens', async ({ page }) => 
   await page.evaluate(() => { const w = window as any; Object.assign(w.__pc, { engine: 'WSL', installed: true, options: undefined }); w.__pulled(); });
   await expect(page.getByText('Opened http://127.0.0.1:8787')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('Native says it has no sandbox, and is set up with one choice', async ({ page }) => {
+  await open(page, 'dark=1');
+  await expect(wsl(page)).toBeChecked();
+  await native(page).click();
+  await expect(page.getByText(/No sandbox: agents run as you and can reach your files/)).toBeVisible();
+  await page.screenshot({ path: '.tmp/shots/engine-choice-dark.png' });
+  await go(page).click();
+  const [pull] = await calls(page, 'local_runtime_pull');
+  expect(pull.args.backend).toBe('native');
+  await page.evaluate(() => { const w = window as any; Object.assign(w.__pc, { engine: 'Native', installed: true, options: undefined }); w.__pulled(); });
+  await expect(page.getByText('Opened http://127.0.0.1:8787')).toBeVisible();
+});
+
+test('Native is chosen when nothing else works, and asks for Git when it is missing', async ({ page }) => {
+  await open(page, 'wsl=wslNotInstalled&docker=missing');
+  await expect(native(page)).toBeChecked();
+  await expect(go(page)).toBeEnabled();
+  await page.evaluate(() => { (window as any).__pc.options.native = { state: 'gitMissing', freeBytes: null }; });
+  await expect(page.getByRole('button', { name: 'Install Git' })).toBeVisible({ timeout: 12_000 });
+  await native(page).click();
+  await expect(go(page)).toBeDisabled();
+});
+
+test('someone who left Docker for another engine gets the choice, also while Docker is closed', async ({ page }) => {
+  await open(page, 'docker=stopped&data=1&choosing=1');
+  await expect(page.getByRole('heading', { name: 'Run Floq on this computer' })).toBeVisible();
+  await expect(native(page)).toBeEnabled();
+  await expect(page.getByText('Your earlier projects on this computer are here.')).toBeVisible();
+  await page.screenshot({ path: '.tmp/shots/engine-choice-light.png' });
 });

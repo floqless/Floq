@@ -565,7 +565,7 @@ export default function LoginScreen() {
                   ? "The first start takes a minute or two."
                   : localStage === "error"
                     ? "Floq could not start on this computer."
-                    : "Looking for WSL, Docker and an earlier setup.";
+                    : "Looking at what this computer has and for an earlier setup.";
 
     const heading =
         mode === "choose"
@@ -622,9 +622,9 @@ export default function LoginScreen() {
     const localChoiceSummary = localStatus
         ? localStatus.installed
             ? `${formatLocalRuntimeStatus(localStatus)} · ${localStatus.url || LOCAL_RUNTIME_URL}`
-            : localStatus.options?.wsl.state === "unsupported"
+            : localStatus.options && [localStatus.options.wsl, localStatus.options.native].every((engine) => engine.state === "unsupported")
               ? "Uses Docker. No account needed."
-              : "Uses WSL or Docker. No account needed."
+              : "With WSL, Docker or directly on Windows. No account needed."
         : "No account needed.";
 
     return (

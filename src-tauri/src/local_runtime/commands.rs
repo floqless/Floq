@@ -76,16 +76,19 @@ pub(super) async fn confirm_user(window: &WebviewWindow) -> Result<(), LocalHost
     }
 }
 
-/// For the runtime in WSL: signs a proof for the session the app opened (wsl.rs).
+/// For the runtime in WSL or on Windows: signs a proof for the session the app opened (wsl.rs).
 #[tauri::command]
-pub async fn local_vault_proof(window: WebviewWindow) -> Result<LocalVaultProof, LocalHostError> {
+pub async fn local_vault_proof(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<LocalVaultProof, LocalHostError> {
     let failed = |message: String| LocalHostError {
         code: "failed",
         message,
     };
     docker::main_only(&window).map_err(failed)?;
     confirm_user(&window).await?;
-    tauri::async_runtime::spawn_blocking(super::wsl::vault_proof)
+    tauri::async_runtime::spawn_blocking(move || docker::vault_proof(&app))
         .await
         .map_err(|e| failed(e.to_string()))?
         .map(|(nonce, proof)| LocalVaultProof { nonce, proof })

@@ -12,7 +12,7 @@ const REFRESH_MS = 45_000;
 /**
  * Root-level host of the changes panel on the right, opened from the canvas toolbar or an agent terminal. It takes the place of the project panel.
  * While closed (canvas only, where the toolbar badge lives) it only fetches the active workspace's change list (no diffs):
- * on workspace change, every 45s while the page is visible, and when one of its agents stops running.
+ * on workspace change, every 45s while the page is visible and an agent runs, and when one of its agents stops running.
  */
 export default function ChangesDialogHost() {
   const { client, sessions } = useRuntime();
@@ -25,6 +25,11 @@ export default function ChangesDialogHost() {
   targetsRef.current = targets;
   // Changes whenever a target's agent starts, sleeps or ends, which is when the working tree has most likely changed.
   const stateKey = targets.map((target) => `${target.id}:${sessions.find((item) => item.id === target.sessionId)?.state ?? ""}`).join("|");
+  // Reading changes wakes the storage of the user. While nothing runs, nothing changes them, so it is left asleep.
+  const running = sessions.some((item) => item.state === "running");
+  const runningRef = useRef(running);
+  runningRef.current = running;
+  const seen = useRef("");
   const watching = !!client && !open && view === "canvas" && targets.length > 0;
 
   useEffect(() => {
@@ -37,7 +42,8 @@ export default function ChangesDialogHost() {
     if (!watching || !client) return;
     let cancelled = false;
     const refresh = () => {
-      if (document.hidden) return;
+      if (document.hidden || (!runningRef.current && seen.current === signature)) return;
+      seen.current = signature;
       for (const target of targetsRef.current) {
         client.gitChanges(workspaceRequestTarget(target)).then((result) => { if (!cancelled) publishGitChanges(target.id, result); }, () => undefined);
       }

@@ -8,12 +8,13 @@
  * (/etc/claude-code/managed-settings.json, read-only to the agent). Codex: -c feature overrides (outrank config.toml).
  */
 import { existsSync } from "node:fs";
+import { imageBin, nodeCommand } from "./imagePaths.js";
 import type { ProviderId } from "./types.js";
 
-export const QUESTION_HOOK_PATH = "/usr/local/bin/floq-native-question.mjs";
-export const PERMISSION_HOOK_PATH = "/usr/local/bin/floq-permission-request.mjs";
-export const BLOCK_HOOK_PATH = "/usr/local/bin/floq-block-native-subagent.mjs";
-export const ARTIFACT_HOOK_PATH = "/usr/local/bin/floq-artifact-redirect.mjs";
+export const QUESTION_HOOK_PATH = imageBin("floq-native-question.mjs");
+export const PERMISSION_HOOK_PATH = imageBin("floq-permission-request.mjs");
+export const BLOCK_HOOK_PATH = imageBin("floq-block-native-subagent.mjs");
+export const ARTIFACT_HOOK_PATH = imageBin("floq-artifact-redirect.mjs");
 export const CLAUDE_BLOCKED_TOOLS = ["Agent", "Task"] as const;
 export const CODEX_DISABLED_FEATURES = ["multi_agent", "multi_agent_v2"] as const;
 /** PreToolUse hooks arrived in Claude Code 1.0.38; older builds are only covered by the deny flag. */
@@ -35,7 +36,7 @@ export function claudeBlockSettings(hookPath = BLOCK_HOOK_PATH, questionHookPath
   return {
     permissions: { deny: [...CLAUDE_BLOCKED_TOOLS] },
     // The hook waits < 45 s (Claude auto-blocks unattended prompts then); the timeout is a backstop only.
-    hooks: { ...(permissionHookPath ? { PermissionRequest: [{ matcher: "", hooks: [{ type: "command", command: `node ${permissionHookPath}`, timeout: 50 }] }] } : {}), PreToolUse: [{ matcher: CLAUDE_BLOCKED_TOOLS.join("|"), hooks: [{ type: "command", command: `node ${hookPath}` }] }, ...(artifactHookPath ? [{ matcher: "^Artifact$", hooks: [{ type: "command", command: `node ${artifactHookPath}` }] }] : []), ...(questionHookPath ? [{ matcher: "AskUserQuestion", hooks: [{ type: "command", command: `node ${questionHookPath}`, timeout: 86400 }] }] : [])] },
+    hooks: { ...(permissionHookPath ? { PermissionRequest: [{ matcher: "", hooks: [{ type: "command", command: nodeCommand(permissionHookPath), timeout: 50 }] }] } : {}), PreToolUse: [{ matcher: CLAUDE_BLOCKED_TOOLS.join("|"), hooks: [{ type: "command", command: nodeCommand(hookPath) }] }, ...(artifactHookPath ? [{ matcher: "^Artifact$", hooks: [{ type: "command", command: nodeCommand(artifactHookPath) }] }] : []), ...(questionHookPath ? [{ matcher: "AskUserQuestion", hooks: [{ type: "command", command: nodeCommand(questionHookPath), timeout: 86400 }] }] : [])] },
   };
 }
 

@@ -5,7 +5,6 @@ import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
 import { inboxMemory, selectInboxRow, sentMessage, type AgentChatMessage } from "@/lib/inbox-store";
 import { agentName } from "@/lib/bots";
 import { useBots } from "@/lib/bots-store";
@@ -16,12 +15,13 @@ import { normalizeAgentText, splitPlan, splitRelayedMessage, type PlanStep } fro
 import { Composer, type ComposerProps } from "./composer";
 import { clockTime, dayLabel, fullDate, useNow } from "./format";
 import { agentRowId, compareTimeDesc, type InboxItem } from "./inbox-model";
+import { LiveLine } from "./live-line";
 import { FallbackNotice } from "./fallback-notice";
 import { NextRequest } from "./next-request";
-import { CARD, COLUMN, DaySeparator, MessageText, PaneTitle, Pill } from "./parts";
+import { CARD, COLUMN, DaySeparator, MessageText, PaneTitle, Pill, Who } from "./parts";
 import { RequestCard } from "./request-card";
 import { ChangedFiles, Notice, PlanCard, ProposalCard, QuestionCard, Steps } from "./transcript";
-import { timeline, unreadMessages } from "./transcript-model";
+import { liveLabel, timeline, unreadMessages } from "./transcript-model";
 import { InboxProvider, useInbox } from "./use-inbox";
 import { MAX_DEPTH, useTranscript } from "./use-transcript";
 
@@ -118,6 +118,8 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
   const [sendError, setSendError] = useState("");
   /** On its way to the agent: in the chat at once, until the list has it. */
   const [sending, setSending] = useState<AgentChatMessage | null>(null);
+  /** The message had to start the agent first. */
+  const [waking, setWaking] = useState(false);
   const { transcript, load: loadTranscript } = useTranscript(sessionId);
   const [loadingOlder, setLoadingOlder] = useState(false);
   /** Distance to the end before older messages come in above, and how far back was read then. */
@@ -182,8 +184,8 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
         // The answer first, so the agent stops waiting; then what to do instead. A request that ended meanwhile needs no answer.
         try { await answerApproval(denied.refId, "deny"); } catch (e) { if (!isGoneError(errorMessage(e))) throw e; }
       }
-      if (!await replyToAgent(sessionId, text, attachments, onProgress)) throw new Error("The message was not delivered. It is still in the field.");
-    } catch (e) { setSending(null); setSendError(errorMessage(e)); return false; }
+      if (!await replyToAgent(sessionId, text, attachments, onProgress, () => setWaking(true))) throw new Error("This agent is no longer there.");
+    } catch (e) { setSending(null); setSendError(`Not sent, your message is still in the field. ${errorMessage(e)}`); return false; } finally { setWaking(false); }
     void load().finally(() => setSending(null));
     void loadTranscript();
     return true;
@@ -202,6 +204,13 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
   // The user wrote last and the agent shows nothing yet: it starts, or it is stuck on a screen of its own CLI.
   const unanswered = turn === "over" && !!session && !session.archived && (session.state === "running" || session.state === "starting") && (newestBlock?.type === "mine" || newestBlock?.type === "user");
   const quiet = useQuiet(unanswered ? newestBlock!.id : null);
+  const turnStart = [...blocks].reverse().find((b) => b.type === "mine" || b.type === "user")?.at ?? null;
+  const newestSpeaks = !!newestBlock && newestBlock.type !== "mine" && newestBlock.type !== "user" && newestBlock.type !== "notice";
+  const face = <AgentAvatar session={self} size={28} badge={false} />;
+  const live = newestBlock?.type === "steps" && newestBlock.live ? newestBlock.steps : null;
+  const activity = waking ? { kind: "waking", text: `Waking ${title}` }
+    : working ? { kind: "work", text: live ? liveLabel(live) : "Working", steps: live && live.length > 1 ? `${live.length} steps` : undefined }
+    : unanswered && !quiet ? { kind: "work", text: transcript.entries.length ? "Working" : `${title} is starting` } : null;
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={`Conversation with ${title}`}>
@@ -209,7 +218,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
         avatar={<AgentAvatar session={self} size={18} badge={false} />}>
         {(session || projectId) && <Button type="button" variant="secondary" size="sm" onClick={() => openAgent(sessionId, projectId)}><IconExternalLink aria-hidden="true" />Open agent</Button>}
       </PaneTitle>}
-      <div ref={log} role="log" aria-label={`Messages with ${title}`} aria-busy={messages === null && !loadError} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto py-6 outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+      <div ref={log} role="log" aria-label={`Messages with ${title}`} aria-busy={messages === null && !loadError} tabIndex={0} className="chat-log min-h-0 flex-1 overflow-y-auto py-6 outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
         onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
         <div className={COLUMN}>
           {transcript.cut && transcript.depth < MAX_DEPTH && <div className="mb-6 flex justify-center"><Button type="button" variant="ghost" size="sm" disabled={loadingOlder} onClick={() => void showOlder()}>{loadingOlder ? "Loading" : "Show earlier messages"}</Button></div>}
@@ -220,11 +229,16 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
             const newDay = !before || dayLabel(before.at, now) !== day;
             const author = block.type === "mine" || block.type === "user" ? "You" : block.type === "agent" || block.type === "text" ? title : null;
             // What the agent did belongs to what it said before it.
+            const mine = block.type === "mine" || block.type === "user";
+            const notice = block.type === "notice";
+            // Its face and name, where it starts to speak.
+            const speaks = !mine && !notice && (newDay || !before || before.type === "mine" || before.type === "user" || before.type === "notice");
             const near = block.type === "steps" || block.type === "changes" || before?.type === "steps";
             return (
               <Fragment key={block.id}>
                 {newDay && <div className={before ? "mt-7" : ""}><DaySeparator label={day} /></div>}
-                <article className={newDay ? "" : near ? "mt-3" : "mt-5"} title={block.type === "steps" || block.type === "changes" || block.type === "plan" ? undefined : fullDate(block.at)}>
+                {speaks && <Who avatar={face} name={title} at={block.at} className={newDay ? "" : "mt-6"} />}
+                <article className={cn(!mine && !notice && "chat-said", newDay || speaks ? "" : near ? "mt-3" : "mt-5")} title={block.type === "steps" || block.type === "changes" || block.type === "plan" ? undefined : fullDate(block.at)}>
                   {author && <p className="sr-only">{author}, {clockTime(block.at)}</p>}
                   {block.type === "steps" ? <Steps steps={block.steps} live={block.live} />
                     : block.type === "text" ? <MessageText text={block.text} />
@@ -243,8 +257,8 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
               </Fragment>
             );
           })}
-          {working && !blocks.some((b) => b.type === "steps" && b.live) && blocks.length > 0 && <p role="status" className="mt-5 flex items-center gap-2 text-[13px] text-muted-foreground"><Spinner role="presentation" aria-hidden="true" />Working</p>}
-          {unanswered && !quiet && <p role="status" className="mt-5 flex items-center gap-2 text-[13px] text-muted-foreground"><Spinner role="presentation" aria-hidden="true" />{transcript.entries.length ? "Working" : `${title} is starting`}</p>}
+          {activity && !newestSpeaks && <Who avatar={face} name={title} className="mt-6" />}
+          {activity && <LiveLine key={activity.kind} since={activity.kind === "waking" ? null : turnStart} detail={activity.steps} className={newestSpeaks ? "chat-said mt-3" : "chat-said"}>{activity.text}</LiveLine>}
           {unanswered && quiet && transcript.entries.length === 0 && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} has not answered yet. Its terminal shows what it is waiting for.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}
           {inTerminal && !(newestBlock && (newestBlock.type === "question" || newestBlock.type === "proposal")) && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} is waiting for an answer in its terminal.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}
           {messages === null && blocks.length === 0 && !loadError && <div className="space-y-4" role="status" aria-label="Loading the conversation"><Skeleton rows={2} className="h-12 w-3/5" /><Skeleton rows={1} className="ml-auto h-8 w-2/5" /><Skeleton rows={3} className="h-16 w-3/4" /></div>}

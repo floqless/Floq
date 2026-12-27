@@ -21,7 +21,7 @@ export default function RuntimeSection() {
                     <SettingRow
                         settingId="runtime-mode-local"
                         label="Run Floq on this computer"
-                        description={localMode ? describeLocalRuntimeState("running").description : "In WSL or Docker, with no account."}
+                        description={localMode ? describeLocalRuntimeState("running").description : "With WSL, Docker or directly on Windows, with no account."}
                     >
                         {onLocalRuntime ? (
                             <span className="text-xs font-medium text-foreground">{localMode ? "In use" : "Active"}</span>

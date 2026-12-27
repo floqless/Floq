@@ -37,6 +37,18 @@ export function DaySeparator({ label }: { label: string }) {
   return <p className="pb-4 text-center text-xs text-muted-foreground">{label}</p>;
 }
 
+/** Face, name and time over what one speaker says. */
+export function Who({ avatar, name, at, detail, className }: { avatar: ReactNode; name: ReactNode; at?: string | null; detail?: ReactNode; className?: string }) {
+  return (
+    <div className={cn("chat-who", className)}>
+      {avatar}
+      <span className="min-w-0 truncate text-sm font-semibold">{name}</span>
+      {detail && <span className="min-w-0 truncate text-xs text-muted-foreground">{detail}</span>}
+      {at && <time dateTime={at} title={fullDate(at)} className="shrink-0 text-xs text-muted-foreground">{clockTime(at)}</time>}
+    </div>
+  );
+}
+
 /** Column of the conversation and its field. */
 export const COLUMN = "mx-auto w-full max-w-[700px] px-6";
 /** Outline of a card inside a conversation. */

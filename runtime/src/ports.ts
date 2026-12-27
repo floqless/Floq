@@ -4,6 +4,7 @@ import { connect } from "node:net";
 import type { Duplex } from "node:stream";
 import type { WebSocket } from "ws";
 import { procNetTcpPaths } from "./netns.js";
+import { windowsSessionPorts, windowsTerminalIsBusy } from "./windowsProcesses.js";
 
 /**
  * Port forwarding support. Sandboxed sessions run under bwrap WITHOUT --unshare-net (see shard.ts), so a
@@ -148,6 +149,7 @@ const descendants = async (root: number): Promise<number[]> => (await processTre
 export const hasPrograms = (tree: readonly { name: string }[]): boolean => tree.filter((p) => !/^(floq-)?bwrap$/.test(p.name)).length > 1;
 
 export async function terminalIsBusy(pid: number | null): Promise<boolean> {
+  if (pid !== null && process.platform === "win32") return windowsTerminalIsBusy(pid);
   if (pid === null || process.platform !== "linux") return false;
   try { return hasPrograms(await processTree(pid)); } catch { return false; }
 }
@@ -222,8 +224,9 @@ export async function listAllListeners(netnsPid?: number | null): Promise<RawLis
   return [...parseProcNetTcp(v4, false), ...parseProcNetTcp(v6, true)];
 }
 
-/** TCP ports the process tree rooted at `pid` is listening on. Empty off Linux or on any read failure. */
+/** TCP ports the process tree rooted at `pid` is listening on. Empty on macOS or on any read failure. */
 export async function listSessionPorts(pid: number | null, inNetns = false): Promise<ListeningPort[]> {
+  if (pid !== null && process.platform === "win32") return windowsSessionPorts(pid).catch(() => []);
   if (pid === null || process.platform !== "linux") return [];
   try {
     const inodes = await socketInodes(await descendants(pid));

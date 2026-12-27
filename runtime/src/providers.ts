@@ -4,6 +4,7 @@ import { runtimeTimeZone } from "./timezone.js";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 import { resolveAcpAgent } from "./acp/agents.js";
+import { imageBin } from "./imagePaths.js";
 import type { RuntimeProfile } from "./settings.js";
 import type { ProviderId, ProviderInfo } from "./types.js";
 import type { ReasoningEffort } from "./modelRouting/types.js";
@@ -152,7 +153,7 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
 };
 
 /** The ACP bridge script: the image copy (visible inside the agent sandbox) when present, else the local build. */
-const ACP_BRIDGE_IMAGE_PATH = "/usr/local/bin/floq-acp-bridge.mjs";
+const ACP_BRIDGE_IMAGE_PATH = imageBin("floq-acp-bridge.mjs");
 function acpBridgePath(): string {
   return existsSync(ACP_BRIDGE_IMAGE_PATH) ? ACP_BRIDGE_IMAGE_PATH : fileURLToPath(new URL("./image/floq-acp-bridge.mjs", import.meta.url));
 }
@@ -166,7 +167,12 @@ const versionCache = new Map<string, { version: string | null; checkedAt: number
 const VERSION_TTL_MS = 60_000;
 
 const versionRefreshing = new Set<string>();
-const versionEnv = () => ({ PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "/tmp" });
+const versionEnv = () => ({
+  PATH: process.env.PATH ?? "",
+  HOME: process.env.HOME ?? "/tmp",
+  // Programs on Windows do not start without these.
+  ...(process.platform === "win32" ? { SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE, TEMP: process.env.TEMP } : {}),
+});
 const parseVersion = (output: string) => output.split("\n")[0]?.trim() || "unknown";
 
 /** Re-check a CLI's version in the background (one check per binary at a time). */
@@ -195,7 +201,7 @@ export function detectVersion(bin: string): { available: boolean; version: strin
     return { available: cached.version !== null, version: cached.version };
   }
 
-  const result = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 5_000, env: versionEnv() });
+  const result = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 5_000, env: versionEnv(), windowsHide: true });
   const version = result.status === 0 ? parseVersion(result.stdout || result.stderr || "") : null;
   // A first check that timed out is retried in the background on the next call instead of being trusted for a minute.
   const timedOut = result.status === null && (result.signal !== null || (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT");

@@ -1158,6 +1158,10 @@ export interface Channel {
   unread: number;
 }
 
+/** Someone in the group chat of a project. A bot that has not spoken there yet has no session; it starts when it is named. */
+export interface GroupMember { id: string; name: string; botId: string | null; sessionId: string | null; provider: ProviderId }
+export interface ProjectGroup { id: string; name: string; projectId: string; members: GroupMember[] }
+
 export interface CreateChannelInput {
   name: string;
   projectId?: string | null;

@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { killTree } from "./windowsProcesses.js";
 
 const require = createRequire(import.meta.url);
 
@@ -13,5 +14,18 @@ export function spawnPty(
   args: string[],
   options: import("node-pty").IPtyForkOptions,
 ): PtyProcess {
-  return nodePty.spawn(file, args, options);
+  const pty = nodePty.spawn(file, args, options);
+  if (process.platform === "win32") {
+    // Windows has no signals, and node-pty throws when it is given one. Closing the console ends what is attached to it;
+    // the second, forced step also ends what the program started outside of it.
+    const close = pty.kill.bind(pty);
+    let closed = false;
+    pty.kill = (signal?: string) => {
+      if (signal === "SIGKILL") killTree(pty.pid);
+      if (closed) return;
+      closed = true;
+      close();
+    };
+  }
+  return pty;
 }

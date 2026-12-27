@@ -40,6 +40,22 @@ test("a just-launched agent that keeps printing is accepted after the ready time
   try { await manager(s).waitSessionReady("u1", "s1"); } finally { stop(); }
 });
 
+test("control codes and blank frames are not a screen: ready only comes after visible text", async () => {
+  const listeners = new Set<(frame: { type: string; data?: string }) => void>();
+  const s = { id: "s1", userId: "u1", provider: "opencode", isAlive: true, startedAtMs: Date.now(), lastActivity: Date.now(),
+    subscribe(l: any) { listeners.add(l); return () => listeners.delete(l); }, replaySince: () => ({ chunks: [{ data: "\u001b[?9001h\u001b[?1004h" }] }) } as any;
+  const m = manager(s); m.readyTiming = { quietMs: 40, timeoutMs: 2_000 };
+  let ready = false;
+  const waiting = m.waitSessionReady("u1", "s1").then(() => { ready = true; });
+  const send = (data: string) => { for (const l of [...listeners]) l({ type: "output", data }); };
+  send("\u001b[?2031h\u001b[2J\u001b[H      \u001b[K\r\n");
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(ready, false);
+  send("\u001b[10;42HAsk anything");
+  await waiting;
+  assert.ok(ready);
+});
+
 test("a dead agent is still refused", async () => {
   const s = { isAlive: false, startedAtMs: Date.now(), subscribe: () => () => {}, replaySince: () => ({ chunks: [] }), lastActivity: 0 };
   await assert.rejects(manager(s).waitSessionReady("u1", "s1"), (e: any) => e.code === "session_not_ready");

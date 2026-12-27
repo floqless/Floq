@@ -72,6 +72,16 @@ function norm(path: string): string {
   return process.platform === "win32" ? value.toLowerCase() : value;
 }
 
+/** Windows keeps the folder of a program that just ended for a moment. */
+export async function patiently<T>(work: () => T, tries = process.platform === "win32" ? 20 : 1): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try { return work(); } catch (error) {
+      if (attempt >= tries || !["EBUSY", "EPERM", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+}
+
 export type RemoveOutcome = "removed" | "missing" | "link-removed";
 
 /**

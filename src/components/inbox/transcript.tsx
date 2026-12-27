@@ -30,7 +30,7 @@ function Fold({ label, className, children, initial = false }: { label: ReactNod
   const id = useId();
   return (
     <div className={className}>
-      <button type="button" className="chat-fold" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>{label}<IconChevronRight className="chat-fold-mark size-3.5 shrink-0" aria-hidden="true" /></button>
+      <button type="button" className="chat-fold" aria-expanded={open} aria-controls={open ? id : undefined} onClick={(e) => { if (e.detail === 0 || !String(getSelection())) setOpen(!open); }}>{label}<IconChevronRight className="chat-fold-mark size-3.5 shrink-0" aria-hidden="true" /></button>
       {open && <div id={id}>{children}</div>}
     </div>
   );

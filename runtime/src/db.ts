@@ -881,6 +881,8 @@ async function migrateChannelThreads(pool: pg.Pool): Promise<void> {
     ALTER TABLE floq_channels ALTER COLUMN owner_session_id DROP NOT NULL;
     ALTER TABLE floq_channels ADD COLUMN IF NOT EXISTS paused BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE floq_channels ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE floq_channels ADD COLUMN IF NOT EXISTS is_group BOOLEAN NOT NULL DEFAULT FALSE;
+    CREATE UNIQUE INDEX IF NOT EXISTS floq_channels_group_project_idx ON floq_channels(project_id) WHERE is_group;
     CREATE UNIQUE INDEX IF NOT EXISTS floq_channels_default_project_idx ON floq_channels(project_id) WHERE is_default;
     ALTER TABLE floq_channel_messages ADD COLUMN IF NOT EXISTS thread_id UUID;
     ALTER TABLE floq_channel_messages ADD COLUMN IF NOT EXISTS reactions JSONB NOT NULL DEFAULT '{}'::jsonb;

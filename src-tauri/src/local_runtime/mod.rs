@@ -1,4 +1,5 @@
-//! The runtime on this computer: in Floq's own WSL system (Windows) or in Docker, as the user chose at setup.
+//! The runtime on this computer: directly on Windows, in Floq's own WSL system (Windows) or in Docker, as the user
+//! chose at setup.
 
 pub mod commands;
 mod docker;
@@ -7,6 +8,11 @@ mod download;
 #[allow(dead_code)]
 pub mod host;
 mod memory_store;
+#[cfg(windows)]
+mod native;
+#[cfg(not(windows))]
+#[path = "native_unsupported.rs"]
+mod native;
 pub mod owner;
 #[allow(dead_code)]
 pub mod secrets;

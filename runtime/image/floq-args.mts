@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 export type NamedArgs = Record<string, string | boolean>;
 export interface ScopeResult { scope?: "global" | "project"; projectId?: string; dryRun?: boolean }
-export interface AgentEntry { project?: { id: string | null; name: string; same: boolean }; role?: string | null; self?: boolean; name: string; id: string; provider: string; model?: string | null; actualModel?: string; modelWarning?: string; state: string; lead?: boolean; parentId?: string | null; status?: string; startedAt?: number | null; lastActivityAt?: number | null; lastLine?: string | null; pendingApprovals?: number; pendingDecisions?: number }
+export interface AgentEntry { bot?: string; project?: { id: string | null; name: string; same: boolean }; role?: string | null; self?: boolean; name: string; id: string; provider: string; model?: string | null; actualModel?: string; modelWarning?: string; state: string; lead?: boolean; parentId?: string | null; status?: string; startedAt?: number | null; lastActivityAt?: number | null; lastLine?: string | null; pendingApprovals?: number; pendingDecisions?: number }
 export interface ModelEntry { id: string; label: string; recommendedFor?: string[] }
 export interface McpReview { name: string; type: "stdio" | "http"; summary: string; secrets?: { target: string; secret: string }[]; plaintext?: string[] }
 export interface McpServer { provider: string; name: string; transport: string; command?: string; urlHost?: string; usesSecrets?: boolean; secretNames?: string[]; protected?: boolean; source?: string }
@@ -37,7 +37,7 @@ export function parseArgs(args: string[], options?: { projectTakesValue?: boolea
 
 export function formatAgentListEntry(agent: AgentEntry) {
   const where = agent.project ? "  project " + JSON.stringify(agent.project.name) + (agent.project.same ? " (this project)" : "") : "";
-  return (agent.self ? "* " : "  ") + agent.name + "  " + agent.id + where + "  [" + agent.provider + ", configured model: " + (agent.model ?? "default") + (agent.actualModel ? ", ACTUAL MODEL: " + agent.actualModel : "") + ", " + agent.state + (agent.role ? ", role " + agent.role : "") + (agent.lead ? ", lead" : "") + "]";
+  return (agent.self ? "* " : "  ") + agent.name + "  " + agent.id + where + "  [" + agent.provider + ", configured model: " + (agent.model ?? "default") + (agent.actualModel ? ", ACTUAL MODEL: " + agent.actualModel : "") + ", " + agent.state + (agent.bot && agent.bot !== agent.name ? ", bot " + JSON.stringify(agent.bot) : "") + (agent.role ? ", role " + agent.role : "") + (agent.lead ? ", lead" : "") + "]";
 }
 
 export function formatRecruitment(agent: Pick<AgentEntry, "name" | "id" | "provider" | "model"> & { skills?: string[]; decision?: string }) {

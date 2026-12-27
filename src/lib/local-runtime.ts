@@ -5,6 +5,7 @@ import { normalizeBaseUrl } from "./runtime/client.ts";
 export const LOCAL_RUNTIME_URL = "http://127.0.0.1:8787";
 export const DOCKER_INSTALL_URL = "https://docs.docker.com/get-docker/";
 export const WSL_INSTALL_URL = "https://learn.microsoft.com/windows/wsl/install";
+export const GIT_INSTALL_URL = "https://git-scm.com/download/win";
 export const LOCAL_RUNTIME_PROGRESS_EVENT = "local-runtime-progress";
 const SETUP_EMAIL_STORAGE_KEY = "floq.localRuntimeSetupEmail";
 const LAST_URL_STORAGE_KEY = "floq.lastUrl";
@@ -14,16 +15,20 @@ const OWNER_EMAIL = "owner@floq.invalid";
 export const MAX_OWNER_NAME = 80;
 
 /** Where the runtime on this computer lives. */
-export type LocalBackend = "wsl" | "docker";
+export type LocalBackend = "native" | "wsl" | "docker";
 
 /** What setup can offer on this computer (docker.rs). Sent while nothing runs. */
 export interface SetupOptions {
+  /** Directly on Windows. "ready", "gitMissing", "lowDisk" or "unsupported" (not on this system, or not in this build). */
+  native: { state: string; freeBytes: number | null };
   /** "ready", or why WSL cannot be used. "unsupported": not on this system, or not in this build. */
   wsl: { state: string; version: string | null; freeBytes: number | null };
   /** "stopped": installed, but its engine does not answer. */
   docker: { state: "ready" | "stopped" | "missing"; name: string | null; canOpen: boolean };
   /** Floq was set up in Docker before, so its projects are there. */
   dockerData: boolean;
+  /** The user left the engine they had to choose another one. */
+  choosing: boolean;
 }
 
 export interface LocalRuntimeStatus {
@@ -171,7 +176,31 @@ export function clearLastUrlIfLocal(expectedUrl: string = LOCAL_RUNTIME_URL): vo
 /** Floq lives in Docker here and Docker is closed: opening it is all that is missing. */
 export function dockerIsClosed(status: LocalRuntimeStatus): boolean {
   const { options } = status;
-  return !status.running && status.engine !== "WSL" && options?.dockerData === true && options.docker.state === "stopped";
+  return !status.running && !options?.choosing && status.engine !== "WSL" && status.engine !== "Native" && options?.dockerData === true && options.docker.state === "stopped";
+}
+
+export function nativeProblem(native: SetupOptions["native"]): string | null {
+  switch (native.state) {
+    case "ready": return null;
+    case "gitMissing": return "Needs Git for Windows, which is not installed.";
+    case "lowDisk": return `Needs 5 GB of free disk space${native.freeBytes === null ? "" : `; this PC has ${Math.floor(native.freeBytes / 1024 ** 3)} GB`}.`;
+    default: return "Not available on this computer.";
+  }
+}
+
+/** What setup starts with: where the projects are, else the first engine that works now. Sandboxed ones come first. */
+export function suggestedBackend({ native, wsl, docker, dockerData, choosing }: SetupOptions): LocalBackend {
+  if (dockerData && !choosing) return "docker";
+  if (wslProblem(wsl) === null) return "wsl";
+  if (docker.state === "ready") return "docker";
+  if (nativeProblem(native) === null) return "native";
+  if (docker.state === "stopped") return "docker";
+  return wsl.state !== "unsupported" ? "wsl" : native.state !== "unsupported" ? "native" : "docker";
+}
+
+export function backendReady(options: SetupOptions, backend: LocalBackend): boolean {
+  if (backend === "native") return nativeProblem(options.native) === null;
+  return backend === "wsl" ? wslProblem(options.wsl) === null : options.docker.state === "ready";
 }
 
 export function wslProblem(wsl: SetupOptions["wsl"]): string | null {
@@ -232,7 +261,12 @@ export async function pullLocalRuntime(name: string, memory: MemoryStore, backen
   await invoker<void>("local_runtime_pull", { name: name.trim() || null, memory, backend });
 }
 
-/** Starts a runtime in WSL that stopped by itself. Does nothing for Docker, or after the user stopped it. */
+/** Stops the engine in use and lets setup offer the others. Its projects stay where they are. */
+export async function leaveLocalRuntime(invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
+  await invoker<void>("local_runtime_leave");
+}
+
+/** Starts a runtime in WSL or on Windows that stopped by itself. Does nothing for Docker, or after the user stopped it. */
 export async function wakeLocalRuntime(invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
   await invoker<void>("local_runtime_wake");
 }

@@ -15,33 +15,34 @@ async function open(page: Page, projects: ReturnType<typeof project>[], failCrea
       : path === '/v1/organizations' ? { organizations: [org] }
       : path === '/v1/sessions' ? { sessions: [] }
       : path === '/v1/projects' ? { projects }
-      : path === '/v1/info' ? { server: { name: 'floq-runtime', version: '0', providers: ['opencode'], capabilities: ['bots'] }, providers: [{ id: 'opencode', available: true }] }
+      : path === '/v1/info' ? { server: { name: 'floq-runtime', version: '0', providers: ['opencode'], capabilities: ['bots'] }, providers: [{ id: 'opencode', available: true, models: [{ id: 'default', label: 'Default' }, { id: 'opencode/big-pickle', label: 'Big Pickle' }] }] }
       : {};
     if (request.method() === 'POST') {
       posts.push({ path, body: request.postDataJSON() ?? {} });
-      if (path === '/v1/projects') {
+      if (path === '/v1/sessions') {
         await new Promise((done) => setTimeout(done, slow));
-        if (failCreate) { status = 507; value = { error: { code: 'disk', message: 'No room for a new project' } }; }
-        else value = { project: project('made', 'My project') };
+        if (failCreate) { status = 507; value = { error: { code: 'disk', message: 'No room for a new chat' } }; }
+        else value = { session: { id: 's1', title: 'Hello', provider: 'opencode', state: 'running', botId: 'bot-1' } };
       }
     }
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
   });
   await page.goto('/e2e/harness/new-chat.html');
   await expect(page.getByRole('heading', { name: 'Hi, I am Nova.' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /project/i }).last()).toBeEnabled();
   return posts;
 }
 
-test('the first message makes an empty project when there is none', async ({ page }) => {
-  const posts = await open(page, []);
+const sessions = (posts: Awaited<ReturnType<typeof open>>) => posts.filter((p) => p.path === '/v1/sessions').map((p) => p.body);
+
+test('a chat starts at once and belongs to no project, however many there are', async ({ page }) => {
+  const posts = await open(page, [project('a', 'Alpha'), project('b', 'Beta')]);
   await page.getByRole('textbox', { name: 'Message Nova' }).fill('Hello');
   await page.keyboard.press('Enter');
-  await expect.poll(() => posts.filter((p) => p.path === '/v1/projects').map((p) => p.body.name)).toEqual(['My project']);
-  await expect(page.getByRole('button', { name: /My project/ })).toBeVisible();
+  await expect.poll(() => sessions(posts)).toEqual([{ provider: 'opencode', botId: 'bot-1', prompt: 'Hello', title: 'Hello' }]);
+  expect(posts.filter((p) => p.path === '/v1/projects')).toEqual([]);
 });
 
-test('the first message shows as sent at once', async ({ page }) => {
+test('the first message shows as sent at once, and is back in the field when it could not start', async ({ page }) => {
   await open(page, [], true, 1500);
   await page.getByRole('textbox', { name: 'Message Nova' }).fill('oi');
   await page.keyboard.press('Enter');
@@ -50,24 +51,19 @@ test('the first message shows as sent at once', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Message Nova' })).toHaveValue('');
   await expect(page.getByRole('textbox', { name: 'Message Nova' })).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.screenshot({ path: '.tmp/shots/first-message.png' });
-  // It could not start: the words are back.
+  await expect(page.getByRole('alert')).toContainText('No room for a new chat');
   await expect(page.getByRole('textbox', { name: 'Message Nova' })).toHaveValue('oi');
 });
 
-test('a project that could not be made is said, and the message stays', async ({ page }) => {
-  await open(page, [], true);
+test('one chat can run on another provider and model than the bot does', async ({ page }) => {
+  const posts = await open(page, []);
+  await page.getByRole('button', { name: 'Model: OpenCode. Change it' }).click();
+  await page.getByPlaceholder('Search models').fill('pickle');
+  await page.getByRole('option', { name: 'Big Pickle' }).click();
+  await expect(page.getByRole('button', { name: 'Model: OpenCode · Big Pickle. Change it' })).toBeVisible();
   await page.getByRole('textbox', { name: 'Message Nova' }).fill('Hello');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('alert')).toContainText('No room for a new project');
-  await expect(page.getByRole('textbox', { name: 'Message Nova' })).toHaveValue('Hello');
-});
-
-test('with several projects it asks which one, and makes none', async ({ page }) => {
-  const posts = await open(page, [project('a', 'Alpha'), project('b', 'Beta')]);
-  await page.getByRole('textbox', { name: 'Message Nova' }).fill('Hello');
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('alert')).toHaveText('Choose the project to work in.');
-  expect(posts.filter((p) => p.path === '/v1/projects')).toEqual([]);
+  await expect.poll(() => sessions(posts)[0]?.model).toBe('opencode/big-pickle');
 });
 
 test('a runtime that answers late fills the app without a restart', async ({ page }) => {
@@ -86,6 +82,5 @@ test('a runtime that answers late fills the app without a restart', async ({ pag
   await expect(page.getByRole('heading', { name: 'Hi, I am Nova.' })).toBeVisible();
   await page.waitForTimeout(1500);
   up = true;
-  await expect(page.getByRole('button', { name: /Alpha/ })).toBeVisible({ timeout: 25_000 });
-  await expect.poll(() => answered.filter((p) => p === '/v1/info').length).toBeGreaterThan(0);
+  await expect.poll(() => answered.filter((p) => p === '/v1/info').length, { timeout: 25_000 }).toBeGreaterThan(0);
 });

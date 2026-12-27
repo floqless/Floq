@@ -51,6 +51,8 @@ export interface PortRequestsOptions {
   /** False once the requesting session is gone; pending requests are then cancelled. */
   isAlive?: (userId: string, sessionId: string) => boolean;
   livenessMs?: number;
+  /** Agents run directly on the user's computer: their ports are open there already, so there is nothing to ask. */
+  hostPorts?: boolean;
 }
 
 export interface PendingPortRequest {
@@ -103,6 +105,12 @@ export class PortRequests {
     const protocol = input.protocol === undefined ? "http" : input.protocol;
     if (!PROTOCOLS.includes(protocol as PortProtocol)) throw badRequest("protocol must be http, https or tcp", "invalid_protocol");
     const purpose = typeof input.purpose === "string" ? clean(input.purpose, 200) : "";
+
+    if (this.options.hostPorts) {
+      const localUrl = `${protocol as PortProtocol}://localhost:${port}`;
+      const message = `Nothing had to be opened: this session runs directly on the user's computer, so port ${port} is reachable there at localhost:${port} as soon as something listens on it.`;
+      return { promise: Promise.resolve({ status: "accepted", message, port, protocol: protocol as PortProtocol, localUrl }), abandon: () => undefined };
+    }
 
     const attach = (entry: Entry): PendingPortRequest => {
       const waiter = {} as Waiter;

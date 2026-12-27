@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { parse as parseToml } from "smol-toml";
 import { HttpError, badRequest, conflict } from "./errors.js";
+import { imageCommand } from "./imagePaths.js";
 
 /**
  * Pure helpers for installing and removing one MCP server entry in Claude's JSON config (`~/.claude.json`,
@@ -37,7 +38,7 @@ export interface McpServerSpec {
 
 /** How the image's floq-vault is launched from a provider config. Tests and local checks can point it elsewhere. */
 export interface VaultLauncher { command: string; prefixArgs: string[] }
-export const DEFAULT_LAUNCHER: VaultLauncher = { command: "/usr/local/bin/floq-vault", prefixArgs: [] };
+export const DEFAULT_LAUNCHER: VaultLauncher = { command: imageCommand("floq-vault"), prefixArgs: [] };
 /** Forwarded to the wrapper so it can reach the runtime; Codex otherwise scrubs the MCP child's environment. */
 export const CODEX_FORWARDED_ENV = ["FLOQ_API_URL", "FLOQ_AGENT_TOKEN"];
 export const VAULT_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -492,8 +493,8 @@ export function reconcileReservedMcp(raw: string | null, kind: "json" | "toml", 
   }
   const expected = kind === "json" ? claudeEntry(spec, DEFAULT_LAUNCHER) : codexTable(spec, DEFAULT_LAUNCHER);
   const legacyBrowser = kind === "json"
-    ? { type: "stdio", command: "/usr/local/bin/floq-browser-mcp", args: [] }
-    : { command: "/usr/local/bin/floq-browser-mcp", args: [], env_vars: CODEX_FORWARDED_ENV };
+    ? { type: "stdio", command: imageCommand("floq-browser-mcp"), args: [] }
+    : { command: imageCommand("floq-browser-mcp"), args: [], env_vars: CODEX_FORWARDED_ENV };
   if (spec.name === "floq-browser" && sameJson(existing, legacyBrowser)) {
     if (desired) return { next: kind === "json" ? replaceInJsonConfig(raw, spec, label) : replaceInTomlConfig(raw, spec, label), state: "installed" };
     const next = kind === "json" ? removeFromJsonConfig(raw, spec.name, label) : removeFromTomlConfig(raw, spec.name, label);
@@ -638,14 +639,14 @@ export function mcpHelperError(output: string, exitCode?: number | null): HttpEr
 /** Recognises the floq-vault wrapper this module writes. Returns the original command and secret names, or null. */
 export function vaultUsage(command: unknown, args: unknown, headersHelper: unknown): { command?: string; secretNames: string[] } | null {
   const base = (value: string) => value.replace(/\\/g, "/").split("/").pop() ?? "";
-  if (typeof command === "string" && base(command) === "floq-vault" && Array.isArray(args) && args.every((a) => typeof a === "string")) {
+  if (typeof command === "string" && base(command).replace(/\.cmd$/, "") === "floq-vault" && Array.isArray(args) && args.every((a) => typeof a === "string")) {
     const list = args as string[];
     const run = list.indexOf("run");
     const only = list.indexOf("--only");
     const sep = list.indexOf("--");
     if (run >= 0 && list.includes("--stdio") && only >= 0 && sep > only) return { command: list[sep + 1], secretNames: (list[only + 1] ?? "").split(",").filter((n) => VAULT_NAME.test(n)) };
   }
-  if (typeof headersHelper === "string" && /(^|[\\/ ])floq-vault(\.mjs)? /.test(headersHelper) && headersHelper.includes(" headers ")) {
+  if (typeof headersHelper === "string" && /(^|[\\/ ])floq-vault(\.mjs|\.cmd)? /.test(headersHelper) && headersHelper.includes(" headers ")) {
     const spec = /--spec ([A-Za-z0-9_-]+)/.exec(headersHelper)?.[1];
     try {
       const templates = Object.values(JSON.parse(Buffer.from(spec ?? "", "base64url").toString("utf8")) as Record<string, string>);

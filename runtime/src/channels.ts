@@ -2,18 +2,41 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { badRequest, notFound } from "./errors.js";
 
-export type ChannelMember = { id: string; title: string };
+/** In the group of a project a bot is a member with or without a chat there: until it has one, `id` is the bot's own id. */
+export type ChannelMember = { id: string; title: string; botId?: string | null; provider?: string };
+/** Starts the chat a bot has in the group of a project; returns the session id. */
+export type SeatBot = (userId: string, seat: { orgId: string; botId: string; projectId: string; title: string }) => Promise<string>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function resolveChannelMentions(body: string, members: ChannelMember[]): string[] {
   const found = new Set<string>();
+  // The longest name first, and what it matched is taken out: "@Nova Two" is not also a word to Nova.
+  let left = body;
+  for (const title of [...new Set(members.map((m) => m.title))].sort((a, b) => b.length - a.length)) {
+    const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const rest = left.replace(new RegExp(`@(?:"${escapedTitle}"|${escapedTitle})(?![\\w])`, "gi"), " ");
+    if (rest !== left) for (const m of members) if (m.title === title) found.add(m.id);
+    left = rest;
+  }
   for (const member of members) {
-    const escapedTitle = member.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`@(?:"${escapedTitle}"|${escapedTitle})(?![\\w])`, "i").test(body)) found.add(member.id);
     const escapedId = member.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     if (new RegExp(`@${escapedId}(?![0-9a-f-])`, "i").test(body)) found.add(member.id);
   }
-  return [...found];
+  return members.map((m) => m.id).filter((id) => found.has(id));
+}
+
+const EVERYONE = /@(?:everyone|all)(?![\w])/i;
+const MAX_EVERYONE = 8;
+/** Who gets a message the user wrote in a group: the ones named, else whoever answered last, else the first member. */
+export function routeGroupMessage(body: string, members: ChannelMember[], lastSpeaker: string | null): string[] {
+  if (EVERYONE.test(body)) {
+    const here = members.filter((m) => m.id !== m.botId);
+    return (here.length > 1 ? here : members).slice(0, MAX_EVERYONE).map((m) => m.id);
+  }
+  const named = resolveChannelMentions(body, members);
+  if (named.length) return named;
+  const next = members.find((m) => m.id === lastSpeaker) ?? members[0];
+  return next ? [next.id] : [];
 }
 
 /** Thread routing: explicit mentions, then the assignee, then the channel owner. */
@@ -42,14 +65,14 @@ export function routeUserMessage(body: string, members: ChannelMember[], ownerId
 
 type Orchestrator = {
   deliverSystem(userId: string, sessionId: string, from: { id: string; title: string }, body: string): Promise<"delivered" | "queued">;
-  watchChannelTurn(userId: string, sessionId: string, afterPrompts: number, timeoutMs: number, waitForPrompt?: boolean): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }>;
+  watchChannelTurn(userId: string, sessionId: string, afterPrompts: number, timeoutMs: number, waitForPrompt?: boolean, sent?: { text: string; at: number; from: { id: string; title: string } }): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }>;
   toolkitCaller?(userId: string, sessionId: string, requireLead?: boolean): Promise<{ name: string }>;
 };
 type Manager = {
   readAgentTurn(id: string, userId: string): { prompts: number; status?: string } | null;
   findLive(id: string, userId: string): { isAlive: boolean; interrupt(): void } | undefined;
 };
-type ChannelRow = { id: string; user_id: string; project_id: string | null; name: string; owner_session_id: string | null; paused?: boolean; is_default?: boolean; archived_at: Date | string | null; created_at: Date | string; };
+type ChannelRow = { id: string; user_id: string; project_id: string | null; name: string; owner_session_id: string | null; paused?: boolean; is_default?: boolean; is_group?: boolean; archived_at: Date | string | null; created_at: Date | string; };
 export type ThreadRow = { id: string; channel_id: string; title: string; status: string; priority: string; assignee_session_id: string | null; due_at: Date | string | null; run_at: Date | string | null; created_by: string; routine_id: string | null; position: number; created_at: Date | string; updated_at: Date | string; completed_at: Date | string | null };
 type Pending = { id: string; user_id: string; channel_id: string; target_session_id: string; delivery_id: string; text: string; root_id: string; from_session_id: string | null; thread_id: string | null; root_hops: number; cap_posted: boolean };
 
@@ -63,7 +86,8 @@ export class Channels {
   private pendingWrites = new Map<string, { channelId: string; promise: Promise<string> }>();
   /** Holds new routing behind the durable backlog while a channel is being resumed. */
   private resuming = new Map<string, Promise<void>>();
-  constructor(private pool: pg.Pool, private manager: Manager, private orchestrator: Orchestrator) {}
+  constructor(private pool: pg.Pool, private manager: Manager, private orchestrator: Orchestrator, private seatBot?: SeatBot) {}
+  private seating = new Map<string, Promise<string>>();
 
   private pausedChannels = new Set<string>();
 
@@ -87,12 +111,83 @@ export class Channels {
     await this.insertMessage(channelId, "system", null, `${actor ? actor + ": s" : "S"}tatus ${(r.rows[0] as { old_status: string }).old_status} → ${status}`, [], threadId);
     return true;
   }
+  /** The group chat of a project; made at the first look. Everyone is in it: no one has to be added. */
+  async group(userId: string, projectId: string) {
+    const project = (await this.pool.query("SELECT COALESCE(NULLIF(btrim(display_name),''),name) AS name FROM floq_projects WHERE id=$1 AND user_id=$2", [projectId, userId])).rows[0] as { name: string } | undefined;
+    if (!project) throw notFound("Project not found");
+    await this.pool.query("INSERT INTO floq_channels(id,user_id,project_id,name,is_group) VALUES($1,$2,$3,$4,TRUE) ON CONFLICT (project_id) WHERE is_group DO UPDATE SET name=EXCLUDED.name", [randomUUID(), userId, projectId, project.name]);
+    const row = (await this.pool.query("SELECT id FROM floq_channels WHERE project_id=$1 AND user_id=$2 AND is_group", [projectId, userId])).rows[0] as { id: string };
+    const members = await this.members(userId, row.id);
+    return { group: { id: row.id, name: project.name, projectId, members: members.map((m) => ({ id: m.id, name: m.title, botId: m.botId ?? null, sessionId: m.id === m.botId ? null : m.id, provider: m.provider })) } };
+  }
+  /** Bots by name first, each with the chat it has in this group (never one of its other chats), then the project's own agents. */
+  private async groupMembers(userId: string, c: { id: string; project_id: string }): Promise<ChannelMember[]> {
+    const r = await this.pool.query(`SELECT * FROM (
+        SELECT COALESCE((SELECT s.id FROM floq_channel_members m JOIN agent_sessions s ON s.id=m.session_id WHERE m.channel_id=$1 AND s.bot_id=b.id AND s.archived_at IS NULL ORDER BY s.created_at DESC LIMIT 1), b.id) AS id, b.name AS title, b.id AS bot_id, b.provider, 0 AS kind, b.created_at
+          FROM floq_bots b JOIN floq_projects p ON p.id=$3 AND p.organization_id=b.organization_id WHERE b.user_id=$2
+        UNION ALL
+        SELECT s.id, s.title, NULL, s.provider, 1, s.created_at FROM agent_sessions s WHERE s.user_id=$2 AND s.project_id=$3 AND s.bot_id IS NULL AND s.parent_session_id IS NULL AND s.provider<>'shell' AND s.archived_at IS NULL
+      ) x ORDER BY kind, created_at`, [c.id, userId, c.project_id]);
+    return (r.rows as { id: string; title: string; bot_id: string | null; provider: string }[]).map((x) => ({ id: x.id, title: x.title, botId: x.bot_id, provider: x.provider }));
+  }
+  /** The session that takes part for a member; starts the bot's chat when it has none yet. */
+  private seat(userId: string, c: ChannelRow, member: ChannelMember): Promise<string> {
+    const key = `${c.id}:${member.id}`;
+    const running = this.seating.get(key);
+    if (running) return running;
+    const work = (async () => {
+      let id = member.id;
+      if (member.botId && member.id === member.botId) {
+        if (!this.seatBot) throw new Error("Bots cannot be started here");
+        const org = (await this.pool.query("SELECT organization_id AS org FROM floq_bots WHERE id=$1 AND user_id=$2", [member.botId, userId])).rows[0] as { org: string } | undefined;
+        if (!org) throw notFound("Bot not found");
+        id = await this.seatBot(userId, { orgId: org.org, botId: member.botId, projectId: c.project_id!, title: `${c.name} (group)`.slice(0, 120) });
+      }
+      await this.pool.query("INSERT INTO floq_channel_members(channel_id,session_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [c.id, id]);
+      return id;
+    })().finally(() => { this.seating.delete(key); });
+    this.seating.set(key, work);
+    return work;
+  }
+  /** Hands a message to a member. A bot without a chat here is started first; the round it belongs to stays counted meanwhile. */
+  private handOver(userId: string, c: ChannelRow, members: ChannelMember[], target: string, deliveryId: string, text: string, rootId: string, fromId?: string, threadId: string | null = null): Promise<void> {
+    const member = c.is_group ? members.find((m) => m.id === target) : undefined;
+    if (!member) return this.deliver(userId, c, target, deliveryId, text, rootId, fromId, threadId);
+    const root = this.roots.get(rootId) ?? { hops: 0, active: 0, capPosted: false };
+    this.roots.set(rootId, root); root.active++;
+    const active = this.working.get(c.id) ?? new Set<string>(); active.add(member.id); this.working.set(c.id, active);
+    return this.seat(userId, c, member).then(
+      (id) => { if (id !== member.id) active.delete(member.id); return this.deliver(userId, c, id, deliveryId, text, rootId, fromId, threadId); },
+      async (error) => { active.delete(member.id); await this.insertMessage(c.id, "system", null, `${member.title} could not start: ${error instanceof Error ? error.message.slice(0, 300) : "unknown error"}`, [], threadId); },
+    ).finally(() => {
+      if (!active.size && this.working.get(c.id) === active) this.working.delete(c.id);
+      root.active--; if (!root.active && this.roots.get(rootId) === root) this.roots.delete(rootId);
+    });
+  }
+  /** What was said since this member last spoke, so that it can follow a conversation it was not part of. */
+  private async missed(channelId: string, targetId: string, members: ChannelMember[], text: string): Promise<string> {
+    const r = await this.pool.query("SELECT author_kind,author_session_id,body FROM floq_channel_messages WHERE channel_id=$1 AND thread_id IS NULL AND author_kind<>'system' AND seq>COALESCE((SELECT max(seq) FROM floq_channel_messages WHERE channel_id=$1 AND author_session_id=$2 AND thread_id IS NULL),0) ORDER BY seq DESC LIMIT 21", [channelId, targetId]);
+    const rows = r.rows as { author_kind: string; author_session_id: string | null; body: string }[];
+    // The message being delivered is in the prompt already.
+    const own = rows.findIndex((m) => m.body === text);
+    if (own >= 0) rows.splice(own, 1);
+    const lines: string[] = [];
+    let room = 8_000;
+    for (const m of rows) {
+      const line = `${m.author_kind === "user" ? "User" : members.find((x) => x.id === m.author_session_id)?.title ?? "Agent"}: ${m.body.length > 1_500 ? m.body.slice(0, 1_500) + " [cut]" : m.body}`;
+      if ((room -= line.length) < 0) break;
+      lines.unshift(line);
+    }
+    return lines.length ? `Said before in the group:\n${lines.join("\n")}\n\n` : "";
+  }
   async members(userId: string, channelId: string): Promise<ChannelMember[]> {
+    const c = (await this.pool.query("SELECT id,project_id FROM floq_channels WHERE id=$1 AND is_group", [channelId])).rows[0] as { id: string; project_id: string } | undefined;
+    if (c) return this.groupMembers(userId, c);
     const r = await this.pool.query(`SELECT s.id, s.title FROM floq_channel_members m JOIN agent_sessions s ON s.id=m.session_id WHERE m.channel_id=$1 AND s.user_id=$2 AND s.provider<>'shell' AND s.archived_at IS NULL ORDER BY s.created_at`, [channelId, userId]);
     return r.rows as ChannelMember[];
   }
   async list(userId: string, projectId?: string | null) {
-    const rows = await this.pool.query(`SELECT c.*, COALESCE((SELECT array_agg(m.session_id::text ORDER BY m.session_id) FROM floq_channel_members m WHERE m.channel_id=c.id), '{}') member_ids, (SELECT max(created_at) FROM floq_channel_messages x WHERE x.channel_id=c.id) last_message_at FROM floq_channels c WHERE c.user_id=$1 AND ($2::uuid IS NULL OR c.project_id=$2) ORDER BY c.created_at DESC`, [userId, projectId ?? null]);
+    const rows = await this.pool.query(`SELECT c.*, COALESCE((SELECT array_agg(m.session_id::text ORDER BY m.session_id) FROM floq_channel_members m WHERE m.channel_id=c.id), '{}') member_ids, (SELECT max(created_at) FROM floq_channel_messages x WHERE x.channel_id=c.id) last_message_at FROM floq_channels c WHERE c.user_id=$1 AND NOT c.is_group AND ($2::uuid IS NULL OR c.project_id=$2) ORDER BY c.created_at DESC`, [userId, projectId ?? null]);
     return { channels: (rows.rows as Array<Record<string, unknown>>).map((r) => ({ id: r.id, name: r.name, projectId: r.project_id, ownerId: r.owner_session_id, memberIds: r.member_ids, archived: r.archived_at !== null, paused: r.paused === true, isDefault: r.is_default === true, lastMessageAt: r.last_message_at, unread: 0 })) };
   }
   private async validateMembers(userId: string, ids: unknown): Promise<ChannelMember[]> {
@@ -197,20 +292,24 @@ export class Channels {
     if (typeof body !== "string" || !body.trim() || body.length > 20_000) throw badRequest("body must be 1-20000 characters", "invalid_channel_message");
     const c = await this.channel(userId,id);
     const members = await this.members(userId,id);
-    const mentioned = resolveChannelMentions(body, members);
+    const mentioned = c.is_group ? routeGroupMessage(body, members, await this.lastSpeaker(id)) : resolveChannelMentions(body, members);
     const { thread, message } = threadId
       ? await this.insertThreadPost(id, threadId, "user", null, body.trim(), mentioned)
       : { thread: null, message: await this.insertMessage(id,"user",null,body.trim(),mentioned) };
     if (!this.deferredThread(thread)) await this.route(userId,c,members,thread,`user:${message.id}`,body.trim(),mentioned);
     return { message };
   }
+  private async lastSpeaker(channelId: string): Promise<string | null> {
+    const r = await this.pool.query("SELECT author_session_id AS id FROM floq_channel_messages WHERE channel_id=$1 AND author_kind='agent' AND thread_id IS NULL ORDER BY seq DESC LIMIT 1", [channelId]);
+    return (r.rows[0] as { id: string } | undefined)?.id ?? null;
+  }
   /** Routes a message: mentions, then (in a thread) the assignee, then the owner. With no target, posts the pick-an-owner hint. */
   async route(userId: string, c: ChannelRow, members: ChannelMember[], thread: ThreadRow | null, deliveryId: string, text: string, mentioned: string[], forced?: string[]) {
     const targets = forced ?? (thread ? routeTargets(mentioned, members, thread.assignee_session_id, c.owner_session_id) : (mentioned.length ? mentioned : c.owner_session_id ? [c.owner_session_id] : []));
-    if (!targets.length) { await this.insertMessage(c.id,"system",null,NO_OWNER_MESSAGE,[],thread?.id ?? null); return; }
+    if (!targets.length) { await this.insertMessage(c.id,"system",null,c.is_group ? "Nobody is here yet. Create a bot first." : NO_OWNER_MESSAGE,[],thread?.id ?? null); return; }
     const rootId = `${c.id}:${deliveryId}`;
-    if (this.pausedChannels.has(c.id)) await Promise.all(targets.map((target) => this.deliver(userId,c,target,deliveryId,text,rootId,undefined,thread?.id ?? null)));
-    else for (const target of targets) void this.deliver(userId,c,target,deliveryId,text,rootId,undefined,thread?.id ?? null);
+    if (this.pausedChannels.has(c.id)) await Promise.all(targets.map((target) => this.handOver(userId,c,members,target,deliveryId,text,rootId,undefined,thread?.id ?? null)));
+    else for (const target of targets) void this.handOver(userId,c,members,target,deliveryId,text,rootId,undefined,thread?.id ?? null);
   }
   async postAgent(userId: string, id: string, authorId: string, body: unknown, threadId: string | null = null) {
     const c = await this.channel(userId,id);
@@ -223,8 +322,8 @@ export class Channels {
       : { thread: null, message: await this.insertMessage(id,"agent",authorId,body.trim(),mentions) };
     const rootId = this.turnRoots.get(`${id}:${authorId}`) ?? `${id}:post:${message.id}`;
     if (mentions.length && !this.deferredThread(thread)) {
-      if (this.pausedChannels.has(c.id)) await Promise.all(mentions.map((target) => this.deliver(userId,c,target,`post:${message.id}`,body.trim(),rootId,authorId,threadId)));
-      else for (const target of mentions) void this.deliver(userId,c,target,`post:${message.id}`,body.trim(),rootId,authorId,threadId);
+      if (this.pausedChannels.has(c.id)) await Promise.all(mentions.map((target) => this.handOver(userId,c,members,target,`post:${message.id}`,body.trim(),rootId,authorId,threadId)));
+      else for (const target of mentions) void this.handOver(userId,c,members,target,`post:${message.id}`,body.trim(),rootId,authorId,threadId);
     }
     return { message };
   }
@@ -296,7 +395,9 @@ export class Channels {
     const author = fromId ? members.find((m) => m.id === fromId)?.title ?? "Agent" : "User";
     const titles = members.map((m) => m.title).join(", ");
     const thread = threadId ? (await this.pool.query("SELECT id,title,status FROM floq_channel_threads WHERE id=$1", [threadId])).rows[0] as { id: string; title: string; status: string } | undefined : undefined;
-    const prompt = thread
+    const prompt = c.is_group && !thread
+      ? `[Group chat of the project ${c.name}] ${await this.missed(c.id, targetId, members, text)}${author} to you: ${text}\n(You are ${recipient.title}. Everyone in the group reads your final reply; it is posted by itself. To hand work to someone or ask them something, write @Name in that reply: they get it and answer here. Name nobody when nothing is left to do. In the group: ${titles}.)`
+      : thread
       ? `[Channel #${c.name} > Thread: ${thread.title} (${thread.id})] ${author}: ${text}\n(Your final reply is posted to the thread automatically. End with a line "STATUS: done" or "STATUS: blocked" to set the thread status. @Name a member to hand them work. Members: ${titles}.)`
       : `[Channel #${c.name}] ${author}: ${text}\n(Your final reply is posted to the channel automatically. @Name a member to hand them work. Members: ${titles}.)`;
     if (thread?.status === "open") await this.setThreadStatus(c.id, thread.id, "in_progress");
@@ -305,18 +406,20 @@ export class Channels {
     const active = this.working.get(c.id) ?? new Set<string>(); active.add(targetId); this.working.set(c.id,active);
     const before = this.manager.readAgentTurn(targetId,userId)?.prompts ?? 0;
     try {
+      const sentAt = Date.now();
       const delivery = await this.orchestrator.deliverSystem(userId,targetId,{ id: fromId ?? "user", title: author },prompt);
-      const result = await this.orchestrator.watchChannelTurn(userId,targetId,before,30*60_000,delivery === "queued");
+      const result = await this.orchestrator.watchChannelTurn(userId,targetId,before,30*60_000,delivery === "queued", { text: prompt, at: sentAt, from: { id: fromId ?? "user", title: author } });
       if (result.status === "done" && result.output.trim()) {
         const parsed = thread ? parseThreadStatus(result.output.trim()) : { body: result.output.trim(), status: null };
         const reply = parsed.body;
         if (reply) {
           const mentions = resolveChannelMentions(reply,members).filter((id) => id !== targetId);
           const posted = await this.insertMessage(c.id,"agent",targetId,reply,mentions,threadId);
-          if (mentions.length) for (const next of mentions) void this.deliver(userId,c,next,`reply:${posted.id}`,reply,rootId,targetId,threadId);
+          if (mentions.length) for (const next of mentions) void this.handOver(userId,c,members,next,`reply:${posted.id}`,reply,rootId,targetId,threadId);
         }
         if (thread && parsed.status) await this.setThreadStatus(c.id, thread.id, parsed.status, recipient.title);
-      } else await this.insertMessage(c.id,"system",null,result.status === "timeout" ? `${recipient.title} timed out` : `${recipient.title} stopped without replying`,[],threadId);
+      } else if (result.status === "waiting-for-input") await this.insertMessage(c.id,"system",null,`${recipient.title} is waiting for your answer`,[],threadId);
+      else await this.insertMessage(c.id,"system",null,result.status === "timeout" ? `${recipient.title} timed out` : `${recipient.title} stopped without replying`,[],threadId);
     } catch {
       await this.insertMessage(c.id,"system",null,`${recipient.title} stopped without replying`,[],threadId);
     } finally {

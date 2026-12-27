@@ -4,7 +4,7 @@ A bot is a lasting teammate: a name, a job, instructions, an avatar, a provider 
 
 ## Ownership
 
-`floq_bots` rows belong to one user and one of their organizations. Every route is scoped to both, and anything else is a 404. A bot's project must be the user's and in the same organization; if the project is later moved or deleted, the bot reads as having no project. A conversation without a project is listed in its bot's organization. When a team is deleted or its owner leaves it, their bots move to their personal organization, as projects do.
+`floq_bots` rows belong to one user and one of their organizations. Every route is scoped to both, and anything else is a 404. A bot is not tied to a project: it is a member of the group chat of every project in its organization, and can be asked for work in any of them. The project column of older bots is still accepted but the app does not ask for it. A conversation without a project is listed in its bot's organization. When a team is deleted or its owner leaves it, their bots move to their personal organization, as projects do.
 
 ## Starting a conversation
 

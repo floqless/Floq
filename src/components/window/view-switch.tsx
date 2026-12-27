@@ -1,20 +1,18 @@
 import { botConversations } from "@/lib/bots";
 import { useBots } from "@/lib/bots-store";
 import { projectAgents, setChatAgent, setProjectView, type ProjectView } from "@/lib/project-chat";
-import { useRightSidebar } from "@/lib/right-sidebar";
 import { useRuntime } from "@/lib/runtime/store";
 
 const LABEL: Record<ProjectView, string> = { chat: "Chat", canvas: "Canvas" };
 
-/** Chat or canvas: the same project and the same agent, looked at in two ways. */
+/** Chat or canvas: the same project, looked at in two ways. */
 export function ViewSwitch() {
     const { view, sessions, projects, selectedId, activeProjectId, canvasProjectId, chatProjectId, botViewId, navigate, openCanvas, focusOnCanvas } = useRuntime();
-    const { canvasSessionId } = useRightSidebar();
     const { bots, open } = useBots();
     const bot = view === "bot" ? bots.find((b) => b.id === botViewId) : undefined;
     const talk = bot && (open[bot.id] === null ? undefined : sessions.find((s) => s.id === open[bot.id]) ?? botConversations(bot.id, sessions)[0]);
     const inside = view === "canvas" || view === "chat" || view === "session" || view === "terminal" || !!bot;
-    const projectId = bot ? talk?.projectId ?? bot.projectId : canvasProjectId ?? chatProjectId ?? activeProjectId;
+    const projectId = bot ? talk?.projectId : canvasProjectId ?? chatProjectId ?? activeProjectId;
     if (!inside || !projectId || !projects.some((p) => p.id === projectId)) return null;
     const current: ProjectView | null = view === "canvas" ? "canvas" : view === "chat" || bot ? "chat" : null;
 
@@ -23,8 +21,8 @@ export function ViewSwitch() {
         setProjectView(next);
         const agents = projectAgents(projectId, sessions);
         if (next === "chat") {
-            const agent = agents.find((s) => s.id === (view === "canvas" ? canvasSessionId : selectedId));
-            if (agent) setChatAgent(projectId, agent.id);
+            // From an agent's terminal to its own chat; from the canvas to everyone.
+            setChatAgent(projectId, view === "canvas" ? null : agents.find((s) => s.id === selectedId)?.id ?? null);
             navigate("chat", projectId);
         } else if (talk?.projectId) focusOnCanvas(talk);
         else openCanvas(projectId);

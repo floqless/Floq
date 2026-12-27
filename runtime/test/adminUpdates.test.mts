@@ -28,6 +28,17 @@ test("only administrators pass the admin gate", async () => {
   await assert.rejects(requireAdmin(db, null, "x"), { status: 403 });
 });
 
+test("the Native engine never installs Claude Code or Codex by itself", async () => {
+  const ran: string[] = [];
+  const service = new UpdateService({ version: "1.0.0", providers: { claude: "claude", codex: "codex" }, repo: "a/b", runtimeDir: ".", runtimeCommand: null, dockerSelfUpdate: false, bundledClis: true,
+    run: async (file: string) => { ran.push(file); return { stdout: "2.0.0", stderr: "", ok: true }; } } as never, () => 0);
+  const status = await service.check(true);
+  const claude = status.items.find((item) => item.target === "claude")!;
+  assert.deepEqual([claude.current, claude.updateAvailable, claude.error, "cliAutoUpdate" in status], ["2.0.0", false, undefined, false]);
+  await assert.rejects(service.apply("admin", { target: "claude" }), { code: "update_unsupported" });
+  assert.ok(!ran.includes("npm"));
+});
+
 test("role values are validated against the allowlist", () => {
   assert.equal(requireRoleValue("admin"), "admin");
   assert.throws(() => requireRoleValue("owner"), { code: "invalid_role" });

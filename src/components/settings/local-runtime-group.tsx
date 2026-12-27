@@ -25,6 +25,7 @@ import {
   getLocalRuntimeLogs,
   getLocalRuntimeStatus,
   isLocalRuntimeUrl,
+  leaveLocalRuntime,
   listenLocalRuntimeProgress,
   openDocker,
   removeLocalRuntime,
@@ -34,11 +35,17 @@ import {
   updateLocalRuntime,
   type LocalRuntimeStatus,
 } from "@/lib/local-runtime";
+import { clearStartup } from "@/lib/runtime/startup-cache";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import { SettingRow, SettingsGroup } from "./ui";
 
-type BusyAction = "start" | "stop" | "update" | "remove" | null;
+type BusyAction = "leave" | "start" | "stop" | "update" | "remove" | null;
 
+const ENGINE_TEXT: Record<string, string> = {
+  WSL: "Runs in Floq's own WSL system. Agents have a sandbox.",
+  Native: "Runs directly on Windows. Agents have no sandbox and run as you. It stops when you quit Floq.",
+  Docker: "Runs in Docker. Agents have a sandbox.",
+};
 const LOG_POLL_MS = 2000;
 const STATUS_POLL_MS = 4000;
 
@@ -53,6 +60,7 @@ export default function LocalRuntimeGroup() {
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
   const [confirmUpdateOpen, setConfirmUpdateOpen] = useState(false);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const [deleteData, setDeleteData] = useState(false);
   const deleteDataId = useId();
@@ -154,6 +162,19 @@ export default function LocalRuntimeGroup() {
     }
   }
 
+  async function handleLeave() {
+    setConfirmLeaveOpen(false);
+    try {
+      await runWithProgress("leave", () => leaveLocalRuntime());
+      // The next engine may have the same address: it must not open with this one's projects.
+      clearStartup();
+      clearLastUrlIfLocal(status?.url || LOCAL_RUNTIME_URL);
+      await requestServerChange("local");
+    } catch (error) {
+      toast.error("Could not stop the engine in use", { description: errorMessage(error) });
+    }
+  }
+
   async function handleRemove() {
     const withData = deleteData;
     setConfirmRemoveOpen(false);
@@ -221,6 +242,17 @@ export default function LocalRuntimeGroup() {
 
         {status?.installed && (
           <>
+            <SettingRow
+              settingId="runtime-local-engine"
+              label="Engine"
+              description={ENGINE_TEXT[status.engine ?? ""] ?? `Runs in ${status.engine}.`}
+            >
+              <Button type="button" variant="secondary" size="sm" disabled={busy !== null} onClick={() => setConfirmLeaveOpen(true)}>
+                {busy === "leave" && <Spinner />}
+                Change…
+              </Button>
+            </SettingRow>
+
             <SettingRow
               settingId="runtime-local-logs"
               label="Local runtime logs"
@@ -339,6 +371,21 @@ export default function LocalRuntimeGroup() {
         </AlertDialogContent>
       </AlertDialog>
 
+      <AlertDialog open={confirmLeaveOpen} onOpenChange={setConfirmLeaveOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change the engine?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Floq stops its {status?.engine} engine and its agents, and asks where to run instead. Your projects are not moved: they stay with this engine and are back when you choose it again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleLeave()}>Stop and choose</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog
         open={confirmRemoveOpen}
         onOpenChange={(open) => {
@@ -350,7 +397,7 @@ export default function LocalRuntimeGroup() {
           <AlertDialogHeader>
             <AlertDialogTitle>Remove local runtime?</AlertDialogTitle>
             <AlertDialogDescription>
-              Stops Floq on this computer and deletes its {status?.engine === "WSL" ? "WSL system" : "container"}.
+              Stops Floq on this computer and deletes its {status?.engine === "WSL" ? "WSL system" : status?.engine === "Native" ? "programs" : "container"}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <label

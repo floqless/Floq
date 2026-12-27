@@ -103,3 +103,22 @@ test('web build: no indicator, the popover explains it needs the desktop app', a
   await expect(page.getByTestId('network-egress')).toContainText('needs the desktop app');
   await expect(page.getByTestId('network-egress-stop')).toHaveCount(0);
 });
+
+test('Native: the connection and the ports of this computer are in use without asking or forwarding', async ({ page }) => {
+  await page.goto('/e2e/harness/network.html?native=1');
+  await expect(page.getByText('localhost:5173 is ready')).toBeVisible();
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(trigger(page)).toHaveAttribute('aria-label', /^Network: 1 port open/);
+  await trigger(page).click();
+  const popover = page.getByRole('dialog', { name: 'Network' });
+  await expect(popover.getByText(/Always in use: agents run on this computer/)).toBeVisible();
+  await expect(popover.getByRole('button', { name: 'Open localhost:5173 in browser' })).toBeVisible();
+  await expect(popover.getByRole('button', { name: /Forward|Stop|Use my connection/ })).toHaveCount(0);
+  await expect(popover.getByLabel('Port to forward')).toHaveCount(0);
+  await page.screenshot({ path: '.tmp/shots/network-native.png' });
+  await page.evaluate(() => { (window as any).__ports = []; });
+  await expect(popover.getByText('Nothing is open in this session.')).toBeVisible({ timeout: 8000 });
+  const seen = await calls(page);
+  expect(seen.some((c) => c.cmd.startsWith('port_forward'))).toBe(false);
+  expect(seen.some((c) => c.cmd.includes('open_url') && JSON.stringify(c.args).includes('http://localhost:5173'))).toBe(true);
+});

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import { isLocalMode } from "@/lib/local-mode";
+import { HOST_PORTS_CAPABILITY } from "@/lib/port-forwarding";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { describeEgress, egressSupported, formatBytes, networkOf, refreshEgressStatus, setEgressPolicy, startUsingMyConnection, topDestinations, useBrowserEgress, type EgressStatus } from "@/lib/browser-egress";
 
@@ -113,7 +114,7 @@ export function EgressSection({ client, open }: { client: RuntimeClient | null; 
             <section aria-label="Your connection" data-testid="network-egress" className="flex flex-col gap-2">
                 <div className="space-y-0.5">
                     <p className="text-xs font-medium">Your connection</p>
-                    <p className="text-[10px] text-muted-foreground">The agent browser uses this computer&apos;s internet connection.</p>
+                    <p className="text-[10px] text-muted-foreground">{info?.server.capabilities?.includes(HOST_PORTS_CAPABILITY) ? "Always in use: agents run on this computer, with its internet connection, VPN and proxy." : "The agent browser uses this computer\u2019s internet connection."}</p>
                 </div>
                 <Separator />
             </section>

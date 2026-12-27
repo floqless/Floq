@@ -99,6 +99,7 @@ import type {
   ChannelMessage,
   ChannelMessagesResult,
   CreateChannelInput,
+  ProjectGroup,
   UpdateChannelInput,
   ChannelThreadInfo,
   CreateThreadInput,
@@ -1464,6 +1465,10 @@ export class RuntimeClient {
 
   channels = async (projectId?: string | null): Promise<Channel[]> =>
     (await this.call<{ channels: Channel[] }>("GET", `/v1/channels${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`)).channels;
+
+  /** The group chat of a project and everyone in it. Needs the capability "project-group". */
+  projectGroup = async (projectId: string): Promise<ProjectGroup> =>
+    (await this.call<{ group: ProjectGroup }>("GET", `/v1/projects/${encodeURIComponent(projectId)}/group`)).group;
 
   createChannel = async (input: CreateChannelInput): Promise<Channel> =>
     (await this.call<{ channel: Channel }>("POST", "/v1/channels", {

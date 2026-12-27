@@ -9,6 +9,8 @@ import { unavailable } from "./errors.js";
 import { log } from "./logger.js";
 import { spawnPty, type PtyProcess } from "./pty.js";
 import { NetnsManager, netnsMode, parseAllowList, wrapLaunch } from "./netns.js";
+import { nativeEnv } from "./nativeEnv.js";
+import { NATIVE_ENGINE } from "./imagePaths.js";
 import { ownHomeAliasArgs } from "./sandboxPaths.js";
 
 const run = promisify(execFile);
@@ -1130,16 +1132,21 @@ export class LinuxShardDriver implements ShardDriver {
   }
 }
 
-/** Development driver (Windows/macOS or FLOQ_SHARD_DRIVER=local): no isolation or encryption. */
+/** No isolation or encryption: the Native engine on Windows, and development. */
 export class LocalShardDriver implements ShardDriver {
   readonly name = "local" as const;
 
   constructor(private readonly config: Config) {}
 
+  private env(handle: ShardHandle, env: Record<string, string>): Record<string, string> {
+    return NATIVE_ENGINE ? nativeEnv(handle.mountPath, env) : env;
+  }
+
   async wake(identity: ShardIdentity): Promise<ShardHandle> {
     const mountPath = join(this.config.shardRoot, "local", identity.userId);
     mkdirSync(mountPath, { recursive: true });
-    return { ...identity, mountPath };
+    // Windows reports 0 as the owner of every file: any other id would make the ownership checks refuse the agents' own files.
+    return { ...identity, mountPath, ...(process.platform === "win32" ? { uid: 0 } : {}) };
   }
 
   hostPath(handle: ShardHandle, relative: string): string {
@@ -1157,7 +1164,7 @@ export class LocalShardDriver implements ShardDriver {
   spawnPipe(handle: ShardHandle, spec: Omit<SpawnSpec, "cols" | "rows">): ChildProcess {
     const cwd = this.hostPath(handle, spec.cwd);
     mkdirSync(cwd, { recursive: true });
-    return spawn(spec.file, spec.args, { cwd, stdio: spec.extraPipe ? [spec.stdin ? "pipe" : "ignore", "pipe", "pipe", "pipe"] : [spec.stdin ? "pipe" : "ignore", "pipe", "pipe"], env: spec.env, windowsHide: true });
+    return spawn(spec.file, spec.args, { cwd, stdio: spec.extraPipe ? [spec.stdin ? "pipe" : "ignore", "pipe", "pipe", "pipe"] : [spec.stdin ? "pipe" : "ignore", "pipe", "pipe"], env: this.env(handle, spec.env), windowsHide: true });
   }
 
   spawn(handle: ShardHandle, spec: SpawnSpec): PtyProcess {
@@ -1168,7 +1175,7 @@ export class LocalShardDriver implements ShardDriver {
       cols: spec.cols,
       rows: spec.rows,
       cwd,
-      env: spec.env,
+      env: this.env(handle, spec.env),
     });
   }
 
@@ -1189,6 +1196,7 @@ export function createShardDriver(config: Config): ShardDriver {
     });
     return new LinuxShardDriver(config, netns);
   }
-  log.warn("shard.local_driver", { message: "Running without per-user isolation or encryption (development only)" });
+  if (NATIVE_ENGINE) log.info("shard.native_engine", { message: "Agents run directly on this computer, without a sandbox" });
+  else log.warn("shard.local_driver", { message: "Running without per-user isolation or encryption (development only)" });
   return new LocalShardDriver(config);
 }

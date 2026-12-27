@@ -34,6 +34,8 @@ export interface UpdatesConfig {
   runtimeCommand: string[] | null;
   /** Docker self-update (socket mounted, see selfUpdate.ts). Injected for tests; defaults to checking the socket. */
   dockerSelfUpdate?: boolean;
+  /** Native engine: Claude Code and Codex are part of it and change with it. The user's own npm is never touched. */
+  bundledClis?: boolean;
   pool?: pg.Pool;
   fetchImpl?: typeof fetch;
   run?: typeof run;
@@ -156,6 +158,7 @@ export class UpdateService {
     this.started = true;
     void this.loadState().then(async () => {
       await this.collectRuntimeResults();
+      if (this.cfg.bundledClis) return;
       for (const target of ["claude","codex"] as const) await this.reapply(target);
       setTimeout(() => void this.autoUpdate(), 10 * 60_000).unref();
       setInterval(() => void this.autoUpdate(), 6 * 60 * 60_000).unref();
@@ -193,6 +196,7 @@ export class UpdateService {
     } catch (error) { log.warn("admin.cli_auto_update_failed", {error:message(error)}); }
   }
   private async installCli(target:"claude"|"codex", from:string|null, version:string, automatic:boolean):Promise<void> {
+    if (this.cfg.bundledClis) throw conflict("Claude Code and Codex come with the engine. Update Floq to get newer ones.", "update_unsupported");
     if (!isSemver(version)) throw badRequest("version is invalid");
     if (this.applying) throw conflict(`An update for ${this.applying} is already in progress`, "update_in_progress");
     this.applying=target;
@@ -215,7 +219,7 @@ export class UpdateService {
 
   private snapshot() {
     for (const item of this.cache!.items) { item.last=this.last[item.target] ?? null; if(item.target==="runtime") item.inProgress=this.runtimeInProgress; }
-    return { items: this.cache!.items, checkedAt: new Date(this.cache!.at).toISOString(), activeSessions: this.liveSessions(), applying: this.applying ?? (this.runtimeInProgress ? "runtime" : null), cliAutoUpdate:{enabled:this.autoEnabled} };
+    return { items: this.cache!.items, checkedAt: new Date(this.cache!.at).toISOString(), activeSessions: this.liveSessions(), applying: this.applying ?? (this.runtimeInProgress ? "runtime" : null), ...(this.cfg.bundledClis ? {} : {cliAutoUpdate:{enabled:this.autoEnabled}}) };
   }
 
   private gitRoot(): string | null {
@@ -258,6 +262,13 @@ export class UpdateService {
 
   private async checkCli(target: "claude" | "codex"): Promise<UpdateItem> {
     const item: UpdateItem = { target, current: null, latest: null, updateAvailable: false, source: `npm:${CLI_PACKAGES[target]}` };
+    if (this.cfg.bundledClis) {
+      const ver = await (this.cfg.run ?? run)(this.cfg.providers[target], ["--version"]);
+      item.source = "engine";
+      item.current = ver.ok ? parseVersion(ver.stdout) : null;
+      if (!item.current) item.error = "Installed version unknown" + (ver.error ? ": " + ver.error : "");
+      return item;
+    }
     const errors: string[] = [];
     const [ver, latest] = await Promise.allSettled([
       (this.cfg.run ?? run)(this.cfg.providers[target], ["--version"]),
@@ -318,6 +329,7 @@ export class UpdateService {
       return this.applyDocker(actorId, live, body.force === true);
     }
     if (target === "claude" || target === "codex") {
+      if (this.cfg.bundledClis) await this.installCli(target, null, "", false);
       const checked = await this.check(true);
       const item = checked.items.find((entry) => entry.target === target)!;
       if (!item.latest || !isSemver(item.latest)) throw new HttpError(503,"version_unavailable","Could not determine a valid latest version");

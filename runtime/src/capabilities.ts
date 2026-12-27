@@ -8,14 +8,18 @@
  * - vault-transfer: passphrase-protected owner vault export and import.
  * - inbox: /v1/inbox and the agent chat routes are a core feature, not part of a plugin.
  * - model-routing: GET/PUT /v1/model-routing (Jev model routing; it was the plugin "jev-router").
+ * - project-group: GET /v1/projects/:id/group, the group chat of a project (messages through /v1/channels/:id).
+ * - session-model-switch: POST .../provider with the same provider and another model restarts the agent on that model.
+ * - host-ports: agents run directly on the user's computer (Native engine): the ports they open are its ports, so nothing is
+ *   forwarded, and they use its connection.
  * - bots: /v1/bots and /v1/bot-templates, and `botId` on POST /v1/sessions and in session summaries.
  */
-export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view", "vault-transfer", "inbox", "model-routing", "bots", "ag-ui-bots"];
+export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view", "vault-transfer", "inbox", "model-routing", "bots", "ag-ui-bots", "project-group", "session-model-switch"];
 
 /** The agent browser in this runtime's image: "available", "disabled" (FLOQ_AGENT_BROWSER=off) or "missing" (image built without it). */
 export type BrowserCapability = "available" | "disabled" | "missing";
 
 /** The base capability list plus "agent-browser" when the browser is usable on this server. */
-export function runtimeCapabilities(browser: BrowserCapability = "missing"): string[] {
-  return [...RUNTIME_CAPABILITIES, ...(browser === "available" ? ["agent-browser"] : [])];
+export function runtimeCapabilities(browser: BrowserCapability = "missing", hostPorts = false): string[] {
+  return [...RUNTIME_CAPABILITIES, ...(browser === "available" ? ["agent-browser"] : []), ...(hostPorts ? ["host-ports"] : [])];
 }

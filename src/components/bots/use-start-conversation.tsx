@@ -7,9 +7,9 @@ import { titleFromMessage } from "@/lib/bots";
 import { inboxMemory, sentMessage } from "@/lib/inbox-store";
 import { formatModelDecision } from "@/lib/model-decision";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
-import type { Bot, CreateSessionInput, SessionSummary } from "@/lib/runtime/types";
+import type { AgentProviderId, Bot, CreateSessionInput, SessionSummary } from "@/lib/runtime/types";
 
-export interface StartRequest { bot: Bot; projectId: string; workspaceId?: string | null; isolated?: boolean; message: string }
+export interface StartRequest { bot: Bot; /** Only where the user starts it inside a project. */ projectId?: string; workspaceId?: string | null; isolated?: boolean; /** Only this chat runs on something else than the bot does. */ provider?: AgentProviderId; model?: string | null; message: string }
 
 /**
  * Starts a conversation with a bot: provider set up first if needed, then the one-time auto-approve question, then the session.
@@ -29,10 +29,14 @@ export function useStartConversation(onStarted: (session: SessionSummary, reques
         setBusy(true);
         setError(null);
         const message = request.message.trim();
+        const provider = request.provider ?? request.bot.provider;
         try {
-            if (!(await confirmAutoApprove(client, request.bot.provider))) return;
+            if (!(await confirmAutoApprove(client, provider))) return;
+            // A bot belongs to no project: it goes to whichever the work is in.
             // Model, effort and recruiting come from the bot, read by the runtime.
-            const input: CreateSessionInput = { provider: request.bot.provider, botId: request.bot.id, projectId: request.projectId, specKit: true };
+            const input: CreateSessionInput = { provider, botId: request.bot.id };
+            if (request.model) input.model = request.model;
+            if (request.projectId) { input.projectId = request.projectId; input.specKit = true; }
             if (request.workspaceId) input.workspaceId = request.workspaceId;
             if (request.isolated) input.isolated = true;
             if (message) { input.prompt = message; input.title = titleFromMessage(message); }
@@ -56,10 +60,10 @@ export function useStartConversation(onStarted: (session: SessionSummary, reques
     }
 
     function start(request: StartRequest) {
-        if (!loading && !usable.includes(request.bot.provider)) setWaiting(request);
+        if (!loading && !usable.includes(request.provider ?? request.bot.provider)) setWaiting(request);
         else void run(request);
     }
 
-    const setup = <SetupAgentsDialog open={waiting !== null} onOpenChange={(open) => { if (!open) setWaiting(null); }} preferred={waiting?.bot.provider ?? "claude"} onContinue={() => { if (waiting) void run(waiting); }} />;
+    const setup = <SetupAgentsDialog open={waiting !== null} onOpenChange={(open) => { if (!open) setWaiting(null); }} preferred={waiting?.provider ?? waiting?.bot.provider ?? "claude"} onContinue={() => { if (waiting) void run(waiting); }} />;
     return { start, busy, error, setup };
 }

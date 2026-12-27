@@ -106,7 +106,8 @@ export function claudeFirstStartDone(config: Record<string, unknown>, codeMode: 
 export function claudeProjectTrust(config: Record<string, unknown>, directories: string[]): Record<string, unknown> {
   const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
   const projects = isRecord(config.projects) ? { ...config.projects } : {};
-  for (const directory of directories) {
+  // Claude Code writes Windows paths with forward slashes here.
+  for (const directory of directories.map((path) => (/^[a-z]:\\/i.test(path) ? path.replaceAll("\\", "/") : path))) {
     projects[directory] = {
       ...(isRecord(projects[directory]) ? projects[directory] : {}),
       hasTrustDialogAccepted: true,

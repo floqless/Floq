@@ -62,20 +62,17 @@ function useInboxValue() {
 
   const wake = useCallback(async (session: SessionSummary): Promise<void> => {
     if (!client || typeof client.resumeSession !== "function") return;
-    try { runtime?.upsertSession?.(await client.resumeSession(session.id)); }
-    catch (error) {
-      toast.error(`Could not wake ${session.title}`, { description: errorMessage(error) });
-      throw error;
-    }
+    const woken = await client.resumeSession(session.id);
+    runtime?.upsertSession?.(woken);
   }, [client, runtime]);
 
   /** Types the text into the agent (waking or restoring it first) and records it in the conversation. */
-  const replyToAgent = useCallback(async (sessionId: string, text: string, attachments: Attachment[] = [], onProgress?: (id: string, fraction: number) => void): Promise<boolean> => {
+  const replyToAgent = useCallback(async (sessionId: string, text: string, attachments: Attachment[] = [], onProgress?: (id: string, fraction: number) => void, onWake?: () => void): Promise<boolean> => {
     let target = sessionsRef.current.find((s) => s.id === sessionId);
     if (!client || (!text.trim() && !attachments.length) || !target) return false;
     if (target.archived && runtime?.restoreConversation) target = await runtime.restoreConversation(sessionId);
-    const sent = await sendToTargets({ client, targets: [target], text: text.trim(), attachments, onProgress, wake, getSession: (id) => sessionsRef.current.find((s) => s.id === id) });
-    if (!sent.delivered.length) return false;
+    const sent = await sendToTargets({ client, targets: [target], text: text.trim(), attachments, onProgress, wake, onWake, quiet: true, getSession: (id) => sessionsRef.current.find((s) => s.id === id) });
+    if (!sent.delivered.length) throw new Error(sent.failed[0]?.error ?? "The message was not delivered.");
     if (typeof client.recordAgentInboxMessage === "function") {
       const files = attachments.length ? `Attached: ${attachments.map((a) => a.name).join(", ")}` : "";
       try { await client.recordAgentInboxMessage(sessionId, [text.trim(), files].filter(Boolean).join("\n\n")); }

@@ -16,9 +16,9 @@ const SUMMARY_CHARS = 8_000;
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
 
 /** Final shared payload boundary for handoff files and reviewed conversation transfers. */
-export function finalizeHandoff(text: string): string {
+export function finalizeHandoff(text: string, max = HANDOFF_MAX_CHARS): string {
   const redacted = redactSecrets(text);
-  return redacted.length <= HANDOFF_MAX_CHARS ? redacted : redacted.slice(0, HANDOFF_MAX_CHARS - 30) + "\n[handoff cut at the size limit]\n";
+  return redacted.length <= max ? redacted : redacted.slice(0, max - 30) + "\n[handoff cut at the size limit]\n";
 }
 
 /** The one composition boundary for all handoff text: manual switches, usage fallback, and reviewed transfers. */

@@ -22,7 +22,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
     const finished = useFinishedChats();
     const { bot, conversations } = row;
     const modelLabel = bot.model && (info?.providers.find((p) => p.id === bot.provider)?.models?.find((m) => m.id === bot.model)?.label ?? bot.model);
-    const project = projects.find((p) => p.id === (current?.projectId ?? bot.projectId));
+    const project = projects.find((p) => p.id === current?.projectId);
     const mates = partners(conversations, sessions);
 
     return (
@@ -45,7 +45,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
             </div>
             <dl className="flex gap-2">
                 <div className="bot-fact"><dt className="text-xs text-muted-foreground">Model</dt><dd className="mt-0.5 text-[13px] font-medium wrap-anywhere">{[PROVIDER_LABEL[bot.provider], modelLabel, bot.effort].filter(Boolean).join(", ")}</dd></div>
-                <div className="bot-fact"><dt className="text-xs text-muted-foreground">Project</dt><dd className="mt-0.5 text-[13px] font-medium wrap-anywhere">{project ? project.displayName?.trim() || project.name : "Asks each time"}</dd></div>
+                <div className="bot-fact"><dt className="text-xs text-muted-foreground">Works in</dt><dd className="mt-0.5 text-[13px] font-medium wrap-anywhere">{project ? project.displayName?.trim() || project.name : "All projects"}</dd></div>
             </dl>
 
             <section aria-label="Chats" className="flex flex-col gap-2">

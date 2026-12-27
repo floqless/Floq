@@ -192,7 +192,7 @@ export default function CanvasComposer({ projectId, client, sessions, selectedId
       getSession: (id) => latest.current.sessions.find((session) => session.id === id), onProgress: attachments.setFraction,
     });
     if (result.delivered.length) latest.current.onSent(result.delivered, text.length > 80 ? `${text.slice(0, 79)}…` : text);
-    if (result.failed.length === 0 && result.skipped.length === 0 && result.delivered.length) {
+    if (result.failed.length === 0 && result.delivered.length) {
       editor.commands.clearContent(true);
       write(draftKey(latest.current.projectId), null);
       attachments.clear();
@@ -200,7 +200,7 @@ export default function CanvasComposer({ projectId, client, sessions, selectedId
       setTimeout(() => setPhase("idle"), 1400);
     } else {
       // Keep the draft; only the targets that did not receive it stay selected.
-      const left = [...result.failed.map((item) => item.id), ...result.skipped];
+      const left = result.failed.map((item) => item.id);
       if (left.length) { setAll(false); setExplicit(left); }
       setPhase("idle");
     }

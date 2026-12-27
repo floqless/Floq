@@ -6,7 +6,6 @@ import { PROVIDER_LABEL, ProviderIcon } from "@/components/agents/provider";
 import SetupAgentsDialog from "@/components/agents/setup-agents-dialog";
 import { useAcpAgents } from "@/components/agents/use-acp-agents";
 import { AGENT_PROVIDERS, providerIsAvailable, useUsableProviders, type AgentProviderId } from "@/components/agents/use-usable-providers";
-import ProjectPicker from "@/components/projects/project-picker";
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { ErrorBanner } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
@@ -38,7 +37,7 @@ const INVALID = 'input[aria-invalid="true"], textarea[aria-invalid="true"]';
 
 /** Makes a bot, or changes one. The bot itself comes first (face, name, job, how it works); what it runs on is one line. */
 export function BotEditor({ bot, onClose }: { bot: Bot | null; onClose: () => void }) {
-    const { client, info, projects, sessions, navigate, refresh } = useRuntime();
+    const { client, info, sessions, navigate, refresh } = useRuntime();
     const { bots } = useBots();
     const { templates, error: templatesError, retry } = useBotTemplates(bot === null);
     const { usable, loading: checking } = useUsableProviders();
@@ -56,7 +55,6 @@ export function BotEditor({ bot, onClose }: { bot: Bot | null; onClose: () => vo
     const [chosen, setChosen] = useState<AgentProviderId | null>(bot?.provider ?? null);
     const [model, setModel] = useState(bot?.model ?? "");
     const [effort, setEffort] = useState<ReasoningEffort | "default">(bot?.effort ?? "default");
-    const [projectId, setProjectId] = useState<string | null>(bot?.projectId ?? null);
     const [canRecruit, setCanRecruit] = useState(bot?.canRecruit ?? true);
     const [more, setMore] = useState(false);
     const [tried, setTried] = useState(false);
@@ -106,7 +104,7 @@ export function BotEditor({ bot, onClose }: { bot: Bot | null; onClose: () => vo
         if (Object.keys(problems).length) { requestAnimationFrame(() => form.current?.querySelector<HTMLElement>(INVALID)?.focus()); return; }
         const input: BotInput = {
             name: text.name.trim(), job: text.job.trim(), instructions: text.instructions.trim(), avatarSeed: seed,
-            provider, model: model || null, effort: effort === "default" ? null : effort, canRecruit, projectId,
+            provider, model: model || null, effort: effort === "default" ? null : effort, canRecruit, projectId: null,
         };
         setBusy(true);
         setError(null);
@@ -228,17 +226,12 @@ export function BotEditor({ bot, onClose }: { bot: Bot | null; onClose: () => vo
                             </div>
                         </div>
                         <button type="button" className="bot-row-toggle" aria-expanded={more} aria-controls={`${id}-more`} onClick={() => setMore(!more)}>
-                            <IconAdjustments aria-hidden="true" className="size-4.5 text-muted-foreground" /><span className="flex-1">More: project, effort, helpers</span>
+                            <IconAdjustments aria-hidden="true" className="size-4.5 text-muted-foreground" /><span className="flex-1">More: effort, helpers</span>
                             <IconChevronDown aria-hidden="true" className={cn("size-4.5 text-muted-foreground transition-[rotate] duration-200 motion-reduce:transition-none", more && "rotate-180")} />
                         </button>
                         <div id={`${id}-more`} className="bot-more" data-open={more} inert={!more}>
                             <div>
                                 <div className="flex flex-col gap-4 px-3.5 pt-1 pb-3.5">
-                                    <div className="flex items-center justify-between gap-4">
-                                        <div className="min-w-0"><span className="text-sm font-medium">Project</span><p className="mt-0.5 text-xs text-muted-foreground">Where new chats start.</p></div>
-                                        {/* Without workspaces the picker offers projects only: a bot belongs to a project, not to a branch. */}
-                                        <ProjectPicker projects={projects.map((p) => ({ ...p, workspaces: undefined }))} selectedProjectId={projectId} allLabel="Ask each time" onSelectAll={() => setProjectId(null)} onSelect={(p) => setProjectId(p.id)} onAddProject={() => undefined} hideAdd disabled={busy} />
-                                    </div>
                                     <div className="flex items-center justify-between gap-4">
                                         <div className="min-w-0"><Label htmlFor={`${id}-effort`}>Thinking effort</Label><p className="mt-0.5 text-xs text-muted-foreground">Higher is slower and more thorough.</p></div>
                                         <Select value={effort} disabled={busy} onValueChange={(value) => setEffort(value as ReasoningEffort | "default")}>

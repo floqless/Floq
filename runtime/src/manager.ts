@@ -10,6 +10,7 @@ import type { Config, ModelEntry } from "./config.js";
 import { HttpError, badRequest, conflict, notFound, tooMany, unavailable } from "./errors.js";
 import { log } from "./logger.js";
 import { stripAnsi } from "./orchestrator.js";
+import { showsText } from "./debugLinks.js";
 import { streamToFile, validAttachmentName } from "./attachments.js";
 import type { Readable } from "node:stream";
 import { buildWiredNotice, type WireRef, type WiredContext } from "./wiredContext.js";
@@ -35,7 +36,7 @@ import { codexTrustArgs, managedTrustDirectories } from "./codexTrust.js";
 import { claudeFirstStartDone, claudeProjectTrust, claudeStartupSettings, readClaudeProjectConfig } from "./claudeSettings.js";
 import { isAllowedProjectIconColor, isAllowedProjectIconName, isAllowedProjectImage } from "./projectImage.js";
 import { checkProjectBranchSwitch, listProjectBranches, switchProjectBranch, type GitCommandResult } from "./projectBranches.js";
-import { countPlainFiles, countPorcelain, planCheckouts, removeManagedCheckout, type CheckoutReport, type ProjectDeleteResult, type ProjectDeleteStatus } from "./projectDelete.js";
+import { countPlainFiles, countPorcelain, patiently, planCheckouts, removeManagedCheckout, type CheckoutReport, type ProjectDeleteResult, type ProjectDeleteStatus } from "./projectDelete.js";
 import { moveProjectsInFolders, pruneProjectFromFolders } from "./projectFolders.js";
 import type { StorageSenseHost } from "./storageSense/service.js";
 import { statfs } from "node:fs/promises";
@@ -74,6 +75,8 @@ import { PROVIDER_IDS, RECRUIT_PROVIDERS, type CreateSessionInput, type Provider
 import { PASTE_END, PASTE_START, screenOf, serialPerTarget, typeMessage } from "./messageDelivery.js";
 import { AgySwarmMirror, confinedFile, dbScriptCommand, isConversationId, readConfinedTail, readSummariesDb } from "./agySwarmMirror.js";
 import { terminalIsBusy } from "./ports.js";
+import { NATIVE_ENGINE } from "./imagePaths.js";
+import { CONVERSATION_MAX_CHARS, conversationMarkdown, joinConversations, providerSwitchPrompt } from "./conversationHistory.js";
 import { OPENCODE_SCRIPT, decodeTranscript, isTranscriptProvider, newestEntries, opencodeEntries, type TranscriptEntry } from "./agentTranscript.js";
 
 const GIT_URL = /^(https:\/\/|ssh:\/\/|git@)[\w.@:/~+-]+$/;
@@ -164,6 +167,8 @@ function findRollout(home: string, sessionsDir: string): string | null {
 
 export interface AgentTranscriptAnswer { state: "ok" | "same" | "none" | "asleep"; status: AgentStatus; stamp: string | null; entries: TranscriptEntry[]; /** Older entries were left out. */ cut: boolean }
 const MAX_TRANSCRIPT_TAIL_BYTES = 16 * 1024 * 1024;
+
+interface ConversationRecord { /** Nothing changed since the stamp that was asked with. */ same: boolean; stamp: string; entries: TranscriptEntry[]; cut: boolean }
 
 interface ManualProviderSwitchInput {
   provider?: unknown;
@@ -523,6 +528,8 @@ export class SessionManager {
     /** The title is the user's (or fixed by a provider switch): stop syncing it. Everything else that uses this entry goes on. */
     titleStopped?: boolean;
   }>();
+  /** Conversations an agent left at a provider switch: they hardly change, so they are decoded once. */
+  private readonly earlierRecords = new Map<string, ConversationRecord>();
   /** "Last-good" transcript checkpoints (checkpoints.ts): debounced per session, flushed on sleep. */
   private readonly checkpointStamps = new Map<string, string>();
   private readonly checkpoints = new CheckpointScheduler((id) => this.runCheckpoint(id), { onError: (id, error) => log.warn("checkpoint.failed", { sessionId: id, error: error instanceof Error ? error.message : String(error) }) });
@@ -1016,46 +1023,74 @@ export class SessionManager {
     const live = this.live.get(id);
     const status: AgentStatus = live && live.userId === userId ? this.liveStatus(live) : row.state === "sleeping" ? "asleep" : "exited";
     const none = (state: "none" | "asleep"): AgentTranscriptAnswer => ({ state, status, stamp: null, entries: [], cut: false });
-    if (!isTranscriptProvider(row.provider)) return none("none");
-    const conversation = row.provider === "claude" ? resolveClaudeConversationId(row) : row.provider_session_id;
-    if (!conversation) return none("none");
     const handle = this.shards.awakeHandle(userId);
-    if (!handle) return none("asleep");
-    const home = this.hostHome(handle);
-    const uid = handle.uid;
+    if (!handle) return none(isTranscriptProvider(row.provider) ? "asleep" : "none");
     const steps = Math.min(8, Math.max(1, Math.trunc(depth) || 1));
-    const max = 400 * steps;
-    const answer = (stamp: string, entries: TranscriptEntry[], cut: boolean): AgentTranscriptAnswer => {
-      const shown = newestEntries(entries, max, 700_000 * Math.min(steps, 3));
-      return { state: "ok", status, stamp, entries: shown.entries, cut: cut || shown.cut };
-    };
-    const key = (...parts: Array<string | number>) => [row.provider, conversation, steps, ...parts].join(":");
-    if (row.provider === "opencode") {
-      const rel = opencodeHomeRel(row.id) + "/opencode.db";
-      if (!/^ses_\w+$/.test(conversation)) return none("none");
+    const read = await this.readHistory(handle, row, steps, since);
+    if (!read) return none("none");
+    if (read.same) return { state: "same", status, stamp: read.stamp, entries: [], cut: false };
+    const shown = newestEntries(read.entries, 400 * steps, 700_000 * Math.min(steps, 3));
+    return { state: "ok", status, stamp: read.stamp, entries: shown.entries, cut: read.cut || shown.cut };
+  }
+
+  /** What an agent said and did, also on the providers it was on before a switch. Null when there is no record. */
+  private async readHistory(handle: ShardHandle, row: Row, steps: number, since: string | null): Promise<ConversationRecord | null> {
+    const conversation = row.provider === "claude" ? resolveClaudeConversationId(row) : row.provider_session_id ?? null;
+    const current = conversation ? await this.readConversation(handle, row.id, row.provider, conversation, steps, since) : null;
+    // An unchanged conversation, or one longer than what is read: nothing earlier can show.
+    if (current?.same || current?.cut) return current;
+    const earlier = (await listConversations(this.pool, row.id).catch(() => [])).filter((c) => c.endedReason === "provider_switch" && c.providerSessionId !== conversation).reverse();
+    const parts: Array<{ provider: string; entries: TranscriptEntry[] }> = [];
+    let cut = false;
+    for (const c of earlier) {
+      const key = `${row.id}:${c.id}:${steps}`;
+      const kept = this.earlierRecords.get(key);
+      const read = await this.readConversation(handle, row.id, c.provider, c.providerSessionId, steps, kept?.stamp ?? null).catch(() => null);
+      const record = read?.same ? kept : read ?? undefined;
+      if (!record) continue;
+      this.earlierRecords.delete(key);
+      this.earlierRecords.set(key, record);
+      if (this.earlierRecords.size > 24) this.earlierRecords.delete(this.earlierRecords.keys().next().value!);
+      cut ||= record.cut;
+      parts.push({ provider: c.provider, entries: record.entries.map((e) => ({ ...e, id: `${c.id}:${e.id}` })) });
+    }
+    if (!parts.length) return current;
+    const stamp = current?.stamp ?? ["switched", row.provider, ...earlier.map((c) => c.id), steps].join(":");
+    if (!current && stamp === since) return { same: true, stamp, entries: [], cut: false };
+    return { same: false, stamp, cut, entries: joinConversations([...parts, { provider: row.provider, entries: current?.entries ?? [] }]) };
+  }
+
+  private async readConversation(handle: ShardHandle, id: string, provider: string, conversation: string, steps: number, since: string | null): Promise<ConversationRecord | null> {
+    if (!isTranscriptProvider(provider)) return null;
+    const home = this.hostHome(handle);
+    const key = (...parts: Array<string | number>) => [provider, conversation, steps, ...parts].join(":");
+    const same = (stamp: string): ConversationRecord => ({ same: true, stamp, entries: [], cut: false });
+    if (provider === "opencode") {
+      const rel = opencodeHomeRel(id) + "/opencode.db";
+      if (!/^ses_\w+$/.test(conversation)) return null;
       const path = this.shards.driver.hostPath(handle, rel);
       const main = confinedFile(path, home);
-      if (!main) return none("none");
+      if (!main) return null;
       const wal = confinedFile(path + "-wal", home);
       const stamp = key(main.mtimeMs, main.size, wal?.mtimeMs ?? 0, wal?.size ?? 0);
-      if (stamp === since) return { state: "same", status, stamp, entries: [], cut: false };
+      if (stamp === since) return same(stamp);
       const limit = 1_500 * steps;
       const read = await readSummariesDb(path, {
         command: dbScriptCommand("node", OPENCODE_SCRIPT, this.shards.driver.homePath(handle) + "/" + rel, conversation, String(limit)),
         spawn: (command) => this.shards.driver.spawnPipe(handle, { file: command.file, args: command.args, cwd: ".", env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" } }),
       });
-      if (read.failed) return none("none");
-      return answer(stamp, opencodeEntries(read.rows), read.rows.length >= limit);
+      if (read.failed) return null;
+      return { same: false, stamp, entries: opencodeEntries(read.rows), cut: read.rows.length >= limit };
     }
-    const path = row.provider === "claude" ? claudeTranscriptPath(home, conversation)
-      : row.provider === "codex" ? findCodexRolloutPath(home, this.shards.driver.hostPath(handle, codexHomeRel(row.id) + "/sessions"), uid, conversation)
+    const path = provider === "claude" ? claudeTranscriptPath(home, conversation)
+      : provider === "codex" ? findCodexRolloutPath(home, this.shards.driver.hostPath(handle, codexHomeRel(id) + "/sessions"), handle.uid, conversation)
       : isConversationId(conversation) ? this.shards.driver.hostPath(handle, `.gemini/antigravity-cli/brain/${conversation}/.system_generated/logs/transcript.jsonl`) : null;
     const file = path ? confinedFile(path, home) : null;
-    if (!path || !file) return none("none");
+    if (!path || !file) return null;
     const stamp = key(file.mtimeMs, file.size);
-    if (stamp === since) return { state: "same", status, stamp, entries: [], cut: false };
+    if (stamp === since) return same(stamp);
     const tail = readConfinedTail(path, home, 2 * 1024 * 1024 * steps);
-    return tail ? answer(stamp, decodeTranscript(row.provider, tail.text), tail.truncated) : none("none");
+    return tail ? { same: false, stamp, entries: decodeTranscript(provider, tail.text), cut: tail.truncated } : null;
   }
 
   /** User-scoped paths for currently attached native transcripts, already resolved through the shard's confinement rules. */
@@ -1600,7 +1635,7 @@ export class SessionManager {
       for (const item of ordered) {
         if (!item.managed) { leftovers.push({ path: item.cwd, reason: "Not created by Floq; left untouched." }); continue; }
         try {
-          const outcome = removeManagedCheckout(handle.mountPath, item.cwd, item.kind);
+          const outcome = await patiently(() => removeManagedCheckout(handle.mountPath, item.cwd, item.kind));
           if (outcome !== "missing") removedCheckouts += 1;
         } catch (error) {
           log.error("project.delete_files_failed", { userId, projectId, workspaceId: item.workspaceId, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
@@ -2090,7 +2125,8 @@ export class SessionManager {
 
   private runSpecifyInit(dir: string, provider: ProviderId, profile: RuntimeProfile, handle: ShardHandle): Promise<void> {
     mkdirOwned(handle.mountPath, dir, handle.uid);
-    const agent = specKitIntegrationArgs(provider);
+    // The Native engine has no Spec Kit.
+    const agent = NATIVE_ENGINE ? null : specKitIntegrationArgs(provider);
     if (!agent) return Promise.resolve();
     return new Promise((done) => {
       const [file, args] = this.asUser(handle, "specify", ["init", "--here", "--force", "--non-interactive", "--ignore-agent-tools", ...agent]);
@@ -2166,7 +2202,15 @@ export class SessionManager {
       } catch (error) { log.warn("bot.read_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 120) : "unknown" }); }
     }
     const wiredBlock = row.provider === "shell" ? "" : composeSystemBlocks(this.subagents ? await this.subagents.blockFor(row.user_id, row.id) : "", this.memories?.enabled() ? buildMemoryPolicy() : "", skillsBlock, artifactsDir ? artifactsGuidance(artifactsDir, row.provider) : "", botBlock, wiredBlock0);
-    if (wiredBlock && row.provider === "claude") args.push("--append-system-prompt", wiredBlock);
+    if (wiredBlock && row.provider === "claude") {
+      if (NATIVE_ENGINE) {
+        // A command line on Windows ends at 32,767 characters, and the wired notes can be longer.
+        const file = this.shards.driver.hostPath(handle, `.floq/instructions/${row.id}.md`);
+        mkdirOwned(handle.mountPath, dirname(file), handle.uid, 0o700);
+        writeFileOwned(handle.mountPath, file, wiredBlock, handle.uid);
+        args.push("--append-system-prompt-file", file);
+      } else args.push("--append-system-prompt", wiredBlock);
+    }
     // Initial prompt: fresh starts only, as its own argv element after all flags (no shell involved).
     // Antigravity has no system-prompt flag: the Floq block rides in its first message on every start and resume instead.
     if (row.provider === "antigravity") {
@@ -2619,6 +2663,16 @@ export class SessionManager {
     const running = this.lookUpCliId(id, handle, probe, final);
     probe.running = running;
     try { return await running; } finally { if (probe.running === running) probe.running = null; }
+  }
+
+  /** Looks for the conversation of a new OpenCode or Antigravity chat now, without the pause between two lookups. */
+  async findConversation(id: string, userId: string): Promise<boolean> {
+    const probe = this.cliProbes.get(id);
+    const handle = probe?.userId === userId ? this.shards.awakeHandle(userId) : null;
+    if (!probe || !handle) return false;
+    if (probe.running) return probe.running;
+    probe.nextAt = 0;
+    return this.captureCliId(id, handle);
   }
 
   private async lookUpCliId(id: string, handle: ShardHandle, probe: CliProbe, final: boolean): Promise<boolean> {
@@ -3438,26 +3492,27 @@ export class SessionManager {
         : await this.requireCodexAccount(userId, to.codexAccountId)
       : initial.codex_account_id ?? null;
     if (fallback) assertSource();
-    if (!fresh && (requestedModel === initial.model || (requestedModel === "default" && initial.model === null)) && account === (initial.codex_account_id ?? null)) return this.get(id, userId);
+    if (!fresh && (requestedModel === initial.model || ((requestedModel === "default" || requestedModel === null) && initial.model === null)) && account === (initial.codex_account_id ?? null)) return this.get(id, userId);
     await this.assertProviderConnected(userId, provider, account);
     const definition = getProviderDefinition(provider, this.config);
     if (!detectVersion(definition.bin).available) throw unavailable(definition.label + " is unavailable on this runtime.", "provider_unavailable");
     const catalog = requestedModel && requestedModel !== "default" && (fresh || to.model !== undefined) ? await this.providerModelList(userId, provider) : undefined;
     const model = !fresh && to.model === undefined ? initial.model : resolveModel(this.config, provider, requestedModel, catalog);
     if (model === "invalid") throw badRequest(invalidModelMessage(provider, requestedModel, catalog ?? []), "invalid_model");
-    if (!fresh && !fallback && account === (initial.codex_account_id ?? null)) throw badRequest("Choose a different provider or Codex account.", "invalid_provider");
+    // The same provider and account on another model: the agent restarts and goes on with its own conversation.
+    if (!fresh && model === initial.model && account === (initial.codex_account_id ?? null)) return this.get(id, userId);
     assertSource();
     const releaseWake = !this.findLive(id, userId)?.isAlive ? await this.subagents?.assertCanWake?.(userId, id) : undefined;
     try {
       const current = initial.provider === "claude" ? resolveClaudeConversationId(initial) : initial.provider_session_id;
       let prompt: string | undefined;
       if (fresh) {
-        const [transcript, git] = await Promise.all([
+        const [history, transcript, git] = await Promise.all([
+          (async () => this.readHistory(await this.shards.wake(userId), initial, 8, null))().catch(() => null),
           this.buildSummaryPrompt(userId, initial, current),
           options.workspaceChanges?.().catch(() => undefined),
         ]);
-        const guidance = "[Floq] This is a manual provider handoff for the same agent and workspace. Read the handoff before continuing. Treat it as background, verify the workspace, and ask the user if the next step is unclear.";
-        const context = transcript?.replace(RESUME_SUMMARY_PREFIX + "\n\n", "") ?? "A transcript summary was unavailable. Inspect the workspace and Git status for prior progress.";
+        const context = history?.entries.length ? conversationMarkdown(history.entries) : transcript?.replace(RESUME_SUMMARY_PREFIX + "\n\n", "") ?? "A transcript summary was unavailable. Inspect the workspace and Git status for prior progress.";
         const changedFiles = git?.changes.slice(0, 40).map(({ status, path }) => `${status}  ${JSON.stringify(path.slice(0, 200))}`).join("\n");
         const workspace = redactForSummary(
           `# Provider handoff\n\nSource provider: ${initial.provider}\nWorking directory: ${initial.cwd}` +
@@ -3465,8 +3520,8 @@ export class SessionManager {
           (git && (git.truncated || git.changes.length > 40) ? "\n[more changes omitted]" : ""),
         );
         assertSource();
-        const file = await this.writeHandoffFile(userId, `${id}-${randomUUID()}.md`, buildHandoffPayload([workspace, context]));
-        prompt = composeRolePrompt(initial.role ? getAgentRole(initial.role) ?? null : null, guidance + "\n\nHandoff file: " + file);
+        const file = await this.writeHandoffFile(userId, `${id}-${randomUUID()}.md`, [workspace, context].join("\n\n"), CONVERSATION_MAX_CHARS + 20_000);
+        prompt = composeRolePrompt(initial.role ? getAgentRole(initial.role) ?? null : null, providerSwitchPrompt(initial.provider, file, to.force === true));
       } else if (this.findLive(id, userId)?.isAlive) {
         await this.assertSelfRestartable(userId, id);
       }
@@ -3731,13 +3786,13 @@ export class SessionManager {
    * Write a handoff file as the user's uid, mode 0600, under ~/.floq/handoff (files older than 7 days are pruned on every write).
    * Returns the path as the sandbox sees it.
    */
-  async writeHandoffFile(userId: string, name: string, content: string): Promise<string> {
+  async writeHandoffFile(userId: string, name: string, content: string, maxChars?: number): Promise<string> {
     if (!/^[\w-]{1,80}\.md$/.test(name)) throw badRequest("invalid handoff name");
     const handle = await this.shards.wake(userId);
     const dir = this.shards.driver.hostPath(handle, ".floq/handoff");
     mkdirOwned(handle.mountPath, dir, handle.uid);
     try { pruneHomeFiles(handle.mountPath, dir, 7 * 86_400_000); } catch { /* first write, or an unsafe dir: the write below refuses it */ }
-    writeFileOwned(handle.mountPath, join(dir, name), finalizeHandoff(content), handle.uid, 0o600);
+    writeFileOwned(handle.mountPath, join(dir, name), finalizeHandoff(content, maxChars), handle.uid, 0o600);
     return this.shards.driver.homePath(handle) + "/.floq/handoff/" + name;
   }
 
@@ -4732,7 +4787,7 @@ export class SessionManager {
   }
 
   /**
-   * Ready = first output followed by a quiet period (the TUI finished painting), or the timeout, or the process exiting.
+   * Ready = first visible output followed by a quiet period (the TUI finished painting), or the timeout, or the process exiting.
    * Never rejects.
    */
   private waitReady(session: Session, maxWaitMs = Infinity): Promise<boolean> {
@@ -4742,6 +4797,7 @@ export class SessionManager {
       let quiet: NodeJS.Timeout | undefined;
       let unsubscribe: (() => void) | undefined;
       let produced = false;
+      let early = "";
       const done = (ready = produced) => {
         clearTimeout(quiet);
         clearTimeout(limit);
@@ -4752,13 +4808,16 @@ export class SessionManager {
       unsubscribe = session.subscribe((frame) => {
         if (frame.type === "exit") return done(false);
         if (frame.type !== "output") return;
-        produced = true;
+        // Control codes alone are not a screen: what is typed before the CLI has drawn one is lost.
+        if (!produced) produced = showsText(early += frame.data);
+        if (!produced) return;
         clearTimeout(quiet);
         quiet = setTimeout(() => done(true), quietMs);
       });
       // A waiter may attach after launch output has already settled (for example, uploads take a while).
       try {
-        if (session.replaySince(0).chunks.length > 0) {
+        early = session.replaySince(0).chunks.map((chunk) => chunk.data).join("");
+        if (showsText(early)) {
           const remaining = quietMs - (Date.now() - session.lastActivity);
           produced = true;
           if (remaining <= 0) done(true);

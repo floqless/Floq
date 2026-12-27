@@ -73,7 +73,8 @@ test("the policy is independent of role and provider and role prompts cannot car
   assert.equal(mergeFloqGuidance(codex.replace(SUBAGENT_BEGIN, "tampered"), system).split(SUBAGENT_BEGIN).length, 2, "re-sync restores a tampered block");
   const launch = readFileSync(new URL("../src/manager.ts", import.meta.url), "utf8");
   assert.match(launch, /composeSystemBlocks\(this\.subagents/);
-  assert.match(launch, /row\.provider === "claude"\) args\.push\("--append-system-prompt", wiredBlock\)/);
+  // In the Native engine it goes through a file: a Windows command line is too short for it.
+  assert.match(launch, /args\.push\("--append-system-prompt-file", file\);\s*\} else args\.push\("--append-system-prompt", wiredBlock\);/);
   assert.match(launch, /syncCodexManagedGuidance\(codexHome, handle\.uid, wiredBlock, handle\.mountPath\)/);
 });
 

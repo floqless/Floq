@@ -25,7 +25,7 @@ type ConfirmRequest = {
   cancelLabel?: string;
   destructive?: boolean;
   /** Enter runs the action (the action button is focused on open) instead of Cancel. For safe confirms that follow an
-   * Enter the user already pressed, e.g. "Wake and send". Never for destructive ones. */
+   * Enter the user already pressed, e.g. "Move chat". Never for destructive ones. */
   enterConfirms?: boolean;
   resolve: (value: boolean) => void;
 };

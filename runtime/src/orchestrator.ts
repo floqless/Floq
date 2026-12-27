@@ -11,6 +11,8 @@ import { GENERAL_AGENT_ROLE_ID, getAgentRole, GENERALIST_ID, ORCHESTRATOR_ROLE_I
 import type { AgentLinks } from "./links.js";
 import { CrossProjectGuard, CROSS_DEDUPE_MS, CROSS_MAX_PER_MINUTE, buildProvenance, buildReplyHint } from "./crossProject.js";
 import { log } from "./logger.js";
+import type { TranscriptEntry } from "./agentTranscript.js";
+import { showsText } from "./debugLinks.js";
 import { neutralizeApprovalMarker } from "./approvalText.js";
 import { AgentOutbox, MessageInbox, OUTBOX_APPROVAL_MAX_AGE_MS, OUTBOX_MESSAGE_MAX_AGE_MS, bracketedPasteState, inboxPointer, needsInbox, serialPerTarget, screenOf, sha256Prefix, typeMessage } from "./messageDelivery.js";
 import { RECRUIT_PROVIDERS, type ProviderId, type SessionSummary } from "./types.js";
@@ -38,6 +40,11 @@ const READY_QUIET_MS = 1_500;
 const READY_TIMEOUT_MS = 45_000;
 const POLL_MS = 1_000;
 const TRANSCRIPT_REGISTER_MS = 30_000;
+const RECORD_ENTER_MS = 10_000;
+const RECORD_RETYPE_MS = 18_000;
+const RECORD_GIVE_UP_MS = 90_000;
+const RECORD_LOOK_MS = 4_000;
+const RECORD_SILENT_MS = 60_000;
 const DEFAULT_TIMEOUT_MS = 300_000;
 const MAX_TIMEOUT_MS = 900_000;
 const MAX_REPLY_CHARS = 20_000;
@@ -45,6 +52,25 @@ const NOTE_NAME = /^[\w .-]{1,80}$/;
 
 export function stripAnsi(text: string): string {
   return text.replace(ANSI, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n{3,}/g, "\n\n");
+}
+
+export interface SentMessage { text: string; at: number; from: { id: string; title: string } }
+
+/** The turn a sent message began in an agent's conversation record, and the text it ended with. Null: the message is not there. */
+export function recordedTurn(entries: readonly TranscriptEntry[], sent: { text: string; at: number }): { reply: string | null } | null {
+  const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+  // A long message is typed as a preview, so its beginning has to do; the time tells two alike apart.
+  const wanted = plain(sent.text).slice(0, 120);
+  let start = -1;
+  entries.forEach((e, i) => { if (e.type === "user" && plain(e.text).includes(wanted) && (!e.at || Date.parse(e.at) >= sent.at - 2_000)) start = i; });
+  if (start < 0) return null;
+  const said: string[] = [];
+  for (const e of entries.slice(start + 1)) {
+    if (e.type === "user") break;
+    if (e.type === "text") said.push(e.text.trim());
+    else if (e.type === "tool") said.length = 0; // what it said between steps is not its answer
+  }
+  return { reply: said.filter(Boolean).join("\n\n") || null };
 }
 
 export interface AgentView {
@@ -258,7 +284,7 @@ export class Orchestrator {
     for (;;) {
       if (!live.isAlive) return false;
       let produced = false;
-      try { produced = live.replaySince(0).chunks.length > 0; } catch { /* treat as not yet */ }
+      try { produced = showsText(live.replaySince(0).chunks.map((c) => c.data).join("")); } catch { /* treat as not yet */ }
       if (produced && Date.now() - live.lastActivity >= quietMs) return true;
       if (Date.now() >= deadline) return false;
       await new Promise((r) => setTimeout(r, pollMs));
@@ -273,6 +299,10 @@ export class Orchestrator {
    */
   async deliverPending(userId: string, sessionId: string): Promise<{ delivered: string[]; pending: number }> {
     return serialPerTarget(sessionId, async () => {
+      // A chat that was only just started is live, but loses what is typed before its screen is there. One that never gets there keeps its rows.
+      if (this.manager.findLive(sessionId, userId)?.isAlive) {
+        try { await this.manager.waitSessionReady?.(userId, sessionId); } catch { return { delivered: [], pending: (await this.outbox.pending(userId, sessionId)).length }; }
+      }
       const all = await this.outbox.pending(userId, sessionId);
       const stale = all.filter((r) => r.ageMs > (r.kind === "approval" ? OUTBOX_APPROVAL_MAX_AGE_MS : OUTBOX_MESSAGE_MAX_AGE_MS));
       if (stale.length) {
@@ -379,7 +409,7 @@ export class Orchestrator {
   }
 
   private async rows(userId: string) {
-    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.sleep_reason, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, s.invoked_by_session_id, p.name AS project_name, p.organization_id AS org_id, b.organization_id AS bot_org_id FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id LEFT JOIN floq_bots b ON b.id = s.bot_id AND b.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL", [userId])).rows as Array<{
+    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.sleep_reason, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, s.invoked_by_session_id, p.name AS project_name, p.organization_id AS org_id, b.organization_id AS bot_org_id, b.name AS bot_name FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id LEFT JOIN floq_bots b ON b.id = s.bot_id AND b.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL ORDER BY s.last_active_at DESC NULLS LAST", [userId])).rows as Array<{
       id: string;
       title: string;
       provider: ProviderId;
@@ -397,6 +427,7 @@ export class Orchestrator {
       invoked_by_session_id?: string | null;
       org_id?: string | null;
       bot_org_id?: string | null;
+      bot_name?: string | null;
     }>;
     // Scratch sessions (no project) live in their bot's organization, else in the owner's personal one.
     if (rows.some((r) => !r.project_id)) {
@@ -425,7 +456,7 @@ export class Orchestrator {
   }
 
   /** With `me`, names only match agents of the caller's organization and an id of another organization is refused (403). */
-  private async resolve(userId: string, reference: unknown, me?: { org_id?: string | null }) {
+  private async resolve(userId: string, reference: unknown, me?: { id?: string; project_id?: string | null; org_id?: string | null }) {
     if (typeof reference !== "string" || !reference.trim()) throw badRequest("agent UUID or name required");
     const selector = reference.trim();
     const rows = await this.rows(userId);
@@ -440,6 +471,12 @@ export class Orchestrator {
     // exists in one other organization still resolves, so the caller's org check answers 403 instead of "not found".
     const mine = me ? named.filter((r) => this.sameOrg(me, r)) : named;
     const matches = mine.length ? mine : me && named.length === 1 ? named : [];
+    if (matches.length === 0) {
+      // The name of a bot: its chat in the caller's project, else the one used last (rows come latest first).
+      const chats = rows.filter((r) => r.id !== me?.id && r.bot_name?.toLowerCase() === selector.toLowerCase() && (!me || this.sameOrg(me, r)));
+      const chat = chats.find((r) => me?.project_id && r.project_id === me.project_id) ?? chats[0];
+      if (chat) return chat;
+    }
     if (matches.length === 0) throw notFound('No agent with UUID or name "' + selector + '"');
     if (matches.length > 1) throw conflict('More than one agent is named "' + selector + '"; use its Floq UUID from `floq list`');
     return matches[0];
@@ -546,6 +583,7 @@ export class Orchestrator {
     return Promise.all(visible.map(async ({ r, same }): Promise<AgentView> => ({
       id: r.id,
       name: r.title,
+      ...(r.bot_name ? { bot: r.bot_name } : {}),
       provider: r.provider,
       model: r.model,
       ...this.actualFields(r.id),
@@ -747,8 +785,47 @@ export class Orchestrator {
     return { status: "done", output: turn?.reply ? await this.scrub(userId, [targetId], turn.reply) : "" };
   }
 
+  /**
+   * The same for OpenCode and Antigravity, which have no turn records like Claude and Codex: the answer is read from their own
+   * conversation record. Also makes sure the message arrived: Enter once more when it is not there, then typed again, once.
+   */
+  private async watchRecordedTurn(live: Session, userId: string, sent: SentMessage, deadline: number, queued: boolean): Promise<{ status: "done" | "timeout" | "exit"; output: string }> {
+    const typedAt = Date.now();
+    let step = 0;
+    let lookedAt = 0;
+    let quietSince: number | null = null;
+    while (Date.now() < deadline) {
+      if (!live.isAlive) return { status: "exit", output: "" };
+      const record = await this.manager.readAgentTranscript(live.id, userId, null, 1).catch(() => null);
+      const quiet = Date.now() - live.lastActivity >= QUIET_MS;
+      const turn = record ? recordedTurn(record.entries, sent) : null;
+      if (record?.state === "none" && quiet && Date.now() - lookedAt > RECORD_LOOK_MS) {
+        // A new chat: its conversation is not known yet. Found now, it is read at the next look.
+        lookedAt = Date.now();
+        if (await this.manager.findConversation(live.id, userId).catch(() => false)) continue;
+      }
+      if (!quiet) quietSince = null;
+      else quietSince ??= Date.now();
+      if (turn && quiet) {
+        if (turn.reply) return { status: "done", output: await this.scrub(userId, [live.id], turn.reply) };
+        // It ended its turn without a word (an error, or stopped by the user).
+        if (Date.now() - quietSince! > RECORD_SILENT_MS) return { status: "exit", output: "" };
+      } else if (!turn && quiet && !queued) {
+        const waited = Date.now() - typedAt;
+        if (step === 0 && waited > RECORD_ENTER_MS) { step = 1; live.write("\r"); }
+        else if (step === 1 && waited > RECORD_RETYPE_MS) {
+          step = 2;
+          log.warn("agent.message_typed_again", { userId, toSessionId: live.id });
+          await this.deliverSystem(userId, live.id, sent.from, sent.text);
+        } else if (step === 2 && waited > RECORD_GIVE_UP_MS) return { status: "exit", output: "" };
+      }
+      await new Promise((r) => setTimeout(r, this.readiness.pollMs));
+    }
+    return { status: "timeout", output: "" };
+  }
+
   /** Background capture for a channel delivery. Unlike askExternal, this watches up to 30 minutes and never blocks an HTTP request. */
-  async watchChannelTurn(userId: string, targetId: string, afterPrompts: number, timeoutMs: number, waitForPrompt = false): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }> {
+  async watchChannelTurn(userId: string, targetId: string, afterPrompts: number, timeoutMs: number, waitForPrompt = false, sent?: SentMessage): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }> {
     const deadline = Date.now() + Math.min(Math.max(timeoutMs, 1_000), 30 * 60_000);
     let live = this.manager.findLive(targetId, userId);
     while (!live?.isAlive && Date.now() < deadline) {
@@ -756,6 +833,7 @@ export class Orchestrator {
       live = this.manager.findLive(targetId, userId);
     }
     if (!live?.isAlive) return { status: "exit", output: "" };
+    if (sent && (live.provider === "opencode" || live.provider === "antigravity")) return this.watchRecordedTurn(live, userId, sent, deadline, waitForPrompt);
     // A queued delivery may be waiting behind an already-running turn. Do not capture that turn's reply; wait until
     // the outbox types this delivery and it appears as a new transcript prompt.
     while (waitForPrompt && (this.manager.readAgentTurn(targetId, userId)?.prompts ?? 0) <= afterPrompts && Date.now() < deadline) {

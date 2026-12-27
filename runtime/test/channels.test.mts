@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveChannelMentions, routeUserMessage } from "../src/channels.ts";
+import { resolveChannelMentions, routeGroupMessage, routeUserMessage } from "../src/channels.ts";
 import { PGlite } from "@electric-sql/pglite";
 import { migrateApp } from "../src/db.ts";
 import { Channels } from "../src/channels.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const members = [
   { id: "11111111-1111-4111-8111-111111111111", title: "Lead Agent" },
@@ -120,3 +122,53 @@ test("resuming a paused target queue does not dispatch the same persisted row tw
 });
 
 async function waitUntil(check: () => Promise<boolean>) { for (let i = 0; i < 200; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 5)); } throw new Error("condition did not settle"); }
+
+test("a longer name wins, and a group message without a name goes to whoever spoke last", () => {
+  const people = [{ id: "a", title: "Nova", botId: "a" }, { id: "b", title: "Nova Two", botId: "bb" }, { id: "c", title: "Rex", botId: "cc" }];
+  assert.deepEqual(resolveChannelMentions("@Nova Two look", people), ["b"]);
+  assert.deepEqual(resolveChannelMentions("@Nova Two and @nova, look", people), ["a", "b"]);
+  assert.deepEqual(routeGroupMessage("hello", people, "c"), ["c"]);
+  assert.deepEqual(routeGroupMessage("hello", people, null), ["a"]);
+  // Everyone means who is already there, so that it does not start every bot.
+  assert.deepEqual(routeGroupMessage("@everyone hello", people, null), ["b", "c"]);
+});
+
+test("a project group: every bot is in it, one starts when named, and a reply hands over to another", async (t) => {
+  const f = await fixture(t, (target, prompt) => (target === ids[0] && prompt.includes("plan it") ? "Done. @Rex please build it" : "Built"));
+  // The tables of organizations come from the Prisma migrations; what the app adds to them follows.
+  const org = "aaaaaaaa-0000-4000-8000-000000000001";
+  await f.pool.query(`ALTER TABLE "user" ADD COLUMN IF NOT EXISTS name TEXT, ADD COLUMN IF NOT EXISTS email TEXT, ADD COLUMN IF NOT EXISTS "emailVerified" BOOLEAN DEFAULT false`);
+  const dir = join(import.meta.dirname, "..", "prisma", "migrations");
+  for (const name of readdirSync(dir).filter((n) => /^\d+_/.test(n)).sort()) await f.pool.query(readFileSync(join(dir, name, "migration.sql"), "utf8"));
+  await migrateApp(f.pool as never);
+  await f.pool.query("INSERT INTO collaboration.organizations(id,name,slug,created_by) VALUES($1,'O','o','u1')", [org]);
+  const project = "aaaaaaaa-0000-4000-8000-000000000002", nova = "aaaaaaaa-0000-4000-8000-000000000003", rex = "aaaaaaaa-0000-4000-8000-000000000004";
+  await f.pool.query("INSERT INTO floq_projects(id,user_id,organization_id,name,cwd) VALUES($1,'u1',$2,'Shop','/tmp')", [project, org]);
+  for (const [id, name] of [[nova, "Nova"], [rex, "Rex"]]) await f.pool.query("INSERT INTO floq_bots(id,user_id,organization_id,name,avatar_seed,provider) VALUES($1,'u1',$2,$3,'s','claude')", [id, org, name]);
+  const started: unknown[] = [];
+  (f.service as unknown as { seatBot: unknown }).seatBot = async (_user: string, seat: { botId: string; projectId: string }) => {
+    started.push(seat);
+    const id = seat.botId === nova ? ids[0] : ids[1];
+    await f.pool.query("UPDATE agent_sessions SET bot_id=$2, project_id=$3 WHERE id=$1", [id, seat.botId, seat.projectId]);
+    return id;
+  };
+  const { group } = await f.service.group("u1", project);
+  assert.deepEqual([group.name, group.members.map((m) => [m.name, m.sessionId])], ["Shop", [["Nova", null], ["Rex", null]]]);
+  assert.equal((await f.service.group("u1", project)).group.id, group.id);
+  await assert.rejects(() => f.service.group("u2", project), /not found/);
+  assert.equal((await f.service.list("u1", null)).channels.length, 0, "a group is not one of the channels");
+
+  await f.service.postUser("u1", group.id, "@Nova plan it");
+  await waitUntil(async () => (await f.service.messages("u1", group.id)).messages.filter((m) => m.authorKind === "agent").length === 2);
+  const said = (await f.service.messages("u1", group.id)).messages;
+  assert.deepEqual(said.map((m) => [m.authorKind, m.authorId, m.body]), [["user", null, "@Nova plan it"], ["agent", ids[0], "Done. @Rex please build it"], ["agent", ids[1], "Built"]]);
+  assert.deepEqual(started.length, 2);
+  // Rex was not there before: it gets what was said.
+  assert.match(f.delivered[1]!.prompt, /Said before in the group:\nUser: @Nova plan it/);
+  assert.match(f.delivered[1]!.prompt, /Nova to you: Done\. @Rex please build it/);
+  // No name: whoever spoke last goes on, in the same chat.
+  await f.service.postUser("u1", group.id, "and now?");
+  await waitUntil(() => f.delivered.length === 3);
+  assert.equal(f.delivered[2]!.target, ids[1]);
+  assert.equal(started.length, 2);
+});

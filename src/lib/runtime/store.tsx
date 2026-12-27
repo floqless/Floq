@@ -691,7 +691,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const retryConnection = useCallback(async () => {
     await Promise.allSettled([refreshRef.current(), refreshProjectsRef.current(true)]);
   }, []);
-  // A runtime in WSL stops when nobody uses it, and with WSL itself: start it again when it does not answer.
+  // A runtime in WSL stops when nobody uses it, and with WSL itself; a native one ends with the app: start it again when it does not answer.
   useEffect(() => {
     if ((connectionState !== "connecting" && connectionState !== "failed") || !opensLocalRuntime()) return;
     void wakeLocalRuntime().then(retryConnection, () => { /* the connection message offers Retry */ });

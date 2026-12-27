@@ -1,0 +1,15 @@
+/* === The group chat of a project === */
+.group-faces { display: inline-flex; align-items: center; }
+.group-faces svg { display: block; width: 100% !important; height: 100% !important; }
+.group-faces > * + * { margin-left: -4px; }
+.group-name { cursor: pointer; border-radius: 4px; outline: none; }
+.group-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.group-name:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+.group-ask { display: flex; align-items: center; gap: 12px; margin-top: 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--attention); padding: 10px 14px; font-size: 13px; }
+.group-person { display: flex; width: 100%; min-height: 50px; cursor: pointer; align-items: center; gap: 12px; border-radius: 10px; padding: 7px 10px; text-align: left; outline: none; }
+.group-person:hover, .group-person[aria-current="true"] { background: var(--muted); }
+.group-person:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.group-names { position: absolute; z-index: 20; bottom: calc(100% - 4px); left: 24px; width: min(280px, calc(100% - 48px)); max-height: 260px; overflow-y: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); padding: 5px; box-shadow: var(--shadow-elev-3); }
+.group-names > li { display: flex; min-height: 36px; cursor: pointer; align-items: center; gap: 10px; border-radius: 8px; padding: 4px 8px; font-size: 13px; }
+.group-names > li[aria-selected="true"] { background: var(--muted); }
+@media (forced-colors: active) { .group-names > li[aria-selected="true"], .group-person[aria-current="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }

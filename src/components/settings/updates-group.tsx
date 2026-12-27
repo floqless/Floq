@@ -287,6 +287,7 @@ export default function UpdatesGroup() {
                                     <span>
                                         Installed {item.current ?? "unknown"}
                                         {item.latest ? ` / latest ${item.latest}` : ""}
+                                        {item.source === "engine" && ". Comes with the engine and is updated with Floq."}
                                         {appFirst && ". Update the Floq app first, then this one."}
                                     </span>
                                 )

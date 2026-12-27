@@ -3,7 +3,7 @@
 # Runs at image build time. Fails loudly if an upstream repo layout changes.
 set -eu
 
-SKEL=/usr/local/share/floq/skel
+SKEL=${FLOQ_SKEL_OUT:-/usr/local/share/floq/skel}
 WORK=$(mktemp -d)
 mkdir -p "$SKEL/.claude/skills" "$SKEL/.codex/skills"
 
@@ -77,7 +77,7 @@ cp -r "$WORK/anthropic-skills/skills/skill-creator/." "$SKEL/.claude/skills/skil
 
 # --- Floq skills (vault + orchestration), shipped with the image ---
 for target in .claude .codex; do
-  cp -r /tmp/floq-skills/. "$SKEL/$target/skills/"
+  cp -r "${FLOQ_SKILLS_FROM:-/tmp/floq-skills}/." "$SKEL/$target/skills/"
 done
 
 # --- Context7 MCP server for both agents ---
@@ -103,7 +103,8 @@ TOML
 # Chromium (the shared agent browser) and `certutil` read $HOME/.pki/nssdb; `mkcert -install` (TRUST_STORES=nss) adds the user's own CA to it,
 # but only when the database already exists. Every sandbox home is /home/agent, so one seed (copied, never overwritten, by the shard seeding)
 # serves all users. certutil records the db path in pkcs11.txt: build it where it will live, then move it into the skeleton.
-if command -v certutil >/dev/null 2>&1; then
+# FLOQ_SKEL_NSS=0: the Native engine, where certutil is another program of Windows.
+if [ "${FLOQ_SKEL_NSS:-1}" = 1 ] && command -v certutil >/dev/null 2>&1; then
   NSSHOME="$WORK/nsshome"
   mkdir -p "$NSSHOME/.pki/nssdb"
   HOME="$NSSHOME" certutil -N -d "sql:$NSSHOME/.pki/nssdb" --empty-password

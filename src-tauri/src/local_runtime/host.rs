@@ -501,27 +501,28 @@ impl<E: WslExecutor + 'static> WslHost<E> {
             .ok_or_else(|| HostError::Runtime("local runtime is not ready".into()))?;
         self.executor.vault_proof(port, session_id)
     }
+}
 
-    fn choose_port(&self) -> Result<u16, HostError> {
-        if let Some(port) = read_port(&self.root)? {
-            // Windows may hold the port for a moment after the runtime in WSL stopped.
-            for _ in 0..20 {
-                if TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).is_ok() {
-                    return Ok(port);
-                }
-                thread::sleep(Duration::from_millis(250));
-            }
-            return Err(HostError::PortUnavailable);
-        }
-        for port in FLOQ_PORT..FLOQ_PORT + 128 {
-            if let Ok(listener) = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))) {
-                drop(listener);
-                write_port(&self.root, port)?;
+/// The port this installation has, else the next free one, which it then keeps.
+pub(super) fn choose_port(root: &Path) -> Result<u16, HostError> {
+    if let Some(port) = read_port(root)? {
+        // Windows may hold the port for a moment after the runtime in WSL stopped.
+        for _ in 0..20 {
+            if TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).is_ok() {
                 return Ok(port);
             }
+            thread::sleep(Duration::from_millis(250));
         }
-        Err(HostError::PortUnavailable)
+        return Err(HostError::PortUnavailable);
     }
+    for port in FLOQ_PORT..FLOQ_PORT + 128 {
+        if let Ok(listener) = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))) {
+            drop(listener);
+            write_port(root, port)?;
+            return Ok(port);
+        }
+    }
+    Err(HostError::PortUnavailable)
 }
 
 impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
@@ -659,7 +660,7 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
                 "stop runtime",
             )?;
         }
-        let port = self.choose_port()?;
+        let port = choose_port(&self.root)?;
         for distro in [WSL_NAME_DATA, sys.as_str()] {
             self.hold(distro)?;
         }
@@ -918,7 +919,7 @@ fn write_port(root: &Path, port: u16) -> Result<(), HostError> {
     fs::rename(temp, path)?;
     Ok(())
 }
-fn read_port(root: &Path) -> Result<Option<u16>, HostError> {
+pub(super) fn read_port(root: &Path) -> Result<Option<u16>, HostError> {
     let path = root.join("runtime-port");
     match fs::read_to_string(path) {
         Ok(s) => Ok(s.trim().parse().ok()),
@@ -926,7 +927,7 @@ fn read_port(root: &Path) -> Result<Option<u16>, HostError> {
         Err(e) => Err(e.into()),
     }
 }
-fn sha256_file(path: &Path) -> Result<String, HostError> {
+pub(super) fn sha256_file(path: &Path) -> Result<String, HostError> {
     use sha2::{Digest, Sha256};
     let mut file = fs::File::open(path)?;
     let mut digest = Sha256::new();
@@ -1110,6 +1111,129 @@ fn constant_time_hex_eq(left: &str, right: &str) -> bool {
         == 0
 }
 
+#[cfg(windows)]
+pub(super) fn free_bytes(path: &Path) -> Result<u64, HostError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let existing = if path.exists() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    let wide: Vec<u16> = existing.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut available = 0u64;
+    unsafe {
+        GetDiskFreeSpaceExW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            Some(&mut available),
+            None,
+            None,
+        )
+    }
+    .map_err(|e| HostError::Runtime(e.to_string()))?;
+    Ok(available)
+}
+/// Whether the runtime that holds this secret answers on the port: another program there cannot sign the nonce.
+pub(super) fn runtime_health(secret: &str, port: u16) -> Result<bool, HostError> {
+    let nonce = super::docker::random_hex_32().map_err(HostError::Runtime)?;
+    let body = match http_request(port, "GET", &format!("/healthz?nonce={nonce}"), None) {
+        Ok(body) => body,
+        Err(_) => return Ok(false),
+    };
+    let value: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|_| HostError::InvalidOutput("health proof"))?;
+    let Some(proof) = value.get("proof").and_then(serde_json::Value::as_str) else {
+        return Ok(false);
+    };
+    let expected =
+        super::secrets::local_proof(secret, "floq-health-v1", &[&nonce])
+            .map_err(HostError::Runtime)?;
+    Ok(constant_time_hex_eq(proof, &expected))
+}
+/// Signs in as the only user of a runtime on this computer.
+pub(super) fn runtime_token(secret: &str, port: u16) -> Result<RuntimeToken, HostError> {
+    use serde_json::json;
+    let health_nonce = super::docker::random_hex_32().map_err(HostError::Runtime)?;
+    let health: serde_json::Value = serde_json::from_slice(&http_request(
+        port,
+        "GET",
+        &format!("/healthz?nonce={health_nonce}"),
+        None,
+    )?)
+    .map_err(|_| HostError::InvalidOutput("health response"))?;
+    let expected_health = super::secrets::local_proof(
+        secret,
+        "floq-health-v1",
+        &[&health_nonce],
+    )
+    .map_err(HostError::Runtime)?;
+    if !health
+        .get("proof")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|proof| constant_time_hex_eq(proof, &expected_health))
+    {
+        return Err(HostError::Runtime(
+            "Local runtime identity check failed".into(),
+        ));
+    }
+    let challenge: serde_json::Value =
+        serde_json::from_slice(&http_request(port, "GET", "/v1/local/challenge", None)?)
+            .map_err(|_| HostError::InvalidOutput("session challenge"))?;
+    let nonce = challenge
+        .get("nonce")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(HostError::InvalidOutput("session challenge"))?;
+    let proof =
+        super::secrets::local_proof(secret, "floq-session-v1", &[nonce])
+            .map_err(HostError::Runtime)?;
+    let body = serde_json::to_vec(&json!({"nonce": nonce, "proof": proof}))
+        .map_err(|_| HostError::InvalidOutput("session request"))?;
+    let response: serde_json::Value = serde_json::from_slice(&http_request(
+        port,
+        "POST",
+        "/v1/local/session",
+        Some(&body),
+    )?)
+    .map_err(|_| HostError::InvalidOutput("session response"))?;
+    let token = response
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(HostError::InvalidOutput("session token"))?
+        .to_owned();
+    let expires_at = response
+        .get("expiresAt")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(HostError::InvalidOutput("session expiry"))?
+        .to_owned();
+    let session_id = response
+        .get("sessionId")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(HostError::InvalidOutput("session id"))?
+        .to_owned();
+    Ok(RuntimeToken {
+        token,
+        expires_at,
+        session_id,
+    })
+}
+pub(super) fn vault_proof(secret: &str, port: u16, session_id: &str) -> Result<(String, String), HostError> {
+    let challenge: serde_json::Value =
+        serde_json::from_slice(&http_request(port, "GET", "/v1/local/challenge", None)?)
+            .map_err(|_| HostError::InvalidOutput("vault challenge"))?;
+    let nonce = challenge
+        .get("nonce")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(HostError::InvalidOutput("vault challenge"))?
+        .to_owned();
+    let proof = super::secrets::local_proof(
+        secret,
+        "floq-vault-v1",
+        &[&nonce, session_id],
+    )
+    .map_err(HostError::Runtime)?;
+    Ok((nonce, proof))
+}
+
 fn wait_child(
     child: &mut Child,
     timeout: Duration,
@@ -1227,123 +1351,16 @@ impl WslExecutor for SystemWslExecutor {
         Ok(localhost_forwarding_from_config(&content))
     }
     fn free_bytes(&self, path: &Path) -> Result<u64, HostError> {
-        use std::os::windows::ffi::OsStrExt;
-        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-        let existing = if path.exists() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        };
-        let wide: Vec<u16> = existing.as_os_str().encode_wide().chain(Some(0)).collect();
-        let mut available = 0u64;
-        unsafe {
-            GetDiskFreeSpaceExW(
-                windows::core::PCWSTR(wide.as_ptr()),
-                Some(&mut available),
-                None,
-                None,
-            )
-        }
-        .map_err(|e| HostError::Runtime(e.to_string()))?;
-        Ok(available)
+        free_bytes(path)
     }
     fn runtime_health(&self, port: u16) -> Result<bool, HostError> {
-        let nonce = super::docker::random_hex_32().map_err(HostError::Runtime)?;
-        let body = match http_request(port, "GET", &format!("/healthz?nonce={nonce}"), None) {
-            Ok(body) => body,
-            Err(_) => return Ok(false),
-        };
-        let value: serde_json::Value =
-            serde_json::from_slice(&body).map_err(|_| HostError::InvalidOutput("health proof"))?;
-        let Some(proof) = value.get("proof").and_then(serde_json::Value::as_str) else {
-            return Ok(false);
-        };
-        let expected =
-            super::secrets::local_proof(&self.secrets.local_secret, "floq-health-v1", &[&nonce])
-                .map_err(HostError::Runtime)?;
-        Ok(constant_time_hex_eq(proof, &expected))
+        runtime_health(&self.secrets.local_secret, port)
     }
     fn runtime_token(&self, port: u16) -> Result<RuntimeToken, HostError> {
-        use serde_json::json;
-        let health_nonce = super::docker::random_hex_32().map_err(HostError::Runtime)?;
-        let health: serde_json::Value = serde_json::from_slice(&http_request(
-            port,
-            "GET",
-            &format!("/healthz?nonce={health_nonce}"),
-            None,
-        )?)
-        .map_err(|_| HostError::InvalidOutput("health response"))?;
-        let expected_health = super::secrets::local_proof(
-            &self.secrets.local_secret,
-            "floq-health-v1",
-            &[&health_nonce],
-        )
-        .map_err(HostError::Runtime)?;
-        if !health
-            .get("proof")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|proof| constant_time_hex_eq(proof, &expected_health))
-        {
-            return Err(HostError::Runtime(
-                "Local runtime identity check failed".into(),
-            ));
-        }
-        let challenge: serde_json::Value =
-            serde_json::from_slice(&http_request(port, "GET", "/v1/local/challenge", None)?)
-                .map_err(|_| HostError::InvalidOutput("session challenge"))?;
-        let nonce = challenge
-            .get("nonce")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(HostError::InvalidOutput("session challenge"))?;
-        let proof =
-            super::secrets::local_proof(&self.secrets.local_secret, "floq-session-v1", &[nonce])
-                .map_err(HostError::Runtime)?;
-        let body = serde_json::to_vec(&json!({"nonce": nonce, "proof": proof}))
-            .map_err(|_| HostError::InvalidOutput("session request"))?;
-        let response: serde_json::Value = serde_json::from_slice(&http_request(
-            port,
-            "POST",
-            "/v1/local/session",
-            Some(&body),
-        )?)
-        .map_err(|_| HostError::InvalidOutput("session response"))?;
-        let token = response
-            .get("token")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(HostError::InvalidOutput("session token"))?
-            .to_owned();
-        let expires_at = response
-            .get("expiresAt")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(HostError::InvalidOutput("session expiry"))?
-            .to_owned();
-        let session_id = response
-            .get("sessionId")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(HostError::InvalidOutput("session id"))?
-            .to_owned();
-        Ok(RuntimeToken {
-            token,
-            expires_at,
-            session_id,
-        })
+        runtime_token(&self.secrets.local_secret, port)
     }
     fn vault_proof(&self, port: u16, session_id: &str) -> Result<(String, String), HostError> {
-        let challenge: serde_json::Value =
-            serde_json::from_slice(&http_request(port, "GET", "/v1/local/challenge", None)?)
-                .map_err(|_| HostError::InvalidOutput("vault challenge"))?;
-        let nonce = challenge
-            .get("nonce")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(HostError::InvalidOutput("vault challenge"))?
-            .to_owned();
-        let proof = super::secrets::local_proof(
-            &self.secrets.local_secret,
-            "floq-vault-v1",
-            &[&nonce, session_id],
-        )
-        .map_err(HostError::Runtime)?;
-        Ok((nonce, proof))
+        vault_proof(&self.secrets.local_secret, port, session_id)
     }
     fn start_disk_monitor(&self, root: &Path, distro: &str) -> Result<(), HostError> {
         use std::os::windows::process::CommandExt;

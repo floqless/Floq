@@ -46,7 +46,7 @@ test("templates: six, Assistant first, each valid as it stands and none an orche
 
 test("a session takes from its bot what the request leaves out; lead is the bot's", () => {
   const filled = sessionInputForBot(bot(), { botId: "x", lead: false, prompt: "hi" } as never);
-  assert.deepEqual({ ...filled }, { botId: bot().id, provider: "claude", model: "opus", effort: "high", title: "Ada", projectId: bot().projectId, lead: true, role: undefined, prompt: "hi" });
+  assert.deepEqual({ ...filled }, { cwd: "workspace/bot-b0000000", botId: bot().id, provider: "claude", model: "opus", effort: "high", title: "Ada", projectId: undefined, lead: true, role: undefined, prompt: "hi" });
   const named = sessionInputForBot(bot({ canRecruit: false }), { provider: "claude", model: "sonnet", effort: "low", title: "Fix login", cwd: "work", lead: true });
   assert.deepEqual([named.model, named.effort, named.title, named.projectId, named.lead], ["sonnet", "low", "Fix login", undefined, false]);
   const other = sessionInputForBot(bot(), { provider: "codex" });
@@ -192,7 +192,7 @@ test("sessions: defaults from the bot, no role with it, and they outlive the bot
   const started = await call("ta", "POST", "/v1/sessions", { botId: ada.id });
   assert.equal(started.status, 201, JSON.stringify(started.json));
   const row = launched[0];
-  assert.deepEqual([row.bot_id, row.provider, row.model, row.effort, row.title, row.project_id, row.lead, row.role], [ada.id, "claude", "opus", "high", "Ada", PA, true, null]);
+  assert.deepEqual([row.bot_id, row.provider, row.model, row.effort, row.title, row.project_id, row.lead, row.role], [ada.id, "claude", "opus", "high", "Ada", null, true, null]);
   const refused = await call("ta", "POST", "/v1/sessions", { botId: ada.id, role: "orchestrator" });
   assert.deepEqual([refused.status, refused.json.error.code], [400, "bot_role"]);
   assert.equal((await call("ta", "POST", "/v1/sessions", { botId: "nope" })).status, 404);

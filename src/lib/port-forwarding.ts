@@ -14,9 +14,11 @@ interface State {
   forwarded: Record<number, string>;
   /** App preview / DevTools links per session (runtime only returns those whose ports are listening). */
   links: Record<string, SessionDebugLink[]>;
+  /** Agents run directly on this computer (Native engine): their ports are open here already and nothing is forwarded. */
+  onHost: boolean;
 }
 
-let state: State = { ports: {}, forwarded: {}, links: {} };
+let state: State = { ports: {}, forwarded: {}, links: {}, onHost: false };
 const listeners = new Set<() => void>();
 
 function set(next: State) {
@@ -26,6 +28,13 @@ function set(next: State) {
 
 export function usePortForwarding(): State {
   return useSyncExternalStore((callback) => { listeners.add(callback); return () => listeners.delete(callback); }, () => state, () => state);
+}
+
+export const HOST_PORTS_CAPABILITY = "host-ports";
+
+/** Set from what the connected runtime reports. */
+export function setPortsOnHost(onHost: boolean) {
+  if (state.onHost !== onHost) set({ ...state, onHost });
 }
 
 export function setSessionPorts(sessionId: string, ports: SessionPort[]) {
@@ -48,9 +57,10 @@ export function localLinkUrl(link: SessionDebugLink): string {
   try {
     const url = new URL(link.url);
     const scheme = url.protocol === "https:" ? "https:" : "http:";
-    return `${scheme}//127.0.0.1:${link.port}${url.pathname}${url.search}${url.hash}`;
+    // On this computer the server itself answers, and it may listen on ::1 only.
+    return `${scheme}//${state.onHost ? "localhost" : "127.0.0.1"}:${link.port}${url.pathname}${url.search}${url.hash}`;
   } catch {
-    return `http://127.0.0.1:${link.port}/`;
+    return `http://${state.onHost ? "localhost" : "127.0.0.1"}:${link.port}/`;
   }
 }
 
@@ -67,6 +77,8 @@ const readable = (error: unknown, fallback: string) => new Error(typeof error ==
 
 /** Throws with a readable message when the local port cannot be bound. */
 export async function startForward(client: RuntimeClient, sessionId: string, port: number, manual = false): Promise<void> {
+  // A listener here would take the port from the agent's own server, or connect to itself.
+  if (state.onHost) return;
   if (!portForwardingSupported) throw new Error("Port forwarding is only available in the Floq desktop app.");
   try {
     await invoke("port_forward_start", { port, url: client.portTunnelUrl(sessionId, port, manual) });

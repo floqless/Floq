@@ -5,6 +5,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "./font-shim";
 import { RuntimeContext } from "@/lib/runtime/store";
+import { RuntimeError } from "@/lib/runtime/client";
+import { AskDialogHost } from "@/components/ui/ask-dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import { AgentChat } from "@/components/inbox/agent-chat";
@@ -76,12 +78,38 @@ if (q.has("fresh")) {
   });
 }
 
+// ?switch=1 offers other models and providers; &busy=1 the runtime says once that the agent is working.   ?asleep=1 the agent sleeps; it wakes at the second try.
+const calls: unknown[] = [];
+Object.assign(window, { calls });
+if (q.has("switch")) {
+  let busy = q.has("busy");
+  Object.assign(session, { model: "opus" });
+  Object.assign(runtime as object, { upsertSession: (s: unknown) => calls.push(["session", s]), refresh: async () => undefined, openSettings: (id: string) => calls.push(["settings", id]),
+    info: { server: { providers: ["claude", "codex", "opencode"], capabilities: ["session-provider-switch", "session-provider-switch-force", ...(q.has("old") ? [] : ["session-model-switch"])] },
+      providers: [{ id: "claude", available: true, models: [{ id: "default", label: "Default" }, { id: "opus", label: "Opus 5.6", description: "For hard work" }, { id: "haiku", label: "Haiku 5.5", description: "Fast" }] }, { id: "codex", available: true, models: [{ id: "gpt", label: "GPT" }] }, { id: "opencode", available: true, apiKeyConfigured: true, models: [{ id: "opencode/big-pickle", label: "Big Pickle" }] }] } });
+  Object.assign(client as object, { providersStatus: async () => ({ claude: { connected: true }, codex: { connected: false } }), switchAgentProvider: async (_id: string, input: unknown) => {
+    calls.push(["switch", input]);
+    if (busy) { busy = false; throw new RuntimeError(409, "session_busy", "This agent is working."); }
+    return { ...session, ...(input as object) };
+  } });
+}
+if (q.has("asleep")) {
+  session.state = "sleeping";
+  let tries = 0;
+  Object.assign(client as object, {
+    resumeSession: async () => { calls.push("resume"); await new Promise((done) => setTimeout(done, 900)); if (q.has("refused")) throw new RuntimeError(409, "provider_not_connected", "Connect Claude first."); if (++tries === 1) throw new RuntimeError(503, "session_stopping", "The previous process is still stopping"); return { ...session, state: "running" }; },
+    waitSessionReady: async () => { calls.push("ready"); }, sendInput: async (_id: string, data: string) => { calls.push(data); },
+    recordAgentInboxMessage: async () => ({ message: { id: "m-woken", createdAt: ago(0) } }),
+  });
+}
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <RuntimeContext.Provider value={runtime}>
       <main className="workspace-frame bg-background" style={{ position: "relative", height: "100vh" }}>
         <AgentChat sessionId={SID} />
       </main>
+      <AskDialogHost />
       <Toaster />
     </RuntimeContext.Provider>
   </TooltipProvider>,

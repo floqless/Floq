@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { IconArrowUp, IconGitBranch, IconPlayerStopFilled, IconPlus, IconShieldCheck } from "@/components/icons";
 import { AttachmentChips, useAttachments, useTauriDrop } from "@/components/canvas/canvas-attachments";
 import type { Attachment } from "@/components/canvas/canvas-send";
-import { PROVIDER_LABEL, ProviderIcon } from "@/components/agents/provider";
+import { SessionModelPicker } from "@/components/agents/session-model-picker";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "cn";
@@ -20,7 +20,7 @@ const PERMISSION: Partial<Record<ProviderId, { row: string; on: (s: UserSettings
   acp: { row: "agents-acp-auto-approve", on: (s) => s.acpAutoApprove ?? false },
 };
 
-function PermissionMode({ provider }: { provider: ProviderId }) {
+export function PermissionMode({ provider }: { provider: ProviderId }) {
   const { client, openSettings } = useRuntime();
   const [settings, setSettings] = useState<UserSettings | null>(null);
   useEffect(() => {
@@ -48,7 +48,7 @@ export interface ComposerProps {
 
 /** Field of an agent conversation. Enter sends, Shift+Enter starts a new line. The draft is kept per agent. A sent message leaves the field at once and comes back when sending fails. */
 export function Composer({ sessionId, name, session, denies, onSend }: ComposerProps) {
-  const { client, info } = useRuntime();
+  const { client } = useRuntime();
   const [text, setText] = useState(() => inboxMemory.drafts.get(sessionId) ?? "");
   const [busy, setBusy] = useState<"send" | "stop" | null>(null);
   const [drop, setDrop] = useState(false);
@@ -83,8 +83,6 @@ export function Composer({ sessionId, name, session, denies, onSend }: ComposerP
     try { await client.interrupt(sessionId); } catch { /* the button comes back */ } finally { setBusy(null); field.current?.focus(); }
   }
 
-  const models = info?.providers?.find((p) => p.id === session?.provider)?.models;
-  const model = session?.model ? models?.find((m) => m.id === session.model)?.label ?? session.model : "";
   return (
     <form className={cn(COLUMN, "shrink-0 pt-2 pb-5")} onSubmit={(e) => { e.preventDefault(); void send(); }}>
       {denies && filled && busy !== "send" && <p id={hint} role="status" className="px-3.5 pb-1.5 text-xs text-muted-foreground">Sending this denies the request.</p>}
@@ -108,7 +106,7 @@ export function Composer({ sessionId, name, session, denies, onSend }: ComposerP
         {session && <div className="composer-info">
           {session.branch && <span className="flex min-w-0 items-center gap-1.5" title={session.branch}><IconGitBranch className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate"><span className="sr-only">Branch </span>{session.branch}</span></span>}
           <PermissionMode provider={session.provider} />
-          <span className="ml-auto flex min-w-0 items-center gap-1.5"><ProviderIcon provider={session.provider} /><span className="truncate">{PROVIDER_LABEL[session.provider]}{model && ` · ${model}`}</span></span>
+          <SessionModelPicker session={session} name={name} />
         </div>}
       </div>
     </form>

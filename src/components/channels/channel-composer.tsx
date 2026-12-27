@@ -284,7 +284,7 @@ export default function ChannelComposer({
   return (
     <div className="shrink-0 border-t border-border bg-card/50 px-4 py-3 sm:px-6">
       <div className="mx-auto max-w-4xl">
-        <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 transition-[border-color,box-shadow] focus-within:border-field-focus focus-within:ring-3 focus-within:ring-field-halo">
+        <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 transition-[border-color,box-shadow]">
           <EditorContent editor={editor} />
           <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5 text-xs text-muted-foreground">
             <span className="min-w-0 truncate">

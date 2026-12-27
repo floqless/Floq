@@ -4,7 +4,9 @@ import { IconAppWindow, IconPlugConnected } from "@/components/icons";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import type { SessionDebugLink } from "@/lib/runtime/types";
 import { errorMessage } from "@/lib/runtime/store";
-import { openDebugLink, portForwardingSupported, setSessionLinks, setSessionPorts, startForward } from "@/lib/port-forwarding";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { useRuntime } from "@/lib/runtime/store";
+import { HOST_PORTS_CAPABILITY, openDebugLink, portForwardingSupported, setPortsOnHost, setSessionLinks, setSessionPorts, startForward } from "@/lib/port-forwarding";
 import { useActiveForwardSession } from "@/components/window/manual-forward-form";
 
 const POLL_MS = 3000;
@@ -51,7 +53,8 @@ function announceLinks(client: RuntimeClient, sessionId: string, links: SessionD
 }
 
 /** Polls the active session's listening ports while the window is visible, and offers to forward new ones. */
-export function PortWatcher({ client, sessionId }: { client: RuntimeClient | null; sessionId: string | null }) {
+export function PortWatcher({ client, sessionId, onHost = false }: { client: RuntimeClient | null; sessionId: string | null; /** The agents' ports are this computer's ports. */ onHost?: boolean }) {
+  useEffect(() => { setPortsOnHost(onHost); }, [onHost]);
   // Ports already announced this run, so a long-lived dev server is not re-announced on every poll or tab switch.
   const announced = useRef(new Set<string>());
   useEffect(() => {
@@ -78,6 +81,14 @@ export function PortWatcher({ client, sessionId }: { client: RuntimeClient | nul
           const key = `${id}:${port}`;
           if (announced.current.has(key)) continue;
           announced.current.add(key);
+          if (onHost) {
+            toast(`localhost:${port} is ready`, {
+              icon: <IconPlugConnected className="size-4" aria-hidden="true" />,
+              description: "An agent opened it on this computer.",
+              action: { label: "Open", onClick: () => void openUrl(`http://localhost:${port}`) },
+            });
+            continue;
+          }
           toast(`Port ${port} detected`, {
             icon: <IconPlugConnected className="size-4" aria-hidden="true" />,
             description: "Forward it to reach it from this computer.",
@@ -89,12 +100,13 @@ export function PortWatcher({ client, sessionId }: { client: RuntimeClient | nul
     void poll();
     const timer = window.setInterval(() => void poll(), POLL_MS);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [client, sessionId]);
+  }, [client, sessionId, onHost]);
   return null;
 }
 
 /** Mounted once at the app root so new ports are announced even while the footer popover is closed. */
 export function ActivePortWatcher() {
   const { client, sessionId } = useActiveForwardSession();
-  return <PortWatcher client={client} sessionId={sessionId} />;
+  const { info } = useRuntime();
+  return <PortWatcher client={client} sessionId={sessionId} onHost={info?.server.capabilities?.includes(HOST_PORTS_CAPABILITY) ?? false} />;
 }

@@ -103,6 +103,8 @@ ARG AGY_URL_AMD64=https://storage.googleapis.com/antigravity-public/antigravity-
 ARG AGY_SHA512_AMD64=f6ad9a71eaedf44327e9923336b5997566d2c42a960871b7dc900b38fd6a8087b37f5d2a69d155ef885292c76de655cd70d0c4c29c9e0f5592bb7f6895125545
 ARG AGY_URL_ARM64=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-arm/cli_linux_arm64.tar.gz
 ARG AGY_SHA512_ARM64=b70c88fcc428517080a2b3978b517a85bcbded6ce90d72feb7b377ee3561536fcb58a18e4a250cc853ca2ee06a338a592541c940ae51c905bf6beec41232ee16
+# Read by native/build.mjs (windows-x64/cli_windows_x64.exe of the same release); not used in this image.
+ARG AGY_SHA512_WINDOWS=4a5492fed2cf8ee1b1fd3918c8ea321652847832eacbe7140ae5a66f168303e5b9ed3da0383789e705b58c0048dd1f164839e26219a08e61e0c6670d16e3a3e9
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
       amd64) url="$AGY_URL_AMD64"; sha="$AGY_SHA512_AMD64" ;; \

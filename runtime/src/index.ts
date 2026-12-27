@@ -354,7 +354,8 @@ shards.onMountRecovered = async (userId) => {
 };
 const projectTasks = new ProjectTasks(pool);
 const automations = new Automations(pool, projectTasks);
-const schedulerChannels = new Channels(pool, manager, orchestrator);
+const schedulerChannels = new Channels(pool, manager, orchestrator, async (userId, seat) =>
+  (await manager.create(userId, await settings.profile(userId), { botId: seat.botId, projectId: seat.projectId, title: seat.title } as Parameters<typeof manager.create>[2], { orgId: seat.orgId })).id);
 const schedulerThreads = new ChannelThreads(pool, schedulerChannels);
 const channelRoutines = new ChannelRoutines(pool, schedulerThreads);
 const server = createRuntimeServer({ projectTasks, automations, channels: schedulerChannels, channelThreads: schedulerThreads, channelRoutines, notifications, config, setupToken, manager, auth, settings, github, vault, orchestrator, links: agentLinks, notes: canvasNotes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, shards, plugins, modelRouting, browser, browserMcp, browserLinks });
@@ -403,3 +404,8 @@ async function stop(signal: string): Promise<void> {
 }
 process.on("SIGINT", () => void stop("SIGINT"));
 process.on("SIGTERM", () => void stop("SIGTERM"));
+// The Native engine (native/engine.mjs): Windows has no signal a process can answer, so it asks, and its end is a stop too.
+if (process.send) {
+  process.on("message", (message) => { if (message === "stop") void stop("engine"); });
+  process.on("disconnect", () => void stop("engine ended"));
+}

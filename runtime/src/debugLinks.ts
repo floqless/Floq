@@ -61,6 +61,9 @@ export function stripAnsi(text: string): string {
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 }
 
+/** Whether a program has drawn anything a person can see. Windows consoles and full-screen programs first send only control codes and blank frames. */
+export const showsText = (output: string): boolean => /\S/.test(stripAnsi(output));
+
 function cleanUrl(raw: string): URL | null {
   const trimmed = raw.replace(/[.,;:)\]}>]+$/, "");
   if (trimmed.length > MAX_URL) return null;

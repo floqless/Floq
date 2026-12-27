@@ -14,6 +14,7 @@ import {
   LOCAL_RUNTIME_URL,
   MAX_OWNER_NAME,
   appendProgressLines,
+  backendReady,
   deriveLocalRuntimePhase,
   getLocalRuntimeSetupToken,
   getLocalRuntimeStatus,
@@ -28,7 +29,7 @@ import {
   setOpensLocalRuntime,
   startLocalRuntime,
   validateMemoryUrl,
-  wslProblem,
+  suggestedBackend,
   type LocalRuntimeAuthResolution,
   type LocalRuntimeStatus,
 } from "@/lib/local-runtime";
@@ -39,7 +40,7 @@ import MemoryStoreFields, { type LocalSetupValues } from "./memory-store-fields"
 const setupSchema = z
   .object({
     name: z.string().trim().max(MAX_OWNER_NAME, `Use ${MAX_OWNER_NAME} characters or fewer`),
-    backend: z.enum(["wsl", "docker"]),
+    backend: z.enum(["native", "wsl", "docker"]),
     memoryKind: z.enum(["dragonfly", "external", "off"]),
     memoryUrl: z.string(),
   })
@@ -93,9 +94,7 @@ export default function LocalRuntimeOnboarding({
   const showStatus = useCallback((next: LocalRuntimeStatus) => {
     setStatus(next);
     if (!next.options || picked.current) return;
-    const { wsl, docker, dockerData } = next.options;
-    const useDocker = dockerData || wsl.state === "unsupported" || (wslProblem(wsl) !== null && docker.state !== "missing");
-    form.setValue("backend", useDocker ? "docker" : "wsl");
+    form.setValue("backend", suggestedBackend(next.options));
   }, [form]);
 
   const updateStage = useCallback(
@@ -296,7 +295,7 @@ export default function LocalRuntimeOnboarding({
   }
 
   const options = status?.options;
-  const ready = backend === "wsl" ? options?.wsl.state === "ready" : options?.docker.state === "ready";
+  const ready = options !== undefined && backendReady(options, backend);
   const percent = progressPercent(progressLines);
 
   if (stage === "checking") {
