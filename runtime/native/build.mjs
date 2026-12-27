@@ -38,10 +38,22 @@ const must = (path) => {
 };
 const hash = (algorithm, data) => createHash(algorithm).update(data).digest("hex");
 
+async function get(url) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (attempt === 4) throw new Error(`${url}: ${error.message}`, { cause: error });
+      console.log(`${url}: ${error.message}, trying again`);
+      await new Promise((resolve) => setTimeout(resolve, 5_000 * attempt));
+    }
+  }
+}
+
 async function download(url, algorithm, expected) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  const data = Buffer.from(await response.arrayBuffer());
+  const data = await get(url);
   const actual = hash(algorithm, data);
   if (actual !== expected) throw new Error(`${url}: ${algorithm} is ${actual}, expected ${expected}`);
   return data;
@@ -53,7 +65,7 @@ for (const dir of [out, work, join(out, "app"), join(out, "bin"), join(out, "cli
 
 console.log(`== Node ${NODE_VERSION}`);
 const nodeBase = `https://nodejs.org/dist/v${NODE_VERSION}`;
-const sums = await (await fetch(`${nodeBase}/SHASUMS256.txt`)).text();
+const sums = (await get(`${nodeBase}/SHASUMS256.txt`)).toString();
 const nodeSum = /^([0-9a-f]{64})\s+win-x64\/node\.exe$/m.exec(sums)?.[1];
 if (!nodeSum) throw new Error("nodejs.org lists no hash for win-x64/node.exe");
 writeFileSync(join(out, "node.exe"), await download(`${nodeBase}/win-x64/node.exe`, "sha256", nodeSum));
