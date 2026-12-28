@@ -152,6 +152,6 @@ test("effort flags per CLI, on start and on resume", () => {
   assert.deepEqual(effortArgs("claude", null), []);
   const config = { providers: { claude: "claude", codex: "codex" } } as never;
   const profile = {} as never;
-  assert.deepEqual(getProviderDefinition("claude", config).resumeArgs(profile, "abc", "opus", "low"), ["--model", "opus", "--effort", "low", "--resume", "abc"]);
-  assert.deepEqual(getProviderDefinition("codex", config).resumeArgs(profile, "abc", null, "high"), ["--no-daemon", "-c", "check_for_update_on_startup=false", "-c", "model_reasoning_effort=high", "resume", "abc"]);
+  assert.deepEqual(getProviderDefinition("claude", config).resumeArgs(profile, "abc", "opus", "low"), ["--permission-mode", "manual", "--model", "opus", "--effort", "low", "--resume", "abc"]);
+  assert.deepEqual(getProviderDefinition("codex", config).resumeArgs(profile, "abc", null, "high"), ["--no-daemon", "-c", "check_for_update_on_startup=false", "--sandbox", "read-only", "--ask-for-approval", "on-request", "-c", "model_reasoning_effort=high", "resume", "abc"]);
 });
