@@ -26,5 +26,6 @@ const labels = new Set([...code.matchAll(/^\s*([A-Za-z_]\w*):\s*$/gm)].map((m) =
 for (const m of code.matchAll(/(?:Goto|IfFileExists\s+"[^"]*")\s+([A-Za-z_]\w*)/g))
   if (!labels.has(m[1])) fail(`undefined label ${m[1]}`);
 if (!/DeleteRegValue HKCU .*"Floq"/.test(code)) fail('autostart Run-key removal missing');
+if (/taskkill[^\n]*\s\/T\b/.test(code)) fail('taskkill /T can hang forever together with /FI "USERNAME …"');
 if (!/FLOQ_UPGRADE_MARKER/.test(code)) fail('upgrade marker missing');
 console.log('installer-hooks.nsh static checks passed');

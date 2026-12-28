@@ -10,7 +10,7 @@
 ; fails (the app is still shutting down, a second instance, a window that is gone but a process that is
 ; not), floq.exe stays locked: the uninstaller cannot delete it and the installer's "uninstall previous
 ; version" step then reports that it was unable to uninstall. These hooks run first and make sure no
-; floq.exe of this user is left (with its WebView2 child processes), then wait for the files to unlock.
+; floq.exe of this user is left, then wait for the files to unlock.
 
 ; Leaves 1 in $0 when floq.exe of this user runs, else 0. Uses tasklist through nsExec (stock NSIS):
 ; with /NH /FO CSV a match prints a line that starts with a double quote ("floq.exe",...), while no
@@ -38,8 +38,9 @@
   ReadEnvStr $1 USERNAME
   !insertmacro FLOQ_IS_RUNNING
   ${If} $0 == 1
-    ; /T also ends the WebView2 children; /FI keeps it to the current user's processes.
-    nsExec::Exec 'taskkill /F /T /IM "${MAINBINARYNAME}.exe" /FI "USERNAME eq $1"'
+    ; /FI keeps it to the current user's processes. No /T: together with the USERNAME filter taskkill can
+    ; hang forever. WebView2 ends with the app by itself, and the Native engine then stops its database cleanly.
+    nsExec::Exec 'taskkill /F /IM "${MAINBINARYNAME}.exe" /FI "USERNAME eq $1"'
     Pop $0
     ; Poll instead of a fixed Sleep: leave as soon as the process is gone, at most 15 x 200 ms = 3 s,
     ; then continue anyway like the old fixed wait did.

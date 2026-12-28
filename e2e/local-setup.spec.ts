@@ -169,6 +169,7 @@ for (const [name, engine] of [['Native', native], ['WSL', wsl]] as const)
     await page.evaluate(() => { (window as any).__memory = null; });
     await check.click();
     await expect(page.getByText('Connected. This database works for agent memory.')).toBeVisible();
+    await expect(address).not.toHaveAttribute('aria-invalid', 'true');
     await page.screenshot({ path: `.tmp/shots/memory-${name}-connected.png` });
     await address.fill('redis://:pw2@localhost:6379');
     await expect(page.getByText('Connected. This database works for agent memory.')).toHaveCount(0);
