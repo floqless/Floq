@@ -1,3 +1,4 @@
+import type { LastReply } from "./orchestrator.js";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { badRequest, notFound } from "./errors.js";
@@ -66,12 +67,18 @@ export function routeUserMessage(body: string, members: ChannelMember[], ownerId
 type Orchestrator = {
   deliverSystem(userId: string, sessionId: string, from: { id: string; title: string }, body: string): Promise<"delivered" | "queued">;
   watchChannelTurn(userId: string, sessionId: string, afterPrompts: number, timeoutMs: number, waitForPrompt?: boolean, sent?: { text: string; at: number; from: { id: string; title: string } }): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }>;
+  lastReply?(userId: string, id: string, seen?: LastReply): Promise<LastReply>;
   toolkitCaller?(userId: string, sessionId: string, requireLead?: boolean): Promise<{ name: string }>;
 };
 type Manager = {
   readAgentTurn(id: string, userId: string): { prompts: number; status?: string } | null;
   findLive(id: string, userId: string): { isAlive: boolean; interrupt(): void } | undefined;
+  isWorking?(id: string, userId: string): boolean;
 };
+const FOLLOW_POLL_MS = 2_000;
+/** How long nothing may happen before a turn counts as the last one, and how long an open question is waited for. */
+const FOLLOW_QUIET_MS = 60_000;
+const FOLLOW_MAX_MS = 6 * 3_600_000;
 type ChannelRow = { id: string; user_id: string; project_id: string | null; name: string; owner_session_id: string | null; paused?: boolean; is_default?: boolean; is_group?: boolean; archived_at: Date | string | null; created_at: Date | string; };
 export type ThreadRow = { id: string; channel_id: string; title: string; status: string; priority: string; assignee_session_id: string | null; due_at: Date | string | null; run_at: Date | string | null; created_by: string; routine_id: string | null; position: number; created_at: Date | string; updated_at: Date | string; completed_at: Date | string | null };
 type Pending = { id: string; user_id: string; channel_id: string; target_session_id: string; delivery_id: string; text: string; root_id: string; from_session_id: string | null; thread_id: string | null; root_hops: number; cap_posted: boolean };
@@ -90,6 +97,79 @@ export class Channels {
   private seating = new Map<string, Promise<string>>();
 
   private pausedChannels = new Set<string>();
+  private following = new Map<string, { channelId: string | null; at: number; stopped: boolean }>();
+  /** Test seam. */
+  followTimes = { pollMs: FOLLOW_POLL_MS, quietMs: FOLLOW_QUIET_MS, maxMs: FOLLOW_MAX_MS };
+
+  /** The group this session takes part in. */
+  private async groupOf(userId: string, sessionId: string): Promise<ChannelRow | null> {
+    return ((await this.pool.query("SELECT c.* FROM floq_channels c JOIN floq_channel_members m ON m.channel_id=c.id WHERE m.session_id=$1 AND c.user_id=$2 AND c.is_group AND c.archived_at IS NULL LIMIT 1", [sessionId, userId])).rows[0] as ChannelRow | undefined) ?? null;
+  }
+  /** Someone in the group brought in a helper. A bot that had no chat here takes part with this one. */
+  async joined(userId: string, parentId: string, child: { id: string; name: string; botId: string | null }): Promise<void> {
+    const c = await this.groupOf(userId, parentId);
+    if (!c) return;
+    const members = await this.members(userId, c.id);
+    if (child.botId && members.some((m) => m.botId === child.botId && m.id === m.botId)) await this.pool.query("INSERT INTO floq_channel_members(channel_id,session_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [c.id, child.id]);
+    await this.insertMessage(c.id, "system", null, `${members.find((m) => m.id === parentId)?.title ?? "Someone"} brought in ${child.name}`);
+  }
+  /** What a helper reports to the one who brought it in is said in the group too. It is handed to nobody: its recruiter has it. */
+  async reported(userId: string, parentId: string, childId: string, body: string): Promise<void> {
+    const c = body ? await this.groupOf(userId, parentId) : null;
+    if (c && !(await this.saidBefore(c.id, childId, body))) await this.insertMessage(c.id, "agent", childId, body);
+  }
+  private async saidBefore(channelId: string, sessionId: string, body: string): Promise<boolean> {
+    const last = await this.pool.query("SELECT body FROM floq_channel_messages WHERE channel_id=$1 AND author_session_id=$2 ORDER BY seq DESC LIMIT 5", [channelId, sessionId]);
+    // The two ways to read an answer may cut its beginning differently.
+    const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+    const now = flat(body);
+    return (last.rows as { body: string }[]).some((m) => { const old = flat(m.body); return old === now || (Math.min(old.length, now.length) > 40 && (old.endsWith(now) || now.endsWith(old))); });
+  }
+  /**
+   * A turn that began in the group can go on later: helpers report back, or the user answers a question in the agent's own chat.
+   * What it says then belongs here as well. Ends when nothing happens for a while; the next report starts it again.
+   */
+  follow(userId: string, sessionId: string): void {
+    const running = this.following.get(sessionId);
+    if (running) { running.at = Date.now(); return; }
+    if (!this.orchestrator.lastReply) return;
+    const state = { channelId: null as string | null, at: Date.now(), stopped: false };
+    this.following.set(sessionId, state);
+    void this.followTurns(userId, sessionId, state).catch(() => undefined).finally(() => { if (this.following.get(sessionId) === state) this.following.delete(sessionId); });
+  }
+  private async followTurns(userId: string, sessionId: string, state: { channelId: string | null; at: number; stopped: boolean }): Promise<void> {
+    const c = await this.groupOf(userId, sessionId);
+    if (!c) return;
+    state.channelId = c.id;
+    const { pollMs, quietMs, maxMs } = this.followTimes;
+    const began = state.at;
+    const rootId = `${c.id}:follow:${randomUUID()}`;
+    const root = { hops: 0, active: 1, capPosted: false }; // kept for all turns, so that its limit of handovers counts for all
+    this.roots.set(rootId, root);
+    let seen: LastReply | undefined;
+    let old: string | null | undefined;
+    let quietSince = Date.now();
+    try {
+      while (!state.stopped && Date.now() - state.at < maxMs) {
+        await new Promise((r) => setTimeout(r, pollMs));
+        if (this.working.get(c.id)?.has(sessionId)) { quietSince = Date.now(); continue; } // that turn posts its own answer
+        seen = await this.orchestrator.lastReply!(userId, sessionId, seen);
+        if (seen.state === "working" || seen.state === "waiting") { quietSince = Date.now(); continue; }
+        old ??= seen.at ? null : seen.reply; // a record without times: only what changes from here on is new
+        const { reply } = seen;
+        if (reply && !state.stopped && (seen.at ? Date.parse(seen.at) >= began - 2_000 : reply !== old) && !(await this.saidBefore(c.id, sessionId, reply))) {
+          const members = await this.members(userId, c.id);
+          const mentions = resolveChannelMentions(reply, members).filter((id) => id !== sessionId);
+          const posted = await this.insertMessage(c.id, "agent", sessionId, reply, mentions);
+          for (const next of mentions) void this.handOver(userId, c, members, next, `reply:${posted.id}`, reply, rootId, sessionId);
+          quietSince = Date.now();
+        }
+        if (Date.now() - Math.max(quietSince, state.at) > quietMs) return;
+      }
+    } finally {
+      root.active--; if (!root.active && this.roots.get(rootId) === root) this.roots.delete(rootId);
+    }
+  }
 
   async channel(userId: string, id: string, includeArchived = false): Promise<ChannelRow> {
     const r = await this.pool.query(`SELECT * FROM floq_channels WHERE id=$1 AND user_id=$2${includeArchived ? "" : " AND archived_at IS NULL"}`, [id, userId]);
@@ -261,11 +341,11 @@ export class Channels {
     if (threadId) await client.query("UPDATE floq_channel_threads SET updated_at=now() WHERE id=$1", [threadId]);
     return this.toMessage(r.rows[0] as Record<string, unknown>);
   }
-  toMessage(r: Record<string, unknown>) { return { id: r.id, seq: Number(r.seq), authorKind: r.author_kind, authorId: r.author_session_id, body: r.body, mentions: r.mentions, threadId: (r.thread_id as string | null) ?? null, reactions: (r.reactions as Record<string, string[]> | null) ?? {}, createdAt: new Date(r.created_at as string).toISOString() }; }
+  toMessage(r: Record<string, unknown>) { return { id: r.id, seq: Number(r.seq), authorKind: r.author_kind, authorId: r.author_session_id, body: r.body, mentions: r.mentions, ...(r.author_name ? { authorName: r.author_name, authorBotId: r.author_bot_id ?? null } : {}), threadId: (r.thread_id as string | null) ?? null, reactions: (r.reactions as Record<string, string[]> | null) ?? {}, createdAt: new Date(r.created_at as string).toISOString() }; }
   async messages(userId: string, id: string, after = 0, limit = 100, threadId: string | null = null) {
     await this.channel(userId,id,true);
     if (threadId) await this.thread(id, threadId);
-    const r = await this.pool.query(`SELECT id,seq,author_kind,author_session_id,body,mentions,created_at,thread_id,reactions FROM floq_channel_messages WHERE channel_id=$1 AND seq>$2 AND ${threadId ? "thread_id=$4" : "thread_id IS NULL"} ORDER BY seq LIMIT $3`, threadId ? [id,after,limit,threadId] : [id,after,limit]);
+    const r = await this.pool.query(`SELECT m.*,b.id AS author_bot_id,COALESCE(b.name,s.title) AS author_name FROM (SELECT id,seq,author_kind,author_session_id,body,mentions,created_at,thread_id,reactions FROM floq_channel_messages WHERE channel_id=$1 AND seq>$2 AND ${threadId ? "thread_id=$4" : "thread_id IS NULL"} ORDER BY seq LIMIT $3) m LEFT JOIN agent_sessions s ON s.id=m.author_session_id LEFT JOIN floq_bots b ON b.id=s.bot_id ORDER BY m.seq`, threadId ? [id,after,limit,threadId] : [id,after,limit]);
     return { messages: (r.rows as Array<Record<string, unknown>>).map((x) => this.toMessage(x)), working: [...(this.working.get(id) ?? [])] };
   }
   private deferredThread(thread: ThreadRow | null): boolean {
@@ -396,7 +476,7 @@ export class Channels {
     const titles = members.map((m) => m.title).join(", ");
     const thread = threadId ? (await this.pool.query("SELECT id,title,status FROM floq_channel_threads WHERE id=$1", [threadId])).rows[0] as { id: string; title: string; status: string } | undefined : undefined;
     const prompt = c.is_group && !thread
-      ? `[Group chat of the project ${c.name}] ${await this.missed(c.id, targetId, members, text)}${author} to you: ${text}\n(You are ${recipient.title}. Everyone in the group reads your final reply; it is posted by itself. To hand work to someone or ask them something, write @Name in that reply: they get it and answer here. Name nobody when nothing is left to do. In the group: ${titles}.)`
+      ? `[Group chat of the project ${c.name}] ${await this.missed(c.id, targetId, members, text)}${author} to you: ${text}\n(You are ${recipient.title}. Everyone in the group reads your final reply; it is posted by itself. To hand work to someone or ask them something, write @Name in that reply: they get it and answer here. Name nobody when nothing is left to do. If you bring in helpers, end your turn: what you write when they report is posted here too. In the group: ${titles}.)`
       : thread
       ? `[Channel #${c.name} > Thread: ${thread.title} (${thread.id})] ${author}: ${text}\n(Your final reply is posted to the thread automatically. End with a line "STATUS: done" or "STATUS: blocked" to set the thread status. @Name a member to hand them work. Members: ${titles}.)`
       : `[Channel #${c.name}] ${author}: ${text}\n(Your final reply is posted to the channel automatically. @Name a member to hand them work. Members: ${titles}.)`;
@@ -418,7 +498,7 @@ export class Channels {
           if (mentions.length) for (const next of mentions) void this.handOver(userId,c,members,next,`reply:${posted.id}`,reply,rootId,targetId,threadId);
         }
         if (thread && parsed.status) await this.setThreadStatus(c.id, thread.id, parsed.status, recipient.title);
-      } else if (result.status === "waiting-for-input") await this.insertMessage(c.id,"system",null,`${recipient.title} is waiting for your answer`,[],threadId);
+      } else if (result.status === "waiting-for-input") await this.insertMessage(c.id,"system",null,`${recipient.title} is waiting for your answer`,[],threadId).then(() => { if (c.is_group && !thread) this.follow(userId, targetId); });
       else await this.insertMessage(c.id,"system",null,result.status === "timeout" ? `${recipient.title} timed out` : `${recipient.title} stopped without replying`,[],threadId);
     } catch {
       await this.insertMessage(c.id,"system",null,`${recipient.title} stopped without replying`,[],threadId);
@@ -431,7 +511,11 @@ export class Channels {
   }
   async stop(userId: string, id: string) {
     await this.channel(userId,id);
-    for (const sessionId of this.working.get(id) ?? []) this.manager.findLive(sessionId,userId)?.interrupt();
+    const followed = [...this.following].filter(([, f]) => f.channelId === id);
+    for (const [, f] of followed) f.stopped = true;
+    const here = [...new Set([...(this.working.get(id) ?? []), ...followed.map(([sessionId]) => sessionId)])];
+    const helpers = ((await this.pool.query("SELECT s.id FROM agent_sessions s JOIN floq_channel_members m ON m.session_id=s.parent_session_id WHERE m.channel_id=$1 AND s.user_id=$2 AND s.archived_at IS NULL", [id, userId])).rows as { id: string }[]).map((r) => r.id).filter((sessionId) => this.manager.isWorking?.(sessionId, userId));
+    for (const sessionId of new Set([...here, ...helpers])) this.manager.findLive(sessionId,userId)?.interrupt();
     this.working.delete(id);
     await this.insertMessage(id,"system",null,"Stopped");
     return { ok: true };

@@ -1,3 +1,4 @@
+import { inheritedPermissionMode } from "./permissionModes.js";
 import type pg from "pg";
 import type { ModelEntry } from "./config.js";
 import { HttpError, badRequest, conflict, notFound } from "./errors.js";
@@ -52,6 +53,31 @@ const NOTE_NAME = /^[\w .-]{1,80}$/;
 
 export function stripAnsi(text: string): string {
   return text.replace(ANSI, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n{3,}/g, "\n\n");
+}
+
+/** The bots a bot can bring in (bots.ts). */
+export interface RecruitBots {
+  forRecruit(userId: string, orgId: string, callerId: string, want: { name: string; job: string; provider: ProviderId }): Promise<{ bot: { id: string; name: string; provider: ProviderId; model: string | null }; created: boolean } | null>;
+  remove(userId: string, orgId: string, id: string): Promise<void>;
+}
+/** The group chat hears of recruits and of what is said after a turn that began there (channels.ts). */
+export interface GroupNews {
+  joined(userId: string, parentId: string, child: { id: string; name: string; botId: string | null }): Promise<void>;
+  reported(userId: string, parentId: string, childId: string, body: string): Promise<void>;
+  follow(userId: string, sessionId: string): void;
+}
+
+export interface LastReply { state: "working" | "waiting" | "idle" | "asleep"; stamp: string | null; reply: string | null; at: string | null }
+
+/** What an agent said last: the text after its last step or the last message to it. */
+export function closingText(entries: readonly TranscriptEntry[]): { reply: string | null; at: string | null } {
+  let said: string[] = [];
+  let at: string | null = null;
+  for (const e of entries) {
+    if (e.type === "user" || e.type === "tool" || (e.type === "notice" && e.background)) { said = []; at = null; }
+    else if (e.type === "text" && e.text.trim()) { said.push(e.text.trim()); at = e.at ?? at; }
+  }
+  return { reply: said.join("\n\n") || null, at };
 }
 
 export interface SentMessage { text: string; at: number; from: { id: string; title: string } }
@@ -261,6 +287,8 @@ export function assertCanRecruit(me: RecruitRow, all: RecruitRow[], sameProject:
 
 export class Orchestrator {
   private readonly spawnQueues = new Map<string, Promise<unknown>>();
+  bots?: RecruitBots;
+  groups?: GroupNews;
   constructor(
     private readonly pool: pg.Pool,
     private readonly manager: SessionManager,
@@ -409,7 +437,7 @@ export class Orchestrator {
   }
 
   private async rows(userId: string) {
-    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.sleep_reason, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, s.invoked_by_session_id, p.name AS project_name, p.organization_id AS org_id, b.organization_id AS bot_org_id, b.name AS bot_name FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id LEFT JOIN floq_bots b ON b.id = s.bot_id AND b.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL ORDER BY s.last_active_at DESC NULLS LAST", [userId])).rows as Array<{
+    const rows = (await this.pool.query("SELECT s.id, s.title, s.provider, s.model, s.state, s.sleep_reason, s.lead, s.role, s.cwd, s.git_url, s.project_cwd, s.project_id, s.workspace_id, s.parent_session_id, s.invoked_by_session_id, s.bot_id, s.permission_mode, p.name AS project_name, p.organization_id AS org_id, b.organization_id AS bot_org_id, b.name AS bot_name FROM agent_sessions s LEFT JOIN floq_projects p ON p.id = s.project_id AND p.user_id = s.user_id LEFT JOIN floq_bots b ON b.id = s.bot_id AND b.user_id = s.user_id WHERE s.user_id = $1 AND s.provider <> 'shell' AND s.archived_at IS NULL ORDER BY s.last_active_at DESC NULLS LAST", [userId])).rows as Array<{
       id: string;
       title: string;
       provider: ProviderId;
@@ -426,6 +454,8 @@ export class Orchestrator {
       parent_session_id?: string | null;
       invoked_by_session_id?: string | null;
       org_id?: string | null;
+      bot_id?: string | null;
+      permission_mode?: string | null;
       bot_org_id?: string | null;
       bot_name?: string | null;
     }>;
@@ -852,6 +882,16 @@ export class Orchestrator {
     return { status: "exit", output: "" };
   }
 
+  /** Where an agent stands and what it said last, for the group chat. `seen`: the answer before, so an unchanged record is not read again. */
+  async lastReply(userId: string, id: string, seen?: LastReply): Promise<LastReply> {
+    const record = await this.manager.readAgentTranscript(id, userId, seen?.stamp ?? null, 1);
+    const live = this.manager.findLive(id, userId);
+    const state = !live?.isAlive ? "asleep" : record.status === "waiting-for-input" ? "waiting" : record.status === "working" || Date.now() - live.lastActivity < QUIET_MS ? "working" : "idle";
+    if (record.state === "same" && seen) return { ...seen, state };
+    const said = closingText(record.entries);
+    return { state, stamp: record.stamp, at: said.at, reply: said.reply ? await this.scrub(userId, [id], said.reply) : null };
+  }
+
   /**
    * Subagent -> orchestrator, structured and cheap (`floq progress`, `floq ask-parent`). Stored per session with a
    * cursor. `blocked`, `done` and questions are also pushed as ONE line into the parent's terminal (via the outbox,
@@ -871,6 +911,11 @@ export class Orchestrator {
       const stored = needsInbox(event.message) ? await this.inbox.store(userId, { id: me.id, title: me.title }, parent.id, await this.scrub(userId, [parent.id, me.id], event.message)) : undefined;
       await this.outbox.enqueue(userId, parent.id, "message", await this.scrub(userId, [parent.id, me.id], pushLine({ id: me.id, title: me.title }, event, stored)));
       void this.deliverPending(userId, parent.id).catch(() => undefined);
+      if (this.groups) {
+        const said = await this.scrub(userId, [me.id], neutralizeApprovalMarker(String(input.message)).trim());
+        await this.groups.reported(userId, parent.id, me.id, said).catch((error) => log.warn("group.report_failed", { userId, sessionId: me.id, error: String(error).slice(0, 120) }));
+        this.groups.follow(userId, parent.id);
+      }
       // A parent put to sleep to make room for its child must hear the child.
       if ((parent as { sleep_reason?: string | null }).sleep_reason === "memory-pressure") {
         void this.settings.profile(userId).then((profile) => this.manager.resume(userId, profile, parent.id, { byAgent: true }))
@@ -939,14 +984,19 @@ export class Orchestrator {
   }
 
   /** `skipOrchestratorCheck` is only for SubagentService, which enforces its own depth/children/total limits. `prompt` is the first message. */
-  async recruit(userId: string, sessionId: string, input: { name?: unknown; provider?: unknown; model?: unknown; cwd?: unknown; role?: unknown; isolated?: unknown; prompt?: unknown; wire?: unknown; skills?: unknown }, options: { skipOrchestratorCheck?: boolean } = {}) {
+  async recruit(userId: string, sessionId: string, input: { name?: unknown; provider?: unknown; model?: unknown; cwd?: unknown; role?: unknown; isolated?: unknown; prompt?: unknown; wire?: unknown; skills?: unknown }, options: { skipOrchestratorCheck?: boolean; defaultProvider?: ProviderId; botName?: string } = {}) {
     const skills = parseRecruitSkills(input.skills);
     const me = await this.caller(userId, sessionId);
     if (!options.skipOrchestratorCheck) assertCanRecruit(me, await this.rows(userId), (a, b) => this.sameProject(a, b));
-    const name = typeof input.name === "string" ? input.name.trim() : "";
+    let name = typeof input.name === "string" ? input.name.trim() : "";
     if (!name || name.length > 60) throw badRequest("name required (max 60 chars)");
-    if ((await this.rows(userId)).some((r) => r.title.toLowerCase() === name.toLowerCase())) throw conflict('An agent named "' + name + '" already exists');
-    const provider: ProviderId = input.provider === "codex" || input.provider === "opencode" || input.provider === "antigravity" || input.provider === "acp" ? input.provider : "claude";
+    const taken = new Set((await this.rows(userId)).map((r) => r.title.toLowerCase()));
+    // The bot of that name may have a chat already, which carries its name too.
+    const asked = name;
+    if (me.bot_id) for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${asked.slice(0, 55)} ${n}`;
+    if (taken.has(name.toLowerCase())) throw conflict('An agent named "' + name + '" already exists');
+    const given = RECRUIT_PROVIDERS.find((id) => id === input.provider);
+    let provider: ProviderId = given ?? options.defaultProvider ?? "claude";
     if (input.model !== undefined && typeof input.model !== "string") throw badRequest("model must be a configured model id");
     // `--role` is a preset id (see `floq roles`); any other value is the older free-text brief typed into the terminal.
     const roleText = typeof input.role === "string" ? input.role.trim() : "";
@@ -979,9 +1029,20 @@ export class Orchestrator {
     } else if (requestedCwd && !allowedPaths.has(projectPath(requestedCwd)) && (me.project_cwd || me.git_url || projectOf(requestedCwd) !== projectOf(me.cwd))) {
       throw new HttpError(403, "other_project", "cwd is outside your project");
     }
+    // What a bot recruits is a bot too: a teammate that stays, with a face and a place in the group.
+    let model = input.model as string | undefined;
+    const joined = me.bot_id && me.bot_org_id && this.bots
+      ? await this.bots.forRecruit(userId, me.bot_org_id, me.bot_id, { name: options.botName ?? asked, job: (rolePreset && getAgentRole(rolePreset)?.label) || "Helper", provider })
+      : null;
+    if (joined && !joined.created && !given) {
+      if (joined.bot.provider !== provider) model = undefined;
+      provider = joined.bot.provider;
+      model ??= joined.bot.model ?? undefined;
+    }
+    const undo = (error: unknown): never => { if (joined?.created) void this.bots!.remove(userId, me.bot_org_id!, joined.bot.id).catch(() => undefined); throw error; };
     const created: SessionSummary = await this.manager.create(userId, await this.settings.profile(userId), {
       provider,
-      model: input.model as string | undefined,
+      model,
       role: rolePreset,
       prompt: options.skipOrchestratorCheck && typeof input.prompt === "string" ? input.prompt : undefined,
       title: name,
@@ -994,7 +1055,10 @@ export class Orchestrator {
       isolated: input.isolated === true,
       parentSessionId: me.id,
       skills,
-    });
+      recruitBotId: joined?.bot.id ?? null,
+      permissionMode: inheritedPermissionMode(me, provider),
+    }).catch(undo);
+    await this.groups?.joined(userId, me.id, { id: created.id, name: joined?.bot.name ?? name, botId: joined?.bot.id ?? null }).catch((error) => log.warn("group.join_failed", { userId, sessionId: created.id, error: String(error).slice(0, 120) }));
     if (rolePreset !== undefined) {
       // Preset roles are injected into the first message by SessionManager.create.
     } else if (typeof input.role === "string" && input.role.trim()) {
@@ -1141,6 +1205,7 @@ export class Orchestrator {
             }),
         parentSessionId: null,
         invokedBySessionId: me.id,
+        permissionMode: inheritedPermissionMode(me, provider),
       });
 
       if (input.wire !== false) {

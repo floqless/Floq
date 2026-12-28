@@ -1,3 +1,4 @@
+import { PERMISSION_MODES, isPermissionMode, permissionModeFor, supportsPermissionMode, type PermissionMode } from "./permissionModes.js";
 import { randomUUID } from "node:crypto";
 import { SkillsService, loadRemovedSkills } from "./skills.js";
 import { FLOQ_BROWSER_MCP_SPEC, mergeGlobalCodexMcp, resolveReservedMcpUrl } from "./mcpConfig.js";
@@ -56,7 +57,7 @@ import { composeRolePrompt, getAgentRole, parseRoleId, requestedModelFor } from 
 import { REASONING_EFFORTS, decideAutoModel, isAutoModel, type AutoModel, type ModelDecision, type ModelRouter } from "./modelRouting/router.js";
 import type { ReasoningEffort } from "./modelRouting/types.js";
 import { buildRecruitSkillsBlock, storedRecruitSkills } from "./recruitSkills.js";
-import { botOfSession, buildBotBlock, requireBot, sessionInputForBot } from "./bots.js";
+import { botOfSession, buildBotBlock, requireBot, sessionInputForBot, teammatesOf } from "./bots.js";
 import { MANAGED_FILE, promoteUserPlugins } from "./claudeManagedPlugins.js";
 import { linkSharedCliCache } from "./sharedCliCache.js";
 
@@ -225,6 +226,7 @@ interface Row {
   invoked_by_session_id?: string | null;
   recruit_skills?: string[] | null;
   bot_id?: string | null;
+  permission_mode?: string | null;
   archived_at?: Date | null;
   fallback_state?: FallbackState | null;
   fallback_override?: { mode?: string } | null;
@@ -266,6 +268,7 @@ function summaryFromRow(row: Row): SessionSummary {
     modelDecision: row.model_decision ?? null,
     role: row.role ?? null,
     botId: row.bot_id ?? null,
+    permissionMode: row.permission_mode ?? null,
     parentSessionId: row.parent_session_id ?? null,
     ...(row.invoked_by_session_id ? { invokedBySessionId: row.invoked_by_session_id } : {}),
     archived: row.archived_at != null,
@@ -411,6 +414,10 @@ export interface CreateSessionOptions {
   invokedBySessionId?: string | null;
   /** Skills the recruiter asked this agent to use (`--skill`); repeated in its system-level instructions on every start. */
   skills?: string[];
+  /** The bot a recruit works as. Unlike `botId` of the request it takes nothing else from the bot. */
+  recruitBotId?: string | null;
+  /** Handed down by the recruiter (inheritedPermissionMode). */
+  permissionMode?: PermissionMode | null;
 }
 
 /** Usage room and fallback-chain answers for the new-session Codex account pick (set at startup by index.ts). */
@@ -1942,6 +1949,11 @@ export class SessionManager {
   }
 
   /** What a live agent is doing now, from its native transcript and its terminal screen. */
+  isWorking(id: string, userId: string): boolean {
+    const live = this.findLive(id, userId);
+    return Boolean(live?.isAlive) && this.liveStatus(live!) === "working";
+  }
+
   private liveStatus(live: Session): AgentStatus {
     const turn = this.readAgentTurn(live.id, live.userId);
     const terminalStatus = this.screenStatus(live);
@@ -2151,6 +2163,8 @@ export class SessionManager {
 
   /** Start (or restart) the PTY for a session row inside the user's shard. */
   private async launch(row: Row, profile: RuntimeProfile, handle: ShardHandle, resume: boolean, prompt?: string, strictResume = false, launchMarker?: Date | null): Promise<Session> {
+    const permissionMode = permissionModeFor(row.provider, row.permission_mode, profile);
+    profile = { ...profile, permissionMode, ...(row.provider === "claude" ? { claudeAutoApprove: permissionMode === "bypass" } : row.provider === "acp" ? { acpAutoApprove: permissionMode === "bypass" } : {}) };
     // Usage-limit fallback, proactive: a full plan window is handled BEFORE the process starts (model or account step), so no turn is wasted.
     if (row.provider === "claude" && !this.manualProviderSwitches.has(row.user_id + ":" + row.id) && this.fallback?.beforeLaunch) {
       const pre = await this.fallback.beforeLaunch(row).catch(() => null);
@@ -2198,7 +2212,7 @@ export class SessionManager {
     if (row.bot_id && row.provider !== "shell") {
       try {
         const bot = await botOfSession(this.pool, row.user_id, row.bot_id);
-        if (bot) botBlock = buildBotBlock(bot);
+        if (bot) botBlock = buildBotBlock(bot, await teammatesOf(this.pool, row.user_id, row.bot_id).catch(() => []));
       } catch (error) { log.warn("bot.read_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 120) : "unknown" }); }
     }
     const wiredBlock = row.provider === "shell" ? "" : composeSystemBlocks(this.subagents ? await this.subagents.blockFor(row.user_id, row.id) : "", this.memories?.enabled() ? buildMemoryPolicy() : "", skillsBlock, artifactsDir ? artifactsGuidance(artifactsDir, row.provider) : "", botBlock, wiredBlock0);
@@ -2218,6 +2232,7 @@ export class SessionManager {
       if (text) args.push(...(definition.promptArgs?.(text) ?? ["--", text]));
     } else if (!resuming && prompt && row.provider !== "acp") args.push(...(definition.promptArgs?.(prompt) ?? ["--", prompt]));
     const env = buildSessionEnv(this.config, row.provider, profile, row.id);
+    env.FLOQ_PERMISSION_MODE = permissionMode;
     const browserMcpEnabled = this.browser?.capability?.() === "available" && (await this.settings?.agentBrowser?.(row.user_id).catch(() => false)) === true;
     if (row.provider === "acp") {
       env.FLOQ_ACP_AUTO_APPROVE = profile.acpAutoApprove ? "1" : "0";
@@ -2297,7 +2312,7 @@ export class SessionManager {
       } catch (error) {
         log.warn("opencode.session_setup_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
       }
-      env.OPENCODE_CONFIG_CONTENT = opencodeConfigContent(instructions, browserMcpEnabled);
+      env.OPENCODE_CONFIG_CONTENT = opencodeConfigContent(instructions, browserMcpEnabled, permissionMode);
     }
     let agyUsedOauth = false;
     if (row.provider === "antigravity") {
@@ -2327,6 +2342,7 @@ export class SessionManager {
         hasApiKey: Boolean(env.GEMINI_API_KEY),
         trustedWorkspaces: managedTrustDirectories(this.shards.driver.homePath(handle), this.shards.driver.name === "linux" ? handle.mountPath : null, [row.cwd, row.project_cwd]),
         browserMcp: browserMcpEnabled,
+        mode: permissionMode,
       });
       if (settings) args.unshift("--settings", settings);
     }
@@ -2443,6 +2459,7 @@ export class SessionManager {
       parentSessionId: row.parent_session_id ?? null,
       invokedBySessionId: row.invoked_by_session_id ?? null,
       botId: row.bot_id ?? null,
+      permissionMode: row.permission_mode ?? null,
     });
     session.effort = row.effort ?? null;
     session.modelDecision = row.model_decision ?? null;
@@ -3154,9 +3171,9 @@ export class SessionManager {
     const title = input.title?.trim().slice(0, 120) || definition.label;
 
     const inserted = await this.pool.query(
-      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills, codex_account_id, effort, model_decision, invoked_by_session_id, bot_id)
-       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,(SELECT id FROM floq_bots WHERE id = $22 AND user_id = $2)) RETURNING *`,
-      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId, effort, decision ? JSON.stringify(decision) : null, options.invokedBySessionId ?? null, input.botId ?? null],
+      `INSERT INTO agent_sessions (id, user_id, provider, title, cwd, git_url, state, cols, rows, lead, model, project_cwd, project_id, workspace_id, branch, role, parent_session_id, recruit_skills, codex_account_id, effort, model_decision, invoked_by_session_id, bot_id, permission_mode)
+       VALUES ($1,$2,$3,$4,$5,$6,'sleeping',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,(SELECT id FROM floq_bots WHERE id = $22 AND user_id = $2), $23) RETURNING *`,
+      [id, userId, input.provider, title, cwd, projectGitUrl, cols, rows, input.lead === true, model, projectCwd ?? (projectId ? null : input.gitUrl ? cwd : null), projectId, workspaceId, branch, role?.id ?? null, options.parentSessionId ?? null, options.skills?.length ? options.skills : null, codexAccountId, effort, decision ? JSON.stringify(decision) : null, options.invokedBySessionId ?? null, options.recruitBotId ?? input.botId ?? null, options.permissionMode ?? null],
     );
     if (input.provider === "claude") await recordConversation(this.pool, id, "claude", id).catch(() => undefined);
     let ticket: Ticket | undefined;
@@ -3430,6 +3447,48 @@ export class SessionManager {
   /** Explicit user choice, using the same restart slot as conversation changes and automatic fallback. */
   async manualSwitchProvider(userId: string, profile: RuntimeProfile, id: string, to: ManualProviderSwitchInput, workspaceChanges?: () => Promise<GitChanges>): Promise<SessionSummary> {
     return this.runProviderSwitch(userId, id, () => this.manualSwitchProviderOnce(userId, profile, id, to, { workspaceChanges }));
+  }
+
+  /**
+   * What one chat may do without asking. A running agent restarts and goes on with the same conversation; one that is asleep
+   * takes it at its next start. Only for the user: no `floq` command reaches this.
+   */
+  async setPermissionMode(userId: string, profile: RuntimeProfile, id: string, input: { mode?: unknown; force?: unknown }): Promise<SessionSummary> {
+    const { mode } = input;
+    if (mode !== null && !isPermissionMode(mode)) throw badRequest("mode must be null or one of: " + PERMISSION_MODES.join(", "), "invalid_permission_mode");
+    if (input.force !== undefined && typeof input.force !== "boolean") throw badRequest("force must be a boolean.", "invalid_force");
+    const row = await this.row(id, userId);
+    if (mode && !supportsPermissionMode(row.provider, mode)) throw badRequest("This agent does not have that mode.", "invalid_permission_mode");
+    if (row.archived_at) throw conflict("Restore this agent first.", "session_archived");
+    const save = (value: string | null) => this.pool.query("UPDATE agent_sessions SET permission_mode = $3 WHERE id = $1 AND user_id = $2", [id, userId, value]);
+    const before = row.permission_mode ?? null;
+    const live = this.findLive(id, userId);
+    const same = permissionModeFor(row.provider, before, profile) === permissionModeFor(row.provider, mode, profile);
+    if (!live?.isAlive || same) {
+      await save(mode);
+      if (live) live.permissionMode = mode;
+      return this.get(id, userId);
+    }
+    this.assertProviderSwitchIdle(userId, id, input.force === true);
+    return this.runProviderSwitch(userId, id, async () => {
+      try {
+        await this.assertSelfRestartable(userId, id);
+        this.assertProviderSwitchIdle(userId, id, input.force === true);
+        await this.stopForConversationChange(id, userId);
+        await save(mode);
+        const summary = await this.resumeOnce(userId, profile, id, true);
+        const next = this.findLive(id, userId);
+        if (next?.isAlive) await this.waitReady(next, 4_000);
+        if (summary.state === "failed" || summary.state === "exited" || (next && !next.isAlive)) throw unavailable("The agent did not start again with this mode.", "permission_mode_failed");
+        log.info("session.permission_mode", { sessionId: id, from: before, to: mode });
+        return next?.toSummary() ?? summary;
+      } catch (error) {
+        await save(before).catch(() => undefined);
+        throw error;
+      } finally {
+        this.intentionalSleep.delete(id);
+      }
+    });
   }
 
   async switchCodexAccountForFallback(userId: string, profile: RuntimeProfile, id: string, fallback: CodexFallbackSwitch): Promise<Session | null> {

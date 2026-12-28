@@ -133,6 +133,61 @@ test("a longer name wins, and a group message without a name goes to whoever spo
   assert.deepEqual(routeGroupMessage("@everyone hello", people, null), ["b", "c"]);
 });
 
+async function groupFixture(t: test.TestContext, f: Awaited<ReturnType<typeof fixture>>) {
+  const org = "aaaaaaaa-0000-4000-8000-000000000001", project = "aaaaaaaa-0000-4000-8000-000000000002", nova = "aaaaaaaa-0000-4000-8000-000000000003", rex = "aaaaaaaa-0000-4000-8000-000000000004";
+  await f.pool.query(`ALTER TABLE "user" ADD COLUMN IF NOT EXISTS name TEXT, ADD COLUMN IF NOT EXISTS email TEXT, ADD COLUMN IF NOT EXISTS "emailVerified" BOOLEAN DEFAULT false`);
+  const dir = join(import.meta.dirname, "..", "prisma", "migrations");
+  for (const name of readdirSync(dir).filter((n) => /^\d+_/.test(n)).sort()) await f.pool.query(readFileSync(join(dir, name, "migration.sql"), "utf8"));
+  await migrateApp(f.pool as never);
+  await f.pool.query("INSERT INTO collaboration.organizations(id,name,slug,created_by) VALUES($1,'O','o','u1')", [org]);
+  await f.pool.query("INSERT INTO floq_projects(id,user_id,organization_id,name,cwd) VALUES($1,'u1',$2,'Shop','/tmp')", [project, org]);
+  for (const [id, name] of [[nova, "Nova"], [rex, "Rex"]]) await f.pool.query("INSERT INTO floq_bots(id,user_id,organization_id,name,avatar_seed,provider) VALUES($1,'u1',$2,$3,'s','claude')", [id, org, name]);
+  await f.pool.query("UPDATE agent_sessions SET bot_id=$2, project_id=$3 WHERE id=$1", [ids[0], nova, project]);
+  const { group } = await f.service.group("u1", project);
+  await f.pool.query("INSERT INTO floq_channel_members(channel_id,session_id) VALUES($1,$2)", [group.id, ids[0]]);
+  return { org, project, nova, rex, group };
+}
+
+test("a group hears of helpers: who was brought in, what they report, and what their recruiter says afterwards", async (t) => {
+  const f = await fixture(t, () => "I asked Rex. More soon.");
+  const { group, rex, project } = await groupFixture(t, f);
+  const last = { state: "idle", stamp: "1", reply: "I asked Rex. More soon.", at: new Date(Date.now() - 60_000).toISOString() };
+  Object.assign((f.service as unknown as { orchestrator: object }).orchestrator, { lastReply: async () => ({ ...last }) });
+  f.service.followTimes = { pollMs: 5, quietMs: 150, maxMs: 5_000 };
+  await f.service.postUser("u1", group.id, "@Nova ship it");
+  const said = async () => (await f.service.messages("u1", group.id)).messages.map((m) => [m.authorKind, m.authorId, m.body]);
+  await waitUntil(async () => (await said()).length === 2);
+
+  // Nova recruits Rex, which had no chat here: the recruit is its place in the group.
+  await f.pool.query("UPDATE agent_sessions SET bot_id=$2, project_id=$3, parent_session_id=$4 WHERE id=$1", [ids[1], rex, project, ids[0]]);
+  await f.service.joined("u1", ids[0]!, { id: ids[1]!, name: "Rex", botId: rex });
+  assert.equal((await f.service.group("u1", project)).group.members.find((m) => m.name === "Rex")?.sessionId, ids[1]);
+  await f.service.reported("u1", ids[0]!, ids[1]!, "Built and tested.");
+  f.service.follow("u1", ids[0]!);
+  f.service.follow("u1", ids[0]!); // two reports, one watcher
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal((await said()).length, 4, "the old answer is not said twice");
+  Object.assign(last, { state: "working" });
+  await new Promise((r) => setTimeout(r, 40));
+  Object.assign(last, { state: "idle", stamp: "2", reply: "Shipped: Rex built it.", at: new Date().toISOString() });
+  await waitUntil(async () => (await said()).length === 5);
+  assert.deepEqual((await said()).slice(2), [["system", null, "Nova brought in Rex"], ["agent", ids[1], "Built and tested."], ["agent", ids[0], "Shipped: Rex built it."]]);
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal((await said()).length, 5);
+  assert.equal((f.service as unknown as { following: Map<string, unknown> }).following.size, 0, "it stops watching when nothing more comes");
+  // The name stays when the helper is gone from the list.
+  await f.pool.query("UPDATE agent_sessions SET archived_at=now() WHERE id=$1", [ids[1]]);
+  const kept = (await f.service.messages("u1", group.id)).messages.find((m) => m.body === "Built and tested.") as { authorName?: string; authorBotId?: string };
+  assert.deepEqual([kept.authorName, kept.authorBotId], ["Rex", rex]);
+});
+
+test("helpers of an agent outside any group are nobody's news", async (t) => {
+  const f = await fixture(t);
+  await f.service.joined("u1", ids[0]!, { id: ids[1]!, name: "Rex", botId: null });
+  await f.service.reported("u1", ids[0]!, ids[1]!, "done");
+  assert.equal((await f.pool.query("SELECT 1 FROM floq_channel_messages")).rows.length, 0);
+});
+
 test("a project group: every bot is in it, one starts when named, and a reply hands over to another", async (t) => {
   const f = await fixture(t, (target, prompt) => (target === ids[0] && prompt.includes("plan it") ? "Done. @Rex please build it" : "Built"));
   // The tables of organizations come from the Prisma migrations; what the app adds to them follows.

@@ -46,6 +46,7 @@ export interface SessionOptions {
   parentSessionId?: string | null;
   invokedBySessionId?: string | null;
   botId?: string | null;
+  permissionMode?: string | null;
 }
 
 export class Session {
@@ -72,6 +73,7 @@ export class Session {
   readonly invokedBySessionId: string | null;
   /** Null for a plain agent, and again once the bot is deleted. */
   botId: string | null;
+  permissionMode: string | null;
 
   private _state: SessionState = "starting";
   private _cols: number;
@@ -126,6 +128,7 @@ export class Session {
     this.parentSessionId = options.parentSessionId ?? null;
     this.invokedBySessionId = options.invokedBySessionId ?? null;
     this.botId = options.botId ?? null;
+    this.permissionMode = options.permissionMode ?? null;
     this._cols = options.cols;
     this._rows = options.rows;
     this.outputBufferBytes = options.outputBufferBytes;
@@ -491,6 +494,7 @@ export class Session {
       modelDecision: this.modelDecision,
       role: this.role,
       botId: this.botId,
+      permissionMode: this.permissionMode,
       parentSessionId: this.parentSessionId,
       ...(this.invokedBySessionId ? { invokedBySessionId: this.invokedBySessionId } : {}),
     };

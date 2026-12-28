@@ -51,6 +51,8 @@ export interface SessionSummary {
   role?: string | null;
   /** Bot this conversation belongs to (bots.ts), or null for a plain agent. */
   botId?: string | null;
+  /** What this chat may do without asking (permissionModes.ts); null = the user's setting for its kind of agent. */
+  permissionMode?: string | null;
   /** Session that recruited this one via the floq CLI, or null. */
   /** True once the agent was removed: the conversation is kept and listed under Conversations, not on the canvas. */
   archived?: boolean;

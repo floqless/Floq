@@ -228,6 +228,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   const scheduledAgentRestarts = new Set<string>();
   const projectFolders = new ProjectFolders(pool);
   const bots = new Bots(pool);
+  if (orchestrator) { orchestrator.bots = bots; orchestrator.groups = channels; }
   // Agent "open a port" requests: the user answers in the app; the runtime enforces the 60s deadline itself.
   const portRequests = new PortRequests({
     hostPorts: NATIVE_ENGINE,
@@ -2392,6 +2393,14 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       const id = providerSwitch[1]!.toLowerCase();
       const session = await manager.manualSwitchProvider(userId, await settings.profile(userId), id, body, () => gitReview.changes(userId, id));
       return send(res, 200, { session });
+    }
+
+    const permissionsOf = /^\/v1\/sessions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions$/i.exec(url.pathname);
+    if (permissionsOf) {
+      if (method !== "POST") throw new HttpError(405, "method_not_allowed", "Unsupported method");
+      const body = await readJson<{ mode?: unknown; force?: unknown } | null>(req);
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw badRequest("Body must be an object", "invalid_json");
+      return send(res, 200, { session: await manager.setPermissionMode(userId, await settings.profile(userId), permissionsOf[1]!.toLowerCase(), body) });
     }
 
     const transferMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/conversations\/(\d{1,18})\/(transfer-preview|transfer)$/i.exec(url.pathname);

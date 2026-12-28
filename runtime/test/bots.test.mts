@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { containsApprovalMarker } from "../dist/approvalText.js";
 import {
-  BOT_BEGIN, BOT_END, MAX_BOTS, MAX_BOT_INSTRUCTIONS, MAX_BOT_JOB, MAX_BOT_NAME, buildBotBlock, listBotTemplates, parseBotInput, safeBotText, sessionInputForBot,
+  BOT_BEGIN, BOT_END, Bots, MAX_BOTS, MAX_BOT_INSTRUCTIONS, MAX_BOT_JOB, MAX_BOT_NAME, botWorksAlone, buildBotBlock, listBotTemplates, parseBotInput, safeBotText, sessionInputForBot,
 } from "../dist/bots.js";
 import { runtimeCapabilities } from "../dist/capabilities.js";
 import { migrateApp } from "../dist/db.js";
@@ -210,6 +210,23 @@ test("sessions: defaults from the bot, no role with it, and they outlive the bot
   await call("ta", "DELETE", `/v1/bots/${ada.id}`);
   const left = (await call("ta", "GET", "/v1/sessions")).json.sessions;
   assert.deepEqual(left.map((s: any) => [s.id, s.botId, s.title]), [[row.id, null, "Ada"]]);
+});
+
+test("a bot's recruit is a bot: the one of that name, else a new one without instructions", async (t) => {
+  const { db, call, personalA } = await harness(t);
+  const nova = (await call("ta", "POST", "/v1/bots", { name: "Nova", provider: "claude" })).json.bot, rex = (await call("ta", "POST", "/v1/bots", { name: "Rex", provider: "codex", instructions: "Be brief" })).json.bot;
+  const bots = new Bots({ query: async (sql: string, params?: unknown[]) => { const r = await db.query(sql, params); return { rows: r.rows, rowCount: r.affectedRows || r.rows.length }; } } as never);
+  const user = nova.userId ?? ((await db.query("SELECT user_id FROM floq_bots WHERE id=$1", [nova.id])).rows[0] as any).user_id;
+  const want = { job: "Reviewer", provider: "claude" as const };
+  const known = await bots.forRecruit(user, personalA, nova.id, { ...want, name: "rex" });
+  assert.deepEqual([known?.bot.id, known?.created, known?.bot.provider], [rex.id, false, "codex"]);
+  const made = await bots.forRecruit(user, personalA, nova.id, { ...want, name: "Ivy\n" });
+  assert.deepEqual([made?.bot.name, made?.bot.job, made?.bot.instructions, made?.created], ["Ivy", "Reviewer", "", true]);
+  assert.equal((await bots.forRecruit(user, personalA, nova.id, { ...want, name: "Ivy" }))?.bot.id, made!.bot.id, "the next time it is the same one");
+  assert.equal((await bots.forRecruit(user, personalA, nova.id, { ...want, name: "Nova" }))?.bot.name, "Nova 2", "never itself");
+  assert.match(buildBotBlock(bot(), [{ name: "Rex", job: "Builder" }]), /Bots of the user: Rex \(Builder\)\./);
+  assert.equal(botWorksAlone({ bot_id: "b", lead: false, parent_session_id: "p", bot_can_recruit: true }), false);
+  assert.equal(botWorksAlone({ bot_id: "b", lead: false, parent_session_id: "p", bot_can_recruit: false }), true);
 });
 
 test("deleting a team keeps its members' bots, in their personal organization", async (t) => {

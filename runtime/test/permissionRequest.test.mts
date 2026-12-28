@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { ARTIFACT_HOOK_PATH, PERMISSION_HOOK_PATH, claudeBlockSettings, nativeSubagentBlockArgs } from '../src/nativeSubagentBlock.ts';
 
-const hook = new URL('../image/floq-permission-request.mts', import.meta.url).pathname;
+const hook = fileURLToPath(new URL('../image/floq-permission-request.mts', import.meta.url));
 const payload = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf "$DIR"/build', description: 'Clean' } };
 function run(url: string, input: unknown = payload, env: Record<string, string> = {}) {
   return new Promise<{ code: number | null; out: string }>((resolve) => {
@@ -40,6 +41,14 @@ test('no answer before the wait ends is an explicit deny and withdraws the reque
   assert.equal(JSON.parse(r.out).hookSpecificOutput.decision.behavior, 'deny');
   assert.ok(s.seen.some((x) => x.path.endsWith('/cancel')));
 });
+test('outside bypass mode an unanswered prompt stays for the user', async (t) => {
+  const s = await serve(t, { status: 'pending' });
+  const r = await run(s.url, payload, { FLOQ_PERMISSION_WAIT_SEC: '1', FLOQ_PERMISSION_MODE: 'ask' });
+  assert.deepEqual([r.code, r.out], [0, '']);
+  assert.ok(s.seen.some((x) => x.path.endsWith('/cancel')));
+  assert.ok(!/bypass mode/.test(s.seen.find((x) => x.path.endsWith('/native-request'))!.body.detail));
+});
+
 test('long commands are clipped and marked; cancelled falls through', async (t) => {
   const s = await serve(t, { status: 'cancelled' });
   const r = await run(s.url, { ...payload, tool_input: { command: 'echo ' + 'x'.repeat(5000) } });

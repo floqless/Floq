@@ -69,6 +69,7 @@ import type {
   SessionDisplay,
   SessionDebugLink,
   SessionSummary,
+  PermissionModeId,
   SwitchAgentProviderInput,
   SettingsPatch,
   ClaudeAccount,
@@ -841,6 +842,11 @@ export class RuntimeClient {
 
   async switchAgentProvider(id: string, input: SwitchAgentProviderInput): Promise<SessionSummary> {
     return (await this.call<{ session: SessionSummary }>("POST", `/v1/sessions/${encodeURIComponent(id)}/provider`, input)).session;
+  }
+
+  /** What one chat may do without asking. Its agent restarts and goes on with the same conversation. */
+  async setPermissionMode(id: string, input: { mode: PermissionModeId | null; force?: boolean }): Promise<SessionSummary> {
+    return (await this.call<{ session: SessionSummary }>("POST", `/v1/sessions/${encodeURIComponent(id)}/permissions`, input)).session;
   }
 
   /** Every provider conversation this agent has had (pointer history), newest first. */

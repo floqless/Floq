@@ -1,41 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { IconArrowUp, IconGitBranch, IconPlayerStopFilled, IconPlus, IconShieldCheck } from "@/components/icons";
+import { IconArrowUp, IconGitBranch, IconPlayerStopFilled, IconPlus } from "@/components/icons";
 import { AttachmentChips, useAttachments, useTauriDrop } from "@/components/canvas/canvas-attachments";
 import type { Attachment } from "@/components/canvas/canvas-send";
+import { PermissionPicker } from "@/components/agents/permission-picker";
 import { SessionModelPicker } from "@/components/agents/session-model-picker";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "cn";
 import { inboxMemory } from "@/lib/inbox-store";
 import { useRuntime } from "@/lib/runtime/store";
-import type { ProviderId, SessionSummary, UserSettings } from "@/lib/runtime/types";
+import type { SessionSummary } from "@/lib/runtime/types";
 import { COLUMN } from "./parts";
-
-/** Permissions of the user, per kind of agent. The row on the Permissions page changes them. */
-const PERMISSION: Partial<Record<ProviderId, { row: string; on: (s: UserSettings) => boolean }>> = {
-  claude: { row: "agents-claude-auto-approve", on: (s) => s.claudeAutoApprove },
-  codex: { row: "agents-codex-auto-approve", on: (s) => s.codexAutoApprove },
-  opencode: { row: "agents-opencode-auto-approve", on: (s) => s.opencodeAutoApprove ?? true },
-  antigravity: { row: "agents-antigravity-auto-approve", on: (s) => s.antigravityAutoApprove ?? true },
-  acp: { row: "agents-acp-auto-approve", on: (s) => s.acpAutoApprove ?? false },
-};
-
-export function PermissionMode({ provider }: { provider: ProviderId }) {
-  const { client, openSettings } = useRuntime();
-  const [settings, setSettings] = useState<UserSettings | null>(null);
-  useEffect(() => {
-    let live = true;
-    client?.settings?.().then((s) => { if (live) setSettings(s); }).catch(() => undefined);
-    return () => { live = false; };
-  }, [client]);
-  const permission = PERMISSION[provider];
-  if (!settings || !permission) return null;
-  return (
-    <Button type="button" variant="ghost" size="xs" className="shrink-0 text-muted-foreground" title="Change it in Permissions. It counts for new and resumed sessions." onClick={() => openSettings(permission.row)}>
-      <IconShieldCheck aria-hidden="true" />{permission.on(settings) ? "Runs without asking" : "Asks first"}
-    </Button>
-  );
-}
 
 export interface ComposerProps {
   sessionId: string;
@@ -105,7 +80,7 @@ export function Composer({ sessionId, name, session, denies, onSend }: ComposerP
         </div>
         {session && <div className="composer-info">
           {session.branch && <span className="flex min-w-0 items-center gap-1.5" title={session.branch}><IconGitBranch className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate"><span className="sr-only">Branch </span>{session.branch}</span></span>}
-          <PermissionMode provider={session.provider} />
+          <PermissionPicker session={session} name={name} />
           <SessionModelPicker session={session} name={name} />
         </div>}
       </div>

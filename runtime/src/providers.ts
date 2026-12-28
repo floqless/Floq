@@ -1,3 +1,4 @@
+import { permissionArgs } from "./permissionModes.js";
 import { execFile, spawnSync } from "node:child_process";
 import type { Config, ModelEntry } from "./config.js";
 import { runtimeTimeZone } from "./timezone.js";
@@ -85,24 +86,24 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
     apiKeyEnv: "ANTHROPIC_API_KEY",
     // Claude accepts a chosen conversation id, so resume is exact.
     buildArgs: (profile, sessionId, model, effort) => [
-      ...(profile.claudeAutoApprove ? ["--dangerously-skip-permissions"] : []),
+      ...permissionArgs("claude", profile),
       ...(model ? ["--model", model] : []),
       ...effortArgs("claude", effort),
       "--session-id",
       sessionId,
     ],
     resumeArgs: (profile, id, model, effort) =>
-      id ? [...(profile.claudeAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : []), ...effortArgs("claude", effort), "--resume", id] : null,
+      id ? [...permissionArgs("claude", profile), ...(model ? ["--model", model] : []), ...effortArgs("claude", effort), "--resume", id] : null,
   },
   codex: {
     id: "codex",
     label: "Codex",
     bin: "codex",
     apiKeyEnv: "OPENAI_API_KEY",
-    buildArgs: (profile, _sessionId, model, effort) => ["--no-daemon", ...CODEX_NO_UPDATE, ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort)],
+    buildArgs: (profile, _sessionId, model, effort) => ["--no-daemon", ...CODEX_NO_UPDATE, ...permissionArgs("codex", profile), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort)],
     // Codex picks its own uuid; the runtime reads it back from the session-private CODEX_HOME.
     resumeArgs: (profile, id, model, effort) =>
-      id ? ["--no-daemon", ...CODEX_NO_UPDATE, ...(profile.codexAutoApprove ? ["--dangerously-bypass-approvals-and-sandbox"] : []), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort), "resume", id] : null,
+      id ? ["--no-daemon", ...CODEX_NO_UPDATE, ...permissionArgs("codex", profile), ...(model ? ["-m", model] : []), ...effortArgs("codex", effort), "resume", id] : null,
   },
   // OpenCode (opencode-ai V1): own session ids (ses_*), found via `opencode session list` and stored for `-s`.
   // Auth is by provider API keys from the vault (OPENROUTER_API_KEY, OPENCODE_API_KEY, ...); no subscription login.
@@ -111,8 +112,8 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
     label: "OpenCode",
     bin: "opencode",
     apiKeyEnv: "OPENROUTER_API_KEY",
-    buildArgs: (profile, _sessionId, model) => [...(profile.opencodeAutoApprove ? ["--auto"] : []), ...(model ? ["-m", model] : [])],
-    resumeArgs: (profile, id, model) => (id ? [...(profile.opencodeAutoApprove ? ["--auto"] : []), ...(model ? ["-m", model] : []), "-s", id] : null),
+    buildArgs: (profile, _sessionId, model) => [...permissionArgs("opencode", profile), ...(model ? ["-m", model] : [])],
+    resumeArgs: (profile, id, model) => (id ? [...permissionArgs("opencode", profile), ...(model ? ["-m", model] : []), "-s", id] : null),
     promptArgs: (prompt) => ["--prompt", prompt],
   },
   // Antigravity CLI (`agy`): conversation ids are uuids the CLI chooses; read back from its last_conversations cache.
@@ -122,9 +123,9 @@ const definitions: Record<ProviderId, ProviderDefinition> = {
     label: "Antigravity",
     bin: "agy",
     apiKeyEnv: "GEMINI_API_KEY",
-    buildArgs: (profile, _sessionId, model, effort) => [...(profile.antigravityAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : []), ...effortArgs("antigravity", effort, model)],
+    buildArgs: (profile, _sessionId, model, effort) => [...permissionArgs("antigravity", profile), ...(model ? ["--model", model] : []), ...effortArgs("antigravity", effort, model)],
     resumeArgs: (profile, id, model, effort) =>
-      id ? [...(profile.antigravityAutoApprove ? ["--dangerously-skip-permissions"] : []), ...(model ? ["--model", model] : []), ...effortArgs("antigravity", effort, model), "--conversation", id] : null,
+      id ? [...permissionArgs("antigravity", profile), ...(model ? ["--model", model] : []), ...effortArgs("antigravity", effort, model), "--conversation", id] : null,
     promptArgs: (prompt) => ["-i", prompt],
   },
   acp: {

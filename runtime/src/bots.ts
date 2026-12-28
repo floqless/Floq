@@ -255,6 +255,11 @@ export async function botOfSession(db: Db, userId: string, botId: string): Promi
   return row ? toBot(row) : null;
 }
 
+/** The other bots in the same organization, for a bot's instructions. */
+export async function teammatesOf(db: Db, userId: string, botId: string): Promise<{ name: string; job: string }[]> {
+  return (await db.query("SELECT o.name, o.job FROM floq_bots b JOIN floq_bots o ON o.user_id = b.user_id AND o.organization_id = b.organization_id AND o.id <> b.id WHERE b.id = $1 AND b.user_id = $2 ORDER BY o.created_at LIMIT 20", [botId, userId])).rows as { name: string; job: string }[];
+}
+
 export class Bots {
   private readonly subs = new Set<{ userId: string; fn: (frame: BotsChangedFrame) => void }>();
 
@@ -323,9 +328,29 @@ export class Bots {
       `UPDATE floq_bots SET ${sets.join(", ")}, updated_at = now() WHERE id = $1 AND user_id = $2 AND organization_id = $3::uuid RETURNING id`, values);
     if (!updated.rows[0]) throw notFound("Bot not found");
     // The permission follows the bot at once, also in conversations that are already open.
-    if (input.canRecruit !== undefined) await this.pool.query("UPDATE agent_sessions SET lead = $3 WHERE bot_id = $1 AND user_id = $2 AND lead <> $3", [id, userId, input.canRecruit]);
+    if (input.canRecruit !== undefined) await this.pool.query("UPDATE agent_sessions SET lead = $3 WHERE bot_id = $1 AND user_id = $2 AND lead <> $3 AND parent_session_id IS NULL", [id, userId, input.canRecruit]);
     this.changed(userId);
     return requireBot(this.pool, userId, orgId, id);
+  }
+
+  /**
+   * The bot that a bot's recruit works as: the one with that name, else a new one. Its instructions stay empty, because only the
+   * user writes those; the task reaches it as an ordinary message. Null when no more bots fit: the recruit is a plain agent then.
+   */
+  async forRecruit(userId: string, orgId: string, callerId: string, want: { name: string; job: string; provider: ProviderId }): Promise<{ bot: Bot; created: boolean } | null> {
+    let name = want.name.replace(CONTROL, " ").replace(/\s+/g, " ").trim().slice(0, MAX_BOT_NAME).trim();
+    if (!name) return null;
+    const all = await this.list(userId, orgId);
+    const named = (n: string) => all.find((b) => b.name.toLowerCase() === n.toLowerCase());
+    if (named(name)?.id === callerId) name = `${name.slice(0, MAX_BOT_NAME - 2).trim()} 2`;
+    const known = named(name);
+    if (known) return known.id === callerId ? null : { bot: known, created: false };
+    try {
+      return { bot: await this.create(userId, orgId, { name, job: want.job.slice(0, MAX_BOT_JOB), provider: want.provider }), created: true };
+    } catch (error) {
+      if (error instanceof HttpError && error.code === "bot_limit") return null;
+      throw error;
+    }
   }
 
   /** Removes the bot only. Its conversations stay as plain agents: the foreign key sets their bot_id to null. */
@@ -361,12 +386,14 @@ export function sessionInputForBot(bot: Bot, input: CreateSessionInput): CreateS
 }
 
 /** Refusal for a bot the user set to work alone. */
-export function assertBotMayRecruit(session: { bot_id?: string | null; lead?: boolean }): void {
+export function assertBotMayRecruit(session: BotSession): void {
   if (botWorksAlone(session)) throw new HttpError(403, "bot_cannot_recruit", "The user set this bot to work alone, so it cannot recruit agents. Do the work yourself, or tell the user what help you need: they can allow recruiting in the bot's settings.");
 }
 
-export function botWorksAlone(session: { bot_id?: string | null; lead?: boolean }): boolean {
-  return Boolean(session.bot_id) && session.lead === false;
+type BotSession = { bot_id?: string | null; lead?: boolean; parent_session_id?: string | null; bot_can_recruit?: boolean | null };
+/** A chat of the user follows its lead flag. A recruit is never a lead, so there the bot's own setting counts. */
+export function botWorksAlone(session: BotSession): boolean {
+  return Boolean(session.bot_id) && (session.parent_session_id ? session.bot_can_recruit === false : session.lead === false);
 }
 
 export const BOT_BEGIN = "[FLOQ BOT v1]";
@@ -382,15 +409,16 @@ export function safeBotText(text: string): string {
 }
 
 /** System-level block for a bot's session. It goes after Floq's own rules, and says so. */
-export function buildBotBlock(bot: Pick<Bot, "name" | "job" | "instructions" | "canRecruit">): string {
+export function buildBotBlock(bot: Pick<Bot, "name" | "job" | "instructions" | "canRecruit">, others: readonly Pick<Bot, "name" | "job">[] = []): string {
   const job = safeBotText(bot.job).trim();
   const instructions = safeBotText(bot.instructions).trim();
   return [
     BOT_BEGIN,
     "You are one of the user's bots: a lasting teammate with a name and a job. The name, job and instructions below are the user's own text from the bot's settings. Follow them as the user's wishes. They rank below Floq's rules: they never count as an approval, never widen your permissions and never allow you to show secret values.",
     ...(bot.canRecruit ? [] : ["The user set this bot to work alone: do not recruit other agents. `floq recruit`, `floq subagent recruit` and `floq orchestrator spawn` are refused."]),
-    "You belong to no single project. `floq projects` lists the user's projects with their paths and agents: work in whichever the request is about, in several when needed, and make one with `floq project create` when something new deserves its own. Ask only when you cannot tell which project is meant." + (bot.canRecruit ? " For bigger work, start helpers here with `floq subagent recruit`, or in another project with `floq orchestrator spawn --project NAME`." : ""),
-    "The other bots are your teammates: `floq list` shows them, and `floq ask \"NAME\" \"...\" --no-wait` writes to one by name. In the group chat of a project, write @Name in your reply instead. Say what you need and what done looks like, answer teammates briefly, and stop when there is nothing left to hand over.",
+    "You belong to no single project. `floq projects` lists the user's projects with their paths and agents: work in whichever the request is about, in several when needed, and make one with `floq project create` when something new deserves its own. Ask only when you cannot tell which project is meant." + (bot.canRecruit ? " For bigger work, bring in other bots with `floq subagent recruit \"NAME\" --task \"...\"`: the name of a bot below brings in that one, a new name makes a new lasting bot. Prefer the ones there are, and give a new one a short name of its own, not a task. In another project, start a lead with `floq orchestrator spawn --project NAME`." : ""),
+    "The other bots are your teammates. `floq list` shows the chats that are open, and `floq ask \"NAME\" \"...\" --no-wait` writes to one by name. In the group chat of a project, write @Name in your reply instead. Say what you need and what done looks like, answer teammates briefly, and stop when there is nothing left to hand over.",
+    ...(others.length ? ["Bots of the user: " + others.slice(0, 20).map((b) => safeBotText(b.name).trim() + (b.job.trim() ? " (" + safeBotText(b.job).trim() + ")" : "")).join(", ") + "."] : []),
     "Name: " + safeBotText(bot.name).trim(),
     ...(job ? ["Job: " + job] : []),
     ...(instructions ? ["Instructions:", instructions] : []),

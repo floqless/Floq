@@ -10,11 +10,12 @@
  * - model-routing: GET/PUT /v1/model-routing (Jev model routing; it was the plugin "jev-router").
  * - project-group: GET /v1/projects/:id/group, the group chat of a project (messages through /v1/channels/:id).
  * - session-model-switch: POST .../provider with the same provider and another model restarts the agent on that model.
+ * - session-permissions: POST .../permissions sets what one chat may do without asking; `permissionMode` in session summaries.
  * - host-ports: agents run directly on the user's computer (Native engine): the ports they open are its ports, so nothing is
  *   forwarded, and they use its connection.
  * - bots: /v1/bots and /v1/bot-templates, and `botId` on POST /v1/sessions and in session summaries.
  */
-export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view", "vault-transfer", "inbox", "model-routing", "bots", "ag-ui-bots", "project-group", "session-model-switch"];
+export const RUNTIME_CAPABILITIES: readonly string[] = ["branch-switch-v2", "session-provider-switch", "session-provider-switch-force", "vault-view", "vault-transfer", "inbox", "model-routing", "bots", "ag-ui-bots", "project-group", "session-model-switch", "session-permissions"];
 
 /** The agent browser in this runtime's image: "available", "disabled" (FLOQ_AGENT_BROWSER=off) or "missing" (image built without it). */
 export type BrowserCapability = "available" | "disabled" | "missing";

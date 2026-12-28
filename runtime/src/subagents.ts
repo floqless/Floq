@@ -181,6 +181,7 @@ export interface SubagentRow {
   parent_session_id: string | null;
   lead?: boolean;
   bot_id?: string | null;
+  bot_can_recruit?: boolean | null;
 }
 
 /** Depth of a session = number of ancestors. Cycle-safe. */
@@ -303,7 +304,7 @@ export class SubagentService {
 
   private async rows(userId: string, includeArchived = false): Promise<SubagentRow[]> {
     const archived = includeArchived ? "" : " AND archived_at IS NULL";
-    return (await this.pool.query("SELECT id, title, provider, model, state, role, cwd, parent_session_id, lead, bot_id FROM agent_sessions WHERE user_id = $1 AND provider <> 'shell'" + archived, [userId])).rows as SubagentRow[];
+    return (await this.pool.query("SELECT id, title, provider, model, state, role, cwd, parent_session_id, lead, bot_id, (SELECT can_recruit FROM floq_bots b WHERE b.id = bot_id) AS bot_can_recruit FROM agent_sessions WHERE user_id = $1 AND provider <> 'shell'" + archived, [userId])).rows as SubagentRow[];
   }
 
   /** Effective limits for one user: their saved children/total (Settings > Agents) over the server defaults. Never throws. */
@@ -389,12 +390,13 @@ export class SubagentService {
       assertBotMayRecruit(me);
       const depth = assertWithinLimits(rows, me.id, await this.limitsFor(userId));
       assertNoEscalation(me.role, role?.id ?? null);
-      const name = uniqueName(cleanName(input.name, (role?.label ?? "Subagent") + " " + task.slice(0, 24)), rows.map((r) => r.title));
+      const wanted = cleanName(input.name, me.bot_id ? role?.label ?? "Helper" : (role?.label ?? "Subagent") + " " + task.slice(0, 24));
+      const name = uniqueName(wanted, rows.map((r) => r.title));
       const created = await this.orchestrator.recruit(
         userId,
         sessionId,
-        { name, provider: input.provider ?? me.provider, model: input.model, role: role?.id ?? GENERALIST_ID, prompt: buildSubagentBrief(me.title, depth, task), wire: input.wire !== false, skills: input.skills },
-        { skipOrchestratorCheck: true },
+        { name, provider: input.provider, model: input.model, role: role?.id ?? GENERALIST_ID, prompt: buildSubagentBrief(me.title, depth, task), wire: input.wire !== false, skills: input.skills },
+        { skipOrchestratorCheck: true, defaultProvider: me.provider, botName: wanted },
       );
       log.info("subagent.recruit", { userId, parentId: me.id, id: created.id, depth });
       return { ...created, role: role?.id ?? GENERALIST_ID, depth, parentId: me.id, wired: input.wire !== false };

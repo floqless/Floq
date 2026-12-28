@@ -15,7 +15,7 @@ import { useBots } from "@/lib/bots-store";
 import { inboxMemory } from "@/lib/inbox-store";
 import { EVERYONE, groupBlocks, markMentions, mentionAt, mentionChoices } from "@/lib/project-group";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
-import type { GroupMember, ProjectGroup } from "@/lib/runtime/types";
+import type { ChannelMessage, GroupMember, ProjectGroup } from "@/lib/runtime/types";
 
 const REFRESH_MS = 10_000;
 
@@ -128,14 +128,17 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
   useLayoutEffect(() => { const el = log.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks, chat.workingIds]);
 
   /** The speaker, also one whose chat here was replaced or removed since. */
-  const speaker = (id: string | null): GroupMember => {
+  const speaker = (id: string | null, said?: ChannelMessage): GroupMember => {
     const known = group.members.find((m) => m.id === id || m.sessionId === id);
     if (known) return known;
     const session = sessions.find((s) => s.id === id);
-    const bot = bots.find((b) => b.id === (session?.botId ?? id));
-    return { id: bot?.id ?? id ?? "gone", name: bot?.name ?? session?.title ?? "Someone who left", botId: bot?.id ?? null, sessionId: session?.id ?? null, provider: bot?.provider ?? session?.provider ?? "claude" };
+    const bot = bots.find((b) => b.id === (session?.botId ?? said?.authorBotId ?? id));
+    return { id: bot?.id ?? id ?? "gone", name: bot?.name ?? session?.title ?? said?.authorName ?? "Someone who left", botId: bot?.id ?? null, sessionId: session?.id ?? null, provider: bot?.provider ?? session?.provider ?? "claude" };
   };
-  const working = [...new Map(chat.workingIds.map((id) => [speaker(id).id, speaker(id)])).values()];
+  // Helpers and whoever goes on after its answer work outside a message of the group, so the agents themselves are asked too.
+  const seats = new Set(group.members.flatMap((m) => (m.sessionId && m.botId ? [m.sessionId] : [])));
+  const busy = sessions.filter((s) => s.activity === "working" && !s.archived && (seats.has(s.id) || (s.parentSessionId && seats.has(s.parentSessionId)))).map((s) => s.id);
+  const working = [...new Map([...chat.workingIds, ...busy].map((id) => [speaker(id).id, speaker(id)])).values()];
   const asks = group.members.filter((m) => m.sessionId && (waiting.requests.has(m.sessionId) || waiting.questions.has(m.sessionId) || sessions.some((s) => s.id === m.sessionId && s.activity === "waiting-for-input")));
   const stop = () => { if (client) void client.stopChannel(group.id).then(chat.poll, () => undefined); };
 
@@ -158,7 +161,7 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
           {blocks.map((block, i) => {
             const day = dayLabel(block.at, now);
             const newDay = i === 0 || dayLabel(blocks[i - 1]!.at, now) !== day;
-            const who = block.kind === "agent" ? speaker(block.authorId) : null;
+            const who = block.kind === "agent" ? speaker(block.authorId, block.messages[0]) : null;
             return (
               <div key={block.key}>
                 {newDay && <div className={i ? "mt-7" : ""}><DaySeparator label={day} /></div>}

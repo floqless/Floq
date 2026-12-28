@@ -1,3 +1,4 @@
+import { opencodePermissions, type PermissionMode } from "./permissionModes.js";
 /**
  * Launch helpers for the API-key CLI providers (OpenCode, Antigravity): per-session config, instructions, native
  * subagent blocking and conversation-id discovery. Pure functions so they stay unit-testable; the manager does the I/O.
@@ -23,10 +24,10 @@ export const FLOQ_RULES_GUIDANCE = [
  * - permission.task = deny: OpenCode's native subagent tool; `--auto` approves everything that is not explicitly denied.
  * - autoupdate off: the image pins the version.
  */
-export function opencodeConfigContent(instructionsPath: string | null, browserMcp = false): string {
+export function opencodeConfigContent(instructionsPath: string | null, browserMcp = false, mode: PermissionMode = "bypass"): string {
   return JSON.stringify({
     autoupdate: false,
-    permission: { task: "deny" },
+    permission: { ...opencodePermissions(mode), task: "deny" },
     ...(instructionsPath ? { instructions: [instructionsPath] } : {}),
     ...(browserMcp ? { mcp: { servers: { "floq-browser": {
       type: "remote",
@@ -57,8 +58,10 @@ export function agyTokenValid(text: string): boolean {
  * Session-only Antigravity settings (`--settings`, never saved). `gemini` model provider is what makes GEMINI_API_KEY effective,
  * so it is set only when the API key is the chosen route: a Google login (`oauth`) wins and must not get modelProvider.
  */
-export function antigravitySettings(opts: { hasApiKey: boolean; oauth?: boolean; trustedWorkspaces: string[]; browserMcp?: boolean }): string | null {
+export function antigravitySettings(opts: { hasApiKey: boolean; oauth?: boolean; trustedWorkspaces: string[]; browserMcp?: boolean; mode?: PermissionMode }): string | null {
   const settings: Record<string, unknown> = {};
+  // Told nothing, it starts in its own auto mode where it has one. There is no flag for "default".
+  if (opts.mode === "ask") settings.agentMode = "default";
   if (opts.hasApiKey && !opts.oauth) settings.modelProvider = "gemini";
   if (opts.trustedWorkspaces.length) settings.trustedWorkspaces = opts.trustedWorkspaces;
   if (opts.browserMcp) settings.mcpServers = { "floq-browser": {

@@ -24,7 +24,7 @@ export function describe(input: HookInput): { action: string; detail: string } |
   const desc = typeof ti.description === 'string' ? oneLine(ti.description) : '';
   return {
     action: clip(`Claude Code asks to run ${tool}: ${oneLine(main)}`, ACTION_MAX),
-    detail: clip(`Claude Code is asking permission (a safety check that bypass mode does not skip) for ${tool}.\n${desc ? desc + '\n' : ''}${main}`, DETAIL_CHUNK),
+    detail: clip(`Claude Code is asking permission ${process.env.FLOQ_PERMISSION_MODE && process.env.FLOQ_PERMISSION_MODE !== 'bypass' ? '' : '(a safety check that bypass mode does not skip) '}for ${tool}.\n${desc ? desc + '\n' : ''}${main}`, DETAIL_CHUNK),
   };
 }
 
@@ -59,6 +59,8 @@ async function main() {
       settled = true; out('allow'); return;
     }
     if (st.status === 'denied') { settled = true; out('deny', 'The user denied this in Floq.'); return; }
+    // Only bypass mode blocks what nobody answers. In every other mode Claude keeps asking, so its own prompt stays.
+    if (st.status === 'pending' && process.env.FLOQ_PERMISSION_MODE && process.env.FLOQ_PERMISSION_MODE !== 'bypass') return;
     if (st.status === 'pending') { out('deny', 'No answer from the user in Floq before the permission prompt timed out. Nothing was approved; ask the user or choose another way.'); return; }
     // cancelled / expired / unknown: leave the native prompt alone.
     settled = true;

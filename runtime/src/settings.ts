@@ -1,3 +1,4 @@
+import type { PermissionMode } from "./permissionModes.js";
 import type pg from "pg";
 import type { Config } from "./config.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
@@ -109,6 +110,8 @@ export interface SettingsPatch {
 
 /** Decrypted values used to launch one user's agent session. */
 export interface RuntimeProfile {
+  /** What this one start may do without asking; the manager fills it from the session (permissionModes.ts). */
+  permissionMode?: PermissionMode;
   claudeAutoApprove: boolean;
   codexAutoApprove: boolean;
   opencodeAutoApprove: boolean;

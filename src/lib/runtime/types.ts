@@ -28,6 +28,9 @@ export interface AcpAgentInfo {
   supportsResume: boolean;
 }
 
+/** What an agent may do without asking; which ones it has depends on its CLI (src/lib/permission-modes.ts). */
+export type PermissionModeId = "ask" | "edits" | "plan" | "auto" | "bypass";
+
 export interface SwitchAgentProviderInput {
   provider: AgentProviderId;
   model?: string | null;
@@ -164,6 +167,8 @@ export interface SessionSummary {
   role?: string | null;
   /** The bot this conversation belongs to; null or absent for a plain agent. */
   botId?: string | null;
+  /** What this chat may do without asking; null = the setting for its kind of agent, absent on older runtimes. */
+  permissionMode?: string | null;
   /** Session that recruited this one via the floq CLI, or null. */
   /** True once the agent was removed: its conversation is kept and listed under Conversations, not on the canvas. */
   archived?: boolean;
@@ -1183,6 +1188,9 @@ export interface ChannelMessage {
   seq: number;
   authorKind: ChannelAuthorKind;
   authorId: string | null;
+  /** The agent that said it, also when it is gone since. */
+  authorName?: string;
+  authorBotId?: string | null;
   body: string;
   mentions: string[];
   createdAt: string;
