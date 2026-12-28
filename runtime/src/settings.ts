@@ -39,6 +39,8 @@ export interface PublicSettings {
   opencodeAutoApprove: boolean;
   antigravityAutoApprove: boolean;
   acpAutoApprove: boolean;
+  /** Agents that run without asking by the switches above also skip Floq's own approvals (modeApprovals.ts). Off by default. */
+  skipFloqApprovals: boolean;
   acpAgents: Array<{ id: string; label: string; command: string; args: string[] }>;
   gitName: string | null;
   gitEmail: string | null;
@@ -82,6 +84,7 @@ export interface SettingsPatch {
   codexAutoApprove?: boolean;
   opencodeAutoApprove?: boolean;
   antigravityAutoApprove?: boolean;
+  skipFloqApprovals?: boolean;
   acpAutoApprove?: boolean;
   acpAgents?: Array<{ id: string; label: string; command: string; args?: string[] }>;
   gitName?: string | null;
@@ -155,6 +158,7 @@ export class SettingsStore {
       codexAutoApprove: row?.codex_auto_approve ?? true,
       opencodeAutoApprove: row?.opencode_auto_approve ?? true,
       antigravityAutoApprove: row?.antigravity_auto_approve ?? true,
+      skipFloqApprovals: row?.skip_floq_approvals ?? false,
       acpAutoApprove: row?.acp_auto_approve ?? false,
       acpAgents: Array.isArray(row?.acp_agents) ? row.acp_agents : [],
       gitName: row?.git_name ?? null,
@@ -213,6 +217,10 @@ export class SettingsStore {
     if (patch.acpAutoApprove !== undefined) {
       if (typeof patch.acpAutoApprove !== "boolean") throw badRequest("acpAutoApprove must be boolean");
       push("acp_auto_approve", patch.acpAutoApprove);
+    }
+    if (patch.skipFloqApprovals !== undefined) {
+      if (typeof patch.skipFloqApprovals !== "boolean") throw badRequest("skipFloqApprovals must be boolean");
+      push("skip_floq_approvals", patch.skipFloqApprovals);
     }
     if (patch.acpAgents !== undefined) {
       if (!Array.isArray(patch.acpAgents) || patch.acpAgents.length > 32) throw badRequest("acpAgents must contain at most 32 agents");

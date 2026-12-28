@@ -496,6 +496,8 @@ export interface UserSettings {
   acpAgents?: AcpAgentConfig[];
   /** Default false: auto-approve ACP permission requests. Absent on older runtimes. */
   acpAutoApprove?: boolean;
+  /** Agents that run without asking also skip Floq's own approvals. Absent on older runtimes (off). */
+  skipFloqApprovals?: boolean;
   gitName: string | null;
   gitEmail: string | null;
   github: { login: string; connectedAt: string } | null;
@@ -550,6 +552,7 @@ export interface SettingsPatch {
   antigravityAutoApprove?: boolean;
   acpAgents?: AcpAgentConfig[];
   acpAutoApprove?: boolean;
+  skipFloqApprovals?: boolean;
   gitName?: string | null;
   gitEmail?: string | null;
   gitCoauthor?: boolean;

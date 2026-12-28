@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/sonner";
 import { Spinner } from "@/components/ui/spinner";
-import { permissionChoices, permissionOf, permissionRow, type PermissionChoice } from "@/lib/permission-modes";
+import { bypassWarning, permissionChoices, permissionOf, permissionRow, type PermissionChoice } from "@/lib/permission-modes";
 import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { SessionSummary, UserSettings } from "@/lib/runtime/types";
@@ -30,11 +30,12 @@ export function PermissionPicker({ session, name }: { session: SessionSummary; n
   }
 
   async function change(next: PermissionChoice) {
-    if (!client || busy || next.id === now!.id) return;
-    let force = session.state === "starting" || session.activity === "working";
+    if (!client || busy || (next.id === now!.id && !now!.byDefault)) return;
+    // The same prompts as now: the agent does not restart, only Floq's approvals change.
+    let force = next.id !== now!.id && (session.state === "starting" || session.activity === "working");
     const ask = (working: boolean) => askConfirm({
       title: next.id === "bypass" ? `Let ${name} work without asking?` : `Switch to ${next.label} now?`,
-      description: [next.id === "bypass" && `${name} can then run any command and change any file it can reach, and nothing asks you first.`, working && `${name} is still working: what it does now is cut off. Send a message to go on.`].filter(Boolean).join(" "),
+      description: [next.id === "bypass" && `${bypassWarning(name)} Agents of the same kind that it recruits get this too.`, working && `${name} is still working: what it does now is cut off. Send a message to go on.`].filter(Boolean).join(" "),
       actionLabel: next.id === "bypass" ? "Bypass permissions" : "Switch now", destructive: true,
     });
     if ((force || next.id === "bypass") && !(await ask(force))) return;
@@ -68,7 +69,7 @@ export function PermissionPicker({ session, name }: { session: SessionSummary; n
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-[min(20rem,calc(100vw-1rem))]">
-        <DropdownMenuRadioGroup value={now.id} onValueChange={(id) => { const next = choices.find((c) => c.id === id); if (next) void change(next); }}>
+        <DropdownMenuRadioGroup value={now.byDefault ? "" : now.id} onValueChange={(id) => { const next = choices.find((c) => c.id === id); if (next) void change(next); }}>
           {choices.map((c) => (
             <DropdownMenuRadioItem key={c.id} value={c.id} className="py-1.5">
               <span className="min-w-0"><span className="block font-medium">{c.label}</span><span className="block text-xs text-muted-foreground">{c.hint}</span></span>

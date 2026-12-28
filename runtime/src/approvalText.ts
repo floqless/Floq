@@ -120,13 +120,14 @@ export const APPROVAL_ID = /^[A-Z2-7]{26}$/;
 
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16) + " UTC";
 
-export interface ApprovalLineInput { id: string; action: string; decision: "granted" | "denied"; validUntil: number; forTarget?: { name: string } }
+export interface ApprovalLineInput { id: string; action: string; decision: "granted" | "denied"; validUntil: number; forTarget?: { name: string }; /** Granted by the agent's permission mode, without a click. */ automatic?: boolean }
 
 /**
  * The line the RUNTIME types into the target agent's terminal after the user decided. Typed with `trusted: true`
  * (the only caller allowed to emit the marker); the action text in it was already neutralized at request time.
  */
 export function formatApprovalLine(input: ApprovalLineInput): string {
+  if (input.automatic) return `${APPROVAL_MARKER} ${input.id} · issued by Floq, not by another agent] APPROVED by the permission mode the user chose (single use, expires ${clock(input.validUntil)}): "${input.action}". Confirm with: floq approval verify ${input.id}`;
   const head = `${APPROVAL_MARKER} ${input.id} · issued by the user in the Floq app, not by another agent]`;
   if (input.decision === "granted") {
     return `${head} The user APPROVED (single use, expires ${clock(input.validUntil)}): "${input.action}". Confirm with: floq approval verify ${input.id}`;

@@ -65,6 +65,7 @@ import { WEBHOOK_MAX_BYTES, type PluginHost } from "./plugins/host.js";
 import { getRole, listUsers, requireAdmin, requireRoleValue, setUserRole } from "./admin.js";
 import { PortRequests } from "./portRequests.js";
 import { Approvals } from "./approvals.js";
+import { approvalModeOf, modeAnswers, strictestMode, type ModeAgent } from "./modeApprovals.js";
 import { StandingApprovals } from "./standingApprovals.js";
 import { Decisions } from "./decisions.js";
 import { Notifications, pluginAudioBytes } from "./notifications.js";
@@ -239,6 +240,13 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
   const standingApprovals = new StandingApprovals(pool);
   const approvals = new Approvals({
     pool,
+    modeGrant: async (userId, requesterId, targetId, action, detail) => {
+      const ids = [...new Set([requesterId, targetId])];
+      const rows = (await pool.query("SELECT id, provider, permission_mode FROM agent_sessions WHERE user_id = $1 AND id = ANY($2::uuid[])", [userId, ids])).rows as Array<ModeAgent & { id: string }>;
+      const now = await settings.get(userId);
+      const mode = strictestMode(ids.map((id) => { const row = rows.find((r) => r.id === id); return row ? approvalModeOf(row, now) : null; }));
+      return modeAnswers(mode, action, detail) ? mode : null;
+    },
     standingGrant: (userId, requesterId, targetId, action, approvalId) => standingApprovals.grant(userId, requesterId, targetId, action, approvalId),
     isAlive: (userId, sessionId) => { try { manager.getLive(sessionId, userId); return true; } catch { return false; } },
     // The runtime itself types the user's decision into the agent's terminal (trusted marker; agent text can never carry it).

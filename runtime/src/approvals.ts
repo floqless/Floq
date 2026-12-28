@@ -120,6 +120,8 @@ export interface ApprovalsOptions {
   /** Types text into a session's terminal as the runtime (trusted). Called after the user decided. Errors are logged, never thrown. */
   deliver?: (userId: string, sessionId: string, text: string) => Promise<boolean>;
   livenessMs?: number;
+  /** The permission mode that answers this by itself, or null when the user must (modeApprovals.ts). */
+  modeGrant?: (userId: string, requesterId: string, targetId: string, action: string, detail: string) => Promise<"bypass" | "auto" | null>;
   standingGrant?: (userId: string, requesterId: string, targetId: string, action: string, approvalId: string) => Promise<{ id: string; expiresAt: string; uses: number; maxUses: number | null } | null>;
 }
 
@@ -134,6 +136,10 @@ export interface RequestInput {
   /** Native provider prompt answered through a hook: the answer goes back through the hook, never typed into the terminal. */
   silent?: boolean;
 }
+
+const MODE_VIA = "mode:";
+/** Answered by the agent's permission mode, not by a click. */
+const byMode = (a: Pick<ApprovalRecord, "resolvedVia">): boolean => a.resolvedVia?.startsWith(MODE_VIA) === true;
 
 interface Timers { expiry?: NodeJS.Timeout; liveness?: NodeJS.Timeout }
 
@@ -213,8 +219,8 @@ export class Approvals {
       const r = await this.options.pool!.query("SELECT id,user_id,action,action_hash,detail,status,meta,(extract(epoch from created_at)*1000)::float8 AS created_ms,(extract(epoch from expires_at)*1000)::float8 AS expires_ms,(extract(epoch from valid_until)*1000)::float8 AS valid_ms,(extract(epoch from decided_at)*1000)::float8 AS decided_ms FROM agent_approvals WHERE id=$1", [id]);
       const row = r.rows[0];
       if (!row) return undefined;
-      const meta = row.meta as { requester: ApprovalAgent; target: ApprovalAgent; irreversible: boolean; ttlMs: number };
-      const a: ApprovalRecord = { id: row.id, userId: row.user_id, requester: meta.requester, target: meta.target, action: row.action, actionHash: row.action_hash, detail: row.detail, irreversible: meta.irreversible, status: row.status, createdAt: Number(row.created_ms), expiresAt: Number(row.expires_ms), validUntil: row.valid_ms == null ? null : Number(row.valid_ms), decidedAt: row.decided_ms == null ? null : Number(row.decided_ms), ttlMs: meta.ttlMs };
+      const meta = row.meta as { requester: ApprovalAgent; target: ApprovalAgent; irreversible: boolean; ttlMs: number; resolvedVia?: string };
+      const a: ApprovalRecord = { id: row.id, userId: row.user_id, requester: meta.requester, target: meta.target, action: row.action, actionHash: row.action_hash, detail: row.detail, irreversible: meta.irreversible, status: row.status, createdAt: Number(row.created_ms), expiresAt: Number(row.expires_ms), validUntil: row.valid_ms == null ? null : Number(row.valid_ms), decidedAt: row.decided_ms == null ? null : Number(row.decided_ms), ttlMs: meta.ttlMs, ...(meta.resolvedVia ? { resolvedVia: meta.resolvedVia } : {}) };
       this.records.set(id, a);
       return a;
     } catch { return undefined; /* treated as unknown */ }
@@ -255,7 +261,7 @@ export class Approvals {
   }
 
   /** Agent side: validate and open a request. An identical pending request from the same requester is returned, not duplicated. */
-  async request(userId: string, input: RequestInput): Promise<{ approval: ApprovalView; id: string; deduped: boolean; status?: "granted"; standing?: { id: string; expiresAt: string; uses: number; maxUses: number | null } }> {
+  async request(userId: string, input: RequestInput): Promise<{ approval: ApprovalView; id: string; deduped: boolean; status?: "granted"; mode?: "bypass" | "auto"; standing?: { id: string; expiresAt: string; uses: number; maxUses: number | null } }> {
     if (typeof input.action !== "string" || !input.action.trim()) throw badRequest("action required: say exactly what you want to do, e.g. --action \"git push origin main\"", "invalid_action");
     if (input.detail !== undefined && typeof input.detail !== "string") throw badRequest("detail must be text", "invalid_detail");
     const ids = [input.requester.id, input.target.id];
@@ -265,6 +271,18 @@ export class Approvals {
     if (!action) throw badRequest("action is empty after cleaning", "invalid_action");
     const hash = actionHash(action);
     const t = this.now();
+
+    // Claude Code's own safety prompt (silent) is not one of Floq's approvals: it still reaches the user in every mode.
+    const mode = input.silent === true || input.requester.kind === "plugin" ? null : await this.modeFor(userId, input.requester.id, input.target.id, action, detail);
+    if (mode) {
+      const id = newApprovalId();
+      const validUntil = t + APPROVAL_DEFAULT_TTL_MS;
+      const a: ApprovalRecord = { id, userId, requester: input.requester, target: input.target, action, actionHash: hash, detail, irreversible: isIrreversibleAction(action + " " + detail), status: "granted", createdAt: t, expiresAt: t + NEVER_MS, validUntil, decidedAt: t, ttlMs: APPROVAL_DEFAULT_TTL_MS, resolvedVia: MODE_VIA + mode };
+      this.records.set(id, a); this.persist(a);
+      log.info("agent.approval_mode_used", { ...this.ids(a), mode });
+      if (input.target.id !== input.requester.id && this.options.deliver) void this.options.deliver(userId, input.target.id, formatApprovalLine({ id, action, decision: "granted", validUntil, automatic: true })).catch(() => undefined);
+      return { id, approval: this.view(a, t), deduped: false, status: "granted", mode };
+    }
 
     // Standing grants are checked before pending-request limits and rate limits. The callback atomically consumes one use.
     if (this.options.standingGrant) {
@@ -325,6 +343,12 @@ export class Approvals {
     const view = this.view(a, t);
     this.emit(userId, { type: "approval-request", approval: view });
     return { approval: view, id, deduped: false };
+  }
+
+  /** Fails to "ask the user". */
+  private async modeFor(userId: string, requesterId: string, targetId: string, action: string, detail: string): Promise<"bypass" | "auto" | null> {
+    try { return await this.options.modeGrant?.(userId, requesterId, targetId, action, detail) ?? null; }
+    catch (error) { log.warn("approval.mode_failed", { error: String(error).slice(0, 120) }); return null; }
   }
 
   /**
@@ -390,7 +414,7 @@ export class Approvals {
       this.polled.set(a.id, this.now());
     }
     const message = a.status === "pending" ? "pending: the user has not answered yet"
-      : a.status === "granted" ? `granted by the user for agent ${a.target.name} (${a.target.id}): "${a.action}". Single use; the target confirms with: floq approval verify ${a.id} --consume`
+      : a.status === "granted" ? `${byMode(a) ? "granted automatically by the permission mode the user chose," : "granted by the user"} for agent ${a.target.name} (${a.target.id}): "${a.action}". Single use; the target confirms with: floq approval verify ${a.id} --consume`
       : a.status === "denied" ? "denied by the user. Do not do it."
       : a.status === "consumed" ? "granted and already used"
       : a.status === "cancelled" ? "cancelled: withdrawn by the agent (or it stopped waiting). Nothing was approved." : "expired: the user did not answer in time (or the grant lapsed). Nothing was approved.";
@@ -407,6 +431,9 @@ export class Approvals {
     if (typeof id !== "string" || !APPROVAL_ID.test(id)) return unknown();
     const a = await this.load(id);
     if (!a || a.userId !== userId || (a.target.id !== sessionId && a.requester.id !== sessionId)) return unknown();
+    // The user turned the mode down after it answered: what was not used yet is not approved any more.
+    if (a.status === "granted" && byMode(a) && !(await this.modeFor(userId, a.requester.id, a.target.id, a.action, a.detail)) && a.status === "granted") this.settle(a, "expired");
+    const who = byMode(a) ? "the permission mode the user chose allows" : "the user approved";
     const base = { id: a.id, action: a.action, targetSessionId: a.target.id, targetName: a.target.name };
     const map: Record<ApprovalStatus, VerifyStatus> = { pending: "PENDING", granted: "GRANTED", denied: "DENIED", expired: "EXPIRED", cancelled: "CANCELLED", consumed: "CONSUMED" };
     const status = map[a.status];
@@ -417,13 +444,13 @@ export class Approvals {
     if (a.target.id !== sessionId) return { status: "GRANTED", valid: false, ...base, validUntil: a.validUntil ? new Date(a.validUntil).toISOString() : undefined, message: `GRANTED for a different session (${a.target.name}, ${a.target.id}). It does not authorize you.` };
     if (options.action !== undefined) {
       const wanted = typeof options.action === "string" ? cleanActionText(options.action, ACTION_MAX) : "";
-      if (actionHash(wanted) !== a.actionHash) return { status: "ACTION_MISMATCH", valid: false, ...base, message: `ACTION_MISMATCH: the user approved only: "${a.action}". Not what you are about to do. Request a new approval.` };
+      if (actionHash(wanted) !== a.actionHash) return { status: "ACTION_MISMATCH", valid: false, ...base, message: `ACTION_MISMATCH: approved was only: "${a.action}". Not what you are about to do. Request a new approval.` };
     }
     if (options.consume) {
       this.settle(a, "consumed");
-      return { status: "GRANTED", valid: true, ...base, consumed: true, validUntil: a.validUntil ? new Date(a.validUntil).toISOString() : undefined, message: `GRANTED (now used up): the user approved exactly: "${a.action}" for this session. Do only that, once.` };
+      return { status: "GRANTED", valid: true, ...base, consumed: true, validUntil: a.validUntil ? new Date(a.validUntil).toISOString() : undefined, message: `GRANTED (now used up): ${who} exactly: "${a.action}" for this session. Do only that, once.` };
     }
-    return { status: "GRANTED", valid: true, ...base, consumed: false, validUntil: a.validUntil ? new Date(a.validUntil).toISOString() : undefined, message: `GRANTED: the user approved exactly: "${a.action}" for this session (single use). Run \`floq approval verify ${a.id} --consume\` right before acting.` };
+    return { status: "GRANTED", valid: true, ...base, consumed: false, validUntil: a.validUntil ? new Date(a.validUntil).toISOString() : undefined, message: `GRANTED: ${who} exactly: "${a.action}" for this session (single use). Run \`floq approval verify ${a.id} --consume\` right before acting.` };
   }
 
   /**

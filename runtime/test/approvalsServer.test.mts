@@ -17,12 +17,12 @@ async function freePort() {
   return new Promise((resolve) => { const s = createNetServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 }
 
-async function harness(t) {
+async function harness(t, sessions = SESSIONS, userSettings = {}) {
   const typed = [];
-  const pool = { query: async (sql, params) => (/FROM agent_sessions/.test(sql) ? { rows: SESSIONS.filter((r) => r.user_id === params[0]) } : { rows: [] }), connect: async () => { throw new Error("unused"); } };
+  const pool = { query: async (sql, params) => (/FROM agent_sessions/.test(sql) ? { rows: sessions.filter((r) => r.user_id === params[0]) } : { rows: [] }), connect: async () => { throw new Error("unused"); } };
   const vault = new Vault(pool, { encryptionKey: key });
   const live = (id) => ({ isAlive: true, provider: "claude", id, write: (d) => { typed.push([id, d]); }, replaySince: () => ({ chunks: [] }) });
-  const manager = { activeCount: 0, getLive: (id, user) => { if (!SESSIONS.some((s) => s.id === id && s.user_id === user)) throw new Error("gone"); return live(id); }, findLive: (id) => live(id) };
+  const manager = { activeCount: 0, getLive: (id, user) => { if (!sessions.some((s) => s.id === id && s.user_id === user)) throw new Error("gone"); return live(id); }, findLive: (id) => live(id) };
   // In-memory agent_outbox: approval decisions now go through the orchestrator's durable outbox.
   const rows = new Map();
   const outbox = {
@@ -36,7 +36,7 @@ async function harness(t) {
   const auth = { handler() {}, api: { getSession: async ({ headers }) => (headers.get("authorization") === "Bearer " + USER_TOKEN ? { user: { id: "owner" } } : null) } };
   const port = await freePort();
   const config = { port, host: "127.0.0.1", allowedOrigins: [], maxBodyBytes: 1_000_000, version: "test", logLevel: "error", databaseUrl: "postgres://x/y" };
-  const server = createRuntimeServer({ config, manager, auth, settings: { async profile() { return {}; } }, github: {}, vault, orchestrator, pool, credentials: {}, claudeOauth: {}, usage: {}, skills: {}, gitReview: {} });
+  const server = createRuntimeServer({ config, manager, auth, settings: { async profile() { return {}; }, async get() { return userSettings; } }, github: {}, vault, orchestrator, pool, credentials: {}, claudeOauth: {}, usage: {}, skills: {}, gitReview: {} });
   await server.listen();
   t.after(async () => { await server.close(); });
   const tokens = { "s-a": vault.issueToken("owner", "s-a"), "s-b": vault.issueToken("owner", "s-b"), "s-x": vault.issueToken("other", "s-x") };
@@ -104,4 +104,18 @@ test("agent-facing responses neutralize forged markers (notes, replies, inbox)",
   // `agents/list` echoes titles; any string in an internal response goes through the same filter.
   const status = await agent("s-a", "approvals/status", { id: FORGED });
   assert.ok(!/\[FLOQ APPROVAL/.test(JSON.stringify(status.json)));
+});
+
+test("a chat in bypass gets its approvals at once; the default and a stricter agent still ask", async (t) => {
+  const withMode = (a, b) => SESSIONS.map((s) => ({ ...s, permission_mode: s.id === "s-a" ? a : s.id === "s-b" ? b : null }));
+  const on = await harness(t, withMode("bypass", "ask"), { claudeAutoApprove: true });
+  const own = await on.agent("s-a", "approvals/request", { action: "git push origin main" });
+  assert.equal(own.json.status, "granted");
+  assert.equal((await on.agent("s-a", "approvals/verify", { id: own.json.id, consume: true, action: "git push origin main" })).json.valid, true);
+  assert.equal((await on.agent("s-a", "approvals/request", { target: "s-b", action: "git push origin main" })).json.status, undefined);
+  const byDefault = await harness(t, withMode(null, null), { claudeAutoApprove: true });
+  assert.equal((await byDefault.agent("s-a", "approvals/request", { action: "git push origin main" })).json.status, undefined);
+  const auto = await harness(t, withMode("auto", null), { claudeAutoApprove: true });
+  assert.equal((await auto.agent("s-a", "approvals/request", { action: "deploy to staging" })).json.status, "granted");
+  assert.equal((await auto.agent("s-a", "approvals/request", { action: "deploy to production" })).json.status, undefined);
 });
