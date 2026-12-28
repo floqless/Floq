@@ -29,6 +29,15 @@ use super::secrets::{RuntimeSecrets, load_existing_windows, set_memory_url_windo
 
 // Set by build-windows.yml from the archive it built; empty when that build has no Native engine.
 const SHA256: Option<&str> = option_env!("FLOQ_NATIVE_SHA256");
+// The hash also becomes a file name. A wrong one must stop the build: 1.0.120 and 1.0.121 went out with "\\" before it, so
+// their downloads went to C:\ ("Access is denied") and could never match.
+const _: () = assert!(
+    match SHA256 {
+        Some(hash) => hash.is_empty() || is_sha256(hash),
+        None => true,
+    },
+    "FLOQ_NATIVE_SHA256 is not a SHA-256 in lowercase"
+);
 const RELEASES: &str = "https://github.com/floqless/Floq/releases/download";
 /// The release the archive belongs to. A build for tests can name an earlier one.
 const RELEASE: Option<&str> = option_env!("FLOQ_NATIVE_RELEASE");
@@ -69,9 +78,21 @@ fn data(root: &Path) -> PathBuf {
     root.join("data")
 }
 
+const fn is_sha256(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !matches!(bytes[i], b'0'..=b'9' | b'a'..=b'f') {
+            return false;
+        }
+        i += 1;
+    }
+    bytes.len() == 64
+}
+
 /// The archive's hash, when this build knows one.
 fn archive_hash() -> Option<&'static str> {
-    SHA256.filter(|hash| hash.len() == 64)
+    SHA256.filter(|hash| is_sha256(hash))
 }
 
 fn engine_name(hash: &str) -> String {
@@ -525,6 +546,15 @@ pub fn vault_proof() -> Result<(String, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_whole_hash_is_a_hash() {
+        let hash = "0123456789abcdef".repeat(4);
+        assert!(is_sha256(&hash));
+        assert!(!is_sha256(&format!("\\{}", &hash[..63])), "sha256sum's mark");
+        assert!(!is_sha256(&hash[..63]));
+        assert!(!is_sha256(""));
+    }
 
     #[test]
     fn only_a_finished_engine_counts_as_installed() {

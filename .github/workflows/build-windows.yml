@@ -272,7 +272,8 @@ jobs:
           file="$RUNNER_TEMP/native-engine/floq-native-windows.tar.gz"
           /c/Windows/System32/tar.exe -czf "$(cygpath -w "$file")" *
           [ "$(stat -c %s "$file")" -lt 1900000000 ] || { echo "The archive is over 1.9 GB" >&2; exit 1; }
-          echo "sha256=$(sha256sum "$file" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          # From standard input: given a path with a backslash, sha256sum puts another one before the hash.
+          echo "sha256=$(sha256sum < "$file" | cut -c1-64)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-engine
@@ -548,6 +549,25 @@ jobs:
         with:
           name: native-engine
           path: dist-installers
+
+      # The app refuses every download that does not have the hash it was built with.
+      - name: Check that the app expects these engines
+        shell: bash
+        env:
+          NATIVE: ${{ needs.native-engine.outputs.sha256 }}
+          BASE: ${{ needs.runtime-image.outputs.base-sha256 }}
+          DATA: ${{ needs.runtime-image.outputs.data-sha256 }}
+        run: |
+          set -euo pipefail
+          check() {
+            local file; file="$(find dist-installers -type f -name "$1")"
+            [ -n "$file" ] || { echo "$1 is not in this release"; return 0; }
+            [ "$(sha256sum < "$file" | cut -d' ' -f1)" = "$2" ] || { echo "$1 is not the file the app expects ($2)" >&2; exit 1; }
+            echo "$1 ok"
+          }
+          check floq-native-windows.tar.gz "$NATIVE"
+          check floq-base.tar.gz "$BASE"
+          check floq-data.tar.gz "$DATA"
 
       - name: Create pre-release if missing (race tolerant) and upload
         if: startsWith(github.ref, 'refs/tags/v')
