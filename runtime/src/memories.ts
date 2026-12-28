@@ -265,6 +265,8 @@ export class MemoryService {
   /** Dimensions of the live index; vector search runs only once every memory carries a vector of the current model. */
   private indexDims = EMBED_DIMS;
   private indexName = INDEX_PREFIX + "v2:d" + EMBED_DIMS;
+  /** What searches ask for: the alias, or the index itself where the database has no aliases (Dragonfly before 2.0). */
+  private searchIndex = INDEX_ALIAS;
   private vectorsComplete = true;
   /** Some memory was stored without its vector (the model could not load): the next pass embeds it. Unknown until the first look. */
   private vectorsMissing = true;
@@ -430,10 +432,16 @@ export class MemoryService {
       // An index of this name with the wrong schema (no case-sensitive id TAGs) is rebuilt; the hashes stay.
       if (!/CASESENSITIVE/i.test(JSON.stringify(await this.cmd("FT.INFO", name)))) { await this.cmd("FT.DROPINDEX", name); await create(); }
     }
+    let searchIndex = INDEX_ALIAS;
     try { await this.cmd("FT.ALIASUPDATE", INDEX_ALIAS, name); }
-    catch { try { await this.cmd("FT.ALIASDEL", INDEX_ALIAS); } catch { /* none yet */ } await this.cmd("FT.ALIASADD", INDEX_ALIAS, name); }
+    catch {
+      try { await this.cmd("FT.ALIASDEL", INDEX_ALIAS); } catch { /* none yet */ }
+      try { await this.cmd("FT.ALIASADD", INDEX_ALIAS, name); }
+      catch (error) { ignore(error, /unknown command/i); searchIndex = name; }
+    }
     for (const old of others) { try { await this.cmd("FT.DROPINDEX", old); } catch { /* not there */ } }
     this.indexName = name;
+    this.searchIndex = searchIndex;
     this.indexDims = dims;
   }
 
@@ -547,7 +555,7 @@ export class MemoryService {
       const type = o.type === undefined ? undefined : parseType(o.type);
       const limit = Math.min(Math.max(Math.trunc(Number(o.limit)) || 50, 1), 500);
       const filter = buildFilter({ userId: ctx.userId, projectId: ctx.projectId, type, pinned: o.pinned === undefined ? undefined : o.pinned === true, includeInvalid: o.includeInvalid, anyProject: ctx.anyProject });
-      const reply = await this.cmd("FT.SEARCH", INDEX_ALIAS, filter, "NOCONTENT", "SORTBY", "updated_at", "DESC", "LIMIT", 0, limit, "DIALECT", 2);
+      const reply = await this.cmd("FT.SEARCH", this.searchIndex, filter, "NOCONTENT", "SORTBY", "updated_at", "DESC", "LIMIT", 0, limit, "DIALECT", 2);
       return this.owned(ctx, o.includeInvalid, await this.loadMany(parseSearchReply(reply, false).map((r) => r.id))).map((m) => publicMemory(m));
     });
   }
@@ -586,12 +594,12 @@ export class MemoryService {
       const filter = buildFilter({ userId: ctx.userId, projectId: ctx.projectId, type, includeInvalid: o.includeInvalid, anyProject: ctx.anyProject });
       const textQuery = buildTextQuery(filter, query);
       if (!textQuery) return { mode: "fulltext" as const, results: await this.list(ctx, { type, limit: k, includeInvalid: o.includeInvalid }) };
-      const text = await this.cmd("FT.SEARCH", INDEX_ALIAS, textQuery, "NOCONTENT", "WITHSCORES", "LIMIT", 0, SEARCH_POOL, "DIALECT", 2);
+      const text = await this.cmd("FT.SEARCH", this.searchIndex, textQuery, "NOCONTENT", "WITHSCORES", "LIMIT", 0, SEARCH_POOL, "DIALECT", 2);
       const textIds = parseSearchReply(text, true).map((r) => r.id);
       let vectorIds: string[] = [];
       const vec = await this.embedder.embed([query], "query");
       if (this.vectorsComplete && vec?.[0]?.length === this.indexDims) {
-        const reply = await this.cmd("FT.SEARCH", INDEX_ALIAS, `${filter}=>[KNN ${SEARCH_POOL} @embedding $v AS dist]`, "PARAMS", 2, "v", toFloat32Blob(vec[0]),
+        const reply = await this.cmd("FT.SEARCH", this.searchIndex, `${filter}=>[KNN ${SEARCH_POOL} @embedding $v AS dist]`, "PARAMS", 2, "v", toFloat32Blob(vec[0]),
           "SORTBY", "dist", "RETURN", 1, "dist", "LIMIT", 0, SEARCH_POOL, "DIALECT", 2);
         vectorIds = parseSearchReply(reply, false).map((r) => r.id);
       }
@@ -654,12 +662,12 @@ export class MemoryService {
 
   private async findByHash(userId: string, pid: string, hash: string): Promise<string | null> {
     const q = `(@user_id:{${escapeTag(userId)}} @valid:{1} @project_id:{${escapeTag(pid)}} @content_hash:{${escapeTag(hash)}})`;
-    return parseSearchReply(await this.cmd("FT.SEARCH", INDEX_ALIAS, q, "NOCONTENT", "LIMIT", 0, 1, "DIALECT", 2), false)[0]?.id ?? null;
+    return parseSearchReply(await this.cmd("FT.SEARCH", this.searchIndex, q, "NOCONTENT", "LIMIT", 0, 1, "DIALECT", 2), false)[0]?.id ?? null;
   }
 
   private async countIn(userId: string, pid: string, includeInvalid: boolean): Promise<number> {
     const q = `(@user_id:{${escapeTag(userId)}} ${includeInvalid ? "@valid:{0|1}" : "@valid:{1}"} @project_id:{${escapeTag(pid)}})`;
-    return Number(((await this.cmd("FT.SEARCH", INDEX_ALIAS, q, "NOCONTENT", "LIMIT", 0, 0, "DIALECT", 2)) as unknown[])[0]) || 0;
+    return Number(((await this.cmd("FT.SEARCH", this.searchIndex, q, "NOCONTENT", "LIMIT", 0, 0, "DIALECT", 2)) as unknown[])[0]) || 0;
   }
 
   // Atomic dedupe gate: memhash:{user}:{pid}:{hash} -> id. SET NX makes two concurrent identical adds agree on one winner.
@@ -708,7 +716,7 @@ export class MemoryService {
         const blob = vec?.length === this.indexDims ? toFloat32Blob(vec) : null;
         if (blob) {
           const filter = `(@user_id:{${escapeTag(ctx.userId)}} @valid:{1} @project_id:{${escapeTag(pid)}})`;
-          const near = parseSearchReply(await this.cmd("FT.SEARCH", INDEX_ALIAS, `${filter}=>[KNN 1 @embedding $v AS dist]`, "PARAMS", 2, "v", blob, "SORTBY", "dist", "RETURN", 1, "dist", "LIMIT", 0, 1, "DIALECT", 2), false)[0];
+          const near = parseSearchReply(await this.cmd("FT.SEARCH", this.searchIndex, `${filter}=>[KNN 1 @embedding $v AS dist]`, "PARAMS", 2, "v", blob, "SORTBY", "dist", "RETURN", 1, "dist", "LIMIT", 0, 1, "DIALECT", 2), false)[0];
           if (near && Number(near.field) <= this.embedder.mergeDistance) {
             const before = await this.load(near.id);
             // Never rewrite a pinned memory, or the user's own memory on an agent's behalf: add a separate one instead.
@@ -803,7 +811,7 @@ export class MemoryService {
     if (!this.available()) return 0;
     let purged = 0;
     for (let page = 0; page < 20; page++) {
-      const reply = await this.cmd("FT.SEARCH", INDEX_ALIAS, `(@valid:{0} @updated_at:[-inf ${now - INVALID_TTL_MS}])`, "NOCONTENT", "LIMIT", 0, 200, "DIALECT", 2);
+      const reply = await this.cmd("FT.SEARCH", this.searchIndex, `(@valid:{0} @updated_at:[-inf ${now - INVALID_TTL_MS}])`, "NOCONTENT", "LIMIT", 0, 200, "DIALECT", 2);
       const ids = parseSearchReply(reply, false).map((r) => r.id);
       if (!ids.length) break;
       for (const id of ids) {
