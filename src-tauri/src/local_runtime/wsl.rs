@@ -15,7 +15,7 @@ use super::docker::{LocalRuntimeStatus, WslOption};
 use super::download;
 use super::host::{HostError, RuntimeHost, RuntimeState, SystemWslExecutor, WslHost};
 use super::owner::LocalRuntimeSession;
-use super::secrets::{RuntimeSecrets, load_or_create_windows};
+use super::secrets::{RuntimeSecrets, load_or_create_windows, set_memory_url_windows};
 
 // Set by build-windows.yml from the archives it built; empty when that build has no runtime image.
 const BASE_ID: Option<&str> = option_env!("FLOQ_WSL_BASE_ID");
@@ -183,15 +183,19 @@ fn prepare(say: Say, host: &Host) -> Result<(), String> {
             },
         )
     };
+    // Where they are saved: in Floq's folder, or in the temporary one when that cannot be written.
+    let (mut data_archive, mut base_archive) = (data_archive, base_archive);
     if data {
-        get("floq-data.tar.gz", &data_archive, "Preparing")?;
+        data_archive = get("floq-data.tar.gz", &data_archive, "Preparing")?;
     }
     if base {
-        get("floq-base.tar.gz", &base_archive, "Downloading")?;
+        base_archive = get("floq-base.tar.gz", &base_archive, "Downloading")?;
         say("Setting up Floq's WSL system. This takes a few minutes");
     }
     let imported = host.install(&data_archive, &base_archive);
     if imported.is_ok() || matches!(imported, Err(HostError::HashMismatch)) {
+        download::discard(&data_archive);
+        download::discard(&base_archive);
         let _ = fs::remove_dir_all(&folder);
     }
     imported.map_err(text)
@@ -204,10 +208,26 @@ fn run(say: Say, host: &Host) -> Result<(), String> {
     Ok(())
 }
 
-pub fn install(say: Say) -> Result<(), String> {
+/// `memory_url`: the user's database for agent memory, already checked from Windows; empty for none.
+pub fn install(say: Say, memory_url: &str) -> Result<(), String> {
     let _one = changes();
+    set_memory_url(memory_url)?;
     let host = host(true)?;
-    prepare(say, &host)
+    prepare(say, &host)?;
+    if memory_url.is_empty() {
+        return Ok(());
+    }
+    say("Checking the memory database from WSL");
+    if host.memory_url_inside(memory_url).map_err(text)?.is_none() {
+        return Err("WSL cannot reach the memory database, although Windows can. If it runs on this computer, let it listen on all addresses (0.0.0.0) and allow its port for WSL in Windows Firewall, or continue without memory".into());
+    }
+    Ok(())
+}
+
+fn set_memory_url(memory_url: &str) -> Result<(), String> {
+    let root = root()?;
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    set_memory_url_windows(&root.join("secrets.bin"), memory_url)
 }
 
 pub fn start(say: Say) -> Result<(), String> {
@@ -305,7 +325,7 @@ mod tests {
         let offered = option();
         say(&format!("option: {} {:?}", offered.state, offered.version));
         assert_eq!(offered.state, "ready");
-        install(&say).unwrap();
+        install(&say, "").unwrap();
         say("installed");
         if let Err(error) = start(&say) {
             say(&format!("START FAILED: {error}"));

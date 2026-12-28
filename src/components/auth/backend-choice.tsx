@@ -32,7 +32,7 @@ export default function BackendChoice({
       recommended: problem === null && suggested === "wsl",
       status: problem ?? "Ready. Nothing else to install.",
       ok: problem === null,
-      detail: "Agents run in a sandbox, apart from your files. Downloads about 1.4 GB. They do not keep memories between sessions here yet.",
+      detail: "Agents run in a sandbox, apart from your files. Downloads about 1.4 GB. Memories between sessions need your own Redis or Dragonfly.",
       action: options.wsl.state === "wslNotInstalled" && (
         <Button type="button" size="sm" variant="secondary" onClick={() => void openExternal(WSL_INSTALL_URL)}>Install WSL</Button>
       ),
@@ -43,7 +43,7 @@ export default function BackendChoice({
       recommended: nativeIssue === null && suggested === "native",
       status: nativeIssue ?? "Ready. Runs directly on Windows, without WSL or Docker.",
       ok: nativeIssue === null,
-      detail: "No sandbox: agents run as you and can reach your files. Downloads about 700 MB. No agent browser, and no memories between sessions yet.",
+      detail: "No sandbox: agents run as you and can reach your files. Downloads about 700 MB. No agent browser. Memories between sessions need your own Redis or Dragonfly.",
       action: options.native.state === "gitMissing" && (
         <Button type="button" size="sm" variant="secondary" onClick={() => void openExternal(GIT_INSTALL_URL)}>Install Git</Button>
       ),

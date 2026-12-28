@@ -67,6 +67,23 @@ test("secrets: stdin goes to root-only files in memory and is never echoed", { s
   for (const file of ["env", "local-secret"]) assert.equal(statSync(join(dir, file)).mode & 0o777, 0o600, file);
 });
 
+test("secrets: the user's memory database is passed on, and nothing that could mean more", { skip: !linux }, (t) => {
+  const keys = "BETTER_AUTH_SECRET=a\nFLOQ_ENCRYPTION_KEY=b\nFLOQ_REDIS_URL=";
+  for (const url of ["redis://localhost:6379", "rediss://user:p%40s$s!*(1)@db.example.com:6380/0", "redis://:pw@[::1]:6379"]) {
+    const { root, dir, result } = load(keys + url);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(readFileSync(join(dir, "env"), "utf8").endsWith(`\nFLOQ_REDIS_URL=${url}\n`), url);
+  }
+  for (const url of ["", "http://zzz", "redis://", "redis://zzz zzz", 'redis://"zzz', "redis://'zzz", "redis://zzz\\n"]) {
+    const { root, dir, result } = load(keys + url);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    assert.notEqual(result.status, 0, url);
+    assert.ok(!result.stderr.includes("zzz"), result.stderr);
+    assert.equal(existsSync(join(dir, "env")), false);
+  }
+});
+
 test("secrets: rejects bad input without writing or echoing it", { skip: !linux }, (t) => {
   for (const input of ["BETTER_AUTH_SECRET=zzz", "BETTER_AUTH_SECRET=zzz\nFLOQ_ENCRYPTION_KEY=$(id)", "BETTER_AUTH_SECRET=zzz\nFLOQ_ENCRYPTION_KEY=k\nNODE_OPTIONS=zzz", "zzz"]) {
     const { root, dir, result } = load(input);

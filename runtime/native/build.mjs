@@ -79,7 +79,7 @@ for (const name of ["initdb.exe", "pg_ctl.exe", "postgres.exe"]) must(join(out, 
 console.log("== Runtime");
 for (const name of ["package.json", "package-lock.json", "prisma.config.ts", "prisma"]) cpSync(join(runtime, name), join(out, "app", name), { recursive: true });
 cpSync(must(join(runtime, "dist")), join(out, "app/dist"), { recursive: true });
-// No embeddings: this engine has no agent memory.
+// No embeddings: agent memory here is searched by words only.
 npm(["ci", "--omit=dev", "--omit=optional", "--no-audit", "--no-fund"], join(out, "app"));
 const prebuilds = join(out, "app/node_modules/node-pty/prebuilds");
 for (const name of readdirSync(prebuilds)) if (name !== "win32-x64") rmSync(join(prebuilds, name), { recursive: true });

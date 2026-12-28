@@ -16,7 +16,7 @@ pub fn option() -> NativeOption {
         free_bytes: None,
     }
 }
-pub fn install(_: Say) -> Result<(), String> {
+pub fn install(_: Say, _: &str) -> Result<(), String> {
     Err(ONLY_WINDOWS.into())
 }
 pub fn start(_: Say) -> Result<(), String> {

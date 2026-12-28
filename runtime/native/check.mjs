@@ -1,5 +1,6 @@
 // Starts a built Native engine on this computer, uses it once and stops it.
 //   node native/check.mjs <engine folder> <new folder for its data>
+// FLOQ_CHECK_REDIS, the address of a Redis or Dragonfly for tests, also checks agent memory.
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,6 +11,7 @@ const [engine, data] = process.argv.slice(2).map((path) => resolve(path));
 if (existsSync(data)) throw new Error(`${data} exists already: the check makes its own secrets and needs a new folder`);
 const hex = () => randomBytes(32).toString("hex");
 const config = { port: 8797, authSecret: hex(), encryptionKey: hex(), localSecret: hex(), gitBash: process.env.FLOQ_BASH ?? "C:\\Program Files\\Git\\bin\\bash.exe" };
+if (process.env.FLOQ_CHECK_REDIS) config.redisUrl = process.env.FLOQ_CHECK_REDIS;
 const base = `http://127.0.0.1:${config.port}`;
 const sign = (...parts) => createHmac("sha256", config.localSecret).update(parts.join("|")).digest("hex");
 const must = (ok, what) => { if (!ok) throw new Error(what); console.log(`ok   ${what}`); };
@@ -44,6 +46,15 @@ try {
   for (const id of ["claude", "codex", "opencode", "antigravity", "shell"]) must(providers.find((p) => p.id === id)?.available, `${id} runs`);
   const created = await call("POST", "/v1/projects", { name: "check" });
   const project = created.project ?? created;
+  if (config.redisUrl) {
+    let status;
+    for (let i = 0; i < 40 && !status?.redis; i++) { await sleep(500); status = await call("GET", "/v1/memory/status"); }
+    must(status.enabled && status.redis, `the memory database is connected (${status.backend}, embeddings ${status.embeddings})`);
+    await call("POST", `/v1/projects/${project.id}/memories`, { text: "The deploy script lives in tools/ship.sh", type: "fact" });
+    const { memories } = await call("GET", `/v1/projects/${project.id}/memories?q=deploy`);
+    must(memories.some((memory) => memory.text.includes("tools/ship.sh")), "a memory is saved and found again");
+    for (const memory of memories) await call("DELETE", `/v1/memories/${memory.id}`);
+  } else must(!(await call("GET", "/v1/memory/status")).enabled, "without a database agent memory is off");
   const { session } = await call("POST", "/v1/sessions", { provider: "shell", projectId: project.id });
   let output = "";
   const socket = new WebSocket(`${base.replace("http", "ws")}/v1/sessions/${session.id}/stream?token=${encodeURIComponent(headers.Authorization.slice(7))}`);

@@ -1413,9 +1413,15 @@ pub async fn local_runtime_pull(
     tauri::async_runtime::spawn_blocking(move || {
         let dir = local_dir(&app)?;
         let say = |line: &str| emit(&app, line);
+        // Docker checks it in `operation`.
+        let memory_url = if backend == Backend::Docker {
+            String::new()
+        } else {
+            memory_store::checked_url(memory.as_ref())?
+        };
         match backend {
-            Backend::Native => native::install(&say)?,
-            Backend::Wsl => wsl::install(&say)?,
+            Backend::Native => native::install(&say, &memory_url)?,
+            Backend::Wsl => wsl::install(&say, &memory_url)?,
             Backend::Docker => {}
         }
         if backend != Backend::Docker {
@@ -1423,6 +1429,16 @@ pub async fn local_runtime_pull(
         }
         save_backend(&dir, backend)?;
         operation(&app, "pull", Some((name.as_deref(), memory.as_ref())))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+/// Tries the user's Redis or Dragonfly before setup continues: it answers, the password is right and it can search.
+#[tauri::command]
+pub async fn local_memory_check(window: WebviewWindow, url: String) -> Result<(), String> {
+    main_only(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        memory_store::check(&memory_store::parse_url(&url)?)
     })
     .await
     .map_err(|e| e.to_string())?

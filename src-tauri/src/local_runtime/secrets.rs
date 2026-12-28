@@ -17,6 +17,9 @@ pub struct RuntimeSecrets {
     pub better_auth_secret: String,
     pub encryption_key: String,
     pub local_secret: String,
+    /// The user's own Redis or Dragonfly for agent memory; may hold a password. Empty: no agent memory.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub memory_url: String,
 }
 
 impl RuntimeSecrets {
@@ -25,16 +28,22 @@ impl RuntimeSecrets {
             better_auth_secret: super::docker::random_hex_32()?,
             encryption_key: super::docker::random_hex_32()?,
             local_secret: super::docker::random_hex_32()?,
+            memory_url: String::new(),
         })
     }
 
     /// The loader accepts these values through stdin only. Do not log or display the result.
-    pub fn loader_input(&self, port: u16) -> Zeroizing<Vec<u8>> {
-        Zeroizing::new(format!(
+    /// `memory_url` is the address as WSL sees it.
+    pub fn loader_input(&self, port: u16, memory_url: &str) -> Zeroizing<Vec<u8>> {
+        let mut text = format!(
             "BETTER_AUTH_SECRET={}\nFLOQ_ENCRYPTION_KEY={}\nFLOQ_LOCAL_SECRET={}\nFLOQ_PORT={}\n",
             self.better_auth_secret, self.encryption_key, self.local_secret, port
-        )
-        .into_bytes())
+        );
+        // Only when there is one: the loader of an earlier engine does not know it.
+        if !memory_url.is_empty() {
+            text.push_str(&format!("FLOQ_REDIS_URL={memory_url}\n"));
+        }
+        Zeroizing::new(text.into_bytes())
     }
 
     fn valid(&self) -> bool {
@@ -49,7 +58,8 @@ impl RuntimeSecrets {
                 && value
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"+/=_-".contains(&b))
-        })
+        }) && (self.memory_url.is_empty()
+            || super::memory_store::parse_url(&self.memory_url).is_ok())
     }
 }
 
@@ -123,6 +133,19 @@ impl<P: Protector> SecretStore<P> {
             }
             Err(error) => Err(error.to_string()),
         }
+    }
+
+    /// Replaces the memory address and keeps the keys, which open the user's data.
+    pub fn set_memory_url(&self, url: &str) -> Result<(), String> {
+        let mut secrets = self.load_or_create()?;
+        if secrets.memory_url == url {
+            return Ok(());
+        }
+        secrets.memory_url = url.to_owned();
+        let plaintext = Zeroizing::new(serde_json::to_vec(&secrets).map_err(|e| e.to_string())?);
+        let temp = self.path.with_extension("bin.tmp");
+        fs::write(&temp, self.protector.protect(&plaintext)?).map_err(|e| e.to_string())?;
+        fs::rename(&temp, &self.path).map_err(|e| e.to_string())
     }
 
     pub fn load_existing(&self) -> Result<RuntimeSecrets, String> {
@@ -221,6 +244,12 @@ pub fn load_or_create_windows(path: &Path) -> Result<RuntimeSecrets, String> {
     SecretStore::new(path.to_owned(), DpapiProtector).load_or_create()
 }
 
+/// The user's choice at setup. Empty: no agent memory.
+#[cfg(windows)]
+pub fn set_memory_url_windows(path: &Path, url: &str) -> Result<(), String> {
+    SecretStore::new(path.to_owned(), DpapiProtector).set_memory_url(url)
+}
+
 #[cfg(windows)]
 pub fn load_existing_windows(path: &Path) -> Result<RuntimeSecrets, String> {
     SecretStore::new(path.to_owned(), DpapiProtector).load_existing()
@@ -283,8 +312,11 @@ mod tests {
             better_auth_secret: "authsecret012345678901234567890123".into(),
             encryption_key: "encryptionkey0123456789012345678901".into(),
             local_secret: "localsecret012345678901234567890123".into(),
+            memory_url: String::new(),
         };
-        let loader_input = secrets.loader_input(8787);
+        let with_memory = secrets.loader_input(8787, "redis://h:6379");
+        assert!(with_memory.ends_with(b"FLOQ_PORT=8787\nFLOQ_REDIS_URL=redis://h:6379\n"));
+        let loader_input = secrets.loader_input(8787, "");
         let text = String::from_utf8(loader_input.to_vec()).unwrap();
         assert!(text.starts_with("BETTER_AUTH_SECRET="));
         assert!(text.contains("\nFLOQ_ENCRYPTION_KEY="));
@@ -309,6 +341,14 @@ mod tests {
         );
         let second = store.load_or_create().unwrap();
         assert_eq!(first.local_secret, second.local_secret);
+        assert!(second.memory_url.is_empty());
+        store.set_memory_url("redis://:pw@localhost:6379").unwrap();
+        let third = store.load_existing().unwrap();
+        assert_eq!(third.memory_url, "redis://:pw@localhost:6379");
+        assert_eq!(first.encryption_key, third.encryption_key, "the keys stay");
+        store.set_memory_url("").unwrap();
+        assert!(store.load_existing().unwrap().memory_url.is_empty());
+        let raw = fs::read(&path).unwrap();
         let mut tampered = raw;
         tampered[0] ^= 1;
         fs::write(&path, tampered).unwrap();

@@ -20,6 +20,7 @@ import {
   getLocalRuntimeStatus,
   listenLocalRuntimeProgress,
   loadPendingSetupEmail,
+  memoryKindFor,
   openDocker,
   openLocalRuntimeSession,
   progressPercent,
@@ -45,11 +46,12 @@ const setupSchema = z
     memoryUrl: z.string(),
   })
   .superRefine((values, ctx) => {
-    const message = values.backend === "docker" && values.memoryKind === "external" ? validateMemoryUrl(values.memoryUrl) : null;
+    const message = values.memoryKind === "external" ? validateMemoryUrl(values.memoryUrl) : null;
     if (message) ctx.addIssue({ code: "custom", path: ["memoryUrl"], message });
   });
 
-export type LocalOnboardingStage = "checking" | "docker_closed" | "needs_install" | "pulling" | "starting" | "error";
+/** "memory" is the second step of the setup form, after the engine was chosen. */
+export type LocalOnboardingStage = "checking" | "docker_closed" | "needs_install" | "memory" | "pulling" | "starting" | "error";
 
 const HEALTH_POLL_MS = 1000;
 const HEALTH_TIMEOUT_MS = 120_000;
@@ -247,6 +249,14 @@ export default function LocalRuntimeOnboarding({
     }
   }
 
+  function chooseMemory() {
+    // What was picked stays picked, also when a better engine turns up meanwhile.
+    picked.current = true;
+    form.setValue("memoryKind", memoryKindFor(backend, form.getValues("memoryKind")));
+    setError(null);
+    updateStage("memory");
+  }
+
   async function onPullSubmit(values: LocalSetupValues) {
     const runId = ++runIdRef.current;
     // An interrupted setup continues here the next time Floq starts.
@@ -288,7 +298,7 @@ export default function LocalRuntimeOnboarding({
       if (after) setStatus(after);
       if (!installed) setOpensLocalRuntime(false);
       setError(messageOf(e));
-      updateStage(installed ? "error" : "needs_install");
+      updateStage(installed ? "error" : "memory");
     } finally {
       unlisten?.();
     }
@@ -349,7 +359,15 @@ export default function LocalRuntimeOnboarding({
   if (stage === "needs_install") {
     return (
       <Form {...form}>
-        <form id={formId} onSubmit={form.handleSubmit(onPullSubmit)} noValidate className="flex flex-col gap-4">
+        <form
+          id={formId}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (ready) chooseMemory();
+          }}
+          noValidate
+          className="flex flex-col gap-4"
+        >
           {options && (
             <BackendChoice
               options={options}
@@ -357,14 +375,39 @@ export default function LocalRuntimeOnboarding({
               onChange={(next) => {
                 picked.current = true;
                 setError(null);
+                // Back to Docker's own database when that is what the new engine suggests.
+                if (next !== backend && form.getValues("memoryKind") !== "external") form.setValue("memoryKind", memoryKindFor(next, "dragonfly"));
                 form.setValue("backend", next);
               }}
               openingDocker={openingDocker}
               onOpenDocker={() => void startDocker()}
             />
           )}
+          <AuthActions>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="button" size="lg" variant="secondary" onClick={onBack}>
+              <IconArrowLeft aria-hidden="true" className="size-4" />
+              Back
+            </Button>
+            <Button type="submit" form={formId} size="lg" className="auth-submit" disabled={!ready}>
+              Continue
+              <IconArrowRight aria-hidden="true" className="size-4" />
+            </Button>
+          </AuthActions>
+        </form>
+      </Form>
+    );
+  }
+
+  if (stage === "memory") {
+    return (
+      <Form {...form}>
+        <form id={formId} onSubmit={form.handleSubmit(onPullSubmit)} noValidate className="flex flex-col gap-4">
           {backend === "docker" && (
-            <>
               <FormField
                 control={form.control}
                 name="name"
@@ -381,20 +424,27 @@ export default function LocalRuntimeOnboarding({
                   </FormItem>
                 )}
               />
-              <MemoryStoreFields form={form} />
-            </>
           )}
+          <MemoryStoreFields form={form} />
           <AuthActions>
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
               </p>
             )}
-            <Button type="button" size="lg" variant="secondary" onClick={onBack}>
+            <Button
+              type="button"
+              size="lg"
+              variant="secondary"
+              onClick={() => {
+                setError(null);
+                updateStage("needs_install");
+              }}
+            >
               <IconArrowLeft aria-hidden="true" className="size-4" />
               Back
             </Button>
-            <Button type="submit" form={formId} size="lg" className="auth-submit" disabled={form.formState.isSubmitting || !ready}>
+            <Button type="submit" form={formId} size="lg" className="auth-submit" disabled={form.formState.isSubmitting}>
               Download and start
               <IconArrowRight aria-hidden="true" className="size-4" />
             </Button>

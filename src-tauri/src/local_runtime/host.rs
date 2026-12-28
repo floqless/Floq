@@ -20,6 +20,8 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+use super::memory_store;
+
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(120);
 /// A cold boot, or PostgreSQL creating its cluster on the very first start.
@@ -153,7 +155,11 @@ pub trait WslExecutor: Send + Sync {
         stdin: &[u8],
         timeout: Duration,
     ) -> Result<Output, HostError>;
-    fn loader_input(&self, port: u16) -> Zeroizing<Vec<u8>>;
+    fn loader_input(&self, port: u16, memory_url: &str) -> Zeroizing<Vec<u8>>;
+    /// The user's database for agent memory as they typed it, or empty.
+    fn memory_url(&self) -> String {
+        String::new()
+    }
     fn redact(&self, text: &str) -> String;
     fn spawn_holder(&self, distro: &str) -> Result<Box<dyn HolderProcess>, HostError>;
     fn localhost_forwarding_enabled(&self) -> Result<bool, HostError>;
@@ -443,6 +449,53 @@ impl<E: WslExecutor + 'static> WslHost<E> {
         self.call_timeout(&args, SERVICE_TIMEOUT, operation)
     }
 
+    /// The memory database's address as Floq's system in WSL reaches it. None: it does not answer there.
+    pub fn memory_url_inside(&self, typed: &str) -> Result<Option<String>, HostError> {
+        let Ok(url) = memory_store::parse_url(typed) else {
+            return Ok(None);
+        };
+        let sys = self.sys_name()?;
+        let route = self.inside(
+            &sys,
+            &["ip", "-4", "route", "show", "default"],
+            "find Windows from WSL",
+        );
+        let route = route
+            .map(|output| decode_wsl_output(&output.stdout))
+            .unwrap_or_default();
+        let gateway = route
+            .split_whitespace()
+            .skip_while(|word| *word != "via")
+            .nth(1);
+        let port = url.port().unwrap_or(6379).to_string();
+        for host in memory_store::wsl_hosts(&url, gateway) {
+            // Host and port are arguments, never part of the script.
+            let answers = self.inside(
+                &sys,
+                &[
+                    "timeout",
+                    "5",
+                    "bash",
+                    "-c",
+                    "exec 3<>\"/dev/tcp/$0/$1\"",
+                    &host,
+                    &port,
+                ],
+                "reach the memory database",
+            );
+            if answers.is_ok() {
+                let mut found = url.clone();
+                if gateway == Some(host.as_str()) {
+                    found
+                        .set_host(Some(&host))
+                        .map_err(|_| HostError::InvalidOutput("default route"))?;
+                }
+                return Ok(Some(found.to_string()));
+            }
+        }
+        Ok(None)
+    }
+
     /// WSL ends a distribution that no Windows program uses, together with the agents working in it.
     fn hold(&self, distro: &str) -> Result<(), HostError> {
         let holder = self.executor.spawn_holder(distro)?;
@@ -690,7 +743,10 @@ impl<E: WslExecutor + 'static> RuntimeHost for WslHost<E> {
             &["floq-storage", "host-space", &host_free.to_string()],
             "report host disk space",
         )?;
-        let loader_input = self.executor.loader_input(port);
+        let typed = self.executor.memory_url();
+        // A database that does not answer now never keeps Floq from starting: memory shows as offline.
+        let memory_url = self.memory_url_inside(&typed)?.unwrap_or(typed);
+        let loader_input = self.executor.loader_input(port, &memory_url);
         self.call_stdin(
             &[
                 "--distribution",
@@ -1303,16 +1359,21 @@ impl WslExecutor for SystemWslExecutor {
             .args(args);
         run_bounded_with_input(&mut cmd, stdin, timeout, "wsl.exe secret loader")
     }
-    fn loader_input(&self, port: u16) -> Zeroizing<Vec<u8>> {
-        self.secrets.loader_input(port)
+    fn loader_input(&self, port: u16, memory_url: &str) -> Zeroizing<Vec<u8>> {
+        self.secrets.loader_input(port, memory_url)
+    }
+    fn memory_url(&self) -> String {
+        self.secrets.memory_url.clone()
     }
     fn redact(&self, text: &str) -> String {
         [
             self.secrets.better_auth_secret.as_str(),
             self.secrets.encryption_key.as_str(),
             self.secrets.local_secret.as_str(),
+            self.secrets.memory_url.as_str(),
         ]
         .into_iter()
+        .filter(|secret| !secret.is_empty())
         .fold(text.to_owned(), |text, secret| {
             text.replace(secret, "[redacted]")
         })
@@ -1715,7 +1776,7 @@ mod tests {
         ) -> Result<Output, HostError> {
             unreachable!()
         }
-        fn loader_input(&self, _: u16) -> Zeroizing<Vec<u8>> {
+        fn loader_input(&self, _: u16, _: &str) -> Zeroizing<Vec<u8>> {
             unreachable!()
         }
         fn redact(&self, text: &str) -> String {

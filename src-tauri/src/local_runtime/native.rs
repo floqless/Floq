@@ -25,7 +25,7 @@ use super::docker::{LocalRuntimeStatus, NativeOption, PORT};
 use super::download;
 use super::host::{self, HostError};
 use super::owner::LocalRuntimeSession;
-use super::secrets::{RuntimeSecrets, load_existing_windows, load_or_create_windows};
+use super::secrets::{RuntimeSecrets, load_existing_windows, set_memory_url_windows};
 
 // Set by build-windows.yml from the archive it built; empty when that build has no Native engine.
 const SHA256: Option<&str> = option_env!("FLOQ_NATIVE_SHA256");
@@ -280,7 +280,7 @@ fn prepare(say: Say, root: &Path) -> Result<PathBuf, String> {
         .join("downloads")
         .join(format!("{}-{ARCHIVE}", &hash[..16]));
     let last = AtomicU64::new(u64::MAX);
-    download::fetch(
+    let archive = download::fetch(
         &format!("{RELEASES}/{release}/{ARCHIVE}"),
         &archive,
         &|done, total| {
@@ -296,11 +296,12 @@ fn prepare(say: Say, root: &Path) -> Result<PathBuf, String> {
     )?;
     say("Checking the download");
     if host::sha256_file(&archive).map_err(text)? != hash {
-        let _ = fs::remove_file(&archive);
+        download::discard(&archive);
         return Err("The download was damaged. Try again".into());
     }
     say("Unpacking Floq. This takes a minute");
     unpack(&archive, &folder)?;
+    download::discard(&archive);
     let _ = fs::remove_dir_all(root.join("downloads"));
     Ok(folder)
 }
@@ -327,6 +328,7 @@ fn launch(root: &Path, engine: &Path, port: u16) -> Result<Child, String> {
             "encryptionKey": secrets.encryption_key,
             "localSecret": secrets.local_secret,
             "gitBash": bash,
+            "redisUrl": secrets.memory_url,
             // The engine ends with the app, however that ends.
             "app": std::process::id(),
         })
@@ -386,14 +388,15 @@ fn run(say: Say, root: &Path) -> Result<(), String> {
     }
 }
 
-pub fn install(say: Say) -> Result<(), String> {
+/// `memory_url`: the user's database for agent memory, already checked; empty for none.
+pub fn install(say: Say, memory_url: &str) -> Result<(), String> {
     let _one = changes();
     if git_bash().is_none() {
         return Err("Git for Windows is not installed. Install it and try again".into());
     }
     let root = root()?;
     fs::create_dir_all(data(&root)).map_err(io("Could not create Floq's folder"))?;
-    load_or_create_windows(&root.join("secrets.bin"))?;
+    set_memory_url_windows(&root.join("secrets.bin"), memory_url)?;
     let engine = prepare(say, &root)?;
     if installed_engine(&root).as_deref() != Some(engine.as_path()) {
         stop_engine(&root)?;
@@ -487,8 +490,10 @@ pub fn logs(lines: usize) -> Result<String, String> {
         &secrets.better_auth_secret,
         &secrets.encryption_key,
         &secrets.local_secret,
+        &secrets.memory_url,
     ]
     .into_iter()
+    .filter(|secret| !secret.is_empty())
     .fold(shown, |text, secret| text.replace(secret, "[redacted]")))
 }
 
@@ -558,7 +563,7 @@ mod tests {
                 .join(format!("{}-{ARCHIVE}", &hash[..16])),
         )
         .unwrap();
-        install(&say).unwrap();
+        install(&say, "").unwrap();
         say("installed");
         if let Err(error) = start(&say) {
             panic!("{error}\n{}", logs(200).unwrap_or_default());

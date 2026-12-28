@@ -261,6 +261,16 @@ export async function pullLocalRuntime(name: string, memory: MemoryStore, backen
   await invoker<void>("local_runtime_pull", { name: name.trim() || null, memory, backend });
 }
 
+/** Connects to the user's Redis or Dragonfly from this computer. Rejects with what to fix. */
+export async function checkMemoryDatabase(url: string, invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
+  await invoker<void>("local_memory_check", { url: url.trim() });
+}
+
+/** Docker brings a Dragonfly; the other engines have no database of their own for memories. */
+export function memoryKindFor(backend: LocalBackend, kind: MemoryStoreKind): MemoryStoreKind {
+  return backend !== "docker" && kind === "dragonfly" ? "off" : kind;
+}
+
 /** Stops the engine in use and lets setup offer the others. Its projects stay where they are. */
 export async function leaveLocalRuntime(invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
   await invoker<void>("local_runtime_leave");

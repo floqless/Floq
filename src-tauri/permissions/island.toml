@@ -14,6 +14,7 @@ commands.allow = [
   "local_runtime_wake",
   "local_runtime_leave",
   "local_docker_open",
+  "local_memory_check",
   "local_runtime_stop",
   "local_runtime_update",
   "local_runtime_remove",

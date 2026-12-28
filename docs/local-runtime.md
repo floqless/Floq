@@ -8,15 +8,17 @@ Floq can run its engine on the same computer as the desktop app. Choose **Run Fl
 | Floq installs | Two WSL systems of its own: `floq-sys-<id>` (the engine) and `floq-data` (your data) | Programs in `%LOCALAPPDATA%\FloqNative` | The Compose project `floq-local` with the image `ghcr.io/floqless/floq-runtime:<version>` |
 | Agents have a sandbox | Yes | **No** | Yes |
 | Agent browser | Yes | No | Yes |
-| Memories between sessions | Not yet | Not yet | Yes, with Dragonfly or your own Redis |
+| Memories between sessions | With your own Redis or Dragonfly | With your own Redis or Dragonfly, found by their words only | Yes, with Dragonfly or your own Redis |
 
 Floq checks each of them. It tells a Docker that is installed but closed, which it can open for you, from one that is not installed. An installation that already runs in Docker stays there until you choose another engine.
 
 ## First setup
 
 1. At sign-in or in **Settings → Runtime**, choose **Run Floq on this computer**. You can type your name; it is optional. There is no email, password or sign-in.
-2. Choose WSL, Native or Docker and start. The first start downloads about 1.4 GB, or 700 MB for Native. A download that was interrupted goes on where it stopped.
-3. Connect the providers you use (Claude, Codex, Gemini, or an API key for OpenCode) or skip.
+2. Choose WSL, Native or Docker.
+3. Choose where agents keep their memories. Docker can run a Dragonfly for you. For your own database, type its address (`redis://:password@localhost:6379`; Redis 8 or newer, or Dragonfly) and press **Test**. Floq tests it again before it downloads anything, and for WSL also from inside WSL: a database on this computer must then listen on all addresses, not on `127.0.0.1` alone. The address is stored encrypted with the engine's other secrets.
+4. Start. The first start downloads about 1.4 GB, or 700 MB for Native. A download that was interrupted goes on where it stopped.
+5. Connect the providers you use (Claude, Codex, Gemini, or an API key for OpenCode) or skip.
 
 Showing a vault secret asks for Windows Hello, or a system question, instead of a password.
 

@@ -33,6 +33,7 @@ w.__TAURI_INTERNALS__ = {
     if (cmd === "plugin:event|listen") { listeners.set(args.event, args.handler); return 1; }
     if (cmd === "local_runtime_status") return structuredClone(w.__pc);
     if (cmd === "local_runtime_pull") return new Promise<void>((resolve, reject) => { w.__pulled = resolve; w.__pullFailed = reject; });
+    if (cmd === "local_memory_check") { if (w.__memory) throw w.__memory; return null; }
     if (cmd === "local_runtime_start") { Object.assign(w.__pc, { running: true, healthy: true }); return null; }
     if (cmd === "local_runtime_session" && w.__silent-- > 0) throw "Local runtime is not healthy yet";
     if (cmd === "local_runtime_session") return { token: "t", user: { id: "u", name: "You", email: "owner@floq.invalid" } };

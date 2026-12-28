@@ -43,11 +43,38 @@ pub fn parse_url(raw: &str) -> Result<Url, String> {
     Ok(url)
 }
 
+fn is_this_computer(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    host == "localhost" || host == "[::1]" || host.starts_with("127.")
+}
+
+/// For an engine without a database of its own (WSL and Native): the checked address, or empty for no agent memory.
+pub fn checked_url(store: Option<&MemoryStore>) -> Result<String, String> {
+    let Some(MemoryStore::External { url }) = store else {
+        return Ok(String::new());
+    };
+    let url = parse_url(url)?;
+    check(&url)?;
+    // The loader in WSL takes no quotes.
+    Ok(url.to_string().replace('\'', "%27"))
+}
+
+/// The hosts at which WSL may find the database. "localhost" is WSL itself there, unless its network mirrors Windows';
+/// Windows is then at the address of the default route.
+pub fn wsl_hosts(url: &Url, gateway: Option<&str>) -> Vec<String> {
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_matches(['[', ']'])
+        .to_owned();
+    let gateway = gateway.filter(|_| is_this_computer(url)).map(str::to_owned);
+    std::iter::once(host).chain(gateway).collect()
+}
+
 /// The same address for use inside the runtime container, where "localhost" would be the container itself.
 pub fn url_for_container(url: &Url) -> Result<String, String> {
     let mut url = url.clone();
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    if host == "localhost" || host == "[::1]" || host.starts_with("127.") {
+    if is_this_computer(&url) {
         url.set_host(Some(HOST_FROM_CONTAINER))
             .map_err(|e| e.to_string())?;
     }
@@ -198,6 +225,26 @@ mod tests {
             );
         }
         assert_eq!(map("redis://db.lan:6379"), "redis://db.lan:6379");
+    }
+
+    #[test]
+    fn wsl_looks_for_this_computer_at_two_addresses() {
+        let hosts = |raw: &str| wsl_hosts(&parse_url(raw).unwrap(), Some("172.20.0.1"));
+        assert_eq!(hosts("redis://localhost:6379"), ["localhost", "172.20.0.1"]);
+        assert_eq!(hosts("redis://[::1]:6379"), ["::1", "172.20.0.1"]);
+        assert_eq!(hosts("redis://db.lan:6379"), ["db.lan"]);
+    }
+
+    #[test]
+    fn engines_without_a_database_get_an_address_or_nothing() {
+        assert_eq!(checked_url(None).unwrap(), "");
+        assert_eq!(checked_url(Some(&MemoryStore::Off)).unwrap(), "");
+        assert_eq!(checked_url(Some(&MemoryStore::Dragonfly)).unwrap(), "");
+        let (port, server) = database(&["+OK\r\n", "+PONG\r\n", "*0\r\n"]);
+        let url = format!("redis://:it's@127.0.0.1:{port}");
+        let checked = checked_url(Some(&MemoryStore::External { url })).unwrap();
+        assert_eq!(checked, format!("redis://:it%27s@127.0.0.1:{port}"));
+        assert!(server.join().unwrap().starts_with("AUTH it's "));
     }
 
     #[test]

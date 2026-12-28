@@ -1,6 +1,6 @@
 // Runs the Native engine: a private PostgreSQL and the runtime, directly on Windows.
 //   node.exe engine.mjs <data folder>      started by the desktop app (src-tauri/src/local_runtime/native.rs)
-// Standard input: one JSON object {"port", "authSecret", "encryptionKey", "localSecret", "gitBash", "app"}. Secrets never go in arguments or files,
+// Standard input: one JSON object {"port", "authSecret", "encryptionKey", "localSecret", "gitBash", "redisUrl", "app"}. Secrets never go in arguments or files,
 // except the app's own secret, which the runtime reads from a file at start and which is deleted right after.
 // It stops when <data folder>/stop appears, and when the process "app" is gone: the user quit Floq, or it was ended. Progress and errors go to <data folder>/logs/engine.log.
 import { execFile, spawn } from "node:child_process";
@@ -146,6 +146,8 @@ function runtimeEnv(databaseUrl) {
   env.PATH = [join(engine, "bin"), cli, join(cli, "codex/codex-path"), path, engine].join(delimiter);
   // Settings of the user's own programs must not reach the engine.
   for (const name of Object.keys(env)) if (/^(ANTHROPIC|CLAUDE|OPENAI|CODEX|NODE_OPTIONS|FLOQ_PUBLIC_URL|FLOQ_REDIS_URL)/.test(name)) delete env[name];
+  // The user's own Redis or Dragonfly, chosen at setup. This engine ships no embedding model: memories are found by their words.
+  if (config.redisUrl) Object.assign(env, { FLOQ_REDIS_URL: config.redisUrl, FLOQ_EMBEDDINGS: "off" });
   return env;
 }
 
