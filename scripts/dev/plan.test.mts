@@ -44,3 +44,17 @@ test("an engine that is not built comes from the newest release that has it", ()
   assert.equal(hashOf(`${hash}  floq-base.tar.gz\n`, "floq-base.tar.gz"), hash);
   assert.throws(() => hashOf(`\\${hash.slice(1)}  floq-base.tar.gz\n`, "floq-base.tar.gz"));
 });
+
+test("a tag takes main's engines, and main's app only when it was built for that tag", async () => {
+  const { takeFromMain, engineOutputs } = await import("../updater/plan.mjs");
+  const none = { run: "", app: "" };
+  assert.deepEqual(takeFromMain("v1.2.3-native-wsl", 7, "app", true), { "native-run": 7, "wsl-run": 7, run: 7, app: "app", "hashes-from": "" });
+  assert.deepEqual(takeFromMain("v1.2.3-native-wsl", 7, "app", false), { ...none, "native-run": 7, "wsl-run": 7, "hashes-from": "app" });
+  assert.deepEqual(takeFromMain("v1.2.3-native", 7, "app", true), { ...none, "native-run": 7, "wsl-run": "", "hashes-from": "app" });
+  assert.deepEqual(takeFromMain("v1.2.3", 7, "app", true), { ...none, "native-run": 7, "wsl-run": 7, "hashes-from": "app" });
+  assert.deepEqual(takeFromMain("v1.2.3-docker", 7, "app", true), { ...none, "native-run": "", "wsl-run": "", "hashes-from": "" });
+  const sums = `${"a".repeat(64)}  floq-native-windows.tar.gz\n${"b".repeat(64)}  floq-base.tar.gz\n${"c".repeat(64)}  floq-data.tar.gz\n`;
+  assert.deepEqual(engineOutputs(sums, { tag: "v1.2.3-native", native: "7", wsl: "" }), { "native-release": "v1.2.3-native", "native-sha256": "a".repeat(64) });
+  assert.equal(engineOutputs(sums, { tag: "v1.2.3-wsl", native: "", wsl: "7" })["wsl-base-id"], "b".repeat(12));
+  assert.throws(() => engineOutputs("", { tag: "v1.2.3-native", native: "7", wsl: "" }));
+});

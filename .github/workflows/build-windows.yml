@@ -23,7 +23,8 @@
 # What a tag builds (scripts/updater/plan.mjs). The app always; of the engines only the named ones, the app keeps using the
 # last published one of the others:
 #   vX.Y.Z-native-wsl     the usual release. When main is green for this commit, its files are published as they are.
-#   vX.Y.Z-native, vX.Y.Z-wsl, vX.Y.Z-docker, or any mix of them
+#   vX.Y.Z-native, vX.Y.Z-wsl, vX.Y.Z-docker, or any mix of them. Native and WSL are taken from main's green run too, only
+#                         the app is built again: it has the release and hash of its engines compiled in.
 #   vX.Y.Z                every engine. Self-hosted servers update from this kind only, so it must have the Docker image.
 # The Docker image (ghcr.io/floqless/floq-runtime:<version> and :latest) takes a quarter of an hour: main never builds it.
 #
@@ -99,13 +100,17 @@ jobs:
       # The run on main whose files this tag publishes, and its app; empty: build.
       run: ${{ steps.plan.outputs.run }}
       app: ${{ steps.plan.outputs.app }}
-      # The last published engines, for those that are not built.
-      native-release: ${{ steps.plan.outputs.native-release }}
-      native-sha256: ${{ steps.plan.outputs.native-sha256 }}
-      wsl-release: ${{ steps.plan.outputs.wsl-release }}
-      wsl-base-id: ${{ steps.plan.outputs.wsl-base-id }}
-      wsl-base-sha256: ${{ steps.plan.outputs.wsl-base-sha256 }}
-      wsl-data-sha256: ${{ steps.plan.outputs.wsl-data-sha256 }}
+      hashes-from: ${{ steps.plan.outputs.hashes-from }}
+      # The run on main whose engine this tag publishes; empty: build it, when the tag names it.
+      native-run: ${{ steps.plan.outputs.native-run }}
+      wsl-run: ${{ steps.plan.outputs.wsl-run }}
+      # Engines that are not built: main's when this tag publishes them, else the last published ones.
+      native-release: ${{ steps.engines.outputs.native-release || steps.plan.outputs.native-release }}
+      native-sha256: ${{ steps.engines.outputs.native-sha256 || steps.plan.outputs.native-sha256 }}
+      wsl-release: ${{ steps.engines.outputs.wsl-release || steps.plan.outputs.wsl-release }}
+      wsl-base-id: ${{ steps.engines.outputs.wsl-base-id || steps.plan.outputs.wsl-base-id }}
+      wsl-base-sha256: ${{ steps.engines.outputs.wsl-base-sha256 || steps.plan.outputs.wsl-base-sha256 }}
+      wsl-data-sha256: ${{ steps.engines.outputs.wsl-data-sha256 || steps.plan.outputs.wsl-data-sha256 }}
       docker-version: ${{ steps.plan.outputs.docker-version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,11 +125,32 @@ jobs:
           set -euo pipefail
           node scripts/updater/plan.mjs | tee -a "$GITHUB_OUTPUT"
 
+      # Main's app comes with the hashes of the engines that were built with it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.plan.outputs.hashes-from != ''
+        with:
+          name: ${{ steps.plan.outputs.hashes-from }}
+          path: main-app
+          run-id: ${{ steps.plan.outputs.native-run || steps.plan.outputs.wsl-run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Read the hashes of main's engines
+        id: engines
+        if: steps.plan.outputs.hashes-from != ''
+        shell: bash
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          NATIVE_RUN: ${{ steps.plan.outputs.native-run }}
+          WSL_RUN: ${{ steps.plan.outputs.wsl-run }}
+        run: |
+          set -euo pipefail
+          node scripts/updater/plan.mjs engines main-app/engine-hashes.txt | tee -a "$GITHUB_OUTPUT"
+
   engine-check:
     name: Engine starts
     needs: plan
     # A minute or two on every push: compiling says nothing about an engine that never starts. No image is published without it.
-    if: needs.plan.outputs.run == ''
+    # Main did it already when this tag publishes main's engines.
+    if: needs.plan.outputs.run == '' && (needs.plan.outputs.hashes-from == '' || needs.plan.outputs.docker == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -188,7 +214,7 @@ jobs:
     name: Engine tests that need Linux
     needs: plan
     # Storage cleanup, local mode and update recovery cannot run on a Windows development machine. Reported, but nothing waits for it.
-    if: needs.plan.outputs.run == ''
+    if: needs.plan.outputs.run == '' && needs.plan.outputs.hashes-from == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -223,7 +249,7 @@ jobs:
     name: Runtime image (WSL)
     needs: [plan, engine-check]
     # Also on a push to main that changes the engine, so a release tag is never the first time the image is tried.
-    if: needs.plan.outputs.wsl == 'true' && needs.engine-check.outputs.runtime-changed == 'true'
+    if: needs.plan.outputs.wsl == 'true' && needs.plan.outputs.wsl-run == '' && needs.engine-check.outputs.runtime-changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -285,7 +311,7 @@ jobs:
   native-engine:
     name: Native engine (Windows)
     needs: [plan, engine-check]
-    if: needs.plan.outputs.native == 'true' && needs.engine-check.outputs.runtime-changed == 'true'
+    if: needs.plan.outputs.native == 'true' && needs.plan.outputs.native-run == '' && needs.engine-check.outputs.runtime-changed == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     outputs:
@@ -548,14 +574,14 @@ jobs:
       - name: Write down the engines that belong to this app
         shell: bash
         env:
-          NATIVE: ${{ needs.native-engine.result }}
-          WSL: ${{ needs.runtime-image.result }}
+          NATIVE: ${{ needs.native-engine.result == 'success' || needs.plan.outputs.native-run != '' }}
+          WSL: ${{ needs.runtime-image.result == 'success' || needs.plan.outputs.wsl-run != '' }}
         run: |
           set -euo pipefail
           list=src-tauri/target/release/bundle/nsis/engine-hashes.txt
           : > "$list"
-          if [ "$NATIVE" = success ]; then echo "$FLOQ_NATIVE_SHA256  floq-native-windows.tar.gz" >> "$list"; fi
-          if [ "$WSL" = success ]; then
+          if [ "$NATIVE" = true ]; then echo "$FLOQ_NATIVE_SHA256  floq-native-windows.tar.gz" >> "$list"; fi
+          if [ "$WSL" = true ]; then
             echo "$FLOQ_WSL_BASE_SHA256  floq-base.tar.gz" >> "$list"
             echo "$FLOQ_WSL_DATA_SHA256  floq-data.tar.gz" >> "$list"
           fi
@@ -662,19 +688,19 @@ jobs:
           path: dist-installers
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.plan.outputs.run != ''
+        if: needs.plan.outputs.wsl-run != ''
         with:
           name: runtime-image
           path: dist-installers
-          run-id: ${{ needs.plan.outputs.run }}
+          run-id: ${{ needs.plan.outputs.wsl-run }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.plan.outputs.run != ''
+        if: needs.plan.outputs.native-run != ''
         with:
           name: native-engine
           path: dist-installers
-          run-id: ${{ needs.plan.outputs.run }}
+          run-id: ${{ needs.plan.outputs.native-run }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # The app refuses every download that does not have the hash it was built with.
