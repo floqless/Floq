@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ENGINES, JOBS, candidates, reusableApp } from "../updater/reusable-run.mjs";
+import { ENGINES, JOBS, KINDS, candidates, hashOf, newestFirst, parseTag, releaseWith, reusableApp } from "../updater/plan.mjs";
 
 const sha = "4a82807aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const run = { id: 1, head_sha: sha, event: "push", head_branch: "main", conclusion: "success" };
@@ -24,4 +24,23 @@ test("a run is reused only with every job done and every file kept", () => {
 test("the names are those of the workflow", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/build-windows.yml", import.meta.url), "utf8");
   for (const name of [...JOBS, ...ENGINES]) assert.ok(workflow.includes(`name: ${name}`), name);
+});
+
+test("the tag says which engines are built", () => {
+  assert.deepEqual(parseTag("v1.0.123"), { version: "1.0.123", builds: KINDS });
+  assert.deepEqual(parseTag("v1.0.123-native").builds, ["native"]);
+  assert.deepEqual(parseTag("v1.0.123-wsl-native").builds, ["native", "wsl"]);
+  assert.deepEqual(parseTag("v1.0.123-docker").builds, ["docker"]);
+  for (const bad of ["v1.0.123-dcoker", "v1.0", "1.0.123", "v1.0.123-", "v1.0.123-native\nrun=1"]) assert.throws(() => parseTag(bad), /Not a release tag/);
+});
+
+test("an engine that is not built comes from the newest release that has it", () => {
+  const release = (tag_name: string, ...names: string[]) => ({ tag_name, draft: false, assets: names.map((name) => ({ name })) });
+  const releases = newestFirst([release("updater"), release("v1.0.9-native", "native"), release("v1.0.10-wsl", "wsl"), release("v1.0.11", "native", "wsl"), { ...release("v1.0.12", "native"), draft: true }], "v1.0.11");
+  assert.deepEqual(releases.map((r) => r.tag_name), ["v1.0.10-wsl", "v1.0.9-native"]);
+  assert.equal(releaseWith(releases, ["native"]), "v1.0.9-native");
+  assert.equal(releaseWith(releases, ["docker"]), null);
+  const hash = "ab".repeat(32);
+  assert.equal(hashOf(`${hash}  floq-base.tar.gz\n`, "floq-base.tar.gz"), hash);
+  assert.throws(() => hashOf(`\\${hash.slice(1)}  floq-base.tar.gz\n`, "floq-base.tar.gz"));
 });

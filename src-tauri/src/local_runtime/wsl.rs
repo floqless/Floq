@@ -121,6 +121,7 @@ pub fn status() -> Result<LocalRuntimeStatus, String> {
     };
     let mut status = LocalRuntimeStatus {
         engine: Some("WSL".into()),
+        latest: Some(super::docker::version_of(RELEASE)),
         url: format!("http://127.0.0.1:{}", port.unwrap_or(super::docker::PORT)),
         update_available: has_image() && host.update_available().map_err(text)?,
         ..Default::default()

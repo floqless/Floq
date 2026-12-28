@@ -33,7 +33,7 @@ npx tauri signer generate -w ~/.tauri/floq.key
 
 ## Shipping a release
 
-Bump the version (`tauri.conf.json`, `Cargo.toml`, `package.json`), add `docs/releases/vX.Y.Z.md` (becomes the update notes), push `main` and wait for its run to be green, then tag `vX.Y.Z` and push the tag. The tag publishes what that run built, in a few minutes; without such a run (or with SignPath) it builds everything first. SignPath builds: CI builds, SignPath signs (if configured), then **after** SignPath the final installer is signed with `tauri signer sign` (the `.sig` must cover the file users download), `latest.json` is built and published as above. The tag must equal the `tauri.conf.json` version or the feed step fails.
+Bump the version (`tauri.conf.json`, `Cargo.toml`, `package.json`), add `docs/releases/vX.Y.Z.md` (becomes the update notes), push `main` and wait for its run to be green, then tag `vX.Y.Z-native-wsl` and push the tag. The tag publishes what that run built, in a few minutes; without such a run (or with SignPath) it builds first. `-native`, `-wsl` and `-docker` say which engines a release builds; a plain `vX.Y.Z` builds all of them and is the only kind that self-hosted servers update from. The app keeps the last published version of an engine that was not built. SignPath builds: CI builds, SignPath signs (if configured), then **after** SignPath the final installer is signed with `tauri signer sign` (the `.sig` must cover the file users download), `latest.json` is built and published as above. The tag's version must equal the `tauri.conf.json` version or the feed step fails.
 
 ## Rotating keys
 

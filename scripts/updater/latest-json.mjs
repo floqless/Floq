@@ -63,12 +63,13 @@ function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const a = args(rest);
   if (cmd === "build") {
-    const tag = a.tag, version = tag.replace(/^v/, "");
+    // v1.2.3-native is version 1.2.3: the rest says which engines it builds (plan.mjs).
+    const tag = a.tag, version = tag.replace(/^v/, "").replace(/(-(native|wsl|docker))+$/, "");
     const conf = JSON.parse(readFileSync(a.conf ?? "src-tauri/tauri.conf.json", "utf8"));
     if (conf.version !== version) throw new Error(`Tag ${tag} does not match tauri.conf.json version ${conf.version}`);
     const sigPath = `${a.installer}.sig`;
     if (!existsSync(sigPath)) throw new Error(`Missing ${sigPath}`);
-    const notesPath = a.notes ?? `docs/releases/${tag}.md`;
+    const notesPath = a.notes ?? `docs/releases/v${version}.md`;
     const notes = existsSync(notesPath) ? readFileSync(notesPath, "utf8") : "";
     const feed = buildLatestJson({
       version, notes, pubDate: Date.now(), signature: readFileSync(sigPath, "utf8"),

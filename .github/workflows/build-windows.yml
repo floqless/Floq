@@ -19,14 +19,17 @@
 #     WSL without Docker (docs/design/bundled-desktop-runtime.md). Its two archives go to the same pre-release, and their
 #     SHA-256 are compiled into the app, which accepts no other archive. If that job fails, the installer is still built
 #     and released, without the image.
-#   - On a push to main that changes runtime/, the engine-image job publishes ghcr.io/floqless/floq-runtime:build-<commit>.
-#     On a v* tag that image also becomes :<version> and :latest, which Docker installs and server updates pull. The release
-#     waits for it: an app must not go out before its engine.
 #
-# How to cut a release: bump the version, push main, wait until its run is green, then
-# `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag then publishes the files that run built and checked, which takes a
-# few minutes (the reuse job). It builds everything itself when there is no such run: main was not green yet, its last push
-# did not change runtime/, or the engines were deleted after 3 days. Code signing with SignPath also needs a build of its own.
+# What a tag builds (scripts/updater/plan.mjs). The app always; of the engines only the named ones, the app keeps using the
+# last published one of the others:
+#   vX.Y.Z-native-wsl     the usual release. When main is green for this commit, its files are published as they are.
+#   vX.Y.Z-native, vX.Y.Z-wsl, vX.Y.Z-docker, or any mix of them
+#   vX.Y.Z                every engine. Self-hosted servers update from this kind only, so it must have the Docker image.
+# The Docker image (ghcr.io/floqless/floq-runtime:<version> and :latest) takes a quarter of an hour: main never builds it.
+#
+# How to cut a release: bump the version, push main, wait until its run is green, then `git tag vX.Y.Z-native-wsl` and push
+# the tag. Everything is built again when main was not green, when its last push did not change runtime/, or when the engines
+# were deleted after 3 days. Every release needs a new version, also when it only adds an engine.
 # The pre-release is published automatically; edit its notes in the GitHub UI after this workflow
 # has finished. (macOS builds are not published for now.)
 #
@@ -79,40 +82,49 @@ permissions:
   contents: read
 
 jobs:
-  reuse:
-    name: Find a finished build
-    # Runs every time, because jobs that need a skipped job are skipped too. It only looks on a tag.
+  plan:
+    name: What to build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
-    env:
-      SIGN: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' }}
     outputs:
-      # The run on main whose files this tag publishes; empty: build everything.
-      run: ${{ steps.find.outputs.run }}
-      app: ${{ steps.find.outputs.app }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      native: ${{ steps.plan.outputs.native }}
+      wsl: ${{ steps.plan.outputs.wsl }}
+      docker: ${{ steps.plan.outputs.docker }}
+      # The run on main whose files this tag publishes, and its app; empty: build.
+      run: ${{ steps.plan.outputs.run }}
+      app: ${{ steps.plan.outputs.app }}
+      # The last published engines, for those that are not built.
+      native-release: ${{ steps.plan.outputs.native-release }}
+      native-sha256: ${{ steps.plan.outputs.native-sha256 }}
+      wsl-release: ${{ steps.plan.outputs.wsl-release }}
+      wsl-base-id: ${{ steps.plan.outputs.wsl-base-id }}
+      wsl-base-sha256: ${{ steps.plan.outputs.wsl-base-sha256 }}
+      wsl-data-sha256: ${{ steps.plan.outputs.wsl-data-sha256 }}
+      docker-version: ${{ steps.plan.outputs.docker-version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && env.SIGN != 'true'
-        # When looking fails, everything is built: a failed job here would skip the engines instead.
-        continue-on-error: true
-        with:
-          sparse-checkout: scripts/updater
-      - name: Look for this commit's run on main
-        id: find
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && env.SIGN != 'true'
-        continue-on-error: true
+      - name: Read the tag and look for finished files
+        id: plan
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/updater/reusable-run.mjs | tee -a "$GITHUB_OUTPUT"
+          # The certificate signs the app before the installer is made, so a signed release is always built.
+          REUSE: ${{ !(secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '') }}
+        run: |
+          set -euo pipefail
+          node scripts/updater/plan.mjs | tee -a "$GITHUB_OUTPUT"
 
   engine-check:
     name: Engine starts
-    needs: reuse
+    needs: plan
     # A minute or two on every push: compiling says nothing about an engine that never starts. No image is published without it.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.reuse.outputs.run == '' }}
+    if: needs.plan.outputs.run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -143,7 +155,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           # Unknown (a new branch or tag, a rewritten history, a manual run) counts as changed.
-          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null && git diff --quiet "$BEFORE" HEAD -- runtime .github/workflows/build-windows.yml; then
+          if [ "$GITHUB_REF_TYPE" = branch ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null && git diff --quiet "$BEFORE" HEAD -- runtime .github/workflows/build-windows.yml; then
             echo "runtime=false" >> "$GITHUB_OUTPUT"
           else
             echo "runtime=true" >> "$GITHUB_OUTPUT"
@@ -174,9 +186,9 @@ jobs:
 
   engine-tests:
     name: Engine tests that need Linux
-    needs: reuse
+    needs: plan
     # Storage cleanup, local mode and update recovery cannot run on a Windows development machine. Reported, but nothing waits for it.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.reuse.outputs.run == '' }}
+    if: needs.plan.outputs.run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -209,9 +221,9 @@ jobs:
 
   runtime-image:
     name: Runtime image (WSL)
-    needs: engine-check
+    needs: [plan, engine-check]
     # Also on a push to main that changes the engine, so a release tag is never the first time the image is tried.
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || needs.engine-check.outputs.runtime-changed == 'true'
+    if: needs.plan.outputs.wsl == 'true' && needs.engine-check.outputs.runtime-changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -272,8 +284,8 @@ jobs:
 
   native-engine:
     name: Native engine (Windows)
-    needs: engine-check
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || needs.engine-check.outputs.runtime-changed == 'true'
+    needs: [plan, engine-check]
+    if: needs.plan.outputs.native == 'true' && needs.engine-check.outputs.runtime-changed == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     outputs:
@@ -320,35 +332,18 @@ jobs:
 
   engine-image:
     name: Publish engine image (Docker)
-    needs: [reuse, engine-check]
-    # Also on a push to main that changes the engine: this is the slowest job, and a tag then only gives its image a name.
-    if: >-
-      ${{ !cancelled() && github.event_name == 'push' && (needs.reuse.outputs.run != '' || (needs.engine-check.result == 'success'
-      && (startsWith(github.ref, 'refs/tags/v') || needs.engine-check.outputs.runtime-changed == 'true'))) }}
+    needs: [plan, engine-check]
+    # Only for a tag that names it: the slowest job by far.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.plan.outputs.docker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
       packages: write
     steps:
-      - name: Validate release tag
-        id: version
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            printf 'version=%s\n' "${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
-          else
-            echo "Expected a release tag in vX.Y.Z form, got: $GITHUB_REF_NAME" >&2
-            exit 1
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.reuse.outputs.run == ''
 
       - uses: docker/setup-qemu-action@49b3bc8e6bdd4a60e6116a5414239cba5943d3cf # v3.2.0
-        if: needs.reuse.outputs.run == ''
 
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
 
@@ -359,28 +354,21 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and publish
-        if: needs.reuse.outputs.run == ''
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         with:
           context: ./runtime
           file: runtime/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/floqless/floq-runtime:build-${{ github.sha }}
-
-      - name: Name it after the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: >-
-          docker buildx imagetools create
-          -t "ghcr.io/floqless/floq-runtime:${{ steps.version.outputs.version }}"
-          -t ghcr.io/floqless/floq-runtime:latest
-          "ghcr.io/floqless/floq-runtime:build-$GITHUB_SHA"
+          tags: |
+            ghcr.io/floqless/floq-runtime:${{ needs.plan.outputs.version }}
+            ghcr.io/floqless/floq-runtime:latest
 
   build:
     name: Build (windows-latest)
-    needs: [reuse, runtime-image, native-engine]
-    # Also when an engine job was skipped or failed.
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
+    needs: [plan, runtime-image, native-engine]
+    # Also when an engine is not built this time or, in a pull request, none is. Not when one failed.
+    if: ${{ !cancelled() && !failure() && !needs.plan.outputs.run }}
     runs-on: windows-latest
     # Signed tag builds wait for a manual SignPath approval (release-signing policy), hence the long limit.
     timeout-minutes: 180
@@ -391,12 +379,14 @@ jobs:
       # Needed by the SignPath action to read job details when the repo is private and the SignPath GitHub App is absent.
       actions: read
     env:
-      # Read at compile time (src-tauri/src/local_runtime/wsl.rs). Empty when the image job did not succeed.
-      FLOQ_WSL_BASE_ID: ${{ needs.runtime-image.result == 'success' && needs.runtime-image.outputs.base-id || '' }}
-      FLOQ_WSL_BASE_SHA256: ${{ needs.runtime-image.result == 'success' && needs.runtime-image.outputs.base-sha256 || '' }}
-      FLOQ_WSL_DATA_SHA256: ${{ needs.runtime-image.result == 'success' && needs.runtime-image.outputs.data-sha256 || '' }}
-      # src-tauri/src/local_runtime/native.rs, in the same way.
-      FLOQ_NATIVE_SHA256: ${{ needs.native-engine.result == 'success' && needs.native-engine.outputs.sha256 || '' }}
+      # Read at compile time (src-tauri/src/local_runtime): the engines built here, else the last published ones. Empty in a pull request.
+      FLOQ_WSL_BASE_ID: ${{ needs.runtime-image.outputs.base-id || needs.plan.outputs.wsl-base-id }}
+      FLOQ_WSL_BASE_SHA256: ${{ needs.runtime-image.outputs.base-sha256 || needs.plan.outputs.wsl-base-sha256 }}
+      FLOQ_WSL_DATA_SHA256: ${{ needs.runtime-image.outputs.data-sha256 || needs.plan.outputs.wsl-data-sha256 }}
+      FLOQ_WSL_RELEASE: ${{ needs.runtime-image.result == 'success' && needs.plan.outputs.tag || needs.plan.outputs.wsl-release }}
+      FLOQ_NATIVE_SHA256: ${{ needs.native-engine.outputs.sha256 || needs.plan.outputs.native-sha256 }}
+      FLOQ_NATIVE_RELEASE: ${{ needs.native-engine.result == 'success' && needs.plan.outputs.tag || needs.plan.outputs.native-release }}
+      FLOQ_DOCKER_VERSION: ${{ needs.plan.outputs.docker-version }}
       # Secrets cannot be tested in `if:` directly, so the decision is made once here.
       SIGN: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' }}
       SP_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -554,16 +544,21 @@ jobs:
         with:
           subject-path: src-tauri/target/release/bundle/nsis/*.exe
 
-      # What this app accepts, for the release job.
-      - name: Write down the engines this app expects
+      # The engines that must be in the same release as this app.
+      - name: Write down the engines that belong to this app
         shell: bash
+        env:
+          NATIVE: ${{ needs.native-engine.result }}
+          WSL: ${{ needs.runtime-image.result }}
         run: |
           set -euo pipefail
           list=src-tauri/target/release/bundle/nsis/engine-hashes.txt
           : > "$list"
-          if [ -n "$FLOQ_NATIVE_SHA256" ]; then echo "$FLOQ_NATIVE_SHA256  floq-native-windows.tar.gz" >> "$list"; fi
-          if [ -n "$FLOQ_WSL_BASE_SHA256" ]; then echo "$FLOQ_WSL_BASE_SHA256  floq-base.tar.gz" >> "$list"; fi
-          if [ -n "$FLOQ_WSL_DATA_SHA256" ]; then echo "$FLOQ_WSL_DATA_SHA256  floq-data.tar.gz" >> "$list"; fi
+          if [ "$NATIVE" = success ]; then echo "$FLOQ_NATIVE_SHA256  floq-native-windows.tar.gz" >> "$list"; fi
+          if [ "$WSL" = success ]; then
+            echo "$FLOQ_WSL_BASE_SHA256  floq-base.tar.gz" >> "$list"
+            echo "$FLOQ_WSL_DATA_SHA256  floq-data.tar.gz" >> "$list"
+          fi
           cat "$list"
 
       - name: Upload installers
@@ -582,8 +577,8 @@ jobs:
     name: Reuse the app that main built
     # The same installer; only the updater's signature and feed are made here, because main has no tag. Its provenance was
     # attested by the run that built it.
-    needs: reuse
-    if: needs.reuse.outputs.run != ''
+    needs: plan
+    if: needs.plan.outputs.run != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -592,7 +587,7 @@ jobs:
     env:
       UPDATER: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
     outputs:
-      artifact: ${{ needs.reuse.outputs.app }}
+      artifact: ${{ needs.plan.outputs.app }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -603,9 +598,9 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.reuse.outputs.app }}
+          name: ${{ needs.plan.outputs.app }}
           path: installer
-          run-id: ${{ needs.reuse.outputs.run }}
+          run-id: ${{ needs.plan.outputs.run }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - run: npm ci --ignore-scripts
@@ -625,16 +620,16 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ needs.reuse.outputs.app }}
+          name: ${{ needs.plan.outputs.app }}
           path: installer/
           if-no-files-found: error
           retention-days: 14
 
   release:
     name: Publish release
-    needs: [reuse, runtime-image, native-engine, engine-image, build, reuse-app]
+    needs: [plan, runtime-image, native-engine, engine-image, build, reuse-app]
     if: >-
-      ${{ !cancelled() && (needs.build.result == 'success' || needs.reuse-app.result == 'success') && needs.engine-image.result == 'success'
+      ${{ !cancelled() && !failure() && (needs.build.result == 'success' || needs.reuse-app.result == 'success')
       && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -667,19 +662,19 @@ jobs:
           path: dist-installers
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.reuse.outputs.run != ''
+        if: needs.plan.outputs.run != ''
         with:
           name: runtime-image
           path: dist-installers
-          run-id: ${{ needs.reuse.outputs.run }}
+          run-id: ${{ needs.plan.outputs.run }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.reuse.outputs.run != ''
+        if: needs.plan.outputs.run != ''
         with:
           name: native-engine
           path: dist-installers
-          run-id: ${{ needs.reuse.outputs.run }}
+          run-id: ${{ needs.plan.outputs.run }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # The app refuses every download that does not have the hash it was built with.

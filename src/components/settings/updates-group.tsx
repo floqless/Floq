@@ -204,7 +204,7 @@ export default function UpdatesGroup() {
     if (!isAdmin) return null;
 
     const live = status?.activeSessions ?? 0;
-    const confirmVersion = confirm?.target === "runtime" && local ? appVersion : confirm?.latest;
+    const confirmVersion = confirm?.target === "runtime" && local ? (local.latest ?? appVersion) : confirm?.latest;
 
     async function applyLocal(item: UpdateItem) {
         if (!client || localUpdateRunning) return;
@@ -216,7 +216,7 @@ export default function UpdatesGroup() {
         try {
             unlisten = await listenLocalRuntimeProgress(show);
             await updateLocalRuntime();
-            startRuntimeUpdateWatch(client, { targetVersion: appVersion, previousLastAt: item.last?.at ?? null });
+            startRuntimeUpdateWatch(client, { targetVersion: local?.latest ?? appVersion, previousLastAt: item.last?.at ?? null });
         } catch (e) {
             toast.error("Could not update Floq Runtime", { id: RUNTIME_UPDATE_TOAST_ID, duration: 12_000, description: errorMessage(e) });
         } finally {

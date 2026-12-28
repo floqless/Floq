@@ -186,6 +186,7 @@ pub fn status() -> Result<LocalRuntimeStatus, String> {
         .map(|name| name.to_string_lossy().into_owned());
     Ok(LocalRuntimeStatus {
         engine: Some("Native".into()),
+        latest: Some(super::docker::version_of(RELEASE)),
         url: format!("http://127.0.0.1:{}", port.unwrap_or(PORT)),
         installed: engine.is_some(),
         // Not answering while nobody works on it: Start repairs that.

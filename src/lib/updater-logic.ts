@@ -80,7 +80,7 @@ export function reduceUpdate(state: UpdateState, event: UpdateEvent): UpdateStat
 }
 
 export function releaseNotesUrl(version: string): string {
-    return `${REPO_URL}/releases/tag/v${version.replace(/^v/, "")}`;
+    return `${REPO_URL}/blob/main/docs/releases/v${version.replace(/^v/, "")}.md`;
 }
 
 /** Short, user-facing text for an error from the updater plugin. */

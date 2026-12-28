@@ -19,6 +19,11 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 const COMPOSE: &str = include_str!("../../../runtime/docker-compose.local.yml");
 const SECCOMP: &[u8] = include_bytes!("../../../runtime/seccomp-floq.json");
 const URL: &str = "http://127.0.0.1:8787";
+/// The published image this app installs: its own version, or the last one when its release built no image (build-windows.yml).
+const IMAGE_VERSION: &str = match option_env!("FLOQ_DOCKER_VERSION") {
+    Some(version) if !version.is_empty() => version,
+    _ => env!("CARGO_PKG_VERSION"),
+};
 pub(super) const PORT: u16 = 8787;
 const TAIL_LINES: usize = 200;
 
@@ -86,6 +91,9 @@ pub struct LocalRuntimeStatus {
     pub healthy: bool,
     pub(super) url: String,
     pub(super) update_available: bool,
+    /// The version an update of this engine brings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) latest: Option<&'static str>,
     /// What setup can offer. Only while nothing is installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) options: Option<SetupOptions>,
@@ -630,7 +638,7 @@ fn initialize(dir: &Path, name: Option<&str>, memory: Option<&MemoryStore>) -> R
             random_hex_32()?,
             random_hex_32()?,
             random_hex_32()?,
-            env!("CARGO_PKG_VERSION"),
+            IMAGE_VERSION,
             owner::PASSWORD_KEY,
             random_hex_32()?,
             owner::NAME_KEY,
@@ -918,6 +926,15 @@ fn valid_semver(value: &str) -> bool {
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The version in a release's name: "v1.2.3-native" is 1.2.3. Without a name, the app's own.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn version_of(release: Option<&'static str>) -> &'static str {
+    release
+        .and_then(|name| name.trim_start_matches('v').split('-').next())
+        .filter(|version| !version.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 fn version_lt(left: &str, right: &str) -> bool {
     fn nums(v: &str) -> Option<[u64; 3]> {
         let mut p = v.split('.').map(|x| x.parse().ok());
@@ -978,7 +995,8 @@ pub(super) fn status(dir: &Path) -> LocalRuntimeStatus {
         url: URL.into(),
         update_available: image_version
             .as_deref()
-            .is_some_and(|v| version_lt(v, env!("CARGO_PKG_VERSION"))),
+            .is_some_and(|v| version_lt(v, IMAGE_VERSION)),
+        latest: Some(IMAGE_VERSION),
         options: None,
     }
 }
@@ -1079,7 +1097,7 @@ fn ensure_owner(dir: &Path) -> Result<(), String> {
 }
 
 fn update_version(dir: &Path) -> Result<(), String> {
-    write_env(dir, &[("FLOQ_VERSION", env!("CARGO_PKG_VERSION"))])
+    write_env(dir, &[("FLOQ_VERSION", IMAGE_VERSION)])
 }
 
 /// Sets these lines of the settings file and keeps every other one. Values must already be quoted where needed.
@@ -1706,6 +1724,10 @@ mod tests {
         assert!(valid_semver("1.2.3"));
         assert!(!valid_semver("v1.2.3"));
         assert!(version_lt("1.9.99", "1.10.0"));
+        assert_eq!(version_of(Some("v1.2.3-native-wsl")), "1.2.3");
+        assert_eq!(version_of(Some("v1.2.3")), "1.2.3");
+        assert_eq!(version_of(Some("")), env!("CARGO_PKG_VERSION"));
+        assert_eq!(version_of(None), env!("CARGO_PKG_VERSION"));
         assert!(!version_lt("1.10.0", "1.9.99"));
     }
 }

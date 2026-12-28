@@ -39,6 +39,8 @@ export interface LocalRuntimeStatus {
   healthy: boolean;
   url: string;
   updateAvailable: boolean;
+  /** The version an update of this engine brings: older than the app when its release did not build this engine. */
+  latest?: string;
   options?: SetupOptions;
 }
 
