@@ -98,6 +98,8 @@ export class Channels {
   private seating = new Map<string, Promise<string>>();
 
   private pausedChannels = new Set<string>();
+  /** Turns of group members that have their message and work on it: what the user adds meanwhile goes to them at once. */
+  private atWork = new Set<string>();
   /** Turns the user stopped: "Stopped" says it already. */
   private stoppedTurns = new Set<string>();
   private following = new Map<string, { channelId: string | null; at: number; stopped: boolean }>();
@@ -134,7 +136,7 @@ export class Channels {
    */
   follow(userId: string, sessionId: string): void {
     const running = this.following.get(sessionId);
-    if (running) { running.at = Date.now(); return; }
+    if (running && !running.stopped) { running.at = Date.now(); return; }
     if (!this.orchestrator.lastReply) return;
     const state = { channelId: null as string | null, at: Date.now(), stopped: false };
     this.following.set(sessionId, state);
@@ -414,7 +416,16 @@ export class Channels {
     const resume = this.resuming.get(c.id);
     if (resume) return resume.then(() => this.deliver(userId, c, targetId, deliveryId, text, rootId, fromId, threadId, pendingId)).catch(() => undefined);
     if (this.pausedChannels.has(c.id)) return this.storePending(userId, c, targetId, deliveryId, text, rootId, fromId, threadId, pendingId).then(() => undefined).catch(() => undefined);
+    if (c.is_group && !fromId && !threadId && !pendingId && this.atWork.has(`${c.id}:${targetId}`)) return this.steer(userId, c, targetId, text).catch(() => this.enqueueDelivery(userId, c, targetId, deliveryId, text, rootId, fromId, threadId, pendingId));
     return this.enqueueDelivery(userId, c, targetId, deliveryId, text, rootId, fromId, threadId, pendingId);
+  }
+  /**
+   * The user writes while the agent works. A queue would hold the message until the turn is over; the CLIs take it in after the
+   * step they are at. The running turn posts its answer as before; one that comes after it is posted by `follow`.
+   */
+  private async steer(userId: string, c: ChannelRow, targetId: string, text: string): Promise<void> {
+    await this.orchestrator.deliverSystem(userId, targetId, { id: "user", title: "User" }, `[Group chat of the project ${c.name}] User to you, while you work: ${text}\n(Take it into account from here on. Your final reply is posted to the group by itself.)`);
+    this.follow(userId, targetId);
   }
   private enqueueDelivery(userId: string, c: ChannelRow, targetId: string, deliveryId: string, text: string, rootId: string, fromId?: string, threadId: string | null = null, pendingId?: string, pendingRoot?: { hops: number; capPosted: boolean }): Promise<void> {
     // Count the root before queueing: the parent's turn may finish (and would drop an idle root) before this delivery starts.
@@ -493,7 +504,9 @@ export class Channels {
       await this.manager.sleepForNextProvider?.(targetId, userId);
       const sentAt = Date.now();
       const delivery = await this.orchestrator.deliverSystem(userId,targetId,{ id: fromId ?? "user", title: author },prompt);
+      if (delivery === "delivered" && !this.stoppedTurns.has(turnKey)) this.atWork.add(turnKey);
       const result = await this.orchestrator.watchChannelTurn(userId,targetId,before,30*60_000,delivery === "queued", { text: prompt, at: sentAt, from: { id: fromId ?? "user", title: author } });
+      this.atWork.delete(turnKey);
       if (result.status === "done" && result.output.trim()) {
         const parsed = thread ? parseThreadStatus(result.output.trim()) : { body: result.output.trim(), status: null };
         const reply = parsed.body;
@@ -508,6 +521,7 @@ export class Channels {
     } catch {
       if (!this.stoppedTurns.has(turnKey)) await this.insertMessage(c.id,"system",null,`${recipient.title} stopped without replying`,[],threadId);
     } finally {
+      this.atWork.delete(turnKey);
       active.delete(targetId); if (!active.size) this.working.delete(c.id);
       this.stoppedTurns.delete(turnKey);
       if (this.turnRoots.get(turnKey) === rootId) this.turnRoots.delete(turnKey);
@@ -522,7 +536,7 @@ export class Channels {
     const here = [...new Set([...(this.working.get(id) ?? []), ...followed.map(([sessionId]) => sessionId)])];
     const helpers = ((await this.pool.query("SELECT s.id FROM agent_sessions s JOIN floq_channel_members m ON m.session_id=s.parent_session_id WHERE m.channel_id=$1 AND s.user_id=$2 AND s.archived_at IS NULL", [id, userId])).rows as { id: string }[]).map((r) => r.id).filter((sessionId) => this.manager.isWorking?.(sessionId, userId));
     for (const sessionId of new Set([...here, ...helpers])) this.manager.findLive(sessionId,userId)?.interrupt();
-    for (const sessionId of this.working.get(id) ?? []) this.stoppedTurns.add(`${id}:${sessionId}`);
+    for (const sessionId of this.working.get(id) ?? []) { this.stoppedTurns.add(`${id}:${sessionId}`); this.atWork.delete(`${id}:${sessionId}`); }
     this.working.delete(id);
     // A second click while they are stopping says nothing new.
     const last = (await this.pool.query("SELECT author_kind,body FROM floq_channel_messages WHERE channel_id=$1 AND thread_id IS NULL ORDER BY seq DESC LIMIT 1", [id])).rows[0] as { author_kind: string; body: string } | undefined;

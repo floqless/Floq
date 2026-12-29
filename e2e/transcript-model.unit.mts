@@ -67,3 +67,14 @@ test("a message the working agent has not read yet is known as waiting", () => {
   assert.deepEqual([...unreadMessages([first, second], [...entries, say("user", "e2", 5, "And write a test")], "working")], []);
   assert.deepEqual([...unreadMessages([stored("old", -90, "Long ago"), first], entries, "working")], [], "older than what the record holds");
 });
+
+test("tools run from a script are named by what they are for", () => {
+  const use = (id: string, name: string, status: ToolCall["status"], title: string | null, output: string | null): TranscriptEntry => ({ id, at: "2026-01-01T00:00:00Z", type: "tool", tool: { name, kind: "other", status, target: title, title, command: null, output, outputCut: false, files: [], plan: [], questions: [] } });
+  const steps = (entries: TranscriptEntry[]) => timeline([], entries, "working").flatMap((b) => (b.type === "steps" ? b.steps : []));
+  const script = use("1", "REPL", "done", "Find the scanner", "(dispatched #1)");
+  const waiting = steps([script, use("2", "Poll", "running", null, null)]);
+  assert.equal(liveLabel(waiting), "Find the scanner");
+  const over = steps([script, use("2", "Poll", "done", null, "x"), use("3", "REPL", "done", null, "42")]);
+  assert.deepEqual(over.map((s) => s.type === "tool" && [toolLabel(s.tool).verb, toolLabel(s.tool).object, s.tool.output]), [["Find the scanner", "", null], ["Ran", "a script", "42"]]);
+  assert.equal(stepsLabel(over), "Ran 2 commands");
+});

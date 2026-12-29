@@ -182,6 +182,45 @@ test("a group hears of helpers: who was brought in, what they report, and what t
   assert.deepEqual([kept.authorName, kept.authorBotId], ["Rex", rex]);
 });
 
+test("what the user adds while a member works reaches it at once; its later answer is posted once", async (t) => {
+  let finish = (_: string) => {};
+  const f = await fixture(t, () => new Promise<string>((resolve) => { finish = resolve; }));
+  const { group } = await groupFixture(t, f);
+  const last = { state: "working", stamp: "1", reply: null as string | null, at: null as string | null };
+  Object.assign((f.service as unknown as { orchestrator: object }).orchestrator, { lastReply: async () => ({ ...last }) });
+  f.service.followTimes = { pollMs: 5, quietMs: 150, maxMs: 5_000 };
+  const said = async () => (await f.service.messages("u1", group.id)).messages.filter((m) => m.authorKind !== "user").map((m) => [m.authorKind, m.body]);
+  await f.service.postUser("u1", group.id, "@Nova find it");
+  await waitUntil(() => f.delivered.length === 1);
+  await new Promise((r) => setTimeout(r, 20));
+  await f.service.postUser("u1", group.id, "and install it");
+  await waitUntil(() => f.delivered.length === 2);
+  assert.match(f.delivered[1]!.prompt, /User to you, while you work: and install it/);
+  assert.deepEqual(f.delivered.map((d) => d.target), [ids[0], ids[0]]);
+  assert.deepEqual(await said(), [], "the first turn still runs");
+  finish("Found it.");
+  await waitUntil(async () => (await said()).length === 1);
+  Object.assign(last, { state: "idle", stamp: "2", reply: "Installed it.", at: new Date().toISOString() });
+  await waitUntil(async () => (await said()).length === 2);
+  await new Promise((r) => setTimeout(r, 250));
+  assert.deepEqual(await said(), [["agent", "Found it."], ["agent", "Installed it."]]);
+
+  // After a stop nothing is typed into what is being stopped.
+  await f.service.postUser("u1", group.id, "@Nova again");
+  await waitUntil(() => f.delivered.length === 3);
+  await new Promise((r) => setTimeout(r, 20));
+  await f.service.stop("u1", group.id);
+  await f.service.postUser("u1", group.id, "something else");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(f.delivered.length, 3);
+  finish("");
+  await waitUntil(() => f.delivered.length === 4);
+  assert.match(f.delivered[3]!.prompt, /User to you: something else/);
+  finish("ok");
+  await waitUntil(async () => (await said()).at(-1)?.[1] === "ok"); // nothing may be written once the database closes
+  await new Promise((r) => setTimeout(r, 250));
+});
+
 test("helpers of an agent outside any group are nobody's news", async (t) => {
   const f = await fixture(t);
   await f.service.joined("u1", ids[0]!, { id: ids[1]!, name: "Rex", botId: null });

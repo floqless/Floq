@@ -143,6 +143,32 @@ test('who a bot recruited is an agent, apart from the bots of the user', async (
   await page.screenshot({ path: '.tmp/shots/recruited.png' });
 });
 
+test('a message written while the bot works stands below the work so far', async ({ page }) => {
+  await openGroup(page);
+  const log = page.getByRole('log');
+  const tool = (id: string, min: number, name: string, status: string, title: string | null) => ({ id, at: at(min), type: 'tool', tool: { name, kind: 'other', status, target: title, title, command: null, output: null, outputCut: false, files: [], plan: [], questions: [] } });
+  const first = [{ id: 'q1', at: at(5), type: 'user', text: 'find it', images: 0 }, { id: 'q2', at: at(4.9), type: 'text', text: 'I look for the scanner.' }, tool('q3', 4.8, 'REPL', 'done', 'Search the catalog')];
+  let read = false;
+  await page.route('**/v1/channels/g1/messages*', (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { working: ['s-main'], messages: [['m11', 11, 5.1, '@Nova find it'], ['m12', 12, 4, 'and install it']].map(([id, seq, min, body]) => ({ id, seq, authorKind: 'user', authorId: null, body, mentions: [], createdAt: at(min as number) })) } }));
+  await page.route('**/v1/inbox/agents/s-main/transcript*', (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { state: 'ok', status: 'working', stamp: String(read), cut: false, entries: read
+    ? [...first, { id: 'q5', at: at(3), type: 'user', text: 'and install it', images: 0 }, { id: 'q6', at: at(2.9), type: 'text', text: 'Installing it too.' }, tool('q7', 2.8, 'Poll', 'running', null)] : [...first, tool('q4', 4.7, 'Poll', 'running', null)] } }));
+  await page.reload();
+  await page.locator('[data-slot=sidebar-inner]').getByText('Storefront', { exact: true }).click();
+  const top = async (text: string) => (await log.getByText(text, { exact: true }).first().boundingBox())!.y;
+  await expect(log.getByText('Nova reads your message after this step')).toBeVisible();
+  await expect(log.getByText('I look for the scanner.')).toHaveCount(1);
+  expect(await top('I look for the scanner.')).toBeLessThan(await top('and install it'));
+  await expect(log.getByText(/REPL|Poll/)).toHaveCount(0);
+  await page.screenshot({ path: '.tmp/shots/steer-waiting.png' });
+  read = true;
+  await expect(log.getByText('Installing it too.')).toBeVisible({ timeout: 10_000 });
+  await expect(log.getByText('reads your message')).toHaveCount(0);
+  expect(await top('I look for the scanner.')).toBeLessThan(await top('and install it'));
+  expect(await top('and install it')).toBeLessThan(await top('Installing it too.'));
+  await expect(log.getByText('I look for the scanner.')).toHaveCount(1);
+  await page.screenshot({ path: '.tmp/shots/steer-read.png' });
+});
+
 test('a sent message shows at once, and starts the count of who works again', async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });

@@ -92,12 +92,24 @@ export function mergeChanges(tools: readonly ToolCall[]): FileChange[] {
 /** The last turn: the agent is at it, it waits for the user in the middle of it, or it is over. */
 export type TurnState = "working" | "waiting" | "over";
 
+/** Claude Code can run its tools from a script: "REPL" starts it, "Poll" waits for what it brings. Neither name says anything to the user. */
+const isScript = (t: ToolCall) => t.name === "REPL";
+const isWait = (t: ToolCall) => t.name === "Poll" && t.kind === "other";
+/** A wait that is over is no step, and a script's receipt is no output. */
+function readable(entry: TranscriptEntry): TranscriptEntry | null {
+  if (entry.type !== "tool") return entry;
+  if (isWait(entry.tool) && entry.tool.status === "done") return null;
+  return isScript(entry.tool) && /^\(dispatched #\d+\)$/.test(entry.tool.output?.trim() ?? "") ? { ...entry, tool: { ...entry.tool, output: null } } : entry;
+}
+
 export function timeline<T extends ChatMessage>(messages: readonly T[], entries: readonly TranscriptEntry[], turn: TurnState): TimelineBlock<T>[] {
   const twice = alreadyStored(entries, messages);
   type Item = { at: string; stored: ChatBlock<T> } | { at: string; entry: TranscriptEntry };
   const items: Item[] = [];
   let last = entries.find((e) => e.at)?.at ?? messages[0]?.createdAt ?? new Date(0).toISOString();
-  for (const entry of entries) {
+  for (const raw of entries) {
+    const entry = readable(raw);
+    if (!entry) continue;
     last = entry.at && entry.at > last ? entry.at : last;
     // Floq saves a message after it was typed, when the agent may already be at work: its place is where the agent read it.
     const message = twice.get(entry.id);
@@ -197,6 +209,8 @@ export function toolLabel(tool: ToolCall): { verb: string; object: string; mono:
   const tense = tool.status === "running" ? 0 : tool.status === "done" ? 1 : 2;
   if (tool.kind === "plan") return { verb: tool.plan.length ? "Updated the plan" : tool.target ? "Updated a task" : "Checked the plan", object: tool.plan.length ? `${tool.plan.filter((p) => p.state === "done").length} of ${tool.plan.length} done` : tool.target && !/^\d+$/.test(tool.target) ? tool.target : "", mono: false };
   if (tool.kind === "question") return { verb: "Asked a question", object: "", mono: false };
+  if (isWait(tool)) return { verb: tense === 0 ? "Waiting for results" : "Waited for results", object: "", mono: false };
+  if (isScript(tool)) return { verb: tool.title ?? ["Running", "Ran", "Tried to run"][tense]!, object: tool.title ? "" : "a script", mono: false };
   if (tool.kind === "mcp" || tool.kind === "other") return { verb: ["Using", "Used", "Tried to use"][tense]!, object: tool.title ? `${tool.name} · ${tool.title}` : tool.target ? `${tool.name} · ${tool.target}` : tool.name, mono: false };
   const verb = VERBS[tool.kind][tense]!;
   if (tool.kind === "command") return tool.title ? { verb: tool.title, object: "", mono: false } : { verb, object: (tool.command ?? "a command").split("\n")[0]!, mono: !!tool.command };
@@ -211,10 +225,11 @@ export function stepsLabel(steps: readonly Step[]): string {
   if (tools.length === 1 && steps.length === 1) { const l = toolLabel(tools[0]!); return [l.verb, l.object].filter(Boolean).join(" "); }
   const of = (kind: ToolKind) => tools.filter((t) => t.kind === kind && t.status !== "declined");
   const files = (kind: "read" | "edit") => new Set(of(kind).flatMap((t) => (t.files.length ? t.files.map((f) => f.path) : [t.target ?? t.name]))).size;
-  const other = of("mcp").length + of("other").length;
+  const scripts = of("other").filter(isScript).length;
+  const other = of("mcp").length + of("other").length - scripts;
   const parts = [
     files("edit") && `edited ${count(files("edit"), "file")}`,
-    of("command").length && `ran ${count(of("command").length, "command")}`,
+    of("command").length + scripts && `ran ${count(of("command").length + scripts, "command")}`,
     files("read") && `read ${count(files("read"), "file")}`,
     of("search").length + of("list").length && `searched ${times(of("search").length + of("list").length)}`,
     of("web").length && `looked up ${count(of("web").length, "page")}`,
@@ -233,6 +248,8 @@ export function liveLabel(steps: readonly Step[]): string {
   const now = [...steps].reverse().find((s) => s.type === "tool" && s.tool.status === "running") ?? steps[steps.length - 1];
   if (!now || now.type === "thinking") return "Thinking";
   if (now.type === "note") return now.text;
-  const l = toolLabel(now.tool);
+  // What it waits for says more than that it waits.
+  const script = isWait(now.tool) ? [...steps].reverse().find((s) => s.type === "tool" && isScript(s.tool)) : undefined;
+  const l = toolLabel(script?.type === "tool" ? script.tool : now.tool);
   return [l.verb, l.object].filter(Boolean).join(" ");
 }

@@ -57,6 +57,41 @@ export function mentionedMembers(text: string, members: readonly GroupMember[]):
   return [...names].flatMap((n) => members.find((m) => m.name === n) ?? []);
 }
 
+export interface GroupTurn { id: string; at: string; blocks: readonly unknown[] }
+/**
+ * What the user writes while a member works stands where it was written: after the work so far. `turns`: what each session did,
+ * from its own record, which begins a new turn where it read the message. Returns the messages with a place (`turn:` + id) for
+ * each such piece of work, and those pieces. Work that a posted answer shows already is left to that answer.
+ */
+export function withSteered<T extends GroupTurn>(messages: readonly ChannelMessage[], turns: ReadonlyMap<string, readonly T[]>, members: readonly GroupMember[], posted: (sessionId: string, turn: T) => boolean): { messages: ChannelMessage[]; pieces: Map<string, T> } {
+  const pieces = new Map<string, T>();
+  const placed: ChannelMessage[] = [];
+  for (const [sessionId, list] of turns) {
+    const me = members.find((m) => m.sessionId === sessionId);
+    const told = messages.filter((m) => {
+      if (m.authorKind !== "user" || m.threadId) return false;
+      const to = mentionedMembers(m.body, members);
+      return !to.length || (!!me && to.some((t) => t.id === me.id));
+    }).map((m) => Date.parse(m.createdAt));
+    list.forEach((turn, i) => {
+      const from = Date.parse(turn.at), until = list[i + 1] ? Date.parse(list[i + 1]!.at) : Infinity;
+      if (!turn.blocks.length || !told.some((at) => at > from && at <= until) || posted(sessionId, turn)) return;
+      const key = `turn:${sessionId}:${turn.id}`;
+      pieces.set(key, turn);
+      placed.push({ id: key, seq: 0, authorKind: "agent", authorId: sessionId, body: "", mentions: [], createdAt: turn.at, threadId: null });
+    });
+  }
+  if (!placed.length) return { messages: [...messages], pieces };
+  placed.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const out: ChannelMessage[] = [];
+  let next = 0;
+  for (const m of messages) {
+    while (next < placed.length && Date.parse(placed[next]!.createdAt) < Date.parse(m.createdAt)) out.push(placed[next++]!);
+    out.push(m);
+  }
+  return { messages: [...out, ...placed.slice(next)], pieces };
+}
+
 /** Consecutive messages of one speaker within five minutes are one block under one name. */
 export function groupBlocks(messages: readonly ChannelMessage[]): { key: string; kind: ChannelMessage["authorKind"]; authorId: string | null; at: string; messages: ChannelMessage[] }[] {
   const out: ReturnType<typeof groupBlocks> = [];

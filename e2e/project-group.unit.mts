@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupBlocks, markMentions, mentionAt, mentionChoices, mentionedMembers, mentionSlots, splitMentions } from "../src/lib/project-group.ts";
+import { groupBlocks, markMentions, mentionAt, mentionChoices, mentionedMembers, mentionSlots, splitMentions, withSteered } from "../src/lib/project-group.ts";
 
 const member = (name: string) => ({ id: name, name, botId: name, sessionId: null, provider: "claude" as const });
 const people = [member("Nova"), member("Nova Two"), member("Rex")];
@@ -34,4 +34,20 @@ test("one speaker's messages close together are one block", () => {
   const m = (id: string, authorId: string | null, at: string, threadId: string | null = null) => ({ id, seq: 1, authorKind: authorId ? "agent" as const : "user" as const, authorId, body: id, mentions: [], createdAt: at, threadId });
   const blocks = groupBlocks([m("a", null, "2026-01-01T12:00:00Z"), m("b", "x", "2026-01-01T12:01:00Z"), m("c", "x", "2026-01-01T12:02:00Z"), m("t", "x", "2026-01-01T12:02:30Z", "thread"), m("d", "x", "2026-01-01T12:20:00Z"), m("e", "y", "2026-01-01T12:20:10Z")]);
   assert.deepEqual(blocks.map((b) => b.messages.map((x) => x.id)), [["a"], ["b", "c"], ["d"], ["e"]]);
+});
+
+test("a message written during the work stands after the work done until then", () => {
+  const nova = { ...member("Nova"), sessionId: "s" }, rex = { ...member("Rex"), sessionId: "r" };
+  const at = (n: number) => new Date(1_700_000_000_000 + n * 1000).toISOString();
+  const said = (seq: number, body: string, authorId: string | null = null) => ({ id: `m${seq}`, seq, authorKind: authorId ? "agent" as const : "user" as const, authorId, body, mentions: [], createdAt: at(seq) });
+  const turn = (id: string, n: number) => ({ id, at: at(n), blocks: [1] });
+  const place = (messages: ReturnType<typeof said>[], turns: ReturnType<typeof turn>[], posted: string[] = []) => withSteered(messages, new Map([["s", turns]]), [nova, rex], (_, t) => posted.includes(t.id)).messages.map((m) => m.id);
+  // Not read yet, then read, then answered.
+  assert.deepEqual(place([said(1, "@Nova find"), said(9, "and install")], [turn("a", 2)]), ["m1", "turn:s:a", "m9"]);
+  assert.deepEqual(place([said(1, "@Nova find"), said(9, "and install")], [turn("a", 2), turn("b", 11)]), ["m1", "turn:s:a", "m9"]);
+  assert.deepEqual(place([said(1, "@Nova find"), said(9, "and install"), said(20, "Done", "s")], [turn("a", 2), turn("b", 11)], ["b"]), ["m1", "turn:s:a", "m9", "m20"]);
+  // Nothing added, a word to someone else, or work an answer shows: no piece.
+  assert.deepEqual(place([said(1, "@Nova find")], [turn("a", 2)]), ["m1"]);
+  assert.deepEqual(place([said(1, "@Nova find"), said(9, "@Rex hi")], [turn("a", 2)]), ["m1", "m9"]);
+  assert.deepEqual(place([said(1, "@Nova find"), said(5, "Found", "s"), said(9, "thanks")], [turn("a", 2)], ["a"]), ["m1", "m5", "m9"]);
 });

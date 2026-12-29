@@ -19,7 +19,7 @@ import { toast } from "@/components/ui/sonner";
 import { useAsks } from "@/components/bots/use-asks";
 import { useBots } from "@/lib/bots-store";
 import { inboxMemory, type AgentTranscript } from "@/lib/inbox-store";
-import { groupBlocks, mentionedMembers } from "@/lib/project-group";
+import { groupBlocks, mentionedMembers, withSteered } from "@/lib/project-group";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { AgentProviderId, ChannelMessage, GroupMember, ProjectGroup } from "@/lib/runtime/types";
 import { GroupContext, GroupText } from "./mention-chip";
@@ -145,8 +145,14 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
   const chat = useChannelMessages({ client, channelId: group.id, threadId: null, onUnavailable: () => setGone(true) });
   const log = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
-  const blocks = useMemo(() => groupBlocks(chat.pending ? [...chat.messages, chat.pending] : chat.messages), [chat.messages, chat.pending]);
   const [records, setRecords] = useState<ReadonlyMap<string, AgentTranscript>>(new Map());
+  const turns = useMemo(() => new Map([...records].map(([id, r]) => [id, turnsOf(r.entries, r.status === "working" ? "working" : "over")])), [records]);
+  const { blocks, pieces } = useMemo(() => {
+    // Which turn each answer closes, so that no work is shown twice.
+    const closed = new Set(chat.messages.flatMap((m) => (m.authorKind === "agent" && turnThatSaid(turns.get(m.authorId ?? "") ?? [], m.body)) || []));
+    const { messages, pieces } = withSteered(chat.pending ? [...chat.messages, chat.pending] : chat.messages, turns, group.members, (_id, turn) => closed.has(turn));
+    return { blocks: groupBlocks(messages), pieces };
+  }, [chat.messages, chat.pending, turns, group.members]);
   useLayoutEffect(() => { const el = log.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks, chat.workingIds, records]);
 
   /** The speaker, also one whose chat here was replaced or removed since. */
@@ -163,7 +169,6 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
   const working = [...new Map([...chat.workingIds, ...busy].map((id) => [speaker(id).id, speaker(id)])).values()];
   const asks = group.members.filter((m) => m.sessionId && (waiting.requests.has(m.sessionId) || waiting.questions.has(m.sessionId) || sessions.some((s) => s.id === m.sessionId && s.activity === "waiting-for-input")));
   const onRecord = useCallback((id: string, record: AgentTranscript) => setRecords((all) => (all.get(id) === record ? all : new Map(all).set(id, record))), []);
-  const turns = useMemo(() => new Map([...records].map(([id, r]) => [id, turnsOf(r.entries, r.status === "working" ? "working" : "over")])), [records]);
   // Everyone who spoke or speaks here, as long as the chat it spoke from is still there.
   const spoke = new Map<string, number>();
   for (const m of chat.messages) if (m.authorKind === "agent" && m.authorId && !m.threadId) spoke.set(m.authorId, (spoke.get(m.authorId) ?? 0) + 1);
@@ -222,6 +227,8 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
                     <Who at={block.at} avatar={<MemberFace member={who} size={28} />}
                       name={who.sessionId ? <button type="button" className="group-name" title={`Open the chat with ${who.name}`} onClick={() => onOpen(who.sessionId!)}>{who.name}</button> : who.name} />
                     <div className="chat-said space-y-3">{block.messages.map((m) => {
+                      const piece = pieces.get(m.id);
+                      if (piece) return <TurnBlocks key={m.id} blocks={piece.blocks} onOpen={onOpen} />;
                       const did = turnThatSaid(turns.get(m.authorId ?? "") ?? [], m.body);
                       return did ? <TurnBlocks key={m.id} blocks={did.blocks} onOpen={onOpen} /> : <GroupText key={m.id} text={m.body} onOpen={onOpen} />;
                     })}</div>
@@ -234,12 +241,14 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
           })}
           {working.map((m) => {
             const now = current(m);
+            // Written to it since: that work stands above the message, and the message is next.
+            const above = !!now && [...pieces.values()].includes(now);
             return (
               <div key={m.id} className="mt-6">
                 <Who avatar={<MemberFace member={m} size={28} />} name={m.name} />
                 <div className="chat-said space-y-3">
-                  {now && <TurnBlocks blocks={now.blocks} onOpen={onOpen} />}
-                  <LiveLine since={since(m, now?.at)}>{m.sessionId ? "Working" : "Joining the group"}</LiveLine>
+                  {now && !above && <TurnBlocks blocks={now.blocks} onOpen={onOpen} />}
+                  <LiveLine since={since(m, now?.at)}>{above ? `Working. ${m.name} reads your message after this step` : m.sessionId ? "Working" : "Joining the group"}</LiveLine>
                 </div>
               </div>
             );
