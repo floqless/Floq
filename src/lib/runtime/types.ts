@@ -254,6 +254,8 @@ export interface Bot {
   model: string | null;
   effort: ReasoningEffort | null;
   canRecruit: boolean;
+  /** The bot that brought it in for a task. Null or absent: the user made it. */
+  recruitedBy?: string | null;
   projectId: string | null;
   createdAt: string;
   updatedAt: string;

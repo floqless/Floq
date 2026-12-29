@@ -21,7 +21,9 @@ export function spawnPty(
     const close = pty.kill.bind(pty);
     let closed = false;
     pty.kill = (signal?: string) => {
-      if (signal === "SIGKILL") killTree(pty.pid);
+      if (signal === "SIGKILL") {
+        if (pty.pid) killTree(pty.pid); // no id yet: nothing runs
+      }
       if (closed) return;
       closed = true;
       close();

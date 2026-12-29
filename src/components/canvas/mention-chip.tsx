@@ -5,6 +5,7 @@ import { PROVIDER_LABEL, ProviderIcon } from "@/components/agents/provider";
 import { openLink } from "@/components/inbox/parts";
 import { IconUsersGroup } from "@/components/icons";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
+import { recruitedBy } from "@/lib/bots";
 import { useBots } from "@/lib/bots-store";
 import { markdownToHtml } from "@/lib/markdown-lite";
 import { EVERYONE, markMentions, mentionSlots } from "@/lib/project-group";
@@ -40,6 +41,7 @@ export function MentionChip({ name, open }: { name: string; open?: (sessionId: s
             <AgentAvatar session={member} size={36} badge={false} />
             <div className="min-w-0 flex-1 text-xs text-muted-foreground">
               <p className="truncate text-sm font-semibold text-foreground">{member.name}</p>
+              {bot?.recruitedBy && <p className="mt-0.5">{recruitedBy(bot, bots)}</p>}
               {bot?.job && <p className="mt-0.5 line-clamp-2">{bot.job}</p>}
               <p className="mt-2 flex items-center gap-1.5"><ProviderIcon provider={provider} className="size-3.5" /><span className="truncate">{PROVIDER_LABEL[provider]}{label ? ` · ${label}` : ""}</span></p>
               <p className="mt-1">{doing(member)}</p>

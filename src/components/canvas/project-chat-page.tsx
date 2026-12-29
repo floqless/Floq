@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageTitle } from "@/components/window/page-title";
-import { agentName, NEW_BOT } from "@/lib/bots";
-import { useBots } from "@/lib/bots-store";
-import { projectAgents, setChatAgent, useProjectChat } from "@/lib/project-chat";
+import { agentName, NEW_BOT, recruitedBy } from "@/lib/bots";
+import { editBot, showConversation, useBots } from "@/lib/bots-store";
+import { cameFromGroup, projectAgents, setChatAgent, useProjectChat } from "@/lib/project-chat";
 import { useRuntime } from "@/lib/runtime/store";
 import type { GroupMember } from "@/lib/runtime/types";
 import { useTitlebarEnd } from "@/lib/titlebar-end";
@@ -20,7 +20,7 @@ import "./project-group.css";
 const ROOMY = 900;
 const STATE: Record<string, string> = { running: "Ready", starting: "Starting", sleeping: "Asleep, wakes when named", failed: "Stopped" };
 
-/** A project as a group chat with everyone who works on it. Someone's own chat opens over it and leads back to the group. */
+/** A project as a group chat with everyone who works on it. A member's own chat leads back to the group. */
 export default function ProjectChatPage() {
   const { chatProjectId, projects, sessions, loaded, info, activateSession, selectProject, setNewAgentOpen, navigate } = useRuntime();
   const { agents: chosen } = useProjectChat();
@@ -47,7 +47,18 @@ export default function ProjectChatPage() {
     watch.observe(page.current);
     return () => watch.disconnect();
   }, []);
-  const open = (sessionId: string | null) => { if (chatProjectId) setChatAgent(chatProjectId, sessionId); };
+  const visit = (botId: string, sessionId?: string) => {
+    if (sessionId) showConversation(botId, sessionId);
+    editBot(null);
+    if (chatProjectId) cameFromGroup({ botId, projectId: chatProjectId });
+    navigate("bot", botId);
+  };
+  /** A bot has its own page and place in the sidebar. An agent without one is shown here, over the group. */
+  const open = (sessionId: string | null) => {
+    const botId = sessions.find((s) => s.id === sessionId)?.botId ?? group?.members.find((m) => m.sessionId === sessionId)?.botId;
+    if (sessionId && botId && bots.some((b) => b.id === botId)) visit(botId, sessionId);
+    else if (chatProjectId) setChatAgent(chatProjectId, sessionId);
+  };
   const newAgent = () => { if (project) { selectProject(project.id); setNewAgentOpen(true); } };
   const close = () => { if (side) toggles[side].current?.focus(); setSide(null); };
   const toggle = (next: "people" | "changes") => setSide(side === next ? null : next);
@@ -84,8 +95,8 @@ export default function ProjectChatPage() {
               <ul>
                 {people.map((m) => (
                   <li key={m.id}>
-                    <button type="button" className="group-person" aria-current={own && own.id === m.sessionId ? "true" : undefined} title={m.sessionId ? `Open the chat with ${m.name}` : `Open ${m.name}`} onClick={() => (m.sessionId ? open(m.sessionId) : m.botId && navigate("bot", m.botId))}>
-                      <MemberFace member={m} size={34} badge /><span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium">{m.name}</span><span className="block truncate text-xs text-muted-foreground">{doing(m)}</span></span>
+                    <button type="button" className="group-person" aria-current={own && own.id === m.sessionId ? "true" : undefined} title={m.sessionId ? `Open the chat with ${m.name}` : `Open ${m.name}`} onClick={() => (m.sessionId ? open(m.sessionId) : m.botId && visit(m.botId))}>
+                      <MemberFace member={m} size={34} badge /><span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium">{m.name}</span><span className="block truncate text-xs text-muted-foreground">{[doing(m), recruitedBy(bots.find((b) => b.id === m.botId), bots)].filter(Boolean).join(" · ")}</span></span>
                     </button>
                   </li>
                 ))}

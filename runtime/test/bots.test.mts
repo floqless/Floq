@@ -222,11 +222,25 @@ test("a bot's recruit is a bot: the one of that name, else a new one without ins
   assert.deepEqual([known?.bot.id, known?.created, known?.bot.provider], [rex.id, false, "codex"]);
   const made = await bots.forRecruit(user, personalA, nova.id, { ...want, name: "Ivy\n" });
   assert.deepEqual([made?.bot.name, made?.bot.job, made?.bot.instructions, made?.created], ["Ivy", "Reviewer", "", true]);
+  assert.deepEqual([made?.bot.recruitedBy, known?.bot.recruitedBy, nova.recruitedBy], [nova.id, null, null], "told apart from the bots the user made");
   assert.equal((await bots.forRecruit(user, personalA, nova.id, { ...want, name: "Ivy" }))?.bot.id, made!.bot.id, "the next time it is the same one");
   assert.equal((await bots.forRecruit(user, personalA, nova.id, { ...want, name: "Nova" }))?.bot.name, "Nova 2", "never itself");
   assert.match(buildBotBlock(bot(), [{ name: "Rex", job: "Builder" }]), /Bots of the user: Rex \(Builder\)\./);
   assert.equal(botWorksAlone({ bot_id: "b", lead: false, parent_session_id: "p", bot_can_recruit: true }), false);
   assert.equal(botWorksAlone({ bot_id: "b", lead: false, parent_session_id: "p", bot_can_recruit: false }), true);
+});
+
+test("a recruit from before the mark existed gets it; a bot of the user does not", async (t) => {
+  const { db, call, personalA } = await harness(t);
+  const make = async (name: string) => (await call("ta", "POST", "/v1/bots", { name, provider: "claude" })).json.bot.id as string;
+  const nova = await make("Nova"), scout = await make("Scout"), rex = await make("Rex");
+  const chat = (id: string, bot: string, parent: string | null, after: string) => db.query(`INSERT INTO agent_sessions (id, user_id, provider, title, cwd, state, cols, rows, bot_id, parent_session_id, created_at) VALUES ($1, 'u-a', 'claude', 'x', 'w', 'sleeping', 80, 24, $2, $3, now() + $4::interval)`, [id, bot, parent, after]);
+  const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  await chat(id(1), nova, null, "0"); await chat(id(2), scout, id(1), "1 second"); await chat(id(3), rex, id(1), "2 days");
+  await db.exec("ALTER TABLE floq_bots DROP COLUMN recruited_by");
+  await migrateApp({ query: async (sql: string, params?: unknown[]) => { if (params?.length) return db.query(sql, params); const r = await db.exec(sql); return { rows: r[r.length - 1]?.rows ?? [] }; } } as never);
+  const by = Object.fromEntries((await db.query("SELECT id, recruited_by FROM floq_bots WHERE organization_id = $1", [personalA])).rows.map((r: any) => [r.id, r.recruited_by]));
+  assert.deepEqual(by, { [nova]: null, [scout]: nova, [rex]: null });
 });
 
 test("deleting a team keeps its members' bots, in their personal organization", async (t) => {

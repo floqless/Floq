@@ -8,7 +8,7 @@ import UserCard from "@/components/sidebar/user-card";
 import { useInboxBadge } from "@/lib/inbox-store";
 import { useRuntime, type View } from "@/lib/runtime/store";
 import { useWaitingRequests } from "@/lib/use-waiting-requests";
-import { useProjectChat } from "@/lib/project-chat";
+import { setChatAgent, useProjectChat } from "@/lib/project-chat";
 import { usePlugins } from "@/plugins/host";
 import { resolvePluginIcon } from "@/plugins/icons";
 
@@ -67,7 +67,7 @@ export default function AppRail() {
             <span className="app-rail-logo" data-tauri-drag-region><IconBrandFloq size={20} /></span>
             <div className="app-rail-group">
                 {MAIN.map(item)}
-                {project && <RailButton label="Projects" icon={IconBox} active={view === "canvas" || view === "chat"} onClick={() => { if (projectView === "chat") { selectProject(project.id); navigate("chat", project.id); } else openCanvas(project.id); }} />}
+                {project && <RailButton label="Projects" icon={IconBox} active={view === "canvas" || view === "chat"} onClick={() => { if (projectView === "chat") { selectProject(project.id); setChatAgent(project.id, null); navigate("chat", project.id); } else openCanvas(project.id); }} />}
                 {TOOLS.map(item)}
                 {shown.map((p) => <RailButton key={p.id} label={p.label} icon={p.icon} pluginId={p.id} active={isOpen(p.id)} onClick={() => navigate("plugin", p.id)} />)}
                 {rest.length > 0 && (

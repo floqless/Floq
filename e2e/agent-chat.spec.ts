@@ -116,3 +116,13 @@ test('the field shows no halo while it has the focus', async ({ page }) => {
   await field(page).focus();
   await expect(page.locator('.composer')).toHaveCSS('box-shadow', 'none');
 });
+
+test('text shows the text cursor; what can be pressed keeps the hand', async ({ page }) => {
+  await page.goto('/e2e/harness/agent-chat.html?theme=dark');
+  const cursor = (selector: string) => log(page).locator(selector).first().evaluate((e) => getComputedStyle(e).cursor);
+  const wanted = await page.evaluate(() => { const e = document.body.appendChild(document.createElement('textarea')); const c = getComputedStyle(e).cursor; e.remove(); return c; });
+  expect(wanted).toContain('text');
+  expect(await cursor('.chat-text')).toBe(wanted);
+  expect(await cursor('.chat-text > *')).toBe(wanted);
+  expect(await cursor('.chat-bubble')).toBe(wanted);
+});

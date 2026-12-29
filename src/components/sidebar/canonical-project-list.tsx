@@ -51,7 +51,7 @@ import { LoadingState } from "@/components/ui/spinner";
 import DeleteProjectDialog from "@/components/sidebar/delete-project-dialog";
 import { setFolderExpanded as cacheFolderExpanded, useFolderExpanded } from "@/lib/project-folders-cache";
 import { useProjectFoldersSync } from "@/lib/use-project-folders-sync";
-import { useProjectChat } from "@/lib/project-chat";
+import { setChatAgent, useProjectChat } from "@/lib/project-chat";
 
 const ProjectImageChooser = lazy(() => import("@/components/projects/project-image-chooser").then((module) => ({ default: module.ProjectImageChooser })));
 const CTX = "w-56";
@@ -282,7 +282,7 @@ export default function CanonicalProjectList() {
     return <SidebarMenuItem key={project.id}>
       <div className="group/project">
         <ContextMenu><ContextMenuTrigger asChild><DndRow kind="project" itemId={project.id} className={cn("group/project-row canonical-project-row", ROW_OPEN)}>
-          <SidebarMenuButton asChild isActive={(canvasProjectId ?? chatProjectId) === project.id} className="h-8 pr-2! text-[13px]"><DndButton title={project.cwd} onClick={() => { if (projectView === "chat") { selectProject(project.id); navigate("chat", project.id); } else openCanvas(project.id); }}>
+          <SidebarMenuButton asChild isActive={(canvasProjectId ?? chatProjectId) === project.id} className="h-8 pr-2! text-[13px]"><DndButton title={project.cwd} onClick={() => { if (projectView === "chat") { selectProject(project.id); setChatAgent(project.id, null); navigate("chat", project.id); } else openCanvas(project.id); }}>
             <ProjectMark project={project} className="text-muted-foreground [&:is(img)]:bg-sidebar-accent/40 [&:is(img)]:ring-1 [&:is(img)]:ring-sidebar-border/70" /><span className="mr-12 min-w-0 flex-1 truncate md:mr-0 md:group-hover/project-row:mr-12 md:group-focus-within/project-row:mr-12 md:group-has-aria-expanded/project-row:mr-12">{project.displayName?.trim() || project.name}</span>
             <ProjectStatusSlot status={projectStatus(projectCounts.get(project.id), projectMemory.get(project.id))} />
           </DndButton></SidebarMenuButton>

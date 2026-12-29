@@ -72,19 +72,9 @@ function fixture() {
     name: "local",
     hostPath: (h, path) => join(h.mountPath, path),
     homePath: (h) => h.mountPath,
-    spawn: (h, spec) => {
+    spawnPipe: (h, spec) => {
       invocations.push(spec);
-      const child = spawnChild(spec.file, spec.args, { cwd: join(h.mountPath, spec.cwd), env: spec.env, windowsHide: true });
-      const dataListeners = new Set();
-      const exitListeners = new Set();
-      child.stdout.on("data", (chunk) => { for (const listener of dataListeners) listener(chunk.toString()); });
-      child.stderr.on("data", (chunk) => { for (const listener of dataListeners) listener(chunk.toString()); });
-      child.on("close", (exitCode) => { for (const listener of exitListeners) listener({ exitCode: exitCode ?? 1 }); });
-      return {
-        onData(listener) { dataListeners.add(listener); return { dispose: () => dataListeners.delete(listener) }; },
-        onExit(listener) { exitListeners.add(listener); return { dispose: () => exitListeners.delete(listener) }; },
-        kill(signal) { child.kill(signal); },
-      };
+      return spawnChild(spec.file, spec.args, { cwd: join(h.mountPath, spec.cwd), env: spec.env, stdio: [spec.stdin ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true });
     },
   };
   const shards = { awakeHandle: () => undefined, driver };

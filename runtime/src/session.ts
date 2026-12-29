@@ -78,7 +78,7 @@ export class Session {
   private _state: SessionState = "starting";
   private _cols: number;
   private _rows: number;
-  private _pid: number | null;
+  private processGone = false;
   private _startedAt: number | null = null;
   private _endedAt: number | null = null;
   private _exitCode: number | null = null;
@@ -133,7 +133,6 @@ export class Session {
     this._rows = options.rows;
     this.outputBufferBytes = options.outputBufferBytes;
     this.pty = options.pty;
-    this._pid = options.pty.pid ?? null;
     this.exitedPromise = new Promise((resolve) => { this.resolveExited = resolve; });
 
     this.pty.onData((data) => this.handleData(data));
@@ -174,7 +173,8 @@ export class Session {
   }
 
   get pid(): number | null {
-    return this._pid;
+    // On Windows the program starts just after the terminal opens: until then there is no id.
+    return this.processGone ? null : this.pty.pid || null;
   }
 
   get lastActivity(): number {
@@ -280,7 +280,7 @@ export class Session {
     this._exitCode = exitCode;
     this._signal = signal;
     this._state = exitCode === 0 ? "exited" : "failed";
-    this._pid = null;
+    this.processGone = true;
     this.debugLinkTracker.clear();
     log.info("session.exit", { sessionId: this.id, exitCode, signal });
     this.emit({ type: "exit", session: this.toSummary() });
@@ -483,7 +483,7 @@ export class Session {
       endedAt: this._endedAt ? new Date(this._endedAt).toISOString() : null,
       exitCode: this._exitCode,
       signal: this._signal,
-      pid: this._pid,
+      pid: this.pid,
       seq: this._seq,
       bufferedBytes: this._bufferedBytes,
       droppedBytes: this._droppedBytes,

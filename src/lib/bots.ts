@@ -64,6 +64,10 @@ export function botRows(bots: readonly Bot[], sessions: readonly SessionSummary[
   return bots.map((bot) => botRow(bot, sessions, asks));
 }
 
+/** An agent that a bot brought in for a task, told apart from the bots the user made. Undefined for those. */
+export const recruitedBy = (bot: Pick<Bot, "recruitedBy"> | undefined, bots: readonly Bot[]): string | undefined =>
+  bot?.recruitedBy ? `Recruited by ${bots.find((b) => b.id === bot.recruitedBy)?.name ?? "a bot"}` : undefined;
+
 /** For "Who should do it?": the bots used last come first, the ones never used keep their order after them. */
 export function byLastUsed(bots: readonly Bot[], sessions: readonly SessionSummary[]): Bot[] {
   const used = new Map<string, number>();

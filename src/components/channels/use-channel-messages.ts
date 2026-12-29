@@ -25,6 +25,8 @@ export function useChannelMessages({ client, channelId, threadId, onUnavailable,
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  /** What was just sent, until the runtime has it. */
+  const [pending, setPending] = useState<(ChannelMessage & { key: string }) | null>(null);
 
   const key = channelId ? `${channelId}:${threadId ?? ""}` : null;
   const keyRef = useRef(key);
@@ -86,6 +88,7 @@ export function useChannelMessages({ client, channelId, threadId, onUnavailable,
     async (body: string): Promise<boolean> => {
       if (!client || !channelId || sending) return false;
       setSending(true);
+      setPending({ key: keyRef.current ?? "", id: "pending", seq: lastSeqRef.current, authorKind: "user", authorId: null, body, mentions: [], createdAt: new Date().toISOString(), threadId });
       try {
         const message = await client.sendChannelMessage(channelId, body, threadId);
         setMessages((prev) => mergeChannelMessages(prev, [message]));
@@ -97,6 +100,7 @@ export function useChannelMessages({ client, channelId, threadId, onUnavailable,
         return false;
       } finally {
         setSending(false);
+        setPending(null);
       }
     },
     [client, channelId, threadId, sending, fetchMessages, onSent],
@@ -124,5 +128,8 @@ export function useChannelMessages({ client, channelId, threadId, onUnavailable,
     [client, channelId],
   );
 
-  return { messages, workingIds, loading, error, sending, send, react, refetch: () => fetchMessages("initial"), poll: () => fetchMessages("poll"), setWorkingIds };
+  // A poll can bring the message before the send has its answer.
+  const waiting = pending && pending.key === key && !messages.some((m) => m.authorKind === "user" && m.seq > pending.seq && m.body === pending.body) ? pending : null;
+
+  return { messages, pending: waiting as ChannelMessage | null, workingIds, loading, error, sending, send, react, refetch: () => fetchMessages("initial"), poll: () => fetchMessages("poll"), setWorkingIds };
 }

@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 // The app itself over a synthetic runtime: one project with a main agent and its helper.
 const now = new Date().toISOString();
 const agent = (id: string, title: string, parentSessionId: string | null) => ({ id, provider: 'claude', title, state: 'sleeping', cwd: '/w', projectCwd: '/w', projectId: 'p1', worktreeId: null, branch: 'main', cols: 80, rows: 24, createdAt: now, startedAt: now, endedAt: null, exitCode: null, signal: null, pid: null, seq: 0, bufferedBytes: 0, droppedBytes: 0, resumeCount: 0, sleepReason: null, activity: 'idle', role: null, parentSessionId });
-const SESSIONS = [agent('s-helper', 'Helper', 's-main'), agent('s-main', 'Main agent', null)];
+const SESSIONS = [agent('s-helper', 'Helper', 's-main'), { ...agent('s-main', 'Main agent', null), botId: 'b-nova' }];
 const PROJECT = { id: 'p1', name: 'Storefront', cwd: '/w', organizationId: 'org', createdAt: now, updatedAt: now, workspaces: [{ id: 'w1', projectId: 'p1', cwd: '/w', name: 'main', kind: 'main', branch: 'main', createdAt: now }] };
 const ORG = { id: 'org', name: 'Studio', slug: 'studio', role: 'owner', createdAt: now };
 
@@ -104,6 +104,61 @@ for (const theme of ['dark', 'light']) test(`a project opens as a group chat wit
   await expect(page.getByRole('textbox', { name: 'Message Helper' })).toBeVisible();
   await page.getByRole('button', { name: 'Group', exact: true }).click();
   await expect(field).toBeVisible();
+  // The project in the sidebar is the group, also after someone's chat was open over it.
+  await page.getByRole('complementary', { name: 'People' }).getByRole('button', { name: /Helper/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Message Helper' })).toBeVisible();
+  await page.locator('[data-slot=sidebar-inner]').getByText('Storefront', { exact: true }).click();
+  await expect(field).toBeVisible();
+});
+
+test('a named bot opens its own page, which leads back to the group', async ({ page }) => {
+  await openGroup(page);
+  const sidebar = page.locator('[data-slot=sidebar-inner]');
+  const back = page.getByRole('button', { name: 'Group', exact: true });
+  await page.getByRole('log').locator('.mention-chip', { hasText: 'Nova' }).click();
+  await expect(page.locator('main')).toHaveAttribute('data-workspace-view', 'bot');
+  await expect(page.getByRole('textbox', { name: 'Message Nova' })).toBeVisible();
+  await page.screenshot({ path: '.tmp/shots/bot-from-group.png' });
+  await back.click();
+  await expect(page.getByRole('region', { name: 'Group chat of Storefront' })).toBeVisible();
+  // Opened from the sidebar it is just the bot.
+  await sidebar.getByText('Nova', { exact: true }).click();
+  await expect(page.locator('main')).toHaveAttribute('data-workspace-view', 'bot');
+  await expect(back).toHaveCount(0);
+  await sidebar.getByText('Storefront', { exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Group chat of Storefront' })).toBeVisible();
+});
+
+test('who a bot recruited is an agent, apart from the bots of the user', async ({ page }) => {
+  await openGroup(page);
+  const sidebar = page.locator('[data-slot=sidebar-inner]');
+  const lists = sidebar.locator('[data-sidebar=group]');
+  await page.route('**/v1/bots', (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { bots: [['nova', 'Nova', null], ['scout', 'StackScout', 'b-nova']].map(([id, name, by]) => ({ id: `b-${id}`, name, job: '', instructions: '', avatarSeed: `face:${id}`, provider: 'claude', model: null, effort: null, canRecruit: true, recruitedBy: by, projectId: null, createdAt: now, updatedAt: now })) } }));
+  await page.reload();
+  await expect(lists.filter({ hasText: 'Recruited agents' })).toContainText('StackScoutRecruited by Nova');
+  await expect(lists.filter({ hasText: 'Recruited agents' })).not.toContainText('NovaReady');
+  await expect(lists.filter({ has: page.getByRole('heading', { name: 'Bots', exact: true }) })).not.toContainText('StackScout');
+  await sidebar.getByText('StackScout', { exact: true }).click();
+  await expect(page.getByRole('complementary', { name: 'About StackScout' })).toContainText('Recruited by Nova');
+  await page.screenshot({ path: '.tmp/shots/recruited.png' });
+});
+
+test('a sent message shows at once, and starts the count of who works again', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await openGroup(page);
+  const log = page.getByRole('log'), seconds = log.locator('.live-line span.tabular-nums');
+  await page.route('**/v1/channels/g1/messages', async (route) => { if (route.request().method() === 'POST') await held; return route.fallback(); });
+  // Nova named Rex seven minutes ago.
+  await expect(seconds).toHaveText(/^7m/);
+  await page.getByRole('textbox', { name: 'Message Storefront' }).pressSequentially('and the tests too');
+  await page.keyboard.press('Enter');
+  await expect(log.getByText('and the tests too')).toHaveCount(1, { timeout: 1000 });
+  await page.waitForTimeout(3000);
+  await expect(log.getByText('and the tests too')).toHaveCount(1);
+  release();
+  await expect(seconds).toHaveText(/^\d+s$/);
+  await expect(log.getByText('and the tests too')).toHaveCount(1);
 });
 
 test('chat and canvas are two views of a project, and it opens in the one used last', async ({ page }) => {

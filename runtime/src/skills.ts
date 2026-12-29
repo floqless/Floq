@@ -38,9 +38,14 @@ const MAX_SKILL_PACKAGE_BYTES = 512 * 1024;
 const MAX_SKILL_PACKAGE_FILE_BYTES = 64 * 1024;
 /** Floq's own skills: always installed, never deletable, even when PREINSTALL_SKILLS is off. */
 export const PROTECTED_SKILLS: readonly string[] = ["floq-orchestrate", "floq-vault", "floq-app-debug", "floq-setup"];
+/** The limit of the Agent Skills format. */
+const MAX_SKILL_DESCRIPTION = 1024;
 const SAFE_SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SAFE_SKILL_FILE_PART = /^[A-Za-z0-9._ -]{1,100}$/;
 type WithUserShardActivity = <T>(userId: string, operation: (handle: ShardHandle) => Promise<T>) => Promise<T>;
+
+// Put before each script below: its arguments arrive as JSON on stdin and are read as if they were on the command line.
+const READ_ARGS = String.raw`"use strict"; process.argv = [process.argv[0], ...JSON.parse(require("node:fs").readFileSync(0, "utf8"))];`;
 
 // This code is constant; all user content is passed as base64 data. Run it with the
 // shard driver's unprivileged sandbox so symlink races cannot turn a host-root write
@@ -359,7 +364,7 @@ export function mergeSkillSources(bundled: SkillInfo[], home: SkillInfo[]): Skil
 /** Location prefix of plugin-published skills: `plugin:<id>/<folder>`. */
 export const PLUGIN_SKILL_PREFIX = "plugin:";
 
-/** Up to this many bytes are written in one helper run; larger files are staged in pieces of this size (argv is limited). */
+/** Up to this many bytes are written in one helper run; larger files are staged in pieces of this size. */
 const MCP_INLINE_WRITE_BYTES = 768 * 1024;
 
 export class SkillsService {
@@ -542,7 +547,7 @@ export class SkillsService {
   /** SKILL.md for a skill authored from name, description and instructions (the same rules for the app and `floq skills create`). */
   private buildSkillManifest(input: { name?: unknown; description?: unknown; instructions?: unknown }): { name: string; raw: string } {
     if (typeof input.name !== "string" || input.name.length > 64 || !SAFE_SKILL_NAME.test(input.name)) throw badRequest("name must be a lowercase skill slug (letters, digits, hyphens)", "invalid_skill");
-    if (typeof input.description !== "string" || !input.description.trim() || input.description.length > 500 || /[\u0000-\u001f\u007f]/.test(input.description)) throw badRequest("description must be 1-500 printable characters", "invalid_skill");
+    if (typeof input.description !== "string" || !input.description.trim() || input.description.length > MAX_SKILL_DESCRIPTION || /[\u0000-\u001f\u007f]/.test(input.description)) throw badRequest(`description must be 1-${MAX_SKILL_DESCRIPTION} printable characters`, "invalid_skill");
     if (input.instructions !== undefined && typeof input.instructions !== "string") throw badRequest("instructions must be text", "invalid_skill");
     const instructions = typeof input.instructions === "string" ? input.instructions : "";
     if (instructions.includes("\u0000") || Buffer.byteLength(instructions, "utf8") > 28 * 1024) throw badRequest("instructions must be at most 28 KiB", "invalid_skill");
@@ -599,9 +604,10 @@ export class SkillsService {
     const manifest = files.find((file) => file.path === "SKILL.md");
     if (!manifest || Buffer.byteLength(manifest.contents, "utf8") > MAX_SKILL_BYTES) throw badRequest("Skill package needs a SKILL.md file no larger than 32 KiB", "invalid_skill_package");
     const metadata = parseSkillMetadata(manifest.contents);
-    if (!metadata || !SAFE_SKILL_NAME.test(metadata.name) || !metadata.description.trim() || metadata.description.length > 500 || /[\u0000-\u001f\u007f]/.test(metadata.description)) {
+    if (!metadata || !SAFE_SKILL_NAME.test(metadata.name) || !metadata.description.trim() || /[\u0000-\u001f\u007f]/.test(metadata.description)) {
       throw badRequest("Skill package SKILL.md metadata is invalid", "invalid_skill_package");
     }
+    if (metadata.description.length > MAX_SKILL_DESCRIPTION) throw badRequest(`The description in SKILL.md has ${metadata.description.length} characters; at most ${MAX_SKILL_DESCRIPTION} are allowed`, "invalid_skill_package");
     if (input.expectName !== undefined && metadata.name !== input.expectName) throw badRequest("The name in SKILL.md (" + metadata.name + ") must match the skill name " + input.expectName, "invalid_skill_package");
     // Floq's own skills cannot be created, replaced or shadowed from a package, in any scope.
     if (PROTECTED_SKILLS.includes(metadata.name.toLowerCase())) throw new HttpError(403, "skill_protected", "Floq's own skills cannot be created or replaced");
@@ -687,7 +693,7 @@ export class SkillsService {
         const chunks = split(0, body.length);
         write = await this.runInSandbox(handle, target.cwd, MCP_FILE_SCRIPT, [encode({ op: "write", parts: target.parts, expect, bytes: body.length, chunks: chunks.length }), ...chunks], "mcp_write_timeout");
       } else {
-        // One process's argv is limited (about 2 MiB on Linux), so a large file is staged in pieces and then swapped in with the same checks.
+        // A large file is staged in pieces and then swapped in with the same checks.
         const token = randomBytes(12).toString("hex");
         try {
           for (let from = 0; from < body.length; from += MCP_INLINE_WRITE_BYTES) {
@@ -908,45 +914,47 @@ export class SkillsService {
     });
   }
 
-  /** Runs one of the constant scripts above as the user's unprivileged uid and collects bounded output. */
+  /**
+   * Runs one of the constant scripts above as the user's unprivileged uid and collects bounded output. What it works on
+   * goes through stdin: Windows allows 32 KiB of command line. Not in a terminal, which breaks long output into lines.
+   */
   private runInSandbox(handle: ShardHandle, cwd: string, script: string, args: string[], timeoutCode: string, maxOutput = 8_192): Promise<{ exitCode: number | undefined; output: string }> {
-    const child = this.shards.driver.spawn(handle, {
-      file: process.execPath,
-      args: ["-e", script, ...args],
-      env: {
-        PATH: process.env.PATH ?? "",
-        HOME: this.shards.driver.homePath(handle),
-        TERM: "dumb",
-      },
-      cwd,
-      cols: 120,
-      rows: 24,
-    });
     return new Promise((resolveRun, rejectRun) => {
+      const child = this.shards.driver.spawnPipe(handle, {
+        file: process.execPath,
+        args: ["-e", READ_ARGS + script],
+        env: { PATH: process.env.PATH ?? "", HOME: this.shards.driver.homePath(handle), TERM: "dumb" },
+        cwd,
+        stdin: true,
+      });
       let output = "";
       let settled = false;
       const finish = (exitCode?: number, error?: Error) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        data.dispose();
-        exit.dispose();
         if (error) rejectRun(error);
         else resolveRun({ exitCode, output });
       };
-      const data = child.onData((chunk) => {
+      const collect = (chunk: string) => {
+        if (settled) return;
         output += chunk;
         if (output.length > maxOutput) {
           child.kill("SIGKILL");
           finish(undefined, badRequest("Skill helper returned too much output", "skill_write_failed"));
         }
-      });
-      const exit = child.onExit(({ exitCode }) => finish(exitCode));
+      };
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
         finish(undefined, conflict("Skill operation timed out", timeoutCode));
       }, 15_000);
       timer.unref();
+      child.stdout?.setEncoding("utf8").on("data", collect);
+      child.stderr?.setEncoding("utf8").on("data", collect);
+      child.on("error", (error) => finish(undefined, error));
+      child.on("close", (exitCode) => finish(exitCode ?? undefined));
+      child.stdin?.on("error", () => undefined); // The helper ended before it read everything: its exit says why.
+      child.stdin?.end(JSON.stringify(args));
     });
   }
 

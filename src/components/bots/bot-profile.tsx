@@ -4,7 +4,7 @@ import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { PROVIDER_LABEL } from "@/components/agents/provider";
 import { Button } from "@/components/ui/button";
 import { rowTime, useNow } from "@/components/inbox/format";
-import { agentName, conversationName, conversationState, lastActivity, partners, waitsForUser, type Asks, type BotRow } from "@/lib/bots";
+import { agentName, conversationName, conversationState, lastActivity, partners, recruitedBy, waitsForUser, type Asks, type BotRow } from "@/lib/bots";
 import { editBot, showConversation, useBots, useFinishedChats } from "@/lib/bots-store";
 import { useRuntime } from "@/lib/runtime/store";
 import type { SessionSummary } from "@/lib/runtime/types";
@@ -24,6 +24,9 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
     const modelLabel = bot.model && (info?.providers.find((p) => p.id === bot.provider)?.models?.find((m) => m.id === bot.model)?.label ?? bot.model);
     const project = projects.find((p) => p.id === current?.projectId);
     const mates = partners(conversations, sessions);
+    const own = new Set(conversations.map((s) => s.id));
+    const recruits = mates.filter((s) => s.parentSessionId && own.has(s.parentSessionId));
+    const origin = recruitedBy(bot, bots);
 
     return (
         <div className="flex flex-col gap-4 px-4 pb-6">
@@ -37,6 +40,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
             </div>
             <div>
                 <div className="flex flex-wrap items-center gap-2"><p className="min-w-0 truncate text-xl font-semibold tracking-[-0.02em]" title={bot.name}>{bot.name}</p><StatePill state={row.state} /></div>
+                {origin && <p className="mt-1.5 flex items-center gap-2 text-[13px] text-muted-foreground"><span className="bot-pill">Agent</span>{origin}</p>}
                 {bot.job && <p className="mt-1 text-[13px] text-muted-foreground wrap-anywhere">{bot.job}</p>}
             </div>
             <div className="flex gap-2">
@@ -68,11 +72,11 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
                 )}
             </section>
 
-            {mates.length > 0 && (
-                <section aria-label="Works with" className="flex flex-col gap-2">
-                    <Heading>Works with</Heading>
+            {([["Recruited agents", recruits], ["Works with", mates.filter((s) => !recruits.includes(s))]] as const).map(([label, list]) => list.length > 0 && (
+                <section key={label} aria-label={label} className="flex flex-col gap-2">
+                    <Heading>{label}</Heading>
                     <ul className="-mx-2.5 flex flex-col gap-0.5">
-                        {mates.map((s) => {
+                        {list.map((s) => {
                             const name = agentName(s, bots);
                             const known = bots.some((b) => b.id === s.botId);
                             return (
@@ -87,7 +91,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
                         })}
                     </ul>
                 </section>
-            )}
+            ))}
         </div>
     );
 }

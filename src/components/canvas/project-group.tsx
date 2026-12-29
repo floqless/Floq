@@ -145,7 +145,7 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
   const chat = useChannelMessages({ client, channelId: group.id, threadId: null, onUnavailable: () => setGone(true) });
   const log = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
-  const blocks = useMemo(() => groupBlocks(chat.messages), [chat.messages]);
+  const blocks = useMemo(() => groupBlocks(chat.pending ? [...chat.messages, chat.pending] : chat.messages), [chat.messages, chat.pending]);
   const [records, setRecords] = useState<ReadonlyMap<string, AgentTranscript>>(new Map());
   useLayoutEffect(() => { const el = log.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks, chat.workingIds, records]);
 
@@ -174,6 +174,17 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
     const last = all[all.length - 1];
     const before = [...chat.messages].reverse().find((x) => !x.threadId && (x.authorKind === "system" || x.authorId === m.sessionId));
     return last && (!before || Date.parse(last.at) > Date.parse(before.createdAt)) ? last : undefined;
+  };
+  /** Since when a member works on what it was last told: a message during its work starts the count again. */
+  const since = (m: GroupMember, began?: string) => {
+    let told: string | undefined;
+    for (const x of [...chat.messages].reverse()) {
+      if (x.threadId || x.authorKind === "system") continue;
+      if (x.authorId && (x.authorId === m.sessionId || (!!m.botId && x.authorBotId === m.botId))) break; // answered since
+      const to = mentionedMembers(x.body, group.members);
+      if (to.some((t) => t.id === m.id) || (!to.length && x.authorKind === "user")) { told = x.createdAt; break; }
+    }
+    return told && (!began || Date.parse(told) > Date.parse(began)) ? told : began;
   };
   const doing = (m: GroupMember) => {
     const s = sessions.find((x) => x.id === m.sessionId);
@@ -228,7 +239,7 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
                 <Who avatar={<MemberFace member={m} size={28} />} name={m.name} />
                 <div className="chat-said space-y-3">
                   {now && <TurnBlocks blocks={now.blocks} onOpen={onOpen} />}
-                  <LiveLine since={now?.at}>{m.sessionId ? "Working" : "Joining the group"}</LiveLine>
+                  <LiveLine since={since(m, now?.at)}>{m.sessionId ? "Working" : "Joining the group"}</LiveLine>
                 </div>
               </div>
             );

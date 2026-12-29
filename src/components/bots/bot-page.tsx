@@ -1,6 +1,6 @@
 import { useTitlebarEnd } from "@/lib/titlebar-end";
 import { useEffect, useRef, useState } from "react";
-import { IconLayoutSidebarRight, IconPlus, IconRobot, IconX } from "@/components/icons";
+import { IconArrowLeft, IconLayoutSidebarRight, IconPlus, IconRobot, IconX } from "@/components/icons";
 import { ChangesPanel } from "@/components/agents/changes-panel";
 import { AgentChat } from "@/components/inbox/agent-chat";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageTitle } from "@/components/window/page-title";
 import { botRow, NEW_BOT } from "@/lib/bots";
 import { editBot, reloadBots, showConversation, useBots } from "@/lib/bots-store";
+import { setChatAgent, useProjectChat } from "@/lib/project-chat";
 import { useRuntime } from "@/lib/runtime/store";
 import type { Bot } from "@/lib/runtime/types";
 import { BotAvatar } from "./bot-avatar";
@@ -32,7 +33,8 @@ function Notice({ title, children, action }: { title: string; children: string; 
 }
 
 function BotView({ bot }: { bot: Bot }) {
-    const { sessions, projects } = useRuntime();
+    const { sessions, projects, navigate } = useRuntime();
+    const { from } = useProjectChat();
     const { open } = useBots();
     const asks = useAsks();
     const row = botRow(bot, sessions, asks);
@@ -59,11 +61,13 @@ function BotView({ bot }: { bot: Bot }) {
     const current = wanted === null ? null : row.conversations.find((s) => s.id === wanted) ?? row.focus;
     const project = projects.find((p) => p.id === current?.projectId);
     const place = project && (project.displayName?.trim() || project.name);
+    const group = from?.botId === bot.id ? projects.find((p) => p.id === from.projectId) : undefined;
     const close = () => { setChoice(false); toggle.current?.focus(); };
 
     return (
         <div ref={page} className="bot-page">
             <PageTitle icon={<BotAvatar bot={bot} size={24} badge={false} className="block" />} title={bot.name} detail={(roomy || !current) && [bot.job, place && `${bot.job ? "in" : "In"} ${place}`].filter(Boolean).join(", ") || undefined}>
+                {group && <Button type="button" variant="ghost" size="sm" title={`Back to the group of ${group.displayName?.trim() || group.name}`} onClick={() => { setChatAgent(group.id, null); navigate("chat", group.id); }}><IconArrowLeft aria-hidden="true" />Group</Button>}
                 <Button ref={toggle} type="button" variant="ghost" size="icon-sm" aria-label="Profile and changes" title={shown ? "Hide profile and changes" : "Show profile and changes"} aria-expanded={shown} onClick={() => setChoice(!shown)}><IconLayoutSidebarRight aria-hidden="true" /></Button>
                 {current && <Button type="button" size="sm" onClick={() => showConversation(bot.id, null)}><IconPlus aria-hidden="true" />New chat</Button>}
             </PageTitle>

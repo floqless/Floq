@@ -1,7 +1,7 @@
 {
   "name": "floq-runtime",
   "private": true,
-  "version": "1.0.124",
+  "version": "1.0.125",
   "description": "Self-hosted runtime for Floq: hosts Claude Code and Codex agent sessions in sandboxed per-user terminals",
   "author": "Victor Lima",
   "license": "MIT",
@@ -40,7 +40,7 @@
     "@prisma/adapter-pg": "^7.0.0",
     "@prisma/client": "^7.0.0",
     "better-auth": "^1.7.18",
-    "node-pty": "^1.0.0",
+    "node-pty": "1.2.0-beta.19",
     "pg": "^8.23.1",
     "prisma": "^7.0.0",
     "redis": "^6.3.1",

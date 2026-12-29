@@ -1,6 +1,8 @@
 /* Text an agent wrote: markdown from markdown-lite. */
 /* What is said and done can always be marked and copied, the lines that open included. */
 .chat-log, .chat-log :is(.chat-text, .chat-bubble, .chat-fold, .chat-fold *, .chat-detail) { -webkit-user-select: text; user-select: text; }
+/* The app has its own cursors: without this, text shows the arrow. Buttons and links in it keep theirs. */
+.chat-text, .chat-bubble, .chat-fold[data-static], .chat-detail { cursor: var(--cursor-text); }
 .chat-log ::selection { background: color-mix(in oklab, #3b82f6 45%, transparent); }
 
 /* Face and name over what one speaker says; the words line up with the name. */

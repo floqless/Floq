@@ -189,6 +189,15 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS bot_id UUID REFERENCES floq_bots(id) ON DELETE SET NULL;
+    -- The bot that brought it in; null for a bot the user made. No foreign key: it stays a recruit when that bot is deleted.
+    DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'floq_bots'::regclass AND attname = 'recruited_by' AND NOT attisdropped) THEN
+        ALTER TABLE floq_bots ADD COLUMN recruited_by UUID;
+        -- Recruits from before the column: made together with a first chat that another bot's chat started.
+        UPDATE floq_bots b SET recruited_by = p.bot_id FROM agent_sessions s JOIN agent_sessions p ON p.id::text = s.parent_session_id::text
+          WHERE s.bot_id = b.id AND p.bot_id IS NOT NULL AND p.bot_id <> b.id AND b.instructions = '' AND s.created_at BETWEEN b.created_at AND b.created_at + interval '1 minute';
+      END IF;
+    END $$;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS permission_mode TEXT;
     -- What its bot was switched to elsewhere: {provider, model}. Taken at the next start, with the conversation handed over.
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS next_provider JSONB;

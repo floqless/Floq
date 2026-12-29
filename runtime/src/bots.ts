@@ -22,6 +22,8 @@ export interface Bot {
   effort: ReasoningEffort | null;
   /** Its conversations are lead sessions: they may recruit other agents. */
   canRecruit: boolean;
+  /** The bot that brought it in for a task; null when the user made it. */
+  recruitedBy: string | null;
   projectId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -215,13 +217,14 @@ interface BotRow {
   model: string | null;
   effort: ReasoningEffort | null;
   can_recruit: boolean;
+  recruited_by: string | null;
   project_id: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
 
 /** The project counts only while it is the user's and in the bot's organization, so a moved project reads as "no project". */
-const SELECT_BOT = `SELECT b.id, b.name, b.job, b.instructions, b.avatar_seed, b.provider, b.model, b.effort, b.can_recruit, p.id AS project_id, b.created_at, b.updated_at
+const SELECT_BOT = `SELECT b.id, b.name, b.job, b.instructions, b.avatar_seed, b.provider, b.model, b.effort, b.can_recruit, b.recruited_by, p.id AS project_id, b.created_at, b.updated_at
   FROM floq_bots b LEFT JOIN floq_projects p ON p.id = b.project_id AND p.user_id = b.user_id AND p.organization_id = b.organization_id`;
 
 function toBot(row: BotRow): Bot {
@@ -235,6 +238,7 @@ function toBot(row: BotRow): Bot {
     model: row.model,
     effort: row.effort,
     canRecruit: row.can_recruit,
+    recruitedBy: row.recruited_by ?? null,
     projectId: row.project_id,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
@@ -287,18 +291,18 @@ export class Bots {
     if (!found.rows[0]) throw notFound("Project not found");
   }
 
-  async create(userId: string, orgId: string, body: unknown): Promise<Bot> {
+  async create(userId: string, orgId: string, body: unknown, recruitedBy: string | null = null): Promise<Bot> {
     const input = parseBotInput(body);
     if (input.name === undefined) throw bad("name is required");
     if (input.provider === undefined) throw bad("provider is required");
     await this.assertProject(userId, orgId, input.projectId);
     const id = randomUUID();
     const inserted = await this.pool.query(
-      `INSERT INTO floq_bots (id, user_id, organization_id, name, job, instructions, avatar_seed, provider, model, effort, can_recruit, project_id)
-       SELECT $1::uuid, $2::text, $3::uuid, $4::text, $5::text, $6::text, $7::text, $8::text, $9::text, $10::text, $11::boolean, $12::uuid
+      `INSERT INTO floq_bots (id, user_id, organization_id, name, job, instructions, avatar_seed, provider, model, effort, can_recruit, project_id, recruited_by)
+       SELECT $1::uuid, $2::text, $3::uuid, $4::text, $5::text, $6::text, $7::text, $8::text, $9::text, $10::text, $11::boolean, $12::uuid, $14::uuid
         WHERE (SELECT count(*) FROM floq_bots WHERE user_id = $2::text AND organization_id = $3::uuid) < $13::int
        RETURNING id`,
-      [id, userId, orgId, input.name, input.job ?? "", input.instructions ?? "", input.avatarSeed ?? randomUUID(), input.provider, input.model ?? null, input.effort ?? null, input.canRecruit ?? true, input.projectId ?? null, MAX_BOTS],
+      [id, userId, orgId, input.name, input.job ?? "", input.instructions ?? "", input.avatarSeed ?? randomUUID(), input.provider, input.model ?? null, input.effort ?? null, input.canRecruit ?? true, input.projectId ?? null, MAX_BOTS, recruitedBy],
     );
     if (!inserted.rows[0]) throw conflict(`You can have up to ${MAX_BOTS} bots. Delete one first.`, "bot_limit");
     this.changed(userId);
@@ -372,7 +376,7 @@ export class Bots {
     const known = named(name);
     if (known) return known.id === callerId ? null : { bot: known, created: false };
     try {
-      return { bot: await this.create(userId, orgId, { name, job: want.job.slice(0, MAX_BOT_JOB), provider: want.provider }), created: true };
+      return { bot: await this.create(userId, orgId, { name, job: want.job.slice(0, MAX_BOT_JOB), provider: want.provider }, callerId), created: true };
     } catch (error) {
       if (error instanceof HttpError && error.code === "bot_limit") return null;
       throw error;

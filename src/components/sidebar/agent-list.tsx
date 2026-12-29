@@ -7,8 +7,9 @@ import { SectionBody, SectionToggle } from "@/components/sidebar/sidebar-section
 import { Button } from "@/components/ui/button";
 import { SidebarGroup, SidebarMenu, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { botRows, NEW_BOT, statusLine, waitsForUser, type BotRow } from "@/lib/bots";
+import { botRows, NEW_BOT, recruitedBy, statusLine, waitsForUser, type BotRow } from "@/lib/bots";
 import { editBot, reloadBots, showConversation, useBots } from "@/lib/bots-store";
+import { cameFromGroup } from "@/lib/project-chat";
 import { useRuntime } from "@/lib/runtime/store";
 import { sidebarAgents, type SidebarAgent, type SidebarAgentState } from "@/lib/sidebar-agents";
 import "@/components/bots/bots.css";
@@ -18,8 +19,8 @@ const STATE: Record<SidebarAgentState, string> = { request: "Waiting for your OK
 
 const Waiting = () => <><span className="bot-dot" aria-hidden="true" /><span className="sr-only">, waiting for you</span></>;
 
-function BotListRow({ row, current, onOpen }: { row: BotRow; current: boolean; onOpen: () => void }) {
-  const line = statusLine(row);
+function BotListRow({ row, current, recruited, onOpen }: { row: BotRow; current: boolean; /** Who brought it in. */ recruited?: string; onOpen: () => void }) {
+  const line = recruited && row.state === "ready" ? recruited : statusLine(row);
   return (
     <SidebarMenuItem>
       <button type="button" className="bot-list-row" data-state={row.state} aria-current={current ? "page" : undefined} onClick={onOpen}>
@@ -58,6 +59,8 @@ export default function AgentList() {
     const list = sidebarAgents(sessions.filter((s) => !s.botId || !known.has(s.botId)), { requests, questions });
     return [...list.waiting, ...list.agents];
   }, [bots, sessions, requests, questions]);
+  const own = rows.filter((r) => !r.bot.recruitedBy);
+  const recruits = rows.filter((r) => r.bot.recruitedBy);
   const withBots = supported === true || bots.length > 0;
 
   function openBot(row: BotRow) {
@@ -65,6 +68,7 @@ export default function AgentList() {
     // A bot that waits opens where it waits. Otherwise its page keeps the chat it had.
     if (row.focus && waitsForUser(row.state)) showConversation(row.bot.id, row.focus.id);
     editBot(null);
+    cameFromGroup(null);
     navigate("bot", row.bot.id);
     // A port request has no card in the chat: its own window answers it.
     const port = waiting.find((r) => r.kind === "port" && r.sessionId === row.focus?.id);
@@ -86,10 +90,16 @@ export default function AgentList() {
       {withBots && (
         <SidebarGroup>
           <h2 className="bot-list-label">Bots</h2>
-          {rows.length > 0 ? <SidebarMenu className="gap-0.5">{rows.map((row) => <BotListRow key={row.bot.id} row={row} current={view === "bot" && botViewId === row.bot.id} onOpen={() => openBot(row)} />)}</SidebarMenu>
+          {own.length > 0 ? <SidebarMenu className="gap-0.5">{own.map((row) => <BotListRow key={row.bot.id} row={row} current={view === "bot" && botViewId === row.bot.id} onOpen={() => openBot(row)} />)}</SidebarMenu>
             : loaded ? <p className="px-2.5 py-1 text-xs leading-relaxed text-muted-foreground">No bots yet. A bot is a teammate with its own name, job and chats.</p>
             : error ? <p role="alert" className="flex flex-wrap items-center gap-2 px-2.5 py-1 text-xs text-muted-foreground">Could not load your bots.<Button type="button" variant="secondary" size="xs" onClick={reloadBots}>Try again</Button></p>
             : <div role="status" aria-label="Loading bots" className="space-y-2.5 px-2.5 py-1.5">{[0, 1, 2].map((n) => <Skeleton key={n} rows={1} className="h-8" />)}</div>}
+        </SidebarGroup>
+      )}
+      {recruits.length > 0 && (
+        <SidebarGroup>
+          <h2 className="bot-list-label" title="Brought in by a bot for a task">Recruited agents</h2>
+          <SidebarMenu className="gap-0.5">{recruits.map((row) => <BotListRow key={row.bot.id} row={row} recruited={recruitedBy(row.bot, bots)} current={view === "bot" && botViewId === row.bot.id} onOpen={() => openBot(row)} />)}</SidebarMenu>
         </SidebarGroup>
       )}
       {others.length > 0 && (
