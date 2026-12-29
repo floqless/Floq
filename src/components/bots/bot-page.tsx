@@ -1,17 +1,18 @@
 import { useTitlebarEnd } from "@/lib/titlebar-end";
 import { useEffect, useRef, useState } from "react";
-import { IconArrowLeft, IconLayoutSidebarRight, IconPlus, IconRobot, IconX } from "@/components/icons";
+import { IconArrowLeft, IconLayoutSidebarRight, IconPlus, IconRestore, IconRobot, IconX } from "@/components/icons";
 import { ChangesPanel } from "@/components/agents/changes-panel";
 import { AgentChat } from "@/components/inbox/agent-chat";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/components/ui/sonner";
 import { PageTitle } from "@/components/window/page-title";
 import { botRow, NEW_BOT } from "@/lib/bots";
 import { editBot, reloadBots, showConversation, useBots } from "@/lib/bots-store";
 import { setChatAgent, useProjectChat } from "@/lib/project-chat";
-import { useRuntime } from "@/lib/runtime/store";
+import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { Bot } from "@/lib/runtime/types";
 import { BotAvatar } from "./bot-avatar";
 import { BotEditor } from "./bot-editor";
@@ -32,12 +33,32 @@ function Notice({ title, children, action }: { title: string; children: string; 
     );
 }
 
+/** Stands where the field is: a dismissed agent can be read, and called back. */
+function Dismissed({ bot, sessionId }: { bot: Bot; sessionId: string }) {
+    const { restoreConversation } = useRuntime();
+    const [busy, setBusy] = useState(false);
+    async function bringBack() {
+        setBusy(true);
+        try { await restoreConversation(sessionId); showConversation(bot.id, sessionId); }
+        catch (e) { toast.error(`Could not bring ${bot.name} back`, { description: errorMessage(e) }); setBusy(false); }
+    }
+    return (
+        <div className="mx-auto w-full max-w-[700px] px-6 pb-5">
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card py-2.5 pr-2.5 pl-4">
+                <p className="min-w-0 flex-1 text-[13px] text-muted-foreground"><span className="font-medium text-foreground">{bot.name} was dismissed.</span> Its chat is kept to read.</p>
+                <Button type="button" variant="secondary" size="sm" loading={busy} disabled={busy} title="It starts again and remembers this chat" onClick={() => void bringBack()}><IconRestore aria-hidden="true" />Bring back</Button>
+            </div>
+        </div>
+    );
+}
+
 function BotView({ bot }: { bot: Bot }) {
-    const { sessions, projects, navigate } = useRuntime();
+    const { sessions, archivedSessions, projects, navigate } = useRuntime();
     const { from } = useProjectChat();
     const { open } = useBots();
     const asks = useAsks();
-    const row = botRow(bot, sessions, asks);
+    const row = botRow(bot, sessions, asks, archivedSessions);
+    const dismissed = row.state === "dismissed";
     const page = useRef<HTMLDivElement>(null);
     const toggle = useRef<HTMLButtonElement>(null);
     const about = useRef<HTMLElement>(null);
@@ -58,7 +79,7 @@ function BotView({ bot }: { bot: Bot }) {
     useEffect(() => setChoice(null), [roomy]);
 
     const wanted = open[bot.id];
-    const current = wanted === null ? null : row.conversations.find((s) => s.id === wanted) ?? row.focus;
+    const current = wanted === null && !dismissed ? null : row.conversations.find((s) => s.id === wanted) ?? row.focus;
     const project = projects.find((p) => p.id === current?.projectId);
     const place = project && (project.displayName?.trim() || project.name);
     const group = from?.botId === bot.id ? projects.find((p) => p.id === from.projectId) : undefined;
@@ -69,10 +90,10 @@ function BotView({ bot }: { bot: Bot }) {
             <PageTitle icon={<BotAvatar bot={bot} size={24} badge={false} className="block" />} title={bot.name} detail={(roomy || !current) && [bot.job, place && `${bot.job ? "in" : "In"} ${place}`].filter(Boolean).join(", ") || undefined}>
                 {group && <Button type="button" variant="ghost" size="sm" title={`Back to the group of ${group.displayName?.trim() || group.name}`} onClick={() => { setChatAgent(group.id, null); navigate("chat", group.id); }}><IconArrowLeft aria-hidden="true" />Group</Button>}
                 <Button ref={toggle} type="button" variant="ghost" size="icon-sm" aria-label="Profile and changes" title={shown ? "Hide profile and changes" : "Show profile and changes"} aria-expanded={shown} onClick={() => setChoice(!shown)}><IconLayoutSidebarRight aria-hidden="true" /></Button>
-                {current && <Button type="button" size="sm" onClick={() => showConversation(bot.id, null)}><IconPlus aria-hidden="true" />New chat</Button>}
+                {current && !dismissed && <Button type="button" size="sm" onClick={() => showConversation(bot.id, null)}><IconPlus aria-hidden="true" />New chat</Button>}
             </PageTitle>
             <div className="bot-page-main">
-                {current ? <AgentChat key={current.id} sessionId={current.id} hideHeader name={bot.name} /> : <NewConversation key={bot.id} bot={bot} />}
+                {current ? <AgentChat key={current.id} sessionId={current.id} hideHeader name={bot.name} footer={dismissed && <Dismissed key={current.id} bot={bot} sessionId={current.id} />} /> : <NewConversation key={bot.id} bot={bot} />}
             </div>
             {shown && (
                 <aside ref={about} aria-label={`About ${bot.name}`} className="bot-panel" data-over={!roomy} onKeyDown={(e) => { if (e.key === "Escape" && !roomy && !e.defaultPrevented) close(); }}>

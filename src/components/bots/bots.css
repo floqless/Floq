@@ -79,6 +79,8 @@
 .bot-list-row[aria-current="page"] { background-color: color-mix(in srgb, var(--foreground) 7%, transparent); }
 .bot-list-row:focus-visible { outline: 2px solid var(--sidebar-ring); outline-offset: -2px; }
 .bot-list-row[data-state="sleeping"] :is([data-agent-avatar], .bot-list-name) { opacity: 0.6; }
+.bot-list-row[data-state="dismissed"] > :first-child { filter: grayscale(1); opacity: 0.55; }
+.bot-list-row[data-state="dismissed"]:not([aria-current="page"]) .bot-list-name { color: var(--muted-foreground); }
 .bot-list-name, .bot-list-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-list-name { font-size: 13px; font-weight: 500; line-height: 18px; }
 .bot-list-line { color: var(--muted-foreground); font-size: 12px; line-height: 16px; }

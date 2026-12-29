@@ -19,3 +19,13 @@ test("a line with a pipe but no separator row stays a paragraph; strikethrough r
   assert.match(html, /<p>a \| b<\/p>/);
   assert.match(html, /<del>old<\/del> &lt;b&gt;x&lt;\/b&gt;/);
 });
+
+test("bare addresses are links; what surrounds them, code and written links stay as they are", () => {
+  const link = (href: string, text = href) => `<a href="${href}" rel="noopener noreferrer" target="_blank">${text}</a>`;
+  assert.equal(markdownToHtml("See https://opencode.ai/docs/skills/."), `<p>See ${link("https://opencode.ai/docs/skills/")}.</p>`);
+  assert.equal(markdownToHtml("(https://en.wikipedia.org/wiki/Tab_(key)), **https://a.dev/x**"), `<p>(${link("https://en.wikipedia.org/wiki/Tab_(key)")}), <strong>${link("https://a.dev/x")}</strong></p>`);
+  assert.equal(markdownToHtml("https://a.dev/?a=1&b=*2*"), `<p>${link("https://a.dev/?a=1&amp;b=*2")}*</p>`);
+  assert.equal(markdownToHtml("`https://a.dev` [the **docs**](https://a.dev/d) [https://a.dev](https://a.dev)"), `<p><code>https://a.dev</code> ${link("https://a.dev/d", "the <strong>docs</strong>")} ${link("https://a.dev")}</p>`);
+  assert.equal(markdownToHtml('<https://a.dev> "https://b.dev" https://'), `<p>&lt;${link("https://a.dev")}&gt; &quot;${link("https://b.dev")}&quot; https://</p>`);
+  assert.doesNotMatch(markdownToHtml("javascript:alert(1) https://a.dev/\"onclick=x"), /href="(?!https:\/\/a\.dev\/")/);
+});

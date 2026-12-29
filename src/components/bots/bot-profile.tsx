@@ -21,6 +21,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
     const now = useNow();
     const finished = useFinishedChats();
     const { bot, conversations } = row;
+    const dismissed = row.state === "dismissed";
     const modelLabel = bot.model && (info?.providers.find((p) => p.id === bot.provider)?.models?.find((m) => m.id === bot.model)?.label ?? bot.model);
     const project = projects.find((p) => p.id === current?.projectId);
     const mates = partners(conversations, sessions);
@@ -45,7 +46,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
             </div>
             <div className="flex gap-2">
                 <Button type="button" variant="secondary" className="flex-1" onClick={() => editBot(bot.id)}><IconPencil aria-hidden="true" />Edit</Button>
-                <Button type="button" variant="secondary" className="flex-1" title="Work in its terminal yourself" disabled={!current} onClick={() => current && openSession(current)}><IconTerminal2 aria-hidden="true" />Take over</Button>
+                <Button type="button" variant="secondary" className="flex-1" title="Work in its terminal yourself" disabled={!current || dismissed} onClick={() => current && openSession(current)}><IconTerminal2 aria-hidden="true" />Take over</Button>
             </div>
             <dl className="flex gap-2">
                 <div className="bot-fact"><dt className="text-xs text-muted-foreground">Model</dt><dd className="mt-0.5 text-[13px] font-medium wrap-anywhere">{[PROVIDER_LABEL[bot.provider], modelLabel, bot.effort].filter(Boolean).join(", ")}</dd></div>
@@ -53,7 +54,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
             </dl>
 
             <section aria-label="Chats" className="flex flex-col gap-2">
-                <Heading action={<Button type="button" variant="secondary" aria-label={`New chat with ${bot.name}`} onClick={() => showConversation(bot.id, null)}><IconPlus aria-hidden="true" />New</Button>}>Chats</Heading>
+                <Heading action={!dismissed && <Button type="button" variant="secondary" aria-label={`New chat with ${bot.name}`} onClick={() => showConversation(bot.id, null)}><IconPlus aria-hidden="true" />New</Button>}>Chats</Heading>
                 {conversations.length === 0 ? <p className="text-[13px] text-muted-foreground">No chats yet. Write a message to start one.</p> : (
                     <ul className="-mx-2.5 flex flex-col gap-0.5">
                         {conversations.map((s) => {

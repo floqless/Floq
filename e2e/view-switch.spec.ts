@@ -169,6 +169,18 @@ test('a message written while the bot works stands below the work so far', async
   await page.screenshot({ path: '.tmp/shots/steer-read.png' });
 });
 
+for (const theme of ['dark', 'light']) test(`administrator rights are asked with the exact command (${theme})`, async ({ page }) => {
+  const who = { id: 's-main', name: 'Nova', provider: 'claude', projectId: 'p1', projectName: 'Storefront' };
+  const command = 'winget upgrade Python.Python.3.15 --silent --accept-package-agreements';
+  await openGroup(page, theme);
+  await page.route('**/v1/approvals', (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { approvals: [{ id: 'A1', requester: who, target: who, action: command, detail: 'Folder: C:\\Projects\\shop\nUpdates Python to 3.15.3', irreversible: true, admin: true, createdAt: at(0), expiresAt: at(-600), remainingMs: 600_000, timeoutMs: 600_000 }] } }));
+  const dialog = page.getByRole('dialog', { name: 'Approval needed' });
+  await expect(dialog.getByText(command, { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByText('Runs as administrator on this computer')).toBeVisible();
+  await expect(dialog.getByText('This agent wants Floq to run this command as administrator:')).toBeVisible();
+  await page.screenshot({ path: `.tmp/shots/admin-${theme}.png` });
+});
+
 test('a sent message shows at once, and starts the count of who works again', async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -203,4 +215,67 @@ test('chat and canvas are two views of a project, and it opens in the one used l
   await expect(page.locator('main')).toHaveAttribute('data-workspace-view', 'canvas');
   await views.getByRole('button', { name: 'Chat' }).click();
   await expect(page.locator('main')).toHaveAttribute('data-workspace-view', 'chat');
+});
+
+for (const theme of ['dark', 'light']) test(`dismissed agents wait out of the way, with their chat to read and a way back (${theme})`, async ({ page }) => {
+  await openGroup(page, theme);
+  const headers = { 'access-control-allow-origin': '*' };
+  const kept = (id: string, title: string, botId: string, min: number) => ({ ...agent(id, title, 's-main'), botId, archived: true, createdAt: at(min), startedAt: at(min) });
+  let back = false;
+  await page.route('**/v1/sessions*', (route) => route.fulfill({ headers, json: { sessions: [...SESSIONS, { ...kept('s-design', 'DesignScout', 'b-design', 30), archived: !back }, kept('s-motion', 'MotionScout', 'b-motion', 50)] } }));
+  await page.route('**/v1/bots', (route) => route.fulfill({ headers, json: { bots: [['nova', 'Nova', null], ['stack', 'StackScout', 'b-nova'], ['motion', 'MotionScout', 'b-nova'], ['design', 'DesignScout', 'b-nova']].map(([id, name, by]) => ({ id: `b-${id}`, name, job: '', instructions: '', avatarSeed: `face:${id}`, provider: 'claude', model: null, effort: null, canRecruit: true, recruitedBy: by, projectId: null, createdAt: now, updatedAt: now })) } }));
+  await page.route('**/v1/inbox/agents/s-design/transcript*', (route) => route.fulfill({ headers, json: { state: 'ok', status: 'asleep', stamp: '1', cut: false, entries: [
+    { id: 'd1', at: at(30), type: 'user', text: `[Message from agent Nova (session ${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)})] Find how skills are installed`, images: 0 },
+    { id: 'd2', at: at(29), type: 'tool', tool: { name: 'WebFetch', kind: 'web', status: 'done', target: 'https://opencode.ai/docs/skills/', title: null, command: null, output: 'See https://opencode.ai/docs/.', outputCut: false, files: [], plan: [], questions: [] } },
+    { id: 'd3', at: at(28), type: 'text', text: 'Skills live in a folder, see https://opencode.ai/docs/skills/.' }] } }));
+  await page.route('**/v1/sessions/s-design/resume', (route) => { if (route.request().method() === 'OPTIONS') return route.fallback(); back = true; return route.fulfill({ headers, json: { session: { ...agent('s-design', 'DesignScout', 's-main'), botId: 'b-design', state: 'running' } } }); });
+  await page.evaluate(() => { (window as unknown as { opened: string[] }).opened = []; });
+  await page.reload();
+  await page.evaluate(() => { const w = window as unknown as { opened: string[] }; w.opened = []; window.open = ((url: string) => { w.opened.push(url); return null; }) as typeof window.open; });
+  const sidebar = page.locator('[data-slot=sidebar-inner]');
+  await expect(sidebar.locator('[data-sidebar=group]').filter({ hasText: 'Recruited agents' })).toContainText('StackScout');
+  const toggle = sidebar.getByRole('button', { name: 'Dismissed agents: 2' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await page.screenshot({ path: `.tmp/shots/dismissed-closed-${theme}.png` });
+  await toggle.click();
+  // The one dismissed last comes first.
+  await expect(sidebar.locator('.bot-list-row[data-state=dismissed] .bot-list-name')).toHaveText(['DesignScout', 'MotionScout']);
+  await sidebar.getByRole('button', { name: /^DesignScout/ }).click();
+  const log = page.getByRole('log');
+  await expect(log.getByText('Find how skills are installed')).toBeVisible();
+  await expect(page.getByText('DesignScout was dismissed.')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: /Message/ })).toHaveCount(0);
+  const step = log.locator('.chat-fold').getByRole('link', { name: 'https://opencode.ai/docs/skills/' });
+  await step.click();
+  await log.locator('.chat-text').getByRole('link').click();
+  await log.getByRole('button', { name: 'Looked up' }).click();
+  await log.locator('.chat-output').getByRole('link', { name: 'https://opencode.ai/docs/' }).click();
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual(['https://opencode.ai/docs/skills/', 'https://opencode.ai/docs/skills/', 'https://opencode.ai/docs/']);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `.tmp/shots/dismissed-${theme}.png` });
+  await page.getByRole('button', { name: 'Bring back' }).click();
+  await expect(page.getByText('DesignScout was dismissed.')).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: /DesignScout/ })).toBeVisible();
+  await expect(sidebar.getByRole('button', { name: 'Dismissed agents: 1' })).toBeVisible();
+});
+
+test('what is written to a bot directly stays in the group when its work is over', async ({ page }) => {
+  await openGroup(page);
+  const headers = { 'access-control-allow-origin': '*' }, log = page.getByRole('log');
+  let over = false;
+  await page.route('**/v1/channels/g1/messages*', (route) => route.fulfill({ headers, json: { working: over ? [] : ['s-main'], messages: [
+    { id: 'm11', seq: 11, authorKind: 'user', authorId: null, body: 'nice', mentions: [], createdAt: at(9) }, { id: 'm12', seq: 12, authorKind: 'agent', authorId: 's-main', body: 'Glad you like it.', mentions: [], createdAt: at(8) }] } }));
+  await page.route('**/v1/inbox/agents/s-main/transcript*', (route) => route.fulfill({ headers, json: { state: 'ok', status: over ? 'idle' : 'working', stamp: String(over), cut: false, entries: [
+    { id: 'q1', at: at(8.9), type: 'user', text: '[Message from User] [Group chat of the project Storefront] User to you: nice\n(You are Nova. Everyone in the group reads your final reply; it is posted by itself.)', images: 0 }, { id: 'q2', at: at(8.1), type: 'text', text: 'Glad you like it.' },
+    { id: 'q3', at: at(5), type: 'user', text: 'why not for all agents?', images: 0 }, { id: 'q4', at: at(4.9), type: 'text', text: 'I look where each one keeps its skills.' }, ...(over ? [{ id: 'q5', at: at(2), type: 'text', text: 'All 28 are there now.' }] : [])] } }));
+  await page.reload();
+  await page.locator('[data-slot=sidebar-inner]').getByText('Storefront', { exact: true }).click();
+  await expect(log.getByText('I look where each one keeps its skills.')).toHaveCount(1);
+  await expect(log.getByText('why not for all agents?')).toHaveCount(1);
+  over = true;
+  await expect(log.getByText('All 28 are there now.')).toHaveCount(1, { timeout: 15_000 });
+  await expect(log.getByText('Working', { exact: true })).toHaveCount(0);
+  await expect(log.getByText('why not for all agents?')).toHaveCount(1);
+  await expect(log.getByText('I look where each one keeps its skills.')).toHaveCount(1);
+  await page.screenshot({ path: '.tmp/shots/group-direct.png' });
 });

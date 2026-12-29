@@ -64,3 +64,15 @@ test("Next goes on after the open row, starts over, and stops when nothing else 
   assert.equal(nextWaiting([{ rowId: "a" }], "a"), null);
   assert.equal(nextWaiting([], null), null);
 });
+
+test("a group message shows only what was written", async () => {
+  const { splitRelayedMessage } = await import("../src/components/inbox/agent-text.ts");
+  const rules = " (You are Nova. Everyone in the group reads your final reply; it is posted by itself. In the group: Nova, Rex.)";
+  const head = "[Message from User] [Group chat of the project Floq] ";
+  assert.deepEqual(splitRelayedMessage(head + "User to you: legal legal (muito) bom" + rules), { from: null, text: "legal legal (muito) bom" });
+  assert.deepEqual(splitRelayedMessage("[Message from Rex] [Group chat of the project Floq] Rex to you: Built. Please check" + rules), { from: "Rex", text: "Built. Please check" });
+  assert.deepEqual(splitRelayedMessage(head + "Said before in the group: User: hi Rex: I said to you: no User to you: and now?" + rules), { from: null, text: "and now?" });
+  assert.deepEqual(splitRelayedMessage(head + "User to you, while you work: and install it (Take it into account from here on. Your final reply is posted to the group by itself.)"), { from: null, text: "and install it" });
+  assert.deepEqual(splitRelayedMessage(head + "User to you: a long one ... [preview only: the full message is 2000 chars. Read all of it with: floq inbox read x]"), { from: null, text: "a long one…" });
+  assert.deepEqual(splitRelayedMessage("I wrote [Group chat of the project X] myself"), { from: null, text: "I wrote [Group chat of the project X] myself" });
+});

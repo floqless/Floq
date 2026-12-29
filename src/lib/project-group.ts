@@ -57,15 +57,18 @@ export function mentionedMembers(text: string, members: readonly GroupMember[]):
   return [...names].flatMap((n) => members.find((m) => m.name === n) ?? []);
 }
 
-export interface GroupTurn { id: string; at: string; blocks: readonly unknown[] }
+export interface GroupTurn { id: string; at: string; blocks: readonly unknown[]; direct?: string }
 /**
  * What the user writes while a member works stands where it was written: after the work so far. `turns`: what each session did,
  * from its own record, which begins a new turn where it read the message. Returns the messages with a place (`turn:` + id) for
  * each such piece of work, and those pieces. Work that a posted answer shows already is left to that answer.
+ * What the user wrote to a member directly (on the canvas, for example) is part of the conversation too, with what came of it.
+ * `running`: sessions at work, whose last turn stands at the end of the chat and gets no second place.
  */
-export function withSteered<T extends GroupTurn>(messages: readonly ChannelMessage[], turns: ReadonlyMap<string, readonly T[]>, members: readonly GroupMember[], posted: (sessionId: string, turn: T) => boolean): { messages: ChannelMessage[]; pieces: Map<string, T> } {
+export function withSteered<T extends GroupTurn>(messages: readonly ChannelMessage[], turns: ReadonlyMap<string, readonly T[]>, members: readonly GroupMember[], posted: (sessionId: string, turn: T) => boolean, running: ReadonlySet<string> = new Set()): { messages: ChannelMessage[]; pieces: Map<string, T> } {
   const pieces = new Map<string, T>();
   const placed: ChannelMessage[] = [];
+  const began = messages[0] ? Date.parse(messages[0].createdAt) : Infinity;
   for (const [sessionId, list] of turns) {
     const me = members.find((m) => m.sessionId === sessionId);
     const told = messages.filter((m) => {
@@ -75,8 +78,13 @@ export function withSteered<T extends GroupTurn>(messages: readonly ChannelMessa
     }).map((m) => Date.parse(m.createdAt));
     list.forEach((turn, i) => {
       const from = Date.parse(turn.at), until = list[i + 1] ? Date.parse(list[i + 1]!.at) : Infinity;
-      if (!turn.blocks.length || !told.some((at) => at > from && at <= until) || posted(sessionId, turn)) return;
+      if (from < began) return; // before anyone wrote here
       const key = `turn:${sessionId}:${turn.id}`;
+      // The first turn of a recruited agent is its task, written by its recruiter.
+      const direct = i > 0 ? turn.direct : undefined;
+      if (direct) placed.push({ id: `told:${sessionId}:${turn.id}`, seq: 0, authorKind: "user", authorId: null, body: direct, mentions: [], createdAt: turn.at, threadId: null });
+      const over = !!direct && !(until === Infinity && running.has(sessionId));
+      if (!turn.blocks.length || !(over || told.some((at) => at > from && at <= until)) || posted(sessionId, turn)) return;
       pieces.set(key, turn);
       placed.push({ id: key, seq: 0, authorKind: "agent", authorId: sessionId, body: "", mentions: [], createdAt: turn.at, threadId: null });
     });

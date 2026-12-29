@@ -91,6 +91,8 @@ export interface AgentChatProps {
   hideHeader?: boolean;
   /** Shown as the author and in the field instead of the session title, for example the bot's name. */
   name?: string;
+  /** Stands in place of the field: the conversation can only be read. */
+  footer?: ReactNode;
 }
 
 /** True once the same message has waited for `QUIET_MS`. Counted here, so a runtime with another clock changes nothing. */
@@ -104,7 +106,7 @@ function useQuiet(id: string | null): boolean {
   return id !== null && quiet === id;
 }
 
-function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChatProps) {
+function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: AgentChatProps) {
   const { sessions, getSession, getProjectName, openAgent, items, getAgentMessages, replyToAgent, getApproval, answerApproval } = useInbox();
   const { view, navigate } = useRuntime();
   const { bots } = useBots();
@@ -249,7 +251,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
                     : block.type === "question" ? <QuestionCard tool={block.tool} live={working || inTerminal} onOpen={openTerminal} />
                     : block.type === "proposal" ? <ProposalCard tool={block.tool} live={working || inTerminal} onOpen={openTerminal} />
                     : block.type === "request" ? <RequestMessage message={block.message} sessionId={sessionId} sessionTitle={title} />
-                    : block.type === "mine" ? <><div className="chat-bubble"><MessageText text={normalizeAgentText(block.message.body || "")} /></div>{unread.has(block.message.id) && <p className="mt-1 text-right text-xs text-muted-foreground">Waiting. {title} reads it after this step.</p>}</>
+                    : block.type === "mine" ? <><div className="chat-bubble"><MessageText text={splitRelayedMessage(normalizeAgentText(block.message.body || "")).text} /></div>{unread.has(block.message.id) && <p className="mt-1 text-right text-xs text-muted-foreground">Waiting. {title} reads it after this step.</p>}</>
                     : block.type === "relayed" ? <Peer from={block.from} agent={sessions.find((s) => (block.fromId ? s.id === block.fromId : s.title === block.from))} onOpen={openChat}><MessageBody message={block.message} /></Peer>
                     : <MessageBody message={block.message} />}
                 </article>
@@ -261,14 +263,14 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
           {unanswered && quiet && transcript.entries.length === 0 && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} has not answered yet. Its terminal shows what it is waiting for.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}
           {inTerminal && !(newestBlock && (newestBlock.type === "question" || newestBlock.type === "proposal")) && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} is waiting for an answer in its terminal.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}
           {messages === null && blocks.length === 0 && !loadError && <div className="space-y-4" role="status" aria-label="Loading the conversation"><Skeleton rows={2} className="h-12 w-3/5" /><Skeleton rows={1} className="ml-auto h-8 w-2/5" /><Skeleton rows={3} className="h-16 w-3/4" /></div>}
-          {messages !== null && blocks.length === 0 && <Empty><EmptyHeader><EmptyMedia variant="icon"><IconMessage /></EmptyMedia><EmptyTitle>No messages yet</EmptyTitle><EmptyDescription>Write below to give {name || "this agent"} something to do.</EmptyDescription></EmptyHeader></Empty>}
+          {messages !== null && blocks.length === 0 && <Empty><EmptyHeader><EmptyMedia variant="icon"><IconMessage /></EmptyMedia><EmptyTitle>No messages yet</EmptyTitle><EmptyDescription>{!footer ? `Write below to give ${name || "this agent"} something to do.` : transcript.status === "asleep" ? "Its chat shows here once the engine is awake." : "It was dismissed before it said anything, or its record is gone."}</EmptyDescription></EmptyHeader></Empty>}
           {loadError && <p role="alert" className="mt-4 flex flex-wrap items-center gap-2 text-xs text-destructive">Could not load the conversation. {loadError}<Button type="button" variant="secondary" size="xs" onClick={() => void load()}>Retry</Button></p>}
         </div>
       </div>
       <div className="shrink-0 pt-1"><NextRequest current={agentRowId(sessionId)} /></div>
       {session?.fallback && <div className={COLUMN}><FallbackNotice sessionId={sessionId} fallback={session.fallback} /></div>}
       {sendError && <p role="alert" className={cn(COLUMN, "pt-1 text-xs text-destructive")}>{sendError}</p>}
-      <Composer sessionId={sessionId} name={title} session={session} denies={!!denied} onSend={send} />
+      {footer || <Composer sessionId={sessionId} name={title} session={session} denies={!!denied} onSend={send} />}
     </section>
   );
 }

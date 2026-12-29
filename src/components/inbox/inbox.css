@@ -49,7 +49,13 @@ button.chat-fold { cursor: pointer; }
 button.chat-fold:hover { color: var(--foreground); }
 .chat-fold:focus-visible, .chat-more:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
 .chat-fold-mark { transition: rotate 150ms; }
-.chat-fold[aria-expanded="true"] > .chat-fold-mark { rotate: 90deg; }
+.chat-fold[aria-expanded="true"] > .chat-fold-mark, .chat-fold[data-open="true"] .chat-fold-mark { rotate: 90deg; }
+.chat-fold-part { display: flex; min-height: 28px; flex: none; align-items: center; gap: 8px; border-radius: 6px; cursor: pointer; outline: none; }
+.chat-fold-part:hover { color: var(--foreground); }
+.chat-fold-part:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+.chat-link { border-radius: 3px; color: var(--foreground); cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--foreground) 35%, transparent); text-underline-offset: 3px; outline: none; }
+.chat-link:hover { text-decoration-color: currentColor; }
+.chat-link:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
 .chat-steps { margin: 2px 0 4px 7px; border-left: 1px solid var(--border); padding-left: 16px; }
 .chat-detail { display: grid; min-width: 0; gap: 8px; padding: 4px 0 8px 24px; }
 .chat-detail > * { min-width: 0; }

@@ -8,7 +8,7 @@
  * (/etc/claude-code/managed-settings.json, read-only to the agent). Codex: -c feature overrides (outrank config.toml).
  */
 import { existsSync } from "node:fs";
-import { imageBin, nodeCommand } from "./imagePaths.js";
+import { imageBin, nodeCommand, NATIVE_ENGINE } from "./imagePaths.js";
 import type { ProviderId } from "./types.js";
 
 export const QUESTION_HOOK_PATH = imageBin("floq-native-question.mjs");
@@ -32,11 +32,11 @@ function atLeast(v: [number, number, number], min: [number, number, number]): bo
   return true;
 }
 
-export function claudeBlockSettings(hookPath = BLOCK_HOOK_PATH, questionHookPath: string | null = null, permissionHookPath: string | null = null, artifactHookPath: string | null = null): Record<string, unknown> {
+export function claudeBlockSettings(hookPath = BLOCK_HOOK_PATH, questionHookPath: string | null = null, permissionHookPath: string | null = null, artifactHookPath: string | null = null, elevation = process.platform === "win32" && NATIVE_ENGINE): Record<string, unknown> {
   return {
     permissions: { deny: [...CLAUDE_BLOCKED_TOOLS] },
     // The hook waits < 45 s (Claude auto-blocks unattended prompts then); the timeout is a backstop only.
-    hooks: { ...(permissionHookPath ? { PermissionRequest: [{ matcher: "", hooks: [{ type: "command", command: nodeCommand(permissionHookPath), timeout: 50 }] }] } : {}), PreToolUse: [{ matcher: CLAUDE_BLOCKED_TOOLS.join("|"), hooks: [{ type: "command", command: nodeCommand(hookPath) }] }, ...(artifactHookPath ? [{ matcher: "^Artifact$", hooks: [{ type: "command", command: nodeCommand(artifactHookPath) }] }] : []), ...(questionHookPath ? [{ matcher: "AskUserQuestion", hooks: [{ type: "command", command: nodeCommand(questionHookPath), timeout: 86400 }] }] : [])] },
+    hooks: { ...(permissionHookPath ? { PermissionRequest: [{ matcher: "", hooks: [{ type: "command", command: nodeCommand(permissionHookPath), timeout: 50 }] }] } : {}), PreToolUse: [{ matcher: [...CLAUDE_BLOCKED_TOOLS, ...(elevation ? ["Bash", "PowerShell"] : [])].join("|"), hooks: [{ type: "command", command: nodeCommand(hookPath) }] }, ...(artifactHookPath ? [{ matcher: "^Artifact$", hooks: [{ type: "command", command: nodeCommand(artifactHookPath) }] }] : []), ...(questionHookPath ? [{ matcher: "AskUserQuestion", hooks: [{ type: "command", command: nodeCommand(questionHookPath), timeout: 86400 }] }] : [])] },
   };
 }
 

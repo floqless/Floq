@@ -1,6 +1,6 @@
 /** Pure helpers for the approval prompt (no imports, so they run under plain `node --test`). */
 
-export type RiskLevel = "production" | "irreversible" | "neutral";
+export type RiskLevel = "admin" | "production" | "irreversible" | "neutral";
 
 const PRODUCTION = /\b(production|prod|main|master|deploy(?:s|ed|ing|ment)?|release[sd]?|publish(?:es|ed|ing)?)\b/i;
 
@@ -8,12 +8,14 @@ const PRODUCTION = /\b(production|prod|main|master|deploy(?:s|ed|ing|ment)?|rele
  * "Irreversible" only when the server flagged the request. The action and detail text is written by the agent, so it never
  * lowers or raises the label; production-looking words only sharpen the label once the server already said irreversible.
  */
-export function riskLevel(action: string, detail: string, irreversible: boolean): RiskLevel {
+export function riskLevel(action: string, detail: string, irreversible: boolean, admin = false): RiskLevel {
+  if (admin) return "admin";
   if (!irreversible) return "neutral";
   return PRODUCTION.test(action + " " + detail) ? "production" : "irreversible";
 }
 
 export const RISK_LABEL: Record<RiskLevel, string> = {
+  admin: "Runs as administrator on this computer",
   production: "Irreversible · affects production",
   irreversible: "Irreversible",
   neutral: "Needs your OK",

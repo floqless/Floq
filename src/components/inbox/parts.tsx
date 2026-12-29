@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
 import { PageTitle } from "@/components/window/page-title";
-import { markdownToHtml } from "@/lib/markdown-lite";
+import { addressEnd, markdownToHtml } from "@/lib/markdown-lite";
 import { openExternal } from "@/lib/open-external";
 import { clockTime, fullDate } from "./format";
 import "./inbox.css";
@@ -15,6 +15,28 @@ export function openLink(event: MouseEvent<HTMLDivElement>) {
   if (!link) return;
   event.preventDefault();
   openExternal((link as HTMLAnchorElement).href).catch(() => toast.error("Could not open the link in your browser"));
+}
+
+/** One address, opened in the browser. */
+export function WebLink({ href, className }: { href: string; className?: string }) {
+  return <a href={href} rel="noopener noreferrer" target="_blank" title={href} className={cn("chat-link", className)} onClick={(e) => { e.preventDefault(); openExternal(href).catch(() => toast.error("Could not open the link in your browser")); }}>{href}</a>;
+}
+
+/** Plain text, for example what a command printed, with its addresses as links. */
+export function LinkedText({ text }: { text: string }) {
+  const parts = useMemo(() => {
+    const out: ReactNode[] = [];
+    let at = 0;
+    for (const found of text.matchAll(/https?:\/\/[^\s"'<>`|\\\u0000-\u001f]+/g)) {
+      const end = addressEnd(found[0]);
+      if (end <= "https://".length) continue;
+      out.push(text.slice(at, found.index), <WebLink key={found.index} href={found[0].slice(0, end)} />);
+      at = found.index + end;
+    }
+    out.push(text.slice(at));
+    return out;
+  }, [text]);
+  return <>{parts}</>;
 }
 
 /** Agent text. markdownToHtml escapes all input and only emits a fixed set of tags. */

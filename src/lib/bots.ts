@@ -7,8 +7,8 @@ export const BOTS_CAPABILITY = "bots";
 export const NEW_BOT = "new";
 export const BOT_LIMITS = { name: 40, job: 80, instructions: 8000 } as const;
 
-export type BotState = "request" | "question" | "working" | "starting" | "failed" | "ready";
-export interface BotRow { bot: Bot; state: BotState; /** Newest activity first; without removed ones. */ conversations: SessionSummary[]; /** The conversation the state is about. */ focus: SessionSummary | null }
+export type BotState = "request" | "question" | "working" | "starting" | "failed" | "ready" | /** Recruited for a task and sent away since; its conversations are kept. */ "dismissed";
+export interface BotRow { bot: Bot; state: BotState; /** Newest activity first; without removed ones, except for a dismissed agent: it has only those. */ conversations: SessionSummary[]; /** The conversation the state is about. */ focus: SessionSummary | null }
 export interface Asks { requests: ReadonlySet<string>; questions: ReadonlySet<string> }
 
 const time = (value: string | null | undefined) => (value ? Date.parse(value) || 0 : 0);
@@ -20,7 +20,7 @@ export function botConversations(botId: string, sessions: readonly SessionSummar
   return sessions.filter((s) => s.botId === botId && !s.archived).sort((a, b) => lastActivity(b) - lastActivity(a));
 }
 
-const LIVE: Exclude<BotState, "failed" | "ready">[] = ["request", "question", "working", "starting"];
+const LIVE: Exclude<BotState, "failed" | "ready" | "dismissed">[] = ["request", "question", "working", "starting"];
 
 export function conversationState(s: SessionSummary, asks: Asks): BotState {
   return asks.requests.has(s.id) ? "request"
@@ -48,9 +48,13 @@ export function trackFinishes(before: Finishes, sessions: readonly SessionSummar
   return same(working, before.working) && same(finished, before.finished) ? before : { working, finished };
 }
 
-/** What the user must know first wins. An old failure is history: only the latest conversation can make a bot "failed". */
-export function botRow(bot: Bot, sessions: readonly SessionSummary[], asks: Asks): BotRow {
+/** What the user must know first wins. An old failure is history: only the latest conversation can make a bot "failed". `archived`: conversations that were removed or whose agent was dismissed. */
+export function botRow(bot: Bot, sessions: readonly SessionSummary[], asks: Asks, archived: readonly SessionSummary[] = []): BotRow {
   const conversations = botConversations(bot.id, sessions);
+  if (bot.recruitedBy && !conversations.length) {
+    const kept = archived.filter((s) => s.botId === bot.id).sort((a, b) => lastActivity(b) - lastActivity(a));
+    if (kept.length) return { bot, state: "dismissed", conversations: kept, focus: kept[0] };
+  }
   const states = conversations.map((s) => conversationState(s, asks));
   for (const state of LIVE) {
     const at = states.indexOf(state);
@@ -60,8 +64,8 @@ export function botRow(bot: Bot, sessions: readonly SessionSummary[], asks: Asks
 }
 
 /** Bots keep their place (oldest first), so a row never moves under the pointer. */
-export function botRows(bots: readonly Bot[], sessions: readonly SessionSummary[], asks: Asks): BotRow[] {
-  return bots.map((bot) => botRow(bot, sessions, asks));
+export function botRows(bots: readonly Bot[], sessions: readonly SessionSummary[], asks: Asks, archived: readonly SessionSummary[] = []): BotRow[] {
+  return bots.map((bot) => botRow(bot, sessions, asks, archived));
 }
 
 /** An agent that a bot brought in for a task, told apart from the bots the user made. Undefined for those. */
@@ -168,6 +172,7 @@ export function statusLine(row: BotRow): string {
     case "working": { const name = row.focus && conversationName(row.focus, row.bot); return name && name !== "Untitled conversation" ? name : "Working"; }
     case "starting": return "Starting";
     case "failed": return "Stopped with an error";
+    case "dismissed": return "Dismissed";
     default: return row.bot.job || "Ready";
   }
 }

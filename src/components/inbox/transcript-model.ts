@@ -160,7 +160,7 @@ export function timeline<T extends ChatMessage>(messages: readonly T[], entries:
     } else if (entry.type === "user") {
       endTurn();
       const peer = splitRelayedMessage(normalizeAgentText(entry.text));
-      blocks.push(peer.from ? { ...placed, type: "peer", from: peer.from, text: peer.text } : { ...placed, type: "user", text: entry.text, images: entry.images });
+      blocks.push(peer.from ? { ...placed, type: "peer", from: peer.from, text: peer.text } : { ...placed, type: "user", text: peer.text, images: entry.images });
     } else blocks.push({ ...placed, type: "text", text: entry.text });
   }
   if (turn === "over") endTurn();
@@ -173,11 +173,13 @@ export function timeline<T extends ChatMessage>(messages: readonly T[], entries:
 }
 
 /** One request to the agent and everything it did for it. */
-export interface TurnWork { id: string; at: string; blocks: TimelineBlock<ChatMessage>[]; answer: string }
+export interface TurnWork { id: string; at: string; blocks: TimelineBlock<ChatMessage>[]; answer: string; /** What the user wrote to the agent itself: on the canvas, in its own chat or in its terminal, not through a group. */ direct?: string }
 export function turnsOf(entries: readonly TranscriptEntry[], turn: TurnState): TurnWork[] {
   const turns: TurnWork[] = [];
+  // What Floq types itself begins with a mark in brackets.
+  const typed = new Set(entries.flatMap((e) => (e.type === "user" && e.text.trim() && !/^\s*\[/.test(e.text) ? [e.id] : [])));
   for (const block of timeline<ChatMessage>([], entries, turn)) {
-    if (block.type === "user" || block.type === "peer") { turns.push({ id: block.id, at: block.at, blocks: [], answer: "" }); continue; }
+    if (block.type === "user" || block.type === "peer") { turns.push({ id: block.id, at: block.at, blocks: [], answer: "", ...(block.type === "user" && typed.has(block.id) ? { direct: block.text } : {}) }); continue; }
     const now = turns[turns.length - 1];
     if (!now) continue; // the record begins in the middle of a turn
     now.blocks.push(block);

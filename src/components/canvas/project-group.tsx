@@ -147,12 +147,16 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
   const atEnd = useRef(true);
   const [records, setRecords] = useState<ReadonlyMap<string, AgentTranscript>>(new Map());
   const turns = useMemo(() => new Map([...records].map(([id, r]) => [id, turnsOf(r.entries, r.status === "working" ? "working" : "over")])), [records]);
+  // Helpers and whoever goes on after its answer work outside a message of the group, so the agents themselves are asked too.
+  const seats = new Set(group.members.flatMap((m) => (m.sessionId && m.botId ? [m.sessionId] : [])));
+  const busy = sessions.filter((s) => s.activity === "working" && !s.archived && (seats.has(s.id) || (s.parentSessionId && seats.has(s.parentSessionId)))).map((s) => s.id);
+  const running = [...new Set([...chat.workingIds, ...busy])].sort().join();
   const { blocks, pieces } = useMemo(() => {
     // Which turn each answer closes, so that no work is shown twice.
     const closed = new Set(chat.messages.flatMap((m) => (m.authorKind === "agent" && turnThatSaid(turns.get(m.authorId ?? "") ?? [], m.body)) || []));
-    const { messages, pieces } = withSteered(chat.pending ? [...chat.messages, chat.pending] : chat.messages, turns, group.members, (_id, turn) => closed.has(turn));
+    const { messages, pieces } = withSteered(chat.pending ? [...chat.messages, chat.pending] : chat.messages, turns, group.members, (_id, turn) => closed.has(turn), new Set(running.split(",")));
     return { blocks: groupBlocks(messages), pieces };
-  }, [chat.messages, chat.pending, turns, group.members]);
+  }, [chat.messages, chat.pending, turns, group.members, running]);
   useLayoutEffect(() => { const el = log.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks, chat.workingIds, records]);
 
   /** The speaker, also one whose chat here was replaced or removed since. */
@@ -163,9 +167,6 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
     const bot = bots.find((b) => b.id === (session?.botId ?? said?.authorBotId ?? id));
     return { id: bot?.id ?? id ?? "gone", name: bot?.name ?? session?.title ?? said?.authorName ?? "Someone who left", botId: bot?.id ?? null, sessionId: session?.id ?? null, provider: bot?.provider ?? session?.provider ?? "claude" };
   };
-  // Helpers and whoever goes on after its answer work outside a message of the group, so the agents themselves are asked too.
-  const seats = new Set(group.members.flatMap((m) => (m.sessionId && m.botId ? [m.sessionId] : [])));
-  const busy = sessions.filter((s) => s.activity === "working" && !s.archived && (seats.has(s.id) || (s.parentSessionId && seats.has(s.parentSessionId)))).map((s) => s.id);
   const working = [...new Map([...chat.workingIds, ...busy].map((id) => [speaker(id).id, speaker(id)])).values()];
   const asks = group.members.filter((m) => m.sessionId && (waiting.requests.has(m.sessionId) || waiting.questions.has(m.sessionId) || sessions.some((s) => s.id === m.sessionId && s.activity === "waiting-for-input")));
   const onRecord = useCallback((id: string, record: AgentTranscript) => setRecords((all) => (all.get(id) === record ? all : new Map(all).set(id, record))), []);

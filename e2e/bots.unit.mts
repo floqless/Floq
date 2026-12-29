@@ -99,3 +99,15 @@ test("a chat that ends its work while the user is elsewhere stays marked until i
   assert.deepEqual([...trackFinishes(working, [chat("a", "idle", { state: "exited", exitCode: 1 })], null).finished], [], "a failure is not a finish");
   assert.deepEqual([...trackFinishes(done, [], null).finished], [], "removed");
 });
+
+test("a recruited agent without a chat of its own left is dismissed, and its last chat can still be read", () => {
+  const scout = bot("a", { recruitedBy: "n" });
+  const gone = [s("old", "a", "sleeping", 1, { archived: true }), s("last", "a", "sleeping", 5, { archived: true }), s("else", "b", "sleeping", 9, { archived: true })];
+  const row = botRow(scout, [], none, gone);
+  assert.deepEqual([row.state, row.focus?.id, row.conversations.map((c) => c.id)], ["dismissed", "last", ["last", "old"]]);
+  assert.equal(statusLine(row), "Dismissed");
+  // At work again, only just recruited, or a bot of the user whose chats were removed: not dismissed.
+  assert.equal(botRow(scout, [s("now", "a", "running", 9)], none, gone).state, "ready");
+  assert.equal(botRow(scout, [], none, []).state, "ready");
+  assert.deepEqual([botRow(bot("a"), [], none, gone).state, botRow(bot("a"), [], none, gone).conversations], ["ready", []]);
+});

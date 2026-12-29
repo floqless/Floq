@@ -104,7 +104,7 @@ export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy, more 
   const pending = item.state === "pending";
   const seconds = useSecondsLeft(item.deadline, pending);
   const live = useAnnouncement(item, seconds);
-  const level = riskLevel(approval.action, approval.detail, approval.irreversible);
+  const level = riskLevel(approval.action, approval.detail, approval.irreversible, approval.admin);
   const long = detailIsLong(approval.detail);
   const [expanded, setExpanded] = useState(false);
   const onBehalf = approval.requester.id !== approval.target.id;
@@ -115,7 +115,7 @@ export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy, more 
       <div data-slot="approval-outcome" data-outcome={item.state} className="flex min-h-48 flex-col items-center justify-center gap-3 py-6 text-center">
         <span className={cn("flex size-12 items-center justify-center rounded-full", ok ? "bg-foreground text-background" : "bg-muted text-foreground")}>{ok ? <IconCheck size={24} aria-hidden="true" /> : <IconX size={24} aria-hidden="true" />}</span>
         <p className="text-base font-medium">{ok ? "Approved · agent notified" : "Denied"}</p>
-        <p className="max-w-xs text-xs text-pretty text-muted-foreground">{ok ? `${approval.target.name} can act on this once.` : `${approval.target.name} was told not to do it.`}</p>
+        <p className="max-w-xs text-xs text-pretty text-muted-foreground">{ok ? (approval.admin ? "Floq runs it now. Windows may ask you once more." : `${approval.target.name} can act on this once.`) : `${approval.target.name} was told not to do it.`}</p>
         <DialogPrimitive.Title className="sr-only">{ok ? "Approved" : "Denied"}</DialogPrimitive.Title>
         <DialogPrimitive.Description className="sr-only">The approval request was answered.</DialogPrimitive.Description>
         <span role="status" aria-live="polite" className="sr-only">{live}</span>
@@ -139,7 +139,7 @@ export function ApprovalCard({ item, autoFocusDeny, onAnswer, error, busy, more 
 
       <DialogPrimitive.Description asChild>
         <div className="flex flex-col gap-2 text-xs text-muted-foreground">
-          <p>{onBehalf ? "This agent asks permission for another agent to:" : "This agent wants to:"}</p>
+          <p>{approval.admin ? "This agent wants Floq to run this command as administrator:" : onBehalf ? "This agent asks permission for another agent to:" : "This agent wants to:"}</p>
           <div data-slot="approval-agents" className="flex flex-wrap items-center gap-1.5">
             <AgentChip agent={approval.requester} projectLookup={lookup} />
             {onBehalf && (<><IconArrowRight size={14} aria-label="on behalf of" className="shrink-0" /><AgentChip agent={approval.target} projectLookup={lookup} /></>)}

@@ -77,6 +77,12 @@ export function isIrreversibleAction(action: string): boolean {
   return RISKY.test(action);
 }
 
+/** Words for administrator rights on Windows, in an agent's own request. */
+const ADMIN = /\brunas\b|\bgsudo\b|\belevat(?:e|ed|ion)\b|\bUAC\b|\b(?:as|como|an?)\s+admin(?:istrator|istrador)?\b|\badministrat(?:or|ive)\s+(?:rights|privileges|permissions?)\b/i;
+export function asksForAdmin(text: string): boolean {
+  return ADMIN.test(text);
+}
+
 /** The scope of an approval: exactly this action text (case and spacing normalized). */
 export function actionHash(action: string): string {
   return createHash("sha256").update(action.replace(/\s+/g, " ").trim().toLowerCase()).digest("hex").slice(0, 32);

@@ -224,6 +224,9 @@ interface BotRow {
 }
 
 /** The project counts only while it is the user's and in the bot's organization, so a moved project reads as "no project". */
+/** SQL: not an agent that was recruited and dismissed since (all its conversations are archived). `b`: alias of floq_bots. */
+export const stillHere = (b: string) => `(${b}.recruited_by IS NULL OR EXISTS (SELECT 1 FROM agent_sessions h WHERE h.bot_id = ${b}.id AND h.archived_at IS NULL) OR NOT EXISTS (SELECT 1 FROM agent_sessions h WHERE h.bot_id = ${b}.id))`;
+
 const SELECT_BOT = `SELECT b.id, b.name, b.job, b.instructions, b.avatar_seed, b.provider, b.model, b.effort, b.can_recruit, b.recruited_by, p.id AS project_id, b.created_at, b.updated_at
   FROM floq_bots b LEFT JOIN floq_projects p ON p.id = b.project_id AND p.user_id = b.user_id AND p.organization_id = b.organization_id`;
 
@@ -261,7 +264,7 @@ export async function botOfSession(db: Db, userId: string, botId: string): Promi
 
 /** The other bots in the same organization, for a bot's instructions. */
 export async function teammatesOf(db: Db, userId: string, botId: string): Promise<{ name: string; job: string }[]> {
-  return (await db.query("SELECT o.name, o.job FROM floq_bots b JOIN floq_bots o ON o.user_id = b.user_id AND o.organization_id = b.organization_id AND o.id <> b.id WHERE b.id = $1 AND b.user_id = $2 ORDER BY o.created_at LIMIT 20", [botId, userId])).rows as { name: string; job: string }[];
+  return (await db.query("SELECT o.name, o.job FROM floq_bots b JOIN floq_bots o ON o.user_id = b.user_id AND o.organization_id = b.organization_id AND o.id <> b.id WHERE b.id = $1 AND b.user_id = $2 AND " + stillHere("o") + " ORDER BY o.created_at LIMIT 20", [botId, userId])).rows as { name: string; job: string }[];
 }
 
 export class Bots {

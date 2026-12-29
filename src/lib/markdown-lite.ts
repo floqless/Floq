@@ -1,12 +1,34 @@
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+/** Where a bare address ends: punctuation after it, and a closing bracket it never opened, belong to the sentence. */
+export function addressEnd(address: string): number {
+  let end = address.length;
+  for (;;) {
+    const last = address[end - 1];
+    if (last && /[.,;:!?'*_~]/.test(last)) { end--; continue; }
+    const open = last === ")" ? "(" : last === "]" ? "[" : null;
+    if (open && address.slice(0, end).split(last!).length > address.slice(0, end).split(open).length) { end--; continue; }
+    return end;
+  }
+}
+const anchor = (href: string, text: string) => `<a href="${href}" rel="noopener noreferrer" target="_blank">${text}</a>`;
+
+/** Links and code first, out of reach of the marks around them; bare addresses become links too. */
 function inline(raw: string): string {
-  let s = esc(raw);
-  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  const kept: string[] = [];
+  const keep = (html: string) => `\u0000${kept.push(html) - 1}\u0000`;
+  let s = esc(raw.replace(/[\u0000-\u0002]/g, ""));
+  s = s.replace(/`([^`]+)`/g, (_, code: string) => keep(`<code>${code}</code>`));
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, text: string, href: string) => `${keep(anchor(href, "").slice(0, -4))}\u0001${text}\u0002`);
+  // In escaped text an address ends at a quote or an angle bracket.
+  s = s.replace(/\u0001[^\u0002]*\u0002|https?:\/\/(?:(?!&(?:lt|gt|quot);)[^\s\u0000-\u0002|])+/g, (found) => {
+    if (found[0] === "\u0001") return found; // the words of a written link
+    const end = addressEnd(found);
+    return end > "https://".length ? keep(anchor(found.slice(0, end), found.slice(0, end))) + found.slice(end) : found;
+  });
   s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
   s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[\s(])\*([^*\s](?:[^*]*?[^*\s])?)\*(?=$|[\s).,;:!?])/g, "$1<em>$2</em>");
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" rel="noopener noreferrer" target="_blank">$1</a>');
-  return s;
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i: string) => kept[Number(i)]!).replace(/\u0001/g, "").replace(/\u0002/g, "</a>");
 }
 
 /** Cells of a GFM table row: outer pipes optional, "\\|" is a literal pipe. */

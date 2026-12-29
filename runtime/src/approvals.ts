@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type pg from "pg";
 import { HttpError, badRequest, notFound } from "./errors.js";
 import { log } from "./logger.js";
-import { APPROVAL_ID, actionHash, cleanActionText, cleanDetailText, formatApprovalLine, formatRequesterNotice, isIrreversibleAction, newApprovalId } from "./approvalText.js";
+import { APPROVAL_ID, actionHash, asksForAdmin, cleanActionText, cleanDetailText, formatApprovalLine, formatRequesterNotice, isIrreversibleAction, newApprovalId } from "./approvalText.js";
 
 /**
  * User approvals for irreversible or outward-facing agent actions.
@@ -61,6 +61,8 @@ export interface ApprovalRecord {
   actionHash: string;
   detail: string;
   irreversible: boolean;
+  /** Runs with administrator rights in this folder (elevation.ts). Only a click in the app allows it. */
+  admin?: { cwd: string };
   status: ApprovalStatus;
   createdAt: number;
   /** The user has until here to answer. */
@@ -85,6 +87,8 @@ export interface ApprovalView {
   action: string;
   detail: string;
   irreversible: boolean;
+  /** `floq elevate`: the action is a command that Floq runs as administrator once it is allowed. */
+  admin?: boolean;
   createdAt: string;
   expiresAt: string;
   remainingMs: number;
@@ -135,6 +139,8 @@ export interface RequestInput {
   waiting?: unknown;
   /** Native provider prompt answered through a hook: the answer goes back through the hook, never typed into the terminal. */
   silent?: boolean;
+  /** From `floq elevate`; the action was checked by checkElevatedCommand and is shown and run as it is. */
+  admin?: { cwd: string };
 }
 
 const MODE_VIA = "mode:";
@@ -176,7 +182,7 @@ export class Approvals {
 
   private view(a: ApprovalRecord, now = this.now()): ApprovalView {
     return {
-      id: a.id, requester: a.requester, target: a.target, action: a.action, detail: a.detail, irreversible: a.irreversible,
+      id: a.id, requester: a.requester, target: a.target, action: a.action, detail: a.detail, irreversible: a.irreversible, ...(a.admin ? { admin: true } : {}),
       createdAt: new Date(a.createdAt).toISOString(), expiresAt: new Date(a.expiresAt).toISOString(), remainingMs: Math.max(0, a.expiresAt - now), timeoutMs: a.ttlMs,
     };
   }
@@ -188,7 +194,7 @@ export class Approvals {
   private persist(a: ApprovalRecord): void {
     const pool = this.options.pool;
     if (!pool) return;
-    const meta = JSON.stringify({ requester: a.requester, target: a.target, irreversible: a.irreversible, ttlMs: a.ttlMs, ...(a.resolvedVia ? { resolvedVia: a.resolvedVia } : {}) });
+    const meta = JSON.stringify({ requester: a.requester, target: a.target, irreversible: a.irreversible, ttlMs: a.ttlMs, ...(a.admin ? { admin: a.admin } : {}), ...(a.resolvedVia ? { resolvedVia: a.resolvedVia } : {}) });
     void Promise.resolve(pool.query(
       `INSERT INTO agent_approvals (id,user_id,requester_session_id,target_session_id,requester_project_id,target_project_id,action,action_hash,detail,status,meta,created_at,expires_at,valid_until,decided_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,to_timestamp($12/1000.0),to_timestamp($13/1000.0),to_timestamp($14/1000.0),to_timestamp($15/1000.0))
@@ -219,8 +225,8 @@ export class Approvals {
       const r = await this.options.pool!.query("SELECT id,user_id,action,action_hash,detail,status,meta,(extract(epoch from created_at)*1000)::float8 AS created_ms,(extract(epoch from expires_at)*1000)::float8 AS expires_ms,(extract(epoch from valid_until)*1000)::float8 AS valid_ms,(extract(epoch from decided_at)*1000)::float8 AS decided_ms FROM agent_approvals WHERE id=$1", [id]);
       const row = r.rows[0];
       if (!row) return undefined;
-      const meta = row.meta as { requester: ApprovalAgent; target: ApprovalAgent; irreversible: boolean; ttlMs: number; resolvedVia?: string };
-      const a: ApprovalRecord = { id: row.id, userId: row.user_id, requester: meta.requester, target: meta.target, action: row.action, actionHash: row.action_hash, detail: row.detail, irreversible: meta.irreversible, status: row.status, createdAt: Number(row.created_ms), expiresAt: Number(row.expires_ms), validUntil: row.valid_ms == null ? null : Number(row.valid_ms), decidedAt: row.decided_ms == null ? null : Number(row.decided_ms), ttlMs: meta.ttlMs, ...(meta.resolvedVia ? { resolvedVia: meta.resolvedVia } : {}) };
+      const meta = row.meta as { requester: ApprovalAgent; target: ApprovalAgent; irreversible: boolean; ttlMs: number; resolvedVia?: string; admin?: { cwd: string } };
+      const a: ApprovalRecord = { id: row.id, userId: row.user_id, requester: meta.requester, target: meta.target, action: row.action, actionHash: row.action_hash, detail: row.detail, irreversible: meta.irreversible, ...(meta.admin ? { admin: meta.admin } : {}), status: row.status, createdAt: Number(row.created_ms), expiresAt: Number(row.expires_ms), validUntil: row.valid_ms == null ? null : Number(row.valid_ms), decidedAt: row.decided_ms == null ? null : Number(row.decided_ms), ttlMs: meta.ttlMs, ...(meta.resolvedVia ? { resolvedVia: meta.resolvedVia } : {}) };
       this.records.set(id, a);
       return a;
     } catch { return undefined; /* treated as unknown */ }
@@ -266,14 +272,18 @@ export class Approvals {
     if (input.detail !== undefined && typeof input.detail !== "string") throw badRequest("detail must be text", "invalid_detail");
     const ids = [input.requester.id, input.target.id];
     const scrub = async (text: string) => (this.options.scrub ? this.options.scrub(userId, ids, text) : text);
-    const action = cleanActionText(await scrub(cleanActionText(input.action, 2000)), ACTION_MAX);
+    const admin = input.admin;
+    if (admin && (await scrub(input.action)) !== input.action) throw badRequest("The command holds a secret value. The user would see it, so it cannot be asked for like this.", "invalid_command");
+    const action = admin ? input.action : cleanActionText(await scrub(cleanActionText(input.action, 2000)), ACTION_MAX);
     const detail = typeof input.detail === "string" ? cleanDetailText(await scrub(cleanDetailText(input.detail, 4000)), DETAIL_MAX) : "";
     if (!action) throw badRequest("action is empty after cleaning", "invalid_action");
     const hash = actionHash(action);
     const t = this.now();
 
+    // Administrator rights are the user's to give, each time: no mode and no standing approval answers for them.
+    const rights = !!admin || asksForAdmin(action + " " + detail);
     // Claude Code's own safety prompt (silent) is not one of Floq's approvals: it still reaches the user in every mode.
-    const mode = input.silent === true || input.requester.kind === "plugin" ? null : await this.modeFor(userId, input.requester.id, input.target.id, action, detail);
+    const mode = rights || input.silent === true || input.requester.kind === "plugin" ? null : await this.modeFor(userId, input.requester.id, input.target.id, action, detail);
     if (mode) {
       const id = newApprovalId();
       const validUntil = t + APPROVAL_DEFAULT_TTL_MS;
@@ -285,7 +295,7 @@ export class Approvals {
     }
 
     // Standing grants are checked before pending-request limits and rate limits. The callback atomically consumes one use.
-    if (this.options.standingGrant) {
+    if (this.options.standingGrant && !rights) {
       const id = newApprovalId();
       const standing = await this.options.standingGrant(userId, input.requester.id, input.target.id, action, id);
       if (standing) {
@@ -313,7 +323,7 @@ export class Approvals {
       if (a.userId !== userId) continue;
       this.refresh(a);
       if (a.status !== "pending") continue;
-      if (a.requester.id === input.requester.id && a.target.id === input.target.id && a.actionHash === hash) {
+      if (a.requester.id === input.requester.id && a.target.id === input.target.id && a.actionHash === hash && a.admin?.cwd === admin?.cwd) {
         if (input.waiting === true) { a.waiter = true; this.polled.set(a.id, t); }
         return { approval: this.view(a, t), id: a.id, deduped: true };
       }
@@ -327,7 +337,7 @@ export class Approvals {
     this.requests.set(input.requester.id, recent);
 
     const id = newApprovalId();
-    const a: ApprovalRecord = { id, userId, requester: input.requester, target: input.target, action, actionHash: hash, detail, irreversible: isIrreversibleAction(action + " " + detail), status: "pending", createdAt: t, expiresAt: t + NEVER_MS, validUntil: null, decidedAt: null, ttlMs, waiter: input.waiting === true, ...(input.silent === true ? { silent: true } : {}) };
+    const a: ApprovalRecord = { id, userId, requester: input.requester, target: input.target, action, actionHash: hash, detail, irreversible: !!admin || isIrreversibleAction(action + " " + detail), ...(admin ? { admin } : {}), status: "pending", createdAt: t, expiresAt: t + NEVER_MS, validUntil: null, decidedAt: null, ttlMs, waiter: input.waiting === true, ...(input.silent === true ? { silent: true } : {}) };
     this.records.set(id, a);
     if (a.waiter) this.polled.set(id, t);
     const timers: Timers = {
@@ -343,6 +353,15 @@ export class Approvals {
     const view = this.view(a, t);
     this.emit(userId, { type: "approval-request", approval: view });
     return { approval: view, id, deduped: false };
+  }
+
+  /** Uses up an allowed administrator command and says what to run: what the user saw, not what the agent says now. */
+  async takeAdmin(userId: string, sessionId: string, id: unknown): Promise<{ id: string; command: string; cwd: string }> {
+    const a = typeof id === "string" && APPROVAL_ID.test(id) ? await this.load(id) : undefined;
+    if (!a || !a.admin || a.userId !== userId || a.requester.id !== sessionId) throw notFound("No such administrator request from this session");
+    if (a.status !== "granted") throw new HttpError(403, "not_granted", "The user did not allow this command, or it was already used");
+    this.settle(a, "consumed");
+    return { id: a.id, command: a.action, cwd: a.admin.cwd };
   }
 
   /** Fails to "ask the user". */

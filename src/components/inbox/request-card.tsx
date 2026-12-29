@@ -125,7 +125,7 @@ export function ApprovalCard({ item, recorded = null }: Props) {
   const [error, setError] = useState("");
   const action = approval?.action ?? item.title;
   const detail = approval?.detail || item.body || "";
-  const risk = riskLevel(action, detail, approval?.irreversible ?? false);
+  const risk = riskLevel(action, detail, approval?.irreversible ?? false, approval?.admin);
   const end = live?.deadline ?? (approval ? Date.parse(approval.expiresAt) : null);
   const deadline = end !== null && Number.isFinite(end) ? end : null;
   // Take the buttons away at the deadline, not at the next refresh.
@@ -154,10 +154,10 @@ export function ApprovalCard({ item, recorded = null }: Props) {
   const target = approval && approval.requester.id !== approval.target.id ? `For ${actorLabel(approval.target)}` : "";
   const session = getSession(item.sessionId);
   const who = (session && agentName(session, bots)) || (approval ? actorLabel(approval.requester) : item.sessionTitle) || "An agent";
-  const command = looksLikeCommand(action);
+  const command = approval?.admin || looksLikeCommand(action);
   const agent = session?.id ?? null;
   return (
-    <Card state={state} label={`Request: ${action}`} icon={IconShieldQuestion} title={command ? `${who} wants to run this command` : `${who} needs your OK`} detail={[detail, target].filter(Boolean).join("\n")}>
+    <Card state={state} label={`Request: ${action}`} icon={IconShieldQuestion} title={approval?.admin ? `${who} wants to run this as administrator` : command ? `${who} wants to run this command` : `${who} needs your OK`} detail={[detail, target].filter(Boolean).join("\n")}>
       <div className="chat-command" data-prompt={command || undefined}>{action.replace(/^\$\s*/, "")}</div>
       {state === "pending" ? <>
         {risk !== "neutral" && <p className="flex items-center gap-1.5 text-xs font-medium"><IconAlertTriangle className="size-3.5" aria-hidden="true" />{RISK_LABEL[risk]}</p>}
@@ -168,7 +168,7 @@ export function ApprovalCard({ item, recorded = null }: Props) {
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button type="button" variant="secondary" size="icon" aria-label="More"><IconDots aria-hidden="true" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {agent && standing !== false && <DropdownMenuItem onSelect={() => openNewStandingApproval(agent)}><IconShieldPlus aria-hidden="true" />Allow for a while…</DropdownMenuItem>}
+              {agent && standing !== false && !approval?.admin && <DropdownMenuItem onSelect={() => openNewStandingApproval(agent)}><IconShieldPlus aria-hidden="true" />Allow for a while…</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => { copyText(action).then(() => toast.success("Copied"), () => toast.error("Could not copy")); }}><IconCopy aria-hidden="true" />Copy</DropdownMenuItem>
               {agent && <DropdownMenuItem onSelect={() => openAgent(agent, item.projectId)}><IconExternalLink aria-hidden="true" />Open agent</DropdownMenuItem>}
             </DropdownMenuContent>

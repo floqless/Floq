@@ -7,7 +7,7 @@ import { SectionBody, SectionToggle } from "@/components/sidebar/sidebar-section
 import { Button } from "@/components/ui/button";
 import { SidebarGroup, SidebarMenu, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { botRows, NEW_BOT, recruitedBy, statusLine, waitsForUser, type BotRow } from "@/lib/bots";
+import { botRows, lastActivity, NEW_BOT, recruitedBy, statusLine, waitsForUser, type BotRow } from "@/lib/bots";
 import { editBot, reloadBots, showConversation, useBots } from "@/lib/bots-store";
 import { cameFromGroup } from "@/lib/project-chat";
 import { useRuntime } from "@/lib/runtime/store";
@@ -20,7 +20,7 @@ const STATE: Record<SidebarAgentState, string> = { request: "Waiting for your OK
 const Waiting = () => <><span className="bot-dot" aria-hidden="true" /><span className="sr-only">, waiting for you</span></>;
 
 function BotListRow({ row, current, recruited, onOpen }: { row: BotRow; current: boolean; /** Who brought it in. */ recruited?: string; onOpen: () => void }) {
-  const line = recruited && row.state === "ready" ? recruited : statusLine(row);
+  const line = recruited && (row.state === "ready" || row.state === "dismissed") ? recruited : statusLine(row);
   return (
     <SidebarMenuItem>
       <button type="button" className="bot-list-row" data-state={row.state} aria-current={current ? "page" : undefined} onClick={onOpen}>
@@ -44,23 +44,44 @@ function AgentRow({ row: { session, state }, project, onOpen }: { row: SidebarAg
   );
 }
 
+/** Recruited agents whose task is over: out of the way, their chats one click further. The one on screen keeps the list open. */
+function DismissedAgents({ rows, viewing, line, onOpen }: { rows: BotRow[]; viewing: string | null; line: (row: BotRow) => string | undefined; onOpen: (row: BotRow) => void }) {
+  const id = useId();
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const [all, setAll] = useState(false);
+  const at = rows.findIndex((r) => r.bot.id === viewing);
+  const open = choice ?? at >= 0;
+  const shown = all ? rows : rows.slice(0, Math.max(SHOWN, at + 1));
+  return (
+    <SidebarGroup>
+      <h2 className="flex h-7 min-w-0 items-center"><SectionToggle label="Dismissed" open={open} count={rows.length} aria-label={`Dismissed agents: ${rows.length}`} aria-controls={id} onClick={() => setChoice(!open)} /></h2>
+      <SectionBody id={id} open={open}>
+        <SidebarMenu className="gap-0.5 pt-0.5">{shown.map((row) => <BotListRow key={row.bot.id} row={row} recruited={line(row)} current={viewing === row.bot.id} onOpen={() => onOpen(row)} />)}</SidebarMenu>
+        {(all || rows.length > shown.length) && <button type="button" className="sidebar-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${rows.length - shown.length} more`}</button>}
+      </SectionBody>
+    </SidebarGroup>
+  );
+}
+
 /** The bots of the side panel with the button for a new one, then the agents that belong to no bot. Older runtimes have no bots: only agents then. */
 export default function AgentList() {
-  const { sessions, projects, focusOnCanvas, setNewAgentOpen, userPreferences, updateUserPreferences, view, botViewId, navigate } = useRuntime();
+  const { sessions, archivedSessions, projects, focusOnCanvas, setNewAgentOpen, userPreferences, updateUserPreferences, view, botViewId, navigate } = useRuntime();
   const { bots, supported, loaded, error } = useBots();
   const { requests, questions, waiting, review } = useAsks();
   const { setOpenMobile } = useSidebar();
   const [all, setAll] = useState(false);
   const id = useId();
   const open = userPreferences.agentsNavOpen;
-  const rows = useMemo(() => botRows(bots, sessions, { requests, questions }), [bots, sessions, requests, questions]);
+  const rows = useMemo(() => botRows(bots, sessions, { requests, questions }, archivedSessions), [bots, sessions, archivedSessions, requests, questions]);
   const others = useMemo(() => {
     const known = new Set(bots.map((b) => b.id));
     const list = sidebarAgents(sessions.filter((s) => !s.botId || !known.has(s.botId)), { requests, questions });
     return [...list.waiting, ...list.agents];
   }, [bots, sessions, requests, questions]);
   const own = rows.filter((r) => !r.bot.recruitedBy);
-  const recruits = rows.filter((r) => r.bot.recruitedBy);
+  const recruits = rows.filter((r) => r.bot.recruitedBy && r.state !== "dismissed");
+  const dismissed = rows.filter((r) => r.state === "dismissed").sort((a, b) => lastActivity(b.focus!) - lastActivity(a.focus!));
+  const viewing = view === "bot" ? botViewId : null;
   const withBots = supported === true || bots.length > 0;
 
   function openBot(row: BotRow) {
@@ -102,6 +123,7 @@ export default function AgentList() {
           <SidebarMenu className="gap-0.5">{recruits.map((row) => <BotListRow key={row.bot.id} row={row} recruited={recruitedBy(row.bot, bots)} current={view === "bot" && botViewId === row.bot.id} onOpen={() => openBot(row)} />)}</SidebarMenu>
         </SidebarGroup>
       )}
+      {dismissed.length > 0 && <DismissedAgents rows={dismissed} viewing={viewing} line={(row) => recruitedBy(row.bot, bots)} onOpen={openBot} />}
       {others.length > 0 && (
         <SidebarGroup>
           <h2 className="flex h-7 min-w-0 items-center"><SectionToggle label={withBots ? "Other agents" : "Agents"} open={open} count={others.length} aria-controls={id} onClick={() => updateUserPreferences({ agentsNavOpen: !open })} /></h2>

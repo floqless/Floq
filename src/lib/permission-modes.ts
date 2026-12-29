@@ -53,4 +53,4 @@ export function permissionOf(provider: ProviderId, chosen: string | null | undef
 export const permissionRow = (provider: ProviderId) => `agents-${provider}-auto-approve`;
 
 /** What the user agrees to, wherever bypass is turned on. */
-export const bypassWarning = (who: string) => `${who} can then run any command and change any file within reach. Floq's own approvals are skipped too: pushes, merges, releases, deploys and deletions happen without asking you, also in production.`;
+export const bypassWarning = (who: string) => `${who} can then run any command and change any file within reach. Floq's own approvals are skipped too: pushes, merges, releases, deploys and deletions happen without asking you, also in production. Only commands that need administrator rights are still asked.`;

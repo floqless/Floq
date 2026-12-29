@@ -43,7 +43,7 @@ export default function AutoApproveRows({ settings, patch }: { settings: UserSet
                 {control("acp-auto", settings.acpAutoApprove ?? false, (v) => ({ acpAutoApprove: v }))}
             </SettingRow>}
             {settings.skipFloqApprovals !== undefined && <SettingRow settingId="agents-skip-approvals" label="Skip Floq's approvals too" htmlFor="skip-approvals"
-                description="Agents that run without asking also push, merge, deploy and delete without asking you. Chats you switch to Bypass permissions do this already. Off by default.">
+                description="Agents that run without asking also push, merge, deploy and delete without asking you. Commands as administrator are always asked. Chats you switch to Bypass permissions do this already. Off by default.">
                 {control("skip-approvals", settings.skipFloqApprovals, (v) => ({ skipFloqApprovals: v }))}
             </SettingRow>}
         </>

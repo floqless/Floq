@@ -51,3 +51,21 @@ test("a message written during the work stands after the work done until then", 
   assert.deepEqual(place([said(1, "@Nova find"), said(9, "@Rex hi")], [turn("a", 2)]), ["m1", "m9"]);
   assert.deepEqual(place([said(1, "@Nova find"), said(5, "Found", "s"), said(9, "thanks")], [turn("a", 2)], ["a"]), ["m1", "m5", "m9"]);
 });
+
+test("what the user wrote to a member directly stays in the group, with the work and the answer", () => {
+  const nova = { ...member("Nova"), sessionId: "s" };
+  const at = (n: number) => new Date(1_700_000_000_000 + n * 1000).toISOString();
+  const said = (seq: number, body: string, authorId: string | null = null) => ({ id: `m${seq}`, seq, authorKind: authorId ? "agent" as const : "user" as const, authorId, body, mentions: [], createdAt: at(seq) });
+  const turn = (id: string, n: number, direct?: string) => ({ id, at: at(n), blocks: [1], direct });
+  const chat = [said(1, "nice"), said(3, "Glad you like it", "s")];
+  const place = (turns: ReturnType<typeof turn>[], posted: string[] = [], running: string[] = []) => withSteered(chat, new Map([["s", turns]]), [nova], (_, t) => posted.includes(t.id), new Set(running));
+  const done = place([turn("a", 2), turn("b", 9, "why not all?")], ["a"]);
+  assert.deepEqual(done.messages.map((m) => [m.id, m.authorKind, m.body]), [["m1", "user", "nice"], ["m3", "agent", "Glad you like it"], ["told:s:b", "user", "why not all?"], ["turn:s:b", "agent", ""]]);
+  assert.deepEqual([...done.pieces.keys()], ["turn:s:b"]);
+  // At work: the message is there, the work shows below as it happens. The next turn changes nothing about it.
+  assert.deepEqual(place([turn("a", 2), turn("b", 9, "why?")], ["a"], ["s"]).messages.map((m) => m.id), ["m1", "m3", "told:s:b"]);
+  assert.deepEqual(place([turn("a", 2), turn("b", 9, "why?"), turn("c", 12, "ok")], ["a"], ["s"]).messages.map((m) => m.id), ["m1", "m3", "told:s:b", "turn:s:b", "told:s:c"]);
+  // The task of a recruit, and what came before the group, are not part of it.
+  assert.deepEqual(place([turn("task", 2, "Do this")]).messages.map((m) => m.id), ["m1", "m3"]);
+  assert.deepEqual(place([turn("x", -9), turn("early", -5, "hello")]).messages.map((m) => m.id), ["m1", "m3"]);
+});

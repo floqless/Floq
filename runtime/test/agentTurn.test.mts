@@ -52,7 +52,10 @@ test("agentStatus combines session state, transcript and terminal quiet", () => 
   assert.equal(agentStatus({ ...base, turn: working }), "working");
   assert.equal(agentStatus({ ...base, turn: { ...working, status: "idle" } }), "idle");
   assert.equal(agentStatus({ ...base, turn: working, outputQuietMs: 61_000 }), "working");
-  assert.equal(agentStatus({ ...base, turn: working, terminalStatus: "waiting-for-input" }), "waiting-for-input");
+  assert.equal(agentStatus({ ...base, turn: working, outputQuietMs: 2_000, terminalStatus: "waiting-for-input" }), "waiting-for-input");
+  assert.equal(agentStatus({ ...base, turn: working, outputQuietMs: 200, terminalStatus: "waiting-for-input" }), "working", "a list scrolls by");
+  assert.equal(agentStatus({ ...base, turn: { ...working, status: "idle", prompts: 1 }, outputQuietMs: 60_000, terminalStatus: "waiting-for-input" }), "idle", "the answer has a list");
+  assert.equal(agentStatus({ ...base, turn: { prompts: 0, status: "idle", reply: null }, outputQuietMs: 60_000, terminalStatus: "waiting-for-input" }), "waiting-for-input", "asked before the first message");
   assert.equal(agentStatus({ ...base, turn: working, terminalStatus: "idle" }), "idle");
   assert.equal(agentStatus({ ...base, turn: { ...working, trailingAssistantText: true }, outputQuietMs: 9_000, transcriptQuietMs: 9_000 }), "idle");
   assert.equal(agentStatus({ ...base, turn: null, outputQuietMs: 1_000 }), "working");

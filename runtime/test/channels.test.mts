@@ -285,3 +285,17 @@ test("a project group: every bot is in it, one starts when named, and a reply ha
   await f.service.stop("u1", group.id);
   assert.equal((await f.service.messages("u1", group.id)).messages.filter((m) => m.body === "Stopped").length, 1);
 });
+
+test("a dismissed recruit is no longer in the group and comes back with its chat; the user's own bots always are", async (t) => {
+  const f = await fixture(t);
+  const { nova, rex, project } = await groupFixture(t, f);
+  const names = async () => (await f.service.group("u1", project)).group.members.map((m) => m.name).filter((n) => n === "Nova" || n === "Rex");
+  await f.pool.query("UPDATE floq_bots SET recruited_by=$2 WHERE id=$1", [rex, nova]);
+  assert.deepEqual(await names(), ["Nova", "Rex"], "just recruited, no chat yet");
+  await f.pool.query("UPDATE agent_sessions SET bot_id=$2, project_id=$3, archived_at=now() WHERE id=$1", [ids[1], rex, project]);
+  assert.deepEqual(await names(), ["Nova"]);
+  await f.pool.query("UPDATE agent_sessions SET archived_at=NULL WHERE id=$1", [ids[1]]);
+  assert.deepEqual(await names(), ["Nova", "Rex"]);
+  await f.pool.query("UPDATE agent_sessions SET archived_at=now() WHERE id=$1", [ids[0]]);
+  assert.deepEqual(await names(), ["Nova", "Rex"]);
+});

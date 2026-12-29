@@ -73,6 +73,7 @@ import { listAgentChat, listInbox, markInboxRead, storeInboxComposerMessage } fr
 import { ProjectFolders } from "./projectFolders.js";
 import { Bots, listBotTemplates } from "./bots.js";
 import { neutralizeDeep } from "./approvalText.js";
+import { checkElevatedCommand, checkElevatedFolder, Elevations } from "./elevation.js";
 import { visibleDebugLinks } from "./debugLinks.js";
 import { displayStatus, portIsFreeInNetns, stopDisplayServer } from "./display.js";
 import { acquireTunnelSlot, connectInNetns } from "./netns.js";
@@ -254,6 +255,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     deliver: (userId, sessionId, text) => orchestrator.deliverApproval(userId, sessionId, text),
   });
   void approvals.init();
+  const elevations = new Elevations();
   plugins?.setApprovals(approvals);
   // A pinned memory changed: refresh the wired context of the agents that read it and tell the live ones.
   if (memories && wired) {
@@ -827,6 +829,20 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           }
           return send(res, 200, result);
         }
+        case "elevate/request": {
+          if (process.platform !== "win32" || !NATIVE_ENGINE) throw new HttpError(409, "elevate_unavailable", "Administrator commands need the Native engine on Windows. Give the user the command to run in a terminal opened as administrator.");
+          const command = checkElevatedCommand(body.command);
+          const cwd = checkElevatedFolder(body.cwd);
+          const { requester } = await orchestrator.approvalParties(userId, sessionId, undefined);
+          const why = typeof body.why === "string" ? body.why.trim() : "";
+          return send(res, 200, await approvals.request(userId, { requester, target: requester, action: command, detail: `Folder: ${cwd}${why ? "\n" + why : ""}`, waiting: true, silent: true, admin: { cwd } }));
+        }
+        case "elevate/run": {
+          const allowed = await approvals.takeAdmin(userId, sessionId, body.id);
+          return send(res, 200, elevations.start(userId, sessionId, allowed.id, allowed.command, allowed.cwd));
+        }
+        case "elevate/result":
+          return send(res, 200, await elevations.result(userId, sessionId, body.id, Math.max(0, Number(body.waitSec) || 0) * 1000));
         case "approvals/standing":
           return send(res, 200, await standingApprovals.forAgent(userId, sessionId));
         case "approvals/native-request": {

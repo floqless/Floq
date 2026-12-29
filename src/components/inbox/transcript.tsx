@@ -3,7 +3,7 @@ import { IconAlertTriangle, IconBell, IconBrain, IconChevronRight, IconCircle, I
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { CARD, MessageText } from "./parts";
+import { CARD, LinkedText, MessageText, WebLink } from "./parts";
 import { fileName, liveLabel, stepsLabel, toolLabel, type FileChange, type PlanItem, type Step, type ToolCall, type ToolKind } from "./transcript-model";
 
 const ICONS: Record<ToolKind, typeof IconTool> = { command: IconTerminal2, read: IconFileText, edit: IconPencil, search: IconSearch, list: IconFolder, web: IconWorld, plan: IconListCheck, question: IconMessageQuestion, agent: IconRobot, mcp: IconPlug, other: IconTool };
@@ -24,10 +24,20 @@ function DiffLines({ file }: { file: FileChange }) {
   );
 }
 
-/** A line that opens. What is inside is only made when it is open. */
-function Fold({ label, className, children, initial = false }: { label: ReactNode; className?: string; children: ReactNode; initial?: boolean }) {
+/** A line that opens. What is inside is only made when it is open. `link`: stands between the label and the mark, and opens on its own. */
+function Fold({ label, link, className, children, initial = false }: { label: ReactNode; link?: ReactNode; className?: string; children: ReactNode; initial?: boolean }) {
   const [open, setOpen] = useState(initial);
   const id = useId();
+  if (link) return (
+    <div className={className}>
+      <div className="chat-fold" data-open={open}>
+        <button type="button" className="chat-fold-part" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>{label}</button>
+        {link}
+        <button type="button" className="chat-fold-part" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(!open)}><IconChevronRight className="chat-fold-mark size-3.5 shrink-0" /></button>
+      </div>
+      {open && <div id={id}>{children}</div>}
+    </div>
+  );
   return (
     <div className={className}>
       <button type="button" className="chat-fold" aria-expanded={open} aria-controls={open ? id : undefined} onClick={(e) => { if (e.detail === 0 || !String(getSelection())) setOpen(!open); }}>{label}<IconChevronRight className="chat-fold-mark size-3.5 shrink-0" aria-hidden="true" /></button>
@@ -56,24 +66,26 @@ function ToolRow({ tool }: { tool: ToolCall }) {
   const { verb, object, mono } = toolLabel(tool);
   const Icon = ICONS[tool.kind];
   const added = tool.files.reduce((n, f) => n + f.added, 0), removed = tool.files.reduce((n, f) => n + f.removed, 0);
+  const address = tool.kind === "web" && /^https?:\/\/\S+$/i.test(object) ? object : null;
+  const link = address && <WebLink href={address} className="min-w-0 truncate" />;
   const line = (
     <>
       {tool.status === "running" ? <Spinner role="presentation" aria-hidden="true" className="size-4 shrink-0" /> : <Icon className="size-4 shrink-0" aria-hidden="true" />}
-      <span className="min-w-0 truncate" title={tool.target ?? undefined}>{verb}{object && <> <span className={cn("text-foreground", mono && "font-mono text-[12px]")}>{object}</span></>}</span>
+      <span className="min-w-0 truncate" title={tool.target ?? undefined}>{verb}{object && !address && <> <span className={cn("text-foreground", mono && "font-mono text-[12px]")}>{object}</span></>}</span>
       {tool.kind === "edit" && <Counts added={added} removed={removed} />}
       {ENDED[tool.status] && <span className={cn("shrink-0 text-xs", tool.status === "failed" && "text-destructive")}>{ENDED[tool.status]}</span>}
     </>
   );
   const showOutput = tool.output && !(tool.kind === "edit" && tool.status === "done");
-  if (!tool.command && !showOutput && !tool.files.length && !tool.plan.length) return <div className="chat-fold" data-static="">{line}</div>;
+  if (!tool.command && !showOutput && !tool.files.length && !tool.plan.length) return <div className="chat-fold" data-static="">{line}{link}</div>;
   return (
-    <Fold label={line}>
+    <Fold label={line} link={link}>
       <div className="chat-detail">
         {tool.command && <div className="chat-command" data-prompt="">{tool.command}</div>}
         {tool.kind !== "command" && tool.kind !== "edit" && tool.target && tool.target !== object && <p className="text-xs break-all text-muted-foreground">{tool.target}</p>}
         {tool.files.map((file, i) => <div key={i} className="chat-file"><p className="truncate px-3 py-1.5 text-xs text-muted-foreground" title={file.path}>{file.path}</p><DiffLines file={file} /></div>)}
         {tool.plan.length > 0 && <PlanList plan={tool.plan} />}
-        {showOutput && <pre className="chat-output" tabIndex={0} aria-label="Output">{tool.output}</pre>}
+        {showOutput && <pre className="chat-output" tabIndex={0} aria-label="Output"><LinkedText text={tool.output!} /></pre>}
         {tool.outputCut && <p className="text-xs text-muted-foreground">The middle of this output is left out.</p>}
       </div>
     </Fold>

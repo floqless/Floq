@@ -117,6 +117,9 @@ export const TRAILING_TEXT_IDLE_MS = 8_000;
 /** Without a transcript, no terminal output for this long counts as idle. */
 export const TERMINAL_QUIET_MS = 5_000;
 
+/** Claude draws its progress several times a second; a question it asks stands still. */
+export const PROMPT_STILL_MS = 1_500;
+
 /** Detect Claude's visible input state so an interrupted open transcript is not mistaken for active work. */
 export function claudeTerminalStatus(text: string): "idle" | "waiting-for-input" | null {
   const clean = text
@@ -154,9 +157,12 @@ export function agentStatus(input: StatusInput): AgentStatus {
   if (input.sessionState === "sleeping") return "asleep";
   if (!input.alive || input.sessionState === "exited" || input.sessionState === "failed") return "exited";
   if (input.terminalStatus === "idle") return "idle";
-  if (input.terminalStatus === "waiting-for-input") return "waiting-for-input";
-  if (input.terminalStatus === "working") return "working";
   const turn = input.turn;
+  // A list or a "Yes ... No" in an answer looks like a menu. The record knows better: after the end of a turn nothing is asked,
+  // and during one the screen only stands still while it waits.
+  const over = turn?.status === "idle" && turn.prompts > 0;
+  if (input.terminalStatus === "waiting-for-input" && !over && (!turn || input.outputQuietMs >= PROMPT_STILL_MS)) return "waiting-for-input";
+  if (input.terminalStatus === "working") return "working";
   if (!turn) return input.outputQuietMs >= TERMINAL_QUIET_MS ? "idle" : "working";
   if (turn.status === "idle") return "idle";
   if (turn.trailingAssistantText && input.transcriptQuietMs >= TRAILING_TEXT_IDLE_MS && input.outputQuietMs >= TERMINAL_QUIET_MS) return "idle";

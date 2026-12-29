@@ -880,6 +880,8 @@ export interface ApprovalRequest {
   action: string;
   detail: string;
   irreversible: boolean;
+  /** A command that Floq runs as administrator once it is allowed (`floq elevate`). Never answered by a permission mode. */
+  admin?: boolean;
   createdAt: string;
   expiresAt: string;
   /** Time left on the runtime's own clock when this snapshot was taken. */

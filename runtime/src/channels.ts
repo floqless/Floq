@@ -1,6 +1,7 @@
 import type { LastReply } from "./orchestrator.js";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
+import { stillHere } from "./bots.js";
 import { badRequest, notFound } from "./errors.js";
 
 /** In the group of a project a bot is a member with or without a chat there: until it has one, `id` is the bot's own id. */
@@ -209,7 +210,7 @@ export class Channels {
   private async groupMembers(userId: string, c: { id: string; project_id: string }): Promise<ChannelMember[]> {
     const r = await this.pool.query(`SELECT * FROM (
         SELECT COALESCE((SELECT s.id FROM floq_channel_members m JOIN agent_sessions s ON s.id=m.session_id WHERE m.channel_id=$1 AND s.bot_id=b.id AND s.archived_at IS NULL ORDER BY s.created_at DESC LIMIT 1), b.id) AS id, b.name AS title, b.id AS bot_id, b.provider, 0 AS kind, b.created_at
-          FROM floq_bots b JOIN floq_projects p ON p.id=$3 AND p.organization_id=b.organization_id WHERE b.user_id=$2
+          FROM floq_bots b JOIN floq_projects p ON p.id=$3 AND p.organization_id=b.organization_id WHERE b.user_id=$2 AND ${stillHere("b")}
         UNION ALL
         SELECT s.id, s.title, NULL, s.provider, 1, s.created_at FROM agent_sessions s WHERE s.user_id=$2 AND s.project_id=$3 AND s.bot_id IS NULL AND s.parent_session_id IS NULL AND s.provider<>'shell' AND s.archived_at IS NULL
       ) x ORDER BY kind, created_at`, [c.id, userId, c.project_id]);

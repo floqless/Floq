@@ -104,6 +104,8 @@ Commands:
   floq approval standing                 list active standing approvals covering you (read-only; grants are created and revoked in the app)
   floq approval verify ID [--consume] [--action "TEXT"]   ask the runtime whether ID is a real user approval: prints GRANTED/DENIED/EXPIRED/CONSUMED/PENDING/UNKNOWN. Run it with --consume right before acting; exit code 0 only when GRANTED for THIS session
   floq approval status ID [--wait]   |   floq approval cancel ID
+  floq elevate "COMMAND" [--why TEXT]    Windows: run one PowerShell command as administrator. The user allows that exact text in Floq (every permission mode asks); Floq runs it and prints its output. Exit code: the command's
+  floq elevate result ID                 output of one that was allowed and still runs
   floq skills list [--project [UUID] | --global]
   floq skills search QUERY
   floq skills preview OWNER/REPO SKILL_ID   |   floq skills preview URL
@@ -306,6 +308,7 @@ const allowedOptions: Record<string, string[]> = {
   decision: ["question", "options-json", "detail", "ttl", "wait"],
   notify: ["title", "body", "level", "category", "action-url", "action-canvas", "action-agent", "action-settings", "action-label"],
   session: [], browser: [], port: ["protocol", "reason"], plugin: ["json"], display: [], approval: ["action", "detail", "target", "wait", "timeout", "consume"],
+  elevate: ["why"],
   recruit: ["provider", "model", "cwd", "role", "isolated", "skill", "fallback"], orchestrator: ["task", "task-file", "project", "provider", "model", "no-wire"], subagent: ["task", "task-file", "file", "role", "provider", "model", "skill", "fallback", "no-wire", "no-wait", "timeout", "chars", "full"], connect: [], dismiss: [], note: [],
   skills: ["provider", "project", "global", "description", "from", "instructions", "dry-run"],
   project: ["name", "git-url"], projects: ["json"], setup: ["dry-run", "agents"],
@@ -738,6 +741,43 @@ switch (command) {
       const r = await call<{ status: string }>("approvals/cancel", { id: id26(id) });
       console.log(r.status);
     } else usage();
+    break;
+  }
+  case "elevate": {
+    const [first, id, ...more] = positional;
+    if (!first || more.length || (id && first !== "result") || (named.why !== undefined && typeof named.why !== "string")) {
+      console.error('floq: give the command as one quoted text: floq elevate "winget upgrade ID --silent" --why "reason"');
+      process.exit(2);
+    }
+    type Run = { id: string; state: string; exitCode: number | null; output: string; cut: boolean };
+    let run: Run;
+    if (id) run = await call<Run>("elevate/result", { id, waitSec: 50 });
+    else {
+      const r = await call<{ id: string }>("elevate/request", { command: first, why: named.why, cwd: process.cwd() });
+      console.error("Waiting for the USER to allow this in the Floq app: " + first);
+      let asking = true;
+      const withdraw = (signal: NodeJS.Signals) => {
+        if (!asking) { console.error("It still runs. Read it with: floq elevate result " + r.id); process.exit(130); }
+        asking = false;
+        void call("approvals/cancel", { id: r.id }).catch(() => undefined).finally(() => { console.error("Withdrawn: stopped waiting (" + signal + "). Nothing was run."); process.exit(130); });
+      };
+      for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, withdraw);
+      let st = { status: "pending", message: "" };
+      while (st.status === "pending") st = await call<typeof st>("approvals/status", { id: r.id, waitSec: 50 });
+      if (st.status !== "granted") { console.log(st.status === "denied" ? "DENIED by the user. Do not run it another way." : st.status.toUpperCase() + ": " + st.message); process.exitCode = 1; break; }
+      asking = false;
+      run = await call<Run>("elevate/run", { id: r.id });
+      console.error("Allowed. Running as administrator (if this command is cut off: floq elevate result " + r.id + ")");
+      while (run.state === "running") run = await call<Run>("elevate/result", { id: r.id, waitSec: 50 });
+    }
+    if (run.cut) console.log("(the beginning of the output is left out)");
+    if (run.output) console.log(run.output);
+    if (run.state === "running") console.error("Still running. Again: floq elevate result " + run.id);
+    else if (run.state === "declined") console.error("The user answered No in the Windows prompt. Nothing was run.");
+    else if (run.state === "timeout") console.error("It has not ended after 30 minutes and may still run. It may wait for input that nobody can give.");
+    else if (run.state === "failed") console.error("It ended without a result: Windows did not start it, or it was closed.");
+    process.exitCode = run.state === "done" ? (run.exitCode ? (run.exitCode > 0 && run.exitCode < 256 ? run.exitCode : 1) : 0) : 1;
+    if (run.state === "done") console.error("Exit code " + run.exitCode);
     break;
   }
   case "inbox": {
