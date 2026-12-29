@@ -74,6 +74,7 @@ type Manager = {
   readAgentTurn(id: string, userId: string): { prompts: number; status?: string } | null;
   findLive(id: string, userId: string): { isAlive: boolean; interrupt(): void } | undefined;
   isWorking?(id: string, userId: string): boolean;
+  sleepForNextProvider?(id: string, userId: string): Promise<void>;
 };
 const FOLLOW_POLL_MS = 2_000;
 /** How long nothing may happen before a turn counts as the last one, and how long an open question is waited for. */
@@ -97,6 +98,8 @@ export class Channels {
   private seating = new Map<string, Promise<string>>();
 
   private pausedChannels = new Set<string>();
+  /** Turns the user stopped: "Stopped" says it already. */
+  private stoppedTurns = new Set<string>();
   private following = new Map<string, { channelId: string | null; at: number; stopped: boolean }>();
   /** Test seam. */
   followTimes = { pollMs: FOLLOW_POLL_MS, quietMs: FOLLOW_QUIET_MS, maxMs: FOLLOW_MAX_MS };
@@ -486,6 +489,8 @@ export class Channels {
     const active = this.working.get(c.id) ?? new Set<string>(); active.add(targetId); this.working.set(c.id,active);
     const before = this.manager.readAgentTurn(targetId,userId)?.prompts ?? 0;
     try {
+      // Its bot was switched to another provider: this message is the first one there.
+      await this.manager.sleepForNextProvider?.(targetId, userId);
       const sentAt = Date.now();
       const delivery = await this.orchestrator.deliverSystem(userId,targetId,{ id: fromId ?? "user", title: author },prompt);
       const result = await this.orchestrator.watchChannelTurn(userId,targetId,before,30*60_000,delivery === "queued", { text: prompt, at: sentAt, from: { id: fromId ?? "user", title: author } });
@@ -499,11 +504,12 @@ export class Channels {
         }
         if (thread && parsed.status) await this.setThreadStatus(c.id, thread.id, parsed.status, recipient.title);
       } else if (result.status === "waiting-for-input") await this.insertMessage(c.id,"system",null,`${recipient.title} is waiting for your answer`,[],threadId).then(() => { if (c.is_group && !thread) this.follow(userId, targetId); });
-      else await this.insertMessage(c.id,"system",null,result.status === "timeout" ? `${recipient.title} timed out` : `${recipient.title} stopped without replying`,[],threadId);
+      else if (!this.stoppedTurns.has(turnKey)) await this.insertMessage(c.id,"system",null,result.status === "timeout" ? `${recipient.title} timed out` : `${recipient.title} stopped without replying`,[],threadId);
     } catch {
-      await this.insertMessage(c.id,"system",null,`${recipient.title} stopped without replying`,[],threadId);
+      if (!this.stoppedTurns.has(turnKey)) await this.insertMessage(c.id,"system",null,`${recipient.title} stopped without replying`,[],threadId);
     } finally {
       active.delete(targetId); if (!active.size) this.working.delete(c.id);
+      this.stoppedTurns.delete(turnKey);
       if (this.turnRoots.get(turnKey) === rootId) this.turnRoots.delete(turnKey);
       root.active--; if (!root.active) this.roots.delete(rootId);
       this.delivered.delete(onceKey);
@@ -516,8 +522,11 @@ export class Channels {
     const here = [...new Set([...(this.working.get(id) ?? []), ...followed.map(([sessionId]) => sessionId)])];
     const helpers = ((await this.pool.query("SELECT s.id FROM agent_sessions s JOIN floq_channel_members m ON m.session_id=s.parent_session_id WHERE m.channel_id=$1 AND s.user_id=$2 AND s.archived_at IS NULL", [id, userId])).rows as { id: string }[]).map((r) => r.id).filter((sessionId) => this.manager.isWorking?.(sessionId, userId));
     for (const sessionId of new Set([...here, ...helpers])) this.manager.findLive(sessionId,userId)?.interrupt();
+    for (const sessionId of this.working.get(id) ?? []) this.stoppedTurns.add(`${id}:${sessionId}`);
     this.working.delete(id);
-    await this.insertMessage(id,"system",null,"Stopped");
+    // A second click while they are stopping says nothing new.
+    const last = (await this.pool.query("SELECT author_kind,body FROM floq_channel_messages WHERE channel_id=$1 AND thread_id IS NULL ORDER BY seq DESC LIMIT 1", [id])).rows[0] as { author_kind: string; body: string } | undefined;
+    if (last?.author_kind !== "system" || last.body !== "Stopped") await this.insertMessage(id,"system",null,"Stopped");
     return { ok: true };
   }
   async agentList(userId: string, sessionId: string) {

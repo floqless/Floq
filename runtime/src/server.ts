@@ -2400,6 +2400,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       if (!body || typeof body !== "object" || Array.isArray(body)) throw badRequest("Body must be an object", "invalid_json");
       const id = providerSwitch[1]!.toLowerCase();
       const session = await manager.manualSwitchProvider(userId, await settings.profile(userId), id, body, () => gitReview.changes(userId, id));
+      await bots.chatSwitched(userId, id).catch((error) => log.warn("bot.provider_follow_failed", { sessionId: id, error: String(error).slice(0, 200) }));
       return send(res, 200, { session });
     }
 

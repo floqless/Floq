@@ -6,8 +6,8 @@
 import type { MemoryType } from "./runtime/types.ts";
 import { tokenizeText } from "./memory-graph.ts";
 
-export type GroupMode = "none" | "type" | "topic" | "author";
-export interface GMem { id: string; type: MemoryType; title: string; text: string; author: string | null }
+export type GroupMode = "none" | "type" | "topic" | "author" | "project";
+export interface GMem { id: string; type: MemoryType; title: string; text: string; author: string | null; /** name of its project, null when it belongs to all of them */ project?: string | null }
 export interface GEdge { source: string; target: string; weight: number; kind: "semantic" | "keyword" | "supersedes" }
 /** `color` is "type:<type>" or "tok:<n>" (n cycles over the four --mem-* tokens). */
 export interface Group { key: string; label: string; members: string[]; color: string }
@@ -50,10 +50,10 @@ export function groupMemories(mems: GMem[], edges: GEdge[], mode: GroupMode, opt
   if (mode === "type") {
     return TYPES.flatMap((t) => { const m = mems.filter((x) => x.type === t).map((x) => x.id); return m.length ? [{ key: "type:" + t, label: TYPE_LABEL[t], members: m, color: "type:" + t }] : []; });
   }
-  if (mode === "author") {
-    const by = new Map<string, string[]>();
-    for (const m of mems) { const k = m.author ?? "you"; (by.get(k) ?? by.set(k, []).get(k)!).push(m.id); }
-    return [...by].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1)).map(([k, m], i) => ({ key: "author:" + k, label: k === "you" ? "You" : k, members: m, color: "tok:" + (i % 4) }));
+  if (mode === "author" || mode === "project") {
+    const by = new Map<string, string[]>(), nobody = mode === "author" ? "you" : "All projects";
+    for (const m of mems) { const k = (mode === "author" ? m.author : m.project) ?? nobody; (by.get(k) ?? by.set(k, []).get(k)!).push(m.id); }
+    return [...by].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1)).map(([k, m], i) => ({ key: mode + ":" + k, label: k === "you" ? "You" : k, members: m, color: "tok:" + (i % 4) }));
   }
   // topic
   const lab = communities(mems.map((m) => m.id), edges, opts.minWeight ?? 0.12);

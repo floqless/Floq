@@ -51,7 +51,7 @@ test("provider switching preserves agent metadata, history and other rows throug
     },
     waitReady: async () => undefined,
     resumeOnce: async (_user, _profile, sid, strict, options) => {
-      assert.equal(strict, true);
+      assert.equal(strict === true, switching);
       const stored = await manager.row(sid, "owner");
       events.push(["launch", stored.provider, stored.provider_session_id, stored.claude_conversation_id, options]);
       if (failLaunch) throw new Error("spawn fixture failed");
@@ -60,6 +60,8 @@ test("provider switching preserves agent metadata, history and other rows throug
       return summary;
     },
   });
+  // A switch by hand must know that it started; a plain wake need not.
+  let switching = true;
   const change = (to, userId = "owner") => manager.manualSwitchProvider(userId, {}, id, to);
   const stored = () => manager.row(id, "owner");
   const history = () => manager.conversations(id, "owner");
@@ -147,6 +149,20 @@ test("provider switching preserves agent metadata, history and other rows throug
   const open = await change({ provider: "opencode" });
   assert.equal(open.provider, "opencode");
   assert.equal((await stored()).provider_session_id, null, "fresh launch does not inherit the source pointer");
+
+  // Its bot was switched elsewhere: a sleeping chat takes that at its next start and is told where the conversation is.
+  manager.subagents = undefined;
+  switching = false;
+  const wakeOn = async (provider) => {
+    await pool.query("UPDATE agent_sessions SET next_provider = $2 WHERE id = $1", [id, JSON.stringify({ provider, model: null })]);
+    await manager.resume("owner", {}, id);
+    const row = await stored();
+    return [row.provider, row.next_provider, manager.bootNotices.get(id) !== undefined];
+  };
+  assert.deepEqual(await wakeOn("claude"), ["claude", null, true]);
+  assert.match(JSON.stringify(manager.bootNotices.get(id)), /from opencode to claude.*handoff/);
+  manager.bootNotices.delete(id);
+  assert.deepEqual(await wakeOn("antigravity"), ["claude", null, false], "one that is not connected changes nothing and is not tried again");
 });
 
 test("provider route is advertised and accepts only authenticated user requests", async (t) => {

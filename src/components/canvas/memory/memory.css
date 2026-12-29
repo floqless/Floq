@@ -12,9 +12,9 @@
   --mem-row-hover: color-mix(in oklab, var(--foreground) 4.5%, transparent);
   --mem-row-open: color-mix(in oklab, var(--foreground) 8%, transparent);
   --mem-float: color-mix(in oklab, var(--popover) 88%, transparent);
-  --mem-stage: #f1f5f6; /* the agent canvas plane (--canvas-bg) */
-  --mem-stage-dot: #b7c5cb;
-  --mem-link: #82939b;
+  --mem-stage: #f4f4f2; /* the agent canvas plane (--canvas-bg) */
+  --mem-stage-dot: #dcdcd9;
+  --mem-link: #7f8488;
   --mem-link-supersedes: var(--mem-decision);
 }
 .dark .mem-dialog {
@@ -23,9 +23,9 @@
   --mem-pane-border: color-mix(in oklab, var(--foreground) 10%, transparent);
   --mem-row-hover: color-mix(in oklab, var(--foreground) 5.5%, transparent);
   --mem-row-open: color-mix(in oklab, var(--foreground) 10%, transparent);
-  --mem-stage: #10181c;
-  --mem-stage-dot: #2f3f47;
-  --mem-link: #5f727c;
+  --mem-stage: #0f1113;
+  --mem-stage-dot: #24282b;
+  --mem-link: #80888f;
 }
 
 .mem-pane { background-color: var(--mem-pane); border: 1px solid var(--mem-pane-border); }
@@ -51,6 +51,15 @@
 .mem-type-tile { background-color: color-mix(in oklab, var(--mem-tint) 14%, transparent); color: var(--mem-tint-ink); }
 .dark .mem-type-tile { background-color: color-mix(in oklab, var(--mem-tint) 20%, transparent); }
 .mem-type-pill { background-color: color-mix(in oklab, var(--mem-tint) 12%, transparent); color: var(--mem-tint-ink); }
+
+/* its own page: to the edges, with the open memory docked at the right, or over the map when there is no room for both */
+.mem-page .mem-side { border-width: 0 0 0 1px; }
+.mem-page .mem-side { flex: none; width: clamp(320px, 34%, 400px); }
+.mem-page .mem-pane { border: 0; border-radius: 0; background: none; }
+.mem-page [data-testid="memory-list"] { width: 100%; max-width: 860px; margin-inline: auto; padding: 0 12px 24px; }
+@container (max-width: 760px) {
+  .mem-page .mem-side { position: absolute; inset: 0; z-index: 20; width: auto; border-left: 0; }
+}
 
 /* list rows */
 .mem-row { border: 1px solid transparent; }

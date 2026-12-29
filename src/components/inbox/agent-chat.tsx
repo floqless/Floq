@@ -21,7 +21,7 @@ import { NextRequest } from "./next-request";
 import { CARD, COLUMN, DaySeparator, MessageText, PaneTitle, Pill, Who } from "./parts";
 import { RequestCard } from "./request-card";
 import { ChangedFiles, Notice, PlanCard, ProposalCard, QuestionCard, Steps } from "./transcript";
-import { liveLabel, timeline, unreadMessages } from "./transcript-model";
+import { timeline, unreadMessages } from "./transcript-model";
 import { InboxProvider, useInbox } from "./use-inbox";
 import { MAX_DEPTH, useTranscript } from "./use-transcript";
 
@@ -207,9 +207,8 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
   const turnStart = [...blocks].reverse().find((b) => b.type === "mine" || b.type === "user")?.at ?? null;
   const newestSpeaks = !!newestBlock && newestBlock.type !== "mine" && newestBlock.type !== "user" && newestBlock.type !== "notice";
   const face = <AgentAvatar session={self} size={28} badge={false} />;
-  const live = newestBlock?.type === "steps" && newestBlock.live ? newestBlock.steps : null;
   const activity = waking ? { kind: "waking", text: `Waking ${title}` }
-    : working ? { kind: "work", text: live ? liveLabel(live) : "Working", steps: live && live.length > 1 ? `${live.length} steps` : undefined }
+    : working ? { kind: "work", text: "Working" }
     : unanswered && !quiet ? { kind: "work", text: transcript.entries.length ? "Working" : `${title} is starting` } : null;
 
   return (
@@ -258,7 +257,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name }: AgentChat
             );
           })}
           {activity && !newestSpeaks && <Who avatar={face} name={title} className="mt-6" />}
-          {activity && <LiveLine key={activity.kind} since={activity.kind === "waking" ? null : turnStart} detail={activity.steps} className={newestSpeaks ? "chat-said mt-3" : "chat-said"}>{activity.text}</LiveLine>}
+          {activity && <LiveLine key={activity.kind} since={activity.kind === "waking" ? null : turnStart} className={newestSpeaks ? "chat-said mt-3" : "chat-said"}>{activity.text}</LiveLine>}
           {unanswered && quiet && transcript.entries.length === 0 && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} has not answered yet. Its terminal shows what it is waiting for.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}
           {inTerminal && !(newestBlock && (newestBlock.type === "question" || newestBlock.type === "proposal")) && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} is waiting for an answer in its terminal.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}
           {messages === null && blocks.length === 0 && !loadError && <div className="space-y-4" role="status" aria-label="Loading the conversation"><Skeleton rows={2} className="h-12 w-3/5" /><Skeleton rows={1} className="ml-auto h-8 w-2/5" /><Skeleton rows={3} className="h-16 w-3/4" /></div>}

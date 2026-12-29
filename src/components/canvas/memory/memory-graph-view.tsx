@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconArrowsMaximize, IconArrowsMinimize, IconMinus, IconPlus, IconRefresh, IconScan } from "@/components/icons";
+import { IconAdjustments, IconArrowsMaximize, IconArrowsMinimize, IconMinus, IconPlus, IconRefresh, IconScan } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { loadCanvasScroll } from "@/lib/canvas-scroll-pref";
 import { newWheelState, pinchFactor, wheelAction, wheelPixels } from "@/lib/wheel-gesture";
-import { fitTransform, ForceSim, pickNode, placeLabels, type ForceLink, type PlacedLabel, type Point } from "@/lib/memory-force";
+import { fitTransform, ForceSim, placeAreas, pickNode, placeLabels, type ForceLink, type PlacedLabel, type Point } from "@/lib/memory-force";
 import { autoExpand, buildDisplay, displayIdOf, groupMemories, groupRadius, litNodes, type GEdge, type GroupMode } from "@/lib/memory-groups";
+import { nearby, outline } from "@/lib/memory-nearby";
 import type { Memory, MemoryGraph, MemoryType } from "@/lib/runtime/types";
-import { MEMORY_TYPES, titleOf, truncate, TYPE_META, typeColor } from "./memory-meta";
+import { titleOf, truncate } from "./memory-meta";
 
 /* =====================================================================================================================
-   Floq memory graph on a <canvas>: soft discs in the Floq palette on the canvas dot grid, thin curved links.
+   Floq memory graph on a <canvas>: small bright dots with a soft halo, hairline curved links, and named areas around what belongs together.
    - One DPR-aware canvas, drawn by a plain class (GraphEngine): React never re-renders per tick, hover or drag.
    - Continuous, damped force simulation (ForceSim): repulsion, springs by similarity, centre gravity, collision. It cools
      down by itself, wakes up on drag / new data and stops drawing when idle.
@@ -54,6 +56,9 @@ class GraphEngine {
   private hulls: Array<HullIn & { idx: number[] }> = [];
   private chips: Array<{ key: string; x0: number; y0: number; x1: number; y1: number }> = [];
   private hoverEdge = -1;
+  /** Where the titles of the areas stood in the last picture: names keep out of them. */
+  private titles: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+  private chipHover = "";
   private litCount = new Map<number, number>();
   private fitSubset: number[] | null = null;
   private pending: { key: string; timer: number } | null = null;
@@ -138,7 +143,7 @@ class GraphEngine {
   /* ---------- data ---------- */
 
   setGraph(infos: NodeInfo[], links: ForceLink[], seed: number, hulls: HullIn[] = []): number {
-    const infosPrev = this.infos;
+    const infosPrev = this.infos, openBefore = new Set(this.hulls.map((h) => h.key));
     this.infos = infos;
     this.infos_prev = infosPrev;
     const key = seed + "|" + infos.map((n) => n.id).join(",") + "|" + links.map((l) => l.source + ">" + l.target).join(",");
@@ -166,11 +171,13 @@ class GraphEngine {
       }
       if (p) initial.set(n.id, p);
     }
-    const continuity = initial.size > 0 && this.seedUsed === seed;
+    // Several areas open at once: each gets its own place first, otherwise they start on top of each other and never come apart.
+    const placed = hulls.filter((h) => !openBefore.has(h.key)).length > 1 ? placeAreas(infos.map(({ id, r, charge }) => ({ id, r, charge })), links, hulls, seed, this.w / Math.max(this.h, 1)) : null;
+    const continuity = !placed && initial.size > 0 && this.seedUsed === seed;
     this.key = key; this.seedUsed = seed;
     const t0 = performance.now();
-    this.sim = new ForceSim(infos.map((n) => ({ id: n.id, pinned: n.pinned, r: n.r, charge: n.charge, group: n.hull })), links, { seed, aspect: this.w / Math.max(this.h, 1), initial: continuity ? initial : undefined });
-    if (continuity) { this.sim.alpha = 0.4; if (this.reduced) this.sim.run(600); } else this.sim.run(this.reduced ? 600 : 110); // static mode: solved now; otherwise the rest settles visibly
+    this.sim = new ForceSim(infos.map((n) => ({ id: n.id, pinned: n.pinned, r: n.r, charge: n.charge, group: n.hull })), links, { seed, aspect: this.w / Math.max(this.h, 1), initial: placed ?? (continuity ? initial : undefined) });
+    if (continuity) { this.sim.alpha = 0.4; if (this.reduced) this.sim.run(600); } else { if (placed) this.sim.alpha = 0.3; this.sim.run(this.reduced ? 600 : 110); } // static mode: solved now; otherwise the rest settles visibly
     const ms = Math.round(performance.now() - t0);
     this.cur = new Float32Array(infos.length).fill(1); this.tgt = new Float32Array(infos.length).fill(1);
     this.hover = -1; this.hoverEdge = -1; this.selected = -1; this.matches = null; this.litCount = new Map();
@@ -255,10 +262,12 @@ class GraphEngine {
     if (!sim || sim.n === 0) return { k: 1, tx: this.w / 2, ty: this.h / 2 };
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const pick = this.fitSubset && this.fitSubset.length ? this.fitSubset : null;
-    for (let q = 0; q < (pick ? pick.length : sim.n); q++) { const i = pick ? pick[q] : q; const r = sim.r[i] + 6; x0 = Math.min(x0, sim.x[i] - r); x1 = Math.max(x1, sim.x[i] + r); y0 = Math.min(y0, sim.y[i] - r); y1 = Math.max(y1, sim.y[i] + r); }
+    for (let q = 0; q < (pick ? pick.length : sim.n); q++) { const i = pick ? pick[q] : q; const r = sim.r[i] + (this.hulls.length ? 22 : 6); x0 = Math.min(x0, sim.x[i] - r); x1 = Math.max(x1, sim.x[i] + r); y0 = Math.min(y0, sim.y[i] - r); y1 = Math.max(y1, sim.y[i] + r); }
     const grouped = this.infos.some((n) => n.group);
     // the legend chip covers the bottom strip of the canvas: fit into the rest; bubbles are not magnified beyond 2x
-    return fitTransform({ minX: x0, minY: y0, maxX: x1, maxY: y1 }, this.w, this.h - 36, { pad: 0.045, maxK: pick ? 3 : grouped ? 2 : 3 });
+    const top = this.hulls.length ? 24 : 0; // the titles of the areas stand above them
+    const v = fitTransform({ minX: x0, minY: y0, maxX: x1, maxY: y1 }, this.w, this.h - 36 - top, { pad: 0.045, maxK: pick ? 3 : grouped ? 2 : 3 });
+    return { ...v, ty: v.ty + top };
   }
 
   private resize(initial = false): void {
@@ -284,6 +293,8 @@ class GraphEngine {
   }
   private world(x: number, y: number): { x: number; y: number } { return { x: (x - this.view.tx) / this.view.k, y: (y - this.view.ty) / this.view.k }; }
   private hit(x: number, y: number): number { const s = this.sim; return s ? pickNode(s.x, s.y, s.r, this.view, x, y, 3) : -1; }
+  /** Bring a memory that was opened elsewhere to the middle. */
+  reveal(id: string): void { this.centerOn(this.sim?.indexOf(id) ?? -1); }
   private userMoved(): void { this.autoFit = false; this.viewT = { ...this.view }; }
 
   private onDown(e: PointerEvent): void {
@@ -433,7 +444,8 @@ class GraphEngine {
       tip.style.left = `${Math.min(p.x + 12, this.w - 260)}px`;
       tip.style.top = `${Math.max(p.y - 34, 4)}px`;
     } else if (!text) tip.style.display = "none";
-    const overChip = !!p && this.chips.some((c) => p.x >= c.x0 && p.x <= c.x1 && p.y >= c.y0 && p.y <= c.y1);
+    const chip = p ? this.chips.find((c) => p.x >= c.x0 && p.x <= c.x1 && p.y >= c.y0 && p.y <= c.y1)?.key ?? "" : "", overChip = !!chip;
+    if (chip !== this.chipHover) { this.chipHover = chip; this.request(); }
     this.canvas.style.cursor = i >= 0 || overChip ? "pointer" : edge >= 0 ? "help" : this.pan ? "grabbing" : "grab";
     if (i === this.hover && edge === this.hoverEdge) return;
     this.hover = i; this.hoverEdge = edge;
@@ -475,6 +487,8 @@ class GraphEngine {
   private frame(_t: number): void {
     this.raf = 0;
     const t0 = performance.now();
+    // Opened before the styles of the app were there: read them again until they are.
+    if (this.colors.fg === "currentColor") { this.colors = this.readColors(); this.widthCache.clear(); this.labelKey = ""; if (this.colors.fg === "currentColor") window.setTimeout(() => this.request(), 100); }
     const sim = this.sim;
     let busy = false;
     if (sim && !this.reduced && !sim.settled) { sim.tick(); busy = true; }
@@ -494,6 +508,7 @@ class GraphEngine {
     } else if (v.k !== vt.k || v.tx !== vt.tx || v.ty !== vt.ty) this.view = { ...vt };
     if (this.drag?.moved && !this.reduced) busy = true;
     this.draw(t0, busy);
+    if (this.titles.length !== this.chips.length) this.request();
     this.syncAttrs();
     const ms = performance.now() - t0;
     this.samples.push(ms); if (this.samples.length > 400) this.samples.shift();
@@ -551,8 +566,8 @@ class GraphEngine {
     const lw = 1 / Math.max(k, 0.6); // line widths stop thinning out below 0.6x so far views stay legible
 
     // hulls of expanded groups: a faint tinted disc with a hairline rim behind the members
-    this.chips = [];
-    const hullGeo: Array<{ h: HullIn & { idx: number[] }; cx: number; cy: number; r: number }> = [];
+    this.titles = this.chips; this.chips = [];
+    const hullGeo: Array<{ h: HullIn & { idx: number[] }; cx: number; cy: number; r: number; top: number }> = [];
     for (const h of this.hulls) {
       if (!h.idx.length) continue;
       let cx = 0, cy = 0;
@@ -561,11 +576,18 @@ class GraphEngine {
       let r = 0;
       for (const i of h.idx) r = Math.max(r, Math.hypot(sim.x[i] - cx, sim.y[i] - cy) + sim.r[i]);
       r += 18;
-      hullGeo.push({ h, cx, cy, r });
+      hullGeo.push({ h, cx, cy, r, top: cy - r });
       const color = this.colorOf(h.color);
       ctx.fillStyle = color; ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.055; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
-      ctx.globalAlpha = 0.32; ctx.lineWidth = px; ctx.stroke();
+      const shape = outline(h.idx.map((i) => ({ x: sim.x[i], y: sim.y[i], r: sim.r[i] })), 22);
+      hullGeo[hullGeo.length - 1]!.top = Math.min(...shape.map((p) => p.y));
+      // through the middle of each side, with the corners as handles: no corner is left
+      ctx.beginPath();
+      shape.forEach((p, i) => { const q = shape[(i + 1) % shape.length]!, mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2; if (i) ctx.quadraticCurveTo(p.x, p.y, mx, my); else ctx.moveTo(mx, my); });
+      const first = shape[0]!, second = shape[1]!;
+      ctx.quadraticCurveTo(first.x, first.y, (first.x + second.x) / 2, (first.y + second.y) / 2); ctx.closePath();
+      ctx.globalAlpha = 0.07; ctx.fill();
+      ctx.globalAlpha = 0.22; ctx.lineWidth = px; ctx.stroke();
     }
 
     // similarity edges: thin, muted, gently curved; one path per (weight bucket, bright|dim) instead of one stroke per edge
@@ -582,8 +604,8 @@ class GraphEngine {
         }
         if (!any) continue;
         const f = b / (BUCKETS - 1);
-        ctx.lineWidth = (0.75 + f * 1.25) * lw;
-        ctx.globalAlpha = (0.22 + f * 0.36) * (bright ? 1 : dim);
+        ctx.lineWidth = (0.7 + f * 0.9) * lw;
+        ctx.globalAlpha = (0.16 + f * 0.34) * (bright ? 1 : dim);
         ctx.stroke();
       }
     }
@@ -641,9 +663,8 @@ class GraphEngine {
           ctx.globalAlpha = 0.12 * a; ctx.fill();
           ctx.globalAlpha = 0.7 * a; ctx.lineWidth = 1.3 * px; ctx.setLineDash([2.5 * px, 2 * px]); ctx.stroke(); ctx.setLineDash([]);
         } else {
-          ctx.globalAlpha = a; ctx.fill();
-          ctx.strokeStyle = col.bg; ctx.lineWidth = 1.5 * px; ctx.stroke(); // cut-out rim keeps touching discs apart
-          if (r * k >= 6) { ctx.globalAlpha = 0.28 * a; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = px; ctx.beginPath(); ctx.arc(x, y, r - 1.6 * px, Math.PI * 1.05, Math.PI * 1.75); ctx.stroke(); }
+          ctx.globalAlpha = 0.16 * a; ctx.beginPath(); ctx.arc(x, y, r + 4 * lw, 0, TAU); ctx.fill(); // halo
+          ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
         }
         if (top) { ctx.globalAlpha = i === this.selected ? 1 : 0.7; ctx.strokeStyle = col.fg; ctx.lineWidth = (i === this.selected ? 2 : 1.4) * px; ctx.beginPath(); ctx.arc(x, y, r + (n.pinned ? 6 : 3) * px, 0, TAU); ctx.stroke(); }
       }
@@ -685,17 +706,17 @@ class GraphEngine {
       ctx.globalAlpha = Math.max(this.cur[i], 0.35); ctx.fillStyle = col.fg;
       ctx.fillText(String(this.litCount.get(i) ?? n.count), sim.x[i] * k + this.view.tx, sim.y[i] * k + this.view.ty + 4.5);
     }
-    // hull chips (click collapses the group): a pill with the group colour dot
-    ctx.font = `500 11px ${col.font}`;
+    // titles of the areas (click folds one into a bubble)
+    ctx.font = `600 12px ${col.font}`;
     for (const g of hullGeo) {
-      const text = `${g.h.label} · ${g.h.idx.length}   ×`, w = this.textW(text) + 26;
-      const x = Math.min(Math.max(g.cx * k + this.view.tx, w / 2 + 4), this.w - w / 2 - 4), y = Math.min(Math.max(g.cy * k + this.view.ty - g.r * k - 10, 14), this.h - 14);
+      const text = `${g.h.label}  ${g.h.idx.length}`, w = ctx.measureText(text).width + 26;
+      const x = Math.min(Math.max(g.cx * k + this.view.tx, w / 2 + 4), this.w - w / 2 - 4), y = Math.min(Math.max(g.top * k + this.view.ty - 11, 14), this.h - 14);
       const box = { key: g.h.key, x0: x - w / 2, y0: y - 10, x1: x + w / 2, y1: y + 10 };
       this.chips.push(box);
       const color = this.colorOf(g.h.color);
-      ctx.globalAlpha = 0.97; ctx.fillStyle = col.card; ctx.strokeStyle = col.border; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.roundRect(box.x0, box.y0, w, 20, 10); ctx.fill(); ctx.stroke();
-      ctx.globalAlpha = 1; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(box.x0 + 10, y, 3.5, 0, TAU); ctx.fill();
+      if (this.chipHover === g.h.key) { ctx.globalAlpha = 0.97; ctx.fillStyle = col.card; ctx.strokeStyle = col.border; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(box.x0, box.y0, w, 20, 6); ctx.fill(); ctx.stroke(); }
+      ctx.globalAlpha = 1 - 0.55 * this.dimMix; ctx.strokeStyle = col.bg; ctx.lineWidth = 4; ctx.strokeText(text, x + 6, y + 4);
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(box.x0 + 10, y, 3.5, 0, TAU); ctx.fill();
       ctx.fillStyle = col.fg; ctx.fillText(text, x + 6, y + 4);
     }
     ctx.globalAlpha = 1;
@@ -737,7 +758,7 @@ class GraphEngine {
     const sim = this.sim;
     if (!sim) return;
     const k = this.view.k, now = performance.now();
-    const key = [Math.round(k * 50), Math.round(this.view.tx / 4), Math.round(this.view.ty / 4), this.hover, this.hoverEdge, this.selected, this.matches?.size ?? -1, this.infos.length, this.w | 0, this.h | 0, sim.settled ? 1 : 0].join("|");
+    const key = [Math.round(k * 50), Math.round(this.view.tx / 4), Math.round(this.view.ty / 4), this.hover, this.hoverEdge, this.selected, this.matches?.size ?? -1, this.infos.length, this.w | 0, this.h | 0, sim.settled ? 1 : 0, this.titles.length].join("|");
     if (key === this.labelKey && !moving) return;
     if (moving && now - this.labelAt < 140 && this.placed.length) return;
     this.labelKey = key; this.labelAt = now;
@@ -749,9 +770,12 @@ class GraphEngine {
     const cand = (i: number, force: boolean) => ({ id: this.infos[i].id, sx: sim.x[i] * k + this.view.tx, sy: sim.y[i] * k + this.view.ty, r: Math.max(sim.r[i] * k, 3), w: this.textW(this.labelOf(i)), force });
     const items = [...forced].map((i) => cand(i, true));
     if (!this.matches && this.hover < 0 && this.hoverEdge < 0) for (const i of this.order()) if (!forced.has(i)) items.push(cand(i, false));
-    this.placed = placeLabels(items, { w: this.w, h: this.h }, { max: 60, pad: 4, height: 16 });
+    this.placed = placeLabels(items, { w: this.w, h: this.h }, { max: this.labelBudget(), pad: 6, height: 17, avoid: [...this.titles, ...this.infos.map((_, i) => { const c = cand(i, false), r = c.r * 0.7; return { x0: c.sx - r, x1: c.sx + r, y0: c.sy - r, y1: c.sy + r }; })] });
     this.labelCount++;
   }
+
+  /** Names of the best connected first; more of them the closer one looks. */
+  private labelBudget(): number { return Math.round(Math.min(Math.max(((this.w * this.h) / 26_000) * Math.max(this.view.k, 0.6) ** 2, 8), 80)); }
 
   private orderCache: { key: string; list: number[] } = { key: "", list: [] };
   /** pinned first, then by degree, then by index: stable label priority */
@@ -824,6 +848,12 @@ interface Props {
   matches: Set<string> | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  /** On its own page: to the edges, and as named areas from the start. */
+  page?: boolean;
+  /** Given when several projects are shown together. */
+  projectNames?: ReadonlyMap<string, string>;
+  /** A memory to go to; `turn` counts up so the same one can be asked for again. */
+  reveal?: { id: string; turn: number } | null;
 }
 
 const MIN_DEFAULT = 0.55;
@@ -839,15 +869,18 @@ function ToolButton({ label, onClick, children }: { label: string; onClick: () =
 }
 
 const GROUP_MODES: Array<[GroupMode, string]> = [["none", "Individual"], ["type", "Type"], ["topic", "Topic"], ["author", "Author"]];
+const AREAS_UP_TO = 150; // more memories than this: the page starts with folded areas
+const STEPS = [["0", "All"], ["1", "1 link"], ["2", "2 links"], ["3", "3 links"]] as const;
 const GROUP_DEFAULT_ABOVE = 40; // more memories than this: grouped (by type) is the default view
 
-export function MemoryGraphView({ memories, graph, loading, source, matches, selectedId, onSelect }: Props) {
+export function MemoryGraphView({ memories, graph, loading, source, matches, selectedId, onSelect, page = false, projectNames, reveal }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GraphEngine | null>(null);
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
+  const allOpenRef = useRef(false);
   const focusRef = useRef<string | null>(null);
   /** memory id -> id of the node that showed it in the previous picture (bubble or itself): where new nodes grow out of */
   const prevDisplay = useRef(new Map<string, string>());
@@ -857,7 +890,9 @@ export function MemoryGraphView({ memories, graph, loading, source, matches, sel
   const [showSup, setShowSup] = useState(true);
   const [layoutMs, setLayoutMs] = useState(0);
   const [groupBy, setGroupBy] = useState<GroupMode | null>(null); // null = automatic (by size)
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  /** Groups that differ from `all`: open ones while the rest is folded, folded ones while the rest is open. */
+  const [folding, setFolding] = useState<{ all: boolean | null; but: ReadonlySet<string> }>({ all: null, but: new Set() });
+  const [steps, setSteps] = useState("0");
 
   const byId = useMemo(() => new Map(memories.map((m) => [m.id, m])), [memories]);
   const nodes = useMemo(() => (graph?.nodes ?? []).filter((n) => byId.has(n.id)), [graph, byId]);
@@ -866,17 +901,18 @@ export function MemoryGraphView({ memories, graph, loading, source, matches, sel
   const threshold = mode === "keyword" ? minSim * 0.6 : minSim;
   const allEdges = useMemo(() => (graph?.edges ?? []).filter((e) => byId.has(e.source) && byId.has(e.target)), [graph, byId]);
   const layoutFloor = mode === "keyword" ? 0.12 : 0.3;
-  const effMode: GroupMode = groupBy ?? (nodes.length > GROUP_DEFAULT_ABOVE ? "type" : "none");
+  const effMode: GroupMode = groupBy ?? (page ? (projectNames ? "project" : "topic") : nodes.length > GROUP_DEFAULT_ABOVE ? "type" : "none");
+  const allOpen = folding.all ?? (page && nodes.length <= AREAS_UP_TO);
 
   const degree = useMemo(() => { const d = new Map<string, number>(); for (const e of allEdges) { d.set(e.source, (d.get(e.source) ?? 0) + 1); d.set(e.target, (d.get(e.target) ?? 0) + 1); } return d; }, [allEdges]);
   const layoutEdges = useMemo<GEdge[]>(() => allEdges.filter((e) => e.kind === "supersedes" || e.weight >= layoutFloor), [allEdges, layoutFloor]);
   const edges = useMemo<GEdge[]>(() => allEdges.filter((e) => (e.kind === "supersedes" ? showSup : showSim && e.weight >= threshold)), [allEdges, showSim, showSup, threshold]);
 
   // Grouping (pure, src/lib/memory-groups.ts): groups, which of them are open, and the displayed nodes / folded edges.
-  const gmems = useMemo(() => nodes.map((n) => { const m = byId.get(n.id)!; return { id: m.id, type: m.type, title: m.title, text: m.text, author: m.author }; }), [nodes, byId]);
+  const gmems = useMemo(() => nodes.map((n) => { const m = byId.get(n.id)!; return { id: m.id, type: m.type, title: m.title, text: m.text, author: m.author, project: m.scope === "user" ? null : projectNames?.get(m.projectId ?? "") ?? null }; }), [nodes, byId, projectNames]);
   const groups = useMemo(() => groupMemories(gmems, layoutEdges, effMode, { minWeight: layoutFloor }), [gmems, layoutEdges, effMode, layoutFloor]);
   const auto = useMemo(() => autoExpand(groups, matches), [groups, matches]);
-  const open = useMemo<ReadonlySet<string>>(() => new Set(groups.filter((g) => expanded.has(g.key) || auto.has(g.key)).map((g) => g.key)), [groups, expanded, auto]);
+  const open = useMemo<ReadonlySet<string>>(() => new Set(groups.filter((g) => folding.but.has(g.key) !== allOpen || auto.has(g.key)).map((g) => g.key)), [groups, folding, allOpen, auto]);
   const display = useMemo(() => buildDisplay(gmems, groups, open, layoutEdges), [gmems, groups, open, layoutEdges]);
   const shown = useMemo(() => buildDisplay(gmems, groups, open, edges), [gmems, groups, open, edges]);
 
@@ -892,8 +928,8 @@ export function MemoryGraphView({ memories, graph, loading, source, matches, sel
         return { id: dn.id, r, pinned: false, forgotten: false, color: g.color, title: `${g.label} · ${dn.count} ${dn.count === 1 ? "memory" : "memories"}. Click to expand, double click to focus.`, label: g.label, count: dn.count, group: true, groupKey: g.key, hull: null, charge: Math.max(1, Math.pow(r / 8, 1.4)), seedFrom: seedOf(dn.id, gby.get(dn.groupKey!)!.members) };
       }
       const m = byId.get(dn.id)!;
-      const r = 5 + Math.min(3, (degree.get(m.id) ?? 0) * 0.5) + Math.min(2, Math.sqrt(m.text.length / 800)) + (m.pinned ? 4 : 0);
-      return { id: m.id, r, pinned: m.pinned, forgotten: m.invalidatedAt !== null, color: "type:" + m.type, title: titleOf(m), label: truncate(titleOf(m), 24), count: 1, group: false, groupKey: null, hull: hullOf.get(dn.id) ?? null, charge: 1, seedFrom: seedOf(dn.id, [dn.id]) };
+      const r = 3.5 + Math.min(4.5, Math.sqrt(degree.get(m.id) ?? 0) * 1.5) + (m.pinned ? 2.5 : 0);
+      return { id: m.id, r, pinned: m.pinned, forgotten: m.invalidatedAt !== null, color: "type:" + m.type, title: titleOf(m), label: truncate(titleOf(m), 28), count: 1, group: false, groupKey: null, hull: hullOf.get(dn.id) ?? null, charge: 1, seedFrom: seedOf(dn.id, [dn.id]) };
     });
   }, [display, groups, byId, degree]);
   const hulls = useMemo(() => display.hulls.map((h) => ({ key: h.key, label: h.label, color: h.color, members: h.members })), [display]);
@@ -907,7 +943,11 @@ export function MemoryGraphView({ memories, graph, loading, source, matches, sel
   }, [shown, threshold]);
   const simCount = shown.edges.filter((e) => e.kind !== "supersedes").reduce((n, e) => n + e.count, 0);
   const supCount = shown.edges.filter((e) => e.kind === "supersedes").reduce((n, e) => n + e.count, 0);
-  const lit = useMemo(() => (matches ? litNodes(matches, display.groupOf, open) : null), [matches, display, open]);
+  const lit = useMemo(() => {
+    const near = selectedId && steps !== "0" ? nearby(selectedId, edges, Number(steps)) : null;
+    const set = near ?? matches;
+    return set ? litNodes(set, display.groupOf, open) : null;
+  }, [matches, display, open, selectedId, steps, edges]);
   const selDisplay = selectedId ? displayIdOf(selectedId, display.groupOf, open) : null;
 
   useEffect(() => {
@@ -915,8 +955,8 @@ export function MemoryGraphView({ memories, graph, loading, source, matches, sel
     if (!canvas || !wrap || !tip) return;
     const engine = new GraphEngine(canvas, wrap, tip, {
       onSelect: (id) => selectRef.current(id), onLayout: setLayoutMs,
-      onToggleGroup: (key) => setExpanded((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; }),
-      onFocusGroup: (key) => { focusRef.current = key; setExpanded((prev) => new Set(prev).add(key)); },
+      onToggleGroup: (key) => setFolding((prev) => { const n = new Set(prev.but); if (n.has(key)) n.delete(key); else n.add(key); return { ...prev, but: n }; }),
+      onFocusGroup: (key) => { focusRef.current = key; setFolding((prev) => { const n = new Set(prev.but); if (allOpenRef.current) n.delete(key); else n.add(key); return { ...prev, but: n }; }); },
     });
     engineRef.current = engine;
     return () => { engine.destroy(); engineRef.current = null; };
@@ -935,51 +975,66 @@ export function MemoryGraphView({ memories, graph, loading, source, matches, sel
   useEffect(() => { engineRef.current?.setEdges(drawEdges); }, [drawEdges, infos, seed]);
   useEffect(() => { engineRef.current?.setHighlight(lit, selDisplay); }, [lit, selDisplay, infos, seed]);
 
+  useEffect(() => { allOpenRef.current = allOpen; }, [allOpen]);
+  // After the effects above: a memory in a folded area is not on the map, its bubble is.
+  useEffect(() => { if (reveal) engineRef.current?.reveal(displayIdOf(reveal.id, display.groupOf, open)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [reveal]);
+
   const empty = !loading && nodes.length === 0;
   const fit = useCallback(() => engineRef.current?.fit(true), []);
 
-  const meta = `${nodes.length} ${nodes.length === 1 ? "memory" : "memories"}${effMode !== "none" ? ` · ${groups.length} groups` : ""} · ${mode === "semantic" ? "embedding" : "keyword"} similarity${source === "local" ? " (computed locally)" : ""}${layoutMs ? ` · layout ${layoutMs} ms` : ""}`;
+  const meta = `${page ? "" : `${nodes.length} ${nodes.length === 1 ? "memory" : "memories"} · `}${effMode !== "none" ? `${groups.length} groups · ` : ""}${mode === "semantic" ? "embedding" : "keyword"} similarity${source === "local" ? " (computed locally)" : ""}`;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="memory-graph">
-      <div className="mem-graph-toolbar flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-        <div className="flex items-center gap-2">
+    <div className={`flex min-h-0 flex-1 flex-col ${page ? "" : "gap-2"}`} data-testid="memory-graph">
+      <div className={`mem-graph-toolbar ${page ? "px-4 pb-3" : ""} flex flex-wrap items-center gap-x-4 gap-y-2 text-xs`}>
+        <div className="flex flex-wrap items-center gap-2">
           <span className="mem-eyebrow">Group</span>
           <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={effMode} aria-label="Group by" data-testid="group-mode"
-            onValueChange={(v) => { if (v) { setGroupBy(v as GroupMode); setExpanded(new Set()); } }}>
-            {GROUP_MODES.map(([v, label]) => <ToggleGroupItem key={v} value={v} data-testid={`group-${v}`} className="px-2.5 text-xs">{label}</ToggleGroupItem>)}
+            onValueChange={(v) => { if (v) { setGroupBy(v as GroupMode); setFolding({ all: null, but: new Set() }); } }}>
+            {[...(projectNames ? [["project", "Project"] as [GroupMode, string]] : []), ...GROUP_MODES].map(([v, label]) => <ToggleGroupItem key={v} value={v} data-testid={`group-${v}`} className="px-2.5 text-xs">{label}</ToggleGroupItem>)}
           </ToggleGroup>
           {effMode !== "none" && (
             <span className="flex items-center">
-              <Button type="button" size="xs" variant="ghost" data-testid="expand-all" onClick={() => setExpanded(new Set(groups.map((g) => g.key)))}><IconArrowsMaximize size={12} aria-hidden />Expand all</Button>
-              <Button type="button" size="xs" variant="ghost" data-testid="collapse-all" onClick={() => setExpanded(new Set())}><IconArrowsMinimize size={12} aria-hidden />Collapse</Button>
+              <Button type="button" size="xs" variant="ghost" data-testid="expand-all" onClick={() => setFolding({ all: true, but: new Set() })}><IconArrowsMaximize size={12} aria-hidden />Expand all</Button>
+              <Button type="button" size="xs" variant="ghost" data-testid="collapse-all" onClick={() => setFolding({ all: false, but: new Set() })}><IconArrowsMinimize size={12} aria-hidden />Collapse</Button>
             </span>
           )}
         </div>
-        <div className="flex items-center gap-4">
+        <Popover>
+          <PopoverTrigger asChild><Button type="button" size="xs" variant="ghost" data-testid="link-options"><IconAdjustments size={13} aria-hidden />Links</Button></PopoverTrigger>
+          <PopoverContent align="start" className="w-72 space-y-3 p-3 text-xs">
           <label className="flex items-center gap-2">
             <span className="mem-eyebrow">Similarity</span>
-            <Slider aria-label="Min similarity" className="w-28" min={0.2} max={0.95} step={0.05} value={[minSim]} onValueChange={(v) => setMinSim(v[0])} />
+            <Slider aria-label="Min similarity" className="flex-1" min={0.2} max={0.95} step={0.05} value={[minSim]} onValueChange={(v) => setMinSim(v[0])} />
             <span className="w-8 font-mono text-[11px] tabular-nums text-muted-foreground" data-testid="min-sim-value">{minSim.toFixed(2)}</span>
           </label>
           <label className="flex cursor-pointer items-center gap-1.5"><Checkbox checked={showSim} onCheckedChange={(c) => setShowSim(c === true)} aria-label="Similarity links" />Similar <span className="mem-count" data-testid="sim-count">{simCount}</span></label>
           <label className="flex cursor-pointer items-center gap-1.5"><Checkbox checked={showSup} onCheckedChange={(c) => setShowSup(c === true)} aria-label="Superseded links" />Superseded <span className="mem-count" data-testid="sup-count">{supCount}</span></label>
-        </div>
+          </PopoverContent>
+        </Popover>
+        <p className="ml-auto truncate text-[11px] text-muted-foreground" data-testid="graph-meta" data-layout-ms={layoutMs}>{meta}</p>
       </div>
 
-      <div ref={wrapRef} className="mem-stage relative min-h-0 flex-1 overflow-hidden rounded-xl border">
+      <div ref={wrapRef} className={`mem-stage relative min-h-0 flex-1 overflow-hidden ${page ? "border-t" : "rounded-xl border"}`}>
         {loading && <div className="absolute inset-0 z-10 flex items-center justify-center" role="status" aria-label="Loading graph"><Spinner /></div>}
         {empty && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 text-center">
             <p className="text-sm font-medium">No memories to map yet</p>
-            <p className="text-xs text-muted-foreground">Memories appear here as connected discs once agents save them.</p>
+            <p className="text-xs text-muted-foreground">What your agents learn shows up here, next to what it is related to.</p>
           </div>
         )}
         <canvas ref={canvasRef} data-testid="graph-canvas" role="img" tabIndex={0} aria-label={`Memory graph, ${nodes.length} memories. Drag to pan, scroll or pinch to zoom, drag a node to move it, click to open. Keys: plus, minus, zero to fit.`}
           className="memgraph absolute inset-0 block size-full cursor-grab touch-none outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset" />
         <div ref={tipRef} role="tooltip" className="mem-float pointer-events-none absolute z-10 hidden max-w-72 rounded-lg px-2.5 py-1.5 text-xs leading-snug" />
 
-        <p className="mem-float pointer-events-none absolute top-3 left-3 z-[1] max-w-[calc(100%-5rem)] truncate rounded-full px-2.5 py-1 text-[11px] text-muted-foreground" data-testid="graph-meta">{meta}</p>
+        {selectedId && (
+          <div className="mem-float absolute top-3 left-3 z-[1] flex items-center gap-2 rounded-xl py-1 pr-1 pl-2.5">
+            <span className="mem-eyebrow">Around it</span>
+            <ToggleGroup type="single" size="sm" spacing={0} value={steps} aria-label="Show what is around the open memory" onValueChange={(v) => { if (v) setSteps(v); }}>
+              {STEPS.map(([v, label]) => <ToggleGroupItem key={v} value={v} className="px-2 text-xs">{label}</ToggleGroupItem>)}
+            </ToggleGroup>
+          </div>
+        )}
 
         <TooltipProvider delayDuration={200}>
           <div className="mem-float absolute top-3 right-3 flex flex-col gap-0.5 rounded-xl p-1">
@@ -992,11 +1047,9 @@ export function MemoryGraphView({ memories, graph, loading, source, matches, sel
         </TooltipProvider>
 
         <div className="mem-float absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-2.5 py-1.5 text-[11px] text-muted-foreground" data-testid="graph-legend">
-          {MEMORY_TYPES.map((t) => <span key={t} className="flex items-center gap-1.5 text-foreground"><span aria-hidden className="size-2.5 rounded-full" style={{ background: typeColor(t) }} />{TYPE_META[t].label}</span>)}
-          <span aria-hidden className="h-3 w-px bg-border" />
           <span className="flex items-center gap-1.5"><svg width="22" height="10" aria-hidden><path d="M1 8 Q11 0 21 8" fill="none" stroke="var(--mem-link)" strokeWidth="1.5" /></svg>similar</span>
           <span className="flex items-center gap-1.5"><svg width="22" height="10" aria-hidden><path d="M1 8 Q9 1 16 5" fill="none" stroke="var(--mem-link-supersedes)" strokeWidth="1.5" strokeDasharray="3 2.5" /><path d="M15 2 L21 7 L13.5 8 z" fill="var(--mem-link-supersedes)" /></svg>superseded by</span>
-          {effMode !== "none" && <span className="flex items-center gap-1.5"><svg width="14" height="14" aria-hidden><circle cx="7" cy="7" r="6" fill="var(--muted-foreground)" fillOpacity="0.18" stroke="var(--muted-foreground)" strokeWidth="1.3" /></svg>group · width = links</span>}
+          {open.size < groups.length && <span className="flex items-center gap-1.5"><svg width="14" height="14" aria-hidden><circle cx="7" cy="7" r="6" fill="var(--muted-foreground)" fillOpacity="0.18" stroke="var(--muted-foreground)" strokeWidth="1.3" /></svg>group · width = links</span>}
           <span className="flex items-center gap-1.5"><svg width="14" height="14" aria-hidden><circle cx="7" cy="7" r="6" fill="none" stroke="var(--foreground)" strokeWidth="1.2" /><circle cx="7" cy="7" r="3.5" fill="var(--foreground)" /></svg>pinned</span>
           <span className="flex items-center gap-1.5"><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4.5" fill="none" stroke="var(--foreground)" strokeWidth="1.2" strokeDasharray="2.5 2" /></svg>forgotten</span>
         </div>

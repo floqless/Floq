@@ -17,8 +17,10 @@ async function open(page: Page, q = '', view: 'list' | 'graph' = 'list') {
   else await expect(page.getByTestId('graph-canvas')).toBeVisible();
 }
 const rows = (page: Page) => page.getByTestId('memory-list').locator('li');
-const simCount = async (page: Page) => Number(await page.getByTestId('sim-count').innerText());
-const supCount = async (page: Page) => Number(await page.getByTestId('sup-count').innerText());
+/** The link settings are in a popover that a click elsewhere closes. */
+const openLinks = async (page: Page) => { if ((await page.getByTestId('link-options').getAttribute('data-state')) !== 'open') await page.getByTestId('link-options').click(); await expect(page.getByTestId('sim-count')).toBeVisible(); };
+const simCount = async (page: Page) => (await openLinks(page), Number(await page.getByTestId('sim-count').innerText()));
+const supCount = async (page: Page) => (await openLinks(page), Number(await page.getByTestId('sup-count').innerText()));
 const setTheme = (page: Page, theme: 'light' | 'dark') => page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.dataset.theme = t; }, theme);
 const calls = (page: Page, name: string) => page.evaluate((n) => (window as any).__calls.filter((c: any) => c.name === n), name);
 
@@ -263,8 +265,9 @@ test.describe('graph view (canvas)', () => {
     await openGraph(page);
     const g = page.getByTestId('memory-graph');
     await expect(g.locator('input[type=checkbox]')).toHaveCount(0);
-    await expect(g.getByRole('checkbox', { name: 'Similarity links' })).toBeChecked();
-    await expect(g.getByRole('checkbox', { name: 'Superseded links' })).toBeChecked();
+    await openLinks(page);
+    await expect(page.getByRole('checkbox', { name: 'Similarity links' })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: 'Superseded links' })).toBeChecked();
     const bg = await page.getByTestId('graph-canvas').evaluate((c) => getComputedStyle(c.parentElement!).backgroundColor);
     expect(bg).not.toMatch(/rgba\(.*,\s*0(\.\d+)?\)$/);
     expect(bg).not.toBe('rgba(0, 0, 0, 0)');
@@ -545,7 +548,7 @@ test.describe('graph view (canvas)', () => {
     await openGraph(page, 'n=400');
     await page.getByLabel('Show forgotten').check();
     await expect.poll(() => gcount(page)).toBe(400);
-    const layout = Number(/layout (\d+) ms/.exec(await page.getByTestId('graph-meta').innerText())?.[1] ?? 0);
+    const layout = Number(await page.getByTestId('graph-meta').getAttribute('data-layout-ms'));
     expect(layout).toBeLessThan(1000);
     await settle(page);
     await page.getByLabel('Fit to view').click(); await viewStable(page);

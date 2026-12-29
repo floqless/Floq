@@ -160,6 +160,25 @@ export function timeline<T extends ChatMessage>(messages: readonly T[], entries:
   return blocks;
 }
 
+/** One request to the agent and everything it did for it. */
+export interface TurnWork { id: string; at: string; blocks: TimelineBlock<ChatMessage>[]; answer: string }
+export function turnsOf(entries: readonly TranscriptEntry[], turn: TurnState): TurnWork[] {
+  const turns: TurnWork[] = [];
+  for (const block of timeline<ChatMessage>([], entries, turn)) {
+    if (block.type === "user" || block.type === "peer") { turns.push({ id: block.id, at: block.at, blocks: [], answer: "" }); continue; }
+    const now = turns[turns.length - 1];
+    if (!now) continue; // the record begins in the middle of a turn
+    now.blocks.push(block);
+    if (block.type === "text") now.answer = block.text;
+  }
+  return turns;
+}
+/** The turn that ended with this message. The two ways to read an answer may cut its beginning differently. */
+export function turnThatSaid(turns: readonly TurnWork[], body: string): TurnWork | undefined {
+  const said = words(body);
+  return [...turns].reverse().find((t) => { const answer = words(t.answer); return !!answer && (answer === said || (Math.min(answer.length, said.length) > 40 && (answer.endsWith(said) || said.endsWith(answer)))); });
+}
+
 /* ---------------------------------------------------------------------------------------------------- wording */
 
 export const fileName = (path: string): string => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;

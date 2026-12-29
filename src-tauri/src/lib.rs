@@ -1095,6 +1095,7 @@ pub fn run() {
             local_runtime::local_docker_open,
             local_runtime::local_memory_check,
             local_runtime::local_runtime_stop,
+            local_runtime::local_runtime_prepare_update,
             local_runtime::local_runtime_update,
             local_runtime::local_runtime_remove,
             local_runtime::local_runtime_logs,

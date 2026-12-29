@@ -49,9 +49,12 @@ export function sortMemories(list: Memory[], searching: boolean): Memory[] {
 export function safeStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
-export function readView(): "list" | "graph" {
-  try { return safeStorage()?.getItem("floq.memory.view") === "graph" ? "graph" : "list"; } catch { return "list"; }
+/** The page starts with the map, the window over the canvas with the list; each keeps its own last choice. */
+const viewKey = (page: boolean) => (page ? "floq.memories.view" : "floq.memory.view");
+export function readView(page = false): "list" | "graph" {
+  const start = page ? "graph" : "list";
+  try { const v = safeStorage()?.getItem(viewKey(page)); return v === "graph" || v === "list" ? v : start; } catch { return start; }
 }
-export function writeView(v: "list" | "graph"): void {
-  try { safeStorage()?.setItem("floq.memory.view", v); } catch { /* storage blocked */ }
+export function writeView(v: "list" | "graph", page = false): void {
+  try { safeStorage()?.setItem(viewKey(page), v); } catch { /* storage blocked */ }
 }

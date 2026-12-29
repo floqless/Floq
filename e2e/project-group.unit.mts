@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupBlocks, markMentions, mentionAt, mentionChoices } from "../src/lib/project-group.ts";
+import { groupBlocks, markMentions, mentionAt, mentionChoices, mentionedMembers, mentionSlots, splitMentions } from "../src/lib/project-group.ts";
 
 const member = (name: string) => ({ id: name, name, botId: name, sessionId: null, provider: "claude" as const });
 const people = [member("Nova"), member("Nova Two"), member("Rex")];
@@ -20,6 +20,15 @@ test("choices match the start of any word of a name, and everyone is one of them
 test("names stand out, the longest one, and code is left alone", () => {
   assert.equal(markMentions("@Nova Two, see `@Rex` and @rex!", people), "**@Nova Two**, see `@Rex` and **@rex**!");
   assert.equal(markMentions("mail me@rex.io", people), "mail me@rex.io");
+});
+test("a line splits into text and members", () => {
+  assert.deepEqual(splitMentions("hi @nova two, ask @Rex", people), [{ text: "hi " }, { text: "@Nova Two", name: "Nova Two" }, { text: ", ask " }, { text: "@Rex", name: "Rex" }]);
+  assert.deepEqual(splitMentions("", people), []);
+  assert.deepEqual(mentionedMembers("@Rex @everyone @rex", people).map((m) => m.name), ["Rex"]);
+});
+test("only names of the group become a place for a chip", () => {
+  assert.equal(mentionSlots("<strong>@rex</strong> <strong>@Bob</strong> <strong>Rex</strong>", people), '<span data-mention="Rex"></span> <strong>@Bob</strong> <strong>Rex</strong>');
+  assert.equal(mentionSlots("<strong>@A&amp;&quot;B</strong>", [member('A&"B')]), '<span data-mention="A&amp;&quot;B"></span>');
 });
 test("one speaker's messages close together are one block", () => {
   const m = (id: string, authorId: string | null, at: string, threadId: string | null = null) => ({ id, seq: 1, authorKind: authorId ? "agent" as const : "user" as const, authorId, body: id, mentions: [], createdAt: at, threadId });

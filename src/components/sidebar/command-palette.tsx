@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { isTauri } from "@tauri-apps/api/core";
 import { defaultFilter } from "cmdk";
 import {
+    IconBrain,
     IconBrandGithub, IconBuilding, IconCreditCard, IconDeviceDesktop, IconFolder, IconHome, IconInbox,
     IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlus, IconRefresh, IconRobot, IconRoute, IconServer, IconSettings, IconShieldLock, IconShieldPlus, IconSparkles, IconTerminal2, IconUser, IconUsers,
     IconWorldWww, IconX,
@@ -121,6 +122,7 @@ export default function CommandPalette() {
                         <CommandItem keywords={["messages", "questions", "updates"]} onSelect={run(() => navigate("inbox"))}><IconInbox />Inbox</CommandItem>
                         <CommandItem onSelect={run(() => navigate("home"))}><IconHome />Home</CommandItem>
                         <CommandItem keywords={["approvals", "requests", "auto-approve"]} onSelect={run(() => navigate("permissions"))}><IconShieldLock />Permissions</CommandItem>
+                        <CommandItem keywords={["memory", "graph", "knowledge", "remember"]} onSelect={run(() => navigate("memories"))}><IconBrain />Memories</CommandItem>
                         <CommandItem onSelect={run(() => navigate("skills"))}><IconSparkles />Skills &amp; MCP</CommandItem>
                         <CommandItem keywords={["vault"]} onSelect={run(() => navigate("secrets"))}><IconLock />Secrets</CommandItem>
                         <CommandItem onSelect={run(() => navigate("terminal"))}><IconTerminal2 />Terminal</CommandItem>

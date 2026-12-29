@@ -6,6 +6,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { toast } from "@/components/ui/sonner";
 import { Spinner } from "@/components/ui/spinner";
 import { bypassWarning, permissionChoices, permissionOf, permissionRow, type PermissionChoice } from "@/lib/permission-modes";
+import { opensLocalRuntime } from "@/lib/local-runtime";
 import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { SessionSummary, UserSettings } from "@/lib/runtime/types";
@@ -25,7 +26,11 @@ export function PermissionPicker({ session, name }: { session: SessionSummary; n
   if (!now) return null;
   const openPage = () => openSettings(permissionRow(session.provider));
   const Icon = now.id === "bypass" ? IconAlertTriangle : IconShieldCheck;
-  if (session.archived || !info?.server.capabilities?.includes("session-permissions")) {
+  const supported = info?.server.capabilities?.includes("session-permissions");
+  if (info && !supported && opensLocalRuntime()) {
+    return <Button type="button" variant="ghost" size="xs" className="shrink-0 text-muted-foreground" title="Update Floq's engine to change this here" onClick={() => openSettings("runtime-local-update")}><Icon aria-hidden="true" />{now.label} · Update engine</Button>;
+  }
+  if (session.archived || !supported) {
     return <Button type="button" variant="ghost" size="xs" className="shrink-0 text-muted-foreground" title="Change it in Permissions" onClick={openPage}><Icon aria-hidden="true" />{now.label}</Button>;
   }
 

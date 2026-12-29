@@ -28,6 +28,9 @@ pub fn wake(_: Say) -> Result<(), String> {
 pub fn stop(_: Say) -> Result<(), String> {
     Err(ONLY_WINDOWS.into())
 }
+pub fn prepare_update(_: Say) -> Result<bool, String> {
+    Err(ONLY_WINDOWS.into())
+}
 pub fn update(_: Say) -> Result<(), String> {
     Err(ONLY_WINDOWS.into())
 }

@@ -227,6 +227,7 @@ interface Row {
   recruit_skills?: string[] | null;
   bot_id?: string | null;
   permission_mode?: string | null;
+  next_provider?: { provider: string; model: string | null } | null;
   archived_at?: Date | null;
   fallback_state?: FallbackState | null;
   fallback_override?: { mode?: string } | null;
@@ -3264,11 +3265,47 @@ export class SessionManager {
         const pendingRestart = this.restartTasks.get(key);
         if (pendingRestart) return await pendingRestart;
         if (this.gate.epoch(id) !== since) throw conflict("This start was cancelled.", "start_cancelled");
+        const next = this.live.get(id)?.isAlive ? null : (await this.row(id, userId)).next_provider;
+        if (next) await this.takeNextProvider(userId, id, next);
         return await this.resumeOnce(userId, profile, id, options.strict === true, { admit: { byUser: !options.boot && !options.byAgent }, since, requireInput: options.requireInput, requireActive: options.requireActive });
       } finally {
         releaseWake?.();
       }
     });
+  }
+
+  /**
+   * The bot of this chat was switched while the chat slept: it starts on the new provider and gets what was said so far to read.
+   * When that provider cannot be used here, the chat goes on with the one it had.
+   */
+  private async takeNextProvider(userId: string, id: string, next: { provider: string; model: string | null }): Promise<void> {
+    const before = await this.row(id, userId);
+    try {
+      const provider = RECRUIT_PROVIDERS.find((candidate) => candidate === next.provider);
+      if (!provider || before.archived_at || before.provider === "shell" || before.provider === provider) return;
+      await this.assertProviderConnected(userId, provider, before.codex_account_id ?? null);
+      if (!detectVersion(getProviderDefinition(provider, this.config).bin).available) return;
+      const model = next.model ? resolveModel(this.config, provider, next.model, await this.providerModelList(userId, provider)) : null;
+      const transcript = await this.buildSummaryPrompt(userId, before, before.provider === "claude" ? resolveClaudeConversationId(before) : before.provider_session_id);
+      const file = await this.writeHandoffFile(userId, `${id}-${randomUUID()}.md`, redactForSummary(`# Provider handoff\n\nSource provider: ${before.provider}\nWorking directory: ${before.cwd}\n\n`) + (transcript?.replace(RESUME_SUMMARY_PREFIX + "\n\n", "") ?? "A transcript summary was unavailable. Inspect the workspace and Git status for prior progress."), CONVERSATION_MAX_CHARS + 20_000);
+      await this.prepareManualSwitch(before, provider, model === "invalid" ? null : model, before.codex_account_id ?? null, true, provider === "claude" ? randomUUID() : null, false);
+      this.queueBootNotice(id, `The user switched you from ${before.provider} to ${provider}. What was said in this chat so far is in ${file}. Read it when you need it, and go on with the next message.`);
+      this.actualModels.delete(id);
+      log.info("session.provider_switched", { sessionId: id, from: before.provider, to: provider, reason: "bot" });
+      try { this.onProviderSwitched?.(userId, id); } catch { /* a notice failing must not fail the switch */ }
+    } catch (error) {
+      log.warn("session.next_provider_failed", { sessionId: id, provider: next.provider, error: String(error).slice(0, 200) });
+    } finally {
+      await this.pool.query("UPDATE agent_sessions SET next_provider = NULL WHERE id = $1 AND user_id = $2", [id, userId]).catch(() => undefined);
+    }
+  }
+
+  /** Stops an idle chat that is to start on another provider, so that its next message wakes it there. */
+  async sleepForNextProvider(id: string, userId: string): Promise<void> {
+    const live = this.findLive(id, userId);
+    if (!live?.isAlive || !(await this.row(id, userId)).next_provider) return;
+    try { this.assertProviderSwitchIdle(userId, id); } catch { return; } // at work: after a later message
+    await this.sleepSession(id, "provider-switch", { waitForExit: true });
   }
 
   private async resumeOnce(userId: string, profile: RuntimeProfile, id: string, strictResume = false, launchOpts: { fresh?: boolean; prompt?: string; admit?: { byUser: boolean }; since?: number; claim?: string; requireInput?: boolean; requireActive?: boolean } = {}): Promise<SessionSummary> {
@@ -3645,7 +3682,7 @@ export class SessionManager {
          UPDATE agent_sessions SET provider = $3, model = $4, codex_account_id = $5,
            provider_session_id = CASE WHEN $6 THEN NULL ELSE provider_session_id END,
            title_locked = CASE WHEN $6 THEN TRUE ELSE title_locked END,
-           fallback_state = CASE WHEN $10 THEN fallback_state ELSE NULL END
+           fallback_state = CASE WHEN $10 THEN fallback_state ELSE NULL END, next_provider = NULL
          WHERE id = $1 AND user_id = $2 AND archived_at IS NULL AND provider = $8 AND codex_account_id IS NOT DISTINCT FROM $9 RETURNING id
        ), closed AS (
          UPDATE agent_conversations SET ended_reason = 'provider_switch'

@@ -190,6 +190,8 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
     );
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS bot_id UUID REFERENCES floq_bots(id) ON DELETE SET NULL;
     ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS permission_mode TEXT;
+    -- What its bot was switched to elsewhere: {provider, model}. Taken at the next start, with the conversation handed over.
+    ALTER TABLE agent_sessions ADD COLUMN IF NOT EXISTS next_provider JSONB;
     CREATE INDEX IF NOT EXISTS agent_sessions_bot_idx ON agent_sessions (bot_id) WHERE bot_id IS NOT NULL;
     CREATE OR REPLACE FUNCTION floq_normalize_git_url(repo_url TEXT) RETURNS TEXT
     LANGUAGE SQL IMMUTABLE AS $fn$

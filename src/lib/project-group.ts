@@ -17,11 +17,44 @@ export function mentionChoices(members: readonly GroupMember[], query: string): 
   return all.filter((n) => n.toLowerCase().startsWith(q) || n.toLowerCase().split(/\s+/).some((w) => w.startsWith(q)));
 }
 
+/** Finds "@Name" of a member, or everyone, as a whole word. Longer names first. */
+function named(members: readonly GroupMember[]): RegExp {
+  const names = [...new Set([...members.map((m) => m.name), EVERYONE])].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`(^|[^\\w*.+-])@(${names.join("|")})(?![\\w])`, "gi");
+}
+
 /** Names of members stand out. Code stays as it is. */
 export function markMentions(text: string, members: readonly GroupMember[]): string {
-  const names = [...new Set([...members.map((m) => m.name), EVERYONE])].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const mention = new RegExp(`(^|[^\\w*.+-])@(${names.join("|")})(?![\\w])`, "gi");
+  const mention = named(members);
   return text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).map((part, i) => (i % 2 ? part : part.replace(mention, "$1**@$2**"))).join("");
+}
+
+const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+/** The marked names in the finished HTML, as empty places that a chip goes into. Only names of the group are taken. */
+export function mentionSlots(html: string, members: readonly GroupMember[]): string {
+  const places = new Map([...members.map((m) => m.name), EVERYONE].map((n) => [escaped(n).toLowerCase(), escaped(n)]));
+  return html.replace(/<strong>@([^<]+)<\/strong>/g, (all, name: string) => { const known = places.get(name.toLowerCase()); return known ? `<span data-mention="${known}"></span>` : all; });
+}
+
+/** One line of text in pieces; a piece with a name is a member. */
+export function splitMentions(line: string, members: readonly GroupMember[]): { text: string; name?: string }[] {
+  const out: { text: string; name?: string }[] = [];
+  let end = 0;
+  for (const m of line.matchAll(named(members))) {
+    const start = m.index + m[1]!.length;
+    if (start > end) out.push({ text: line.slice(end, start) });
+    const name = members.find((x) => x.name.toLowerCase() === m[2]!.toLowerCase())?.name ?? EVERYONE;
+    out.push({ text: `@${name}`, name });
+    end = m.index + m[0].length;
+  }
+  if (end < line.length) out.push({ text: line.slice(end) });
+  return out;
+}
+
+/** The members a text names, in the order they appear. */
+export function mentionedMembers(text: string, members: readonly GroupMember[]): GroupMember[] {
+  const names = new Set(splitMentions(text, members).flatMap((p) => (p.name ? [p.name] : [])));
+  return [...names].flatMap((n) => members.find((m) => m.name === n) ?? []);
 }
 
 /** Consecutive messages of one speaker within five minutes are one block under one name. */

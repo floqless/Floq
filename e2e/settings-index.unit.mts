@@ -117,7 +117,7 @@ test("visibility: Users is admin only, the tray rows need the Windows desktop ap
 });
 
 test("no row was lost when permissions moved to their page", () => {
-    const moved = ["agents-cross-project", "agents-approval", "agents-standing-approvals", "agents-claude-auto-approve", "agents-codex-auto-approve", "agents-opencode-auto-approve", "agents-antigravity-auto-approve", "agents-acp-auto-approve", "browser-agent", "browser-egress", "accounts-connectors"];
+    const moved = ["agents-cross-project", "agents-approval", "agents-standing-approvals", "agents-claude-auto-approve", "agents-codex-auto-approve", "agents-opencode-auto-approve", "agents-skip-approvals", "agents-antigravity-auto-approve", "agents-acp-auto-approve", "browser-agent", "browser-egress", "accounts-connectors"];
     assert.deepEqual(SETTINGS_INDEX.filter((e) => e.id && e.section === "permissions").map((e) => e.id).sort(), moved.sort());
 });
 

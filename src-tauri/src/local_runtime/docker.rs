@@ -1520,6 +1520,22 @@ pub async fn local_runtime_stop(window: WebviewWindow, app: AppHandle) -> Result
     .await
     .map_err(|e| e.to_string())?
 }
+/// Downloads a newer engine while the one in use works. True: `local_runtime_update` now takes only a restart. False: nothing
+/// to change to, or an engine that does this only when the user asks.
+#[tauri::command]
+pub async fn local_runtime_prepare_update(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<bool, String> {
+    main_only(&window)?;
+    tauri::async_runtime::spawn_blocking(move || match backend(&local_dir(&app)?) {
+        Backend::Native => native::prepare_update(&|_| {}),
+        _ => Ok(false),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn local_runtime_update(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     main_only(&window)?;

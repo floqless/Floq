@@ -329,8 +329,34 @@ export class Bots {
     if (!updated.rows[0]) throw notFound("Bot not found");
     // The permission follows the bot at once, also in conversations that are already open.
     if (input.canRecruit !== undefined) await this.pool.query("UPDATE agent_sessions SET lead = $3 WHERE bot_id = $1 AND user_id = $2 AND lead <> $3 AND parent_session_id IS NULL", [id, userId, input.canRecruit]);
+    const next = await requireBot(this.pool, userId, orgId, id);
+    if (next.provider !== current.provider) await this.groupsFollow(userId, next);
     this.changed(userId);
-    return requireBot(this.pool, userId, orgId, id);
+    return next;
+  }
+
+  /**
+   * The user moved a chat of a bot to another provider, so the bot itself moved: its next chats start there and the groups it is
+   * in follow. A chat that somebody recruited, and one without a bot, says nothing about a bot. Its other own chats stay as they are.
+   */
+  async chatSwitched(userId: string, sessionId: string): Promise<void> {
+    const moved = await this.pool.query(
+      `UPDATE floq_bots b SET provider = s.provider, model = s.model, effort = NULL, updated_at = now()
+         FROM agent_sessions s WHERE s.id = $1 AND s.user_id = $2 AND s.parent_session_id IS NULL AND b.id = s.bot_id AND b.user_id = $2 AND b.provider <> s.provider
+       RETURNING b.id, b.provider, b.model`, [sessionId, userId]);
+    const bot = moved.rows[0] as Pick<Bot, "id" | "provider" | "model"> | undefined;
+    if (!bot) return;
+    await this.groupsFollow(userId, bot);
+    this.changed(userId);
+  }
+
+  /** The chats a bot has in project groups take its provider at their next start. */
+  private async groupsFollow(userId: string, bot: Pick<Bot, "id" | "provider" | "model">): Promise<void> {
+    await this.pool.query(
+      `UPDATE agent_sessions s SET next_provider = CASE WHEN s.provider = $3 THEN NULL ELSE $4::jsonb END
+        WHERE s.bot_id = $1 AND s.user_id = $2 AND s.archived_at IS NULL AND s.parent_session_id IS NULL
+          AND EXISTS (SELECT 1 FROM floq_channel_members m JOIN floq_channels c ON c.id = m.channel_id WHERE m.session_id = s.id AND c.is_group)`,
+      [bot.id, userId, bot.provider, JSON.stringify({ provider: bot.provider, model: bot.model ?? null })]);
   }
 
   /**

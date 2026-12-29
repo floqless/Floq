@@ -311,6 +311,11 @@ export async function stopLocalRuntime(invoker: LocalRuntimeInvoker = defaultInv
   await invoker<void>("local_runtime_stop");
 }
 
+/** Downloads a newer engine while the one in use works. True: `updateLocalRuntime` now takes only a restart. */
+export async function prepareLocalRuntimeUpdate(invoker: LocalRuntimeInvoker = defaultInvoke): Promise<boolean> {
+  return invoker<boolean>("local_runtime_prepare_update");
+}
+
 export async function updateLocalRuntime(invoker: LocalRuntimeInvoker = defaultInvoke): Promise<void> {
   await invoker<void>("local_runtime_update");
 }

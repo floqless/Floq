@@ -51,6 +51,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// One change at a time: two windows, or a wake during an update, must not work on the same engine.
 static CHANGES: Mutex<()> = Mutex::new(());
+/// One download at a time. Not CHANGES: the engine in use can start and stop meanwhile.
+static PREPARING: Mutex<()> = Mutex::new(());
 /// The user stopped it, so the app must not start it again by itself.
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
@@ -289,6 +291,7 @@ fn unpack(archive: &Path, folder: &Path) -> Result<(), String> {
 
 /// Downloads and unpacks this version's engine beside the one in use.
 fn prepare(say: Say, root: &Path) -> Result<PathBuf, String> {
+    let _one = PREPARING.lock().unwrap_or_else(|error| error.into_inner());
     let hash = archive_hash().ok_or("This version of Floq has no Native engine")?;
     let folder = root.join(engine_name(hash));
     if folder.join("node.exe").is_file() {
@@ -434,10 +437,75 @@ pub fn start(say: Say) -> Result<(), String> {
 pub fn wake(say: Say) -> Result<(), String> {
     let _one = changes();
     let root = root()?;
-    if STOPPED.load(Ordering::Relaxed) || installed_engine(&root).is_none() {
+    let Some(engine) = installed_engine(&root) else {
+        return Ok(());
+    };
+    if STOPPED.load(Ordering::Relaxed) {
         return Ok(());
     }
+    // Nothing runs yet, so nobody notices the change to an engine that is here already.
+    if let Some(new) = prepared(&root).filter(|new| *new != engine)
+        && healthy_port(&root)?.is_none()
+    {
+        return switch(say, &root, &new);
+    }
     run(say, &root)
+}
+
+/// This version's engine, unpacked and not known to fail on this computer.
+fn prepared(root: &Path) -> Option<PathBuf> {
+    let name = engine_name(archive_hash()?);
+    let folder = root.join(&name);
+    (folder.join("node.exe").is_file() && !rejected(root, &name)).then_some(folder)
+}
+
+/// The engine that did not start here. Only the user's own Update tries it again.
+fn rejected(root: &Path, name: &str) -> bool {
+    fs::read_to_string(root.join("rejected")).is_ok_and(|text| text.trim() == name)
+}
+
+/// Gets this version's engine ready while the one in use works. True: the app may change to it by itself.
+pub fn prepare_update(say: Say) -> Result<bool, String> {
+    let root = root()?;
+    let (Some(engine), Some(hash)) = (installed_engine(&root), archive_hash()) else {
+        return Ok(false);
+    };
+    let name = engine_name(hash);
+    if engine.ends_with(&name) || rejected(&root, &name) {
+        return Ok(false);
+    }
+    prepare(say, &root)?;
+    // Removed by the user during the download.
+    if installed_engine(&root).is_none() {
+        remove_engines(&root, None);
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Changes to another engine. When that one does not start, the one before comes back.
+fn switch(say: Say, root: &Path, engine: &Path) -> Result<(), String> {
+    let before = installed_engine(root).filter(|old| old != engine);
+    say("Updating Floq's engine");
+    stop_engine(root)?;
+    use_engine(root, engine)?;
+    let failed = match run(say, root) {
+        Ok(()) => {
+            let _ = fs::remove_file(root.join("rejected"));
+            remove_engines(root, Some(engine));
+            return Ok(());
+        }
+        Err(error) => error,
+    };
+    let Some(old) = before else {
+        return Err(failed);
+    };
+    say("The update did not start. Going back to the previous engine");
+    if let Some(name) = engine.file_name() {
+        let _ = fs::write(root.join("rejected"), name.to_string_lossy().as_bytes());
+    }
+    use_engine(root, &old)?;
+    run(say, root).map_err(|error| format!("{failed} The previous engine: {error}"))
 }
 
 pub fn stop(say: Say) -> Result<(), String> {
@@ -451,15 +519,11 @@ pub fn stop(say: Say) -> Result<(), String> {
 pub fn update(say: Say) -> Result<(), String> {
     let _one = changes();
     let root = root()?;
-    let before = installed_engine(&root);
     let engine = prepare(say, &root)?;
-    stop_engine(&root)?;
-    use_engine(&root, &engine)?;
-    run(say, &root)?;
-    if before.is_some_and(|old| old != engine) {
-        say("Removing the previous version");
+    switch(say, &root, &engine)?;
+    if installed_engine(&root).as_ref() != Some(&engine) {
+        return Err("The new engine did not start, so Floq went back to the previous one. Your projects are safe".into());
     }
-    remove_engines(&root, Some(&engine));
     Ok(())
 }
 
@@ -480,6 +544,7 @@ pub fn remove(delete_data: bool) -> Result<(), String> {
     stop_engine(&root)?;
     let _ = fs::remove_file(root.join("current"));
     let _ = fs::remove_file(root.join("session-id"));
+    let _ = fs::remove_file(root.join("rejected"));
     let _ = fs::remove_dir_all(root.join("downloads"));
     remove_engines(&root, None);
     if delete_data {
@@ -572,6 +637,10 @@ mod tests {
             assert!(installed_engine(&root).is_none(), "{name}");
         }
         assert_eq!(processes(&root, false).unwrap(), 0);
+        assert!(!rejected(&root, "engine-0123456789ab"));
+        fs::write(root.join("rejected"), "engine-0123456789ab").unwrap();
+        assert!(rejected(&root, "engine-0123456789ab"));
+        assert!(!rejected(&root, "engine-ba9876543210"), "a newer one is tried");
         fs::remove_dir_all(root).unwrap();
     }
 

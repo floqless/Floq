@@ -12,7 +12,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
-import type { Memory, MemoryEvent, MemoryScope, MemoryType } from "@/lib/runtime/types";
+import type { Memory, MemoryEvent, MemoryType } from "@/lib/runtime/types";
 import { dateParts, eventTime } from "@/lib/memory-dates";
 import { MAX_TEXT, MEMORY_TYPES, titleOf, TYPE_META, typeColor, typeInk } from "./memory-meta";
 
@@ -41,24 +41,25 @@ const ACTION_DOT: Record<string, string> = { add: "var(--mem-procedure)", invali
 interface FormProps {
   initial?: Memory;
   client: RuntimeClient;
-  projectId: string;
+  /** Where a new one can go; the first is offered. */
+  projects: readonly { id: string; name: string }[];
   onDone: (id: string | null) => void;
 }
 
 /** Create (no `initial`) or edit a memory. */
-export function MemoryForm({ initial, client, projectId, onDone }: FormProps) {
+export function MemoryForm({ initial, client, projects, onDone }: FormProps) {
   const [title, setTitle] = useState(initial?.title ?? "");
   const [text, setText] = useState(initial?.text ?? "");
   const [type, setType] = useState<MemoryType>(initial?.type ?? "fact");
   const [pinned, setPinned] = useState(initial?.pinned ?? false);
-  const [scope, setScope] = useState<MemoryScope>("project");
+  const [scope, setScope] = useState(projects[0]?.id ?? "user");
   const [saving, setSaving] = useState(false);
   const save = async () => {
     if (!text.trim()) return;
     setSaving(true);
     try {
       if (initial) { await client.updateMemory(initial.id, { text, title, type, pinned }); onDone(initial.id); }
-      else { const r = await client.createMemory(projectId, { text, title: title || undefined, type, pinned, scope }); onDone(r.id); }
+      else { const r = await client.createMemory(scope === "user" ? projects[0]!.id : scope, { text, title: title || undefined, type, pinned, scope: scope === "user" ? "user" : "project" }); onDone(r.id); }
     } catch (err) { toast.error(errorMessage(err)); } finally { setSaving(false); }
   };
   return (
@@ -75,10 +76,10 @@ export function MemoryForm({ initial, client, projectId, onDone }: FormProps) {
           <SelectContent position="popper">{MEMORY_TYPES.map((t) => <SelectItem key={t} value={t}><span aria-hidden className="size-2 rounded-full" style={{ background: typeColor(t) }} />{TYPE_META[t].label}</SelectItem>)}</SelectContent>
         </Select>
         {!initial && (
-          <Select value={scope} onValueChange={(v) => setScope(v as MemoryScope)}>
-            <SelectTrigger size="sm" aria-label="Scope"><SelectValue /></SelectTrigger>
+          <Select value={scope} onValueChange={setScope}>
+            <SelectTrigger size="sm" aria-label="Scope" className="max-w-48"><SelectValue /></SelectTrigger>
             <SelectContent position="popper">
-              <SelectItem value="project">This project</SelectItem>
+              {projects.map((p) => <SelectItem key={p.id} value={p.id}>{projects.length === 1 ? "This project" : p.name}</SelectItem>)}
               <SelectItem value="user">All my projects</SelectItem>
             </SelectContent>
           </Select>
@@ -107,10 +108,12 @@ interface DetailProps {
   onChanged: () => void;
   onDeleted: () => void;
   onOpen: (id: string) => void;
+  /** Its project, when several are shown together. */
+  projectName?: string;
 }
 
 /** Full text, metadata, relations, history and actions of one memory. */
-export function MemoryDetail({ memory: m, client, related, supersededBy, onClose, onEdit, onChanged, onDeleted, onOpen }: DetailProps) {
+export function MemoryDetail({ memory: m, client, related, supersededBy, onClose, onEdit, onChanged, onDeleted, onOpen, projectName }: DetailProps) {
   const [events, setEvents] = useState<MemoryEvent[] | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const [reason, setReason] = useState("");
@@ -155,7 +158,7 @@ export function MemoryDetail({ memory: m, client, related, supersededBy, onClose
               ["Created", <When key="c" value={m.createdAt} prefix="Created " />],
               ["Updated", <When key="u" value={m.updatedAt} prefix="Updated " />],
               ["Author", m.author ?? "you"],
-              ["Scope", m.scope === "user" ? "All my projects" : "This project"],
+              ["Scope", m.scope === "user" ? "All my projects" : projectName ?? "This project"],
             ] as const).map(([k, v]) => (
               <div key={k} className="bg-[var(--mem-pane-strong)] px-3 py-2">
                 <dt className="text-[11px] text-muted-foreground">{k}</dt>

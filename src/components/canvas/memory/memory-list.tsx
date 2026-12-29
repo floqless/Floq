@@ -4,9 +4,9 @@ import { dateParts } from "@/lib/memory-dates";
 import type { Memory } from "@/lib/runtime/types";
 import { bodyOf, titleOf, TYPE_META, typeColor, typeInk } from "./memory-meta";
 
-interface RowProps { m: Memory; active: boolean; open: boolean; score: boolean; reduceMotion: boolean; onOpen: (id: string) => void; onPlace?: (id: string) => void }
+interface RowProps { m: Memory; active: boolean; open: boolean; score: boolean; reduceMotion: boolean; onOpen: (id: string) => void; onPlace?: (id: string) => void; project?: string }
 
-const Row = memo(function Row({ m, active, open, score, reduceMotion, onOpen, onPlace }: RowProps) {
+const Row = memo(function Row({ m, active, open, score, reduceMotion, onOpen, onPlace, project }: RowProps) {
   const invalid = m.invalidatedAt !== null;
   const meta = TYPE_META[m.type] ?? TYPE_META.fact;
   const TypeIcon = meta.icon;
@@ -27,6 +27,7 @@ const Row = memo(function Row({ m, active, open, score, reduceMotion, onOpen, on
           <span className="font-medium" style={{ color: typeInk(m.type) }}>{meta.label}</span>
           <span aria-hidden>·</span>
           <span className="truncate">{m.author ?? "you"}</span>
+          {project && m.scope !== "user" && <><span aria-hidden>·</span><span className="truncate">{project}</span></>}
           {m.scope === "user" && <><span aria-hidden>·</span><span className="inline-flex shrink-0 items-center gap-0.5"><IconWorld aria-hidden size={11} />all projects</span></>}
           {invalid && <><span aria-hidden>·</span><span className="shrink-0 font-medium text-destructive">forgotten</span></>}
         </p>
@@ -40,10 +41,10 @@ const Row = memo(function Row({ m, active, open, score, reduceMotion, onOpen, on
   );
 });
 
-interface Props { items: Memory[]; activeId: string | null; openId: string | null; searching: boolean; reduceMotion?: boolean; onOpen: (id: string) => void; onActive: (id: string) => void; onPlace?: (id: string) => void }
+interface Props { items: Memory[]; activeId: string | null; openId: string | null; searching: boolean; reduceMotion?: boolean; onOpen: (id: string) => void; onActive: (id: string) => void; onPlace?: (id: string) => void; /** only when several projects are shown together */ projectNames?: ReadonlyMap<string, string> }
 
 /** Listbox with a roving cursor: arrows move, Enter opens. Rows use content-visibility so hundreds stay cheap. */
-export function MemoryList({ items, activeId, openId, searching, reduceMotion = false, onOpen, onActive, onPlace }: Props) {
+export function MemoryList({ items, activeId, openId, searching, reduceMotion = false, onOpen, onActive, onPlace, projectNames }: Props) {
   const ref = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (!activeId) return;
@@ -65,7 +66,7 @@ export function MemoryList({ items, activeId, openId, searching, reduceMotion = 
         else if (e.key === "End") { e.preventDefault(); if (items.length) onActive(items[items.length - 1].id); }
         else if (e.key === "Enter" && activeId) { e.preventDefault(); onOpen(activeId); }
       }}>
-      {items.map((m) => <Row key={m.id} m={m} active={m.id === activeId} open={m.id === openId} score={searching} reduceMotion={reduceMotion} onOpen={onOpen} onPlace={onPlace} />)}
+      {items.map((m) => <Row key={m.id} m={m} active={m.id === activeId} open={m.id === openId} score={searching} reduceMotion={reduceMotion} onOpen={onOpen} onPlace={onPlace} project={m.projectId ? projectNames?.get(m.projectId) : undefined} />)}
     </ul>
   );
 }

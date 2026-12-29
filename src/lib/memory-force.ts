@@ -223,14 +223,15 @@ export class ForceSim {
 
   /** Expanded groups: members are pulled towards their centroid and everything else is kept out of the hull disc. */
   private hulls(alpha: number): void {
+    const pull = this.hullMembers.length > 1 ? 0.1 : 0.012; // with several areas, links between them must not tear one apart
     for (let h = 0; h < this.hullMembers.length; h++) {
       const m = this.hullMembers[h];
       let cx = 0, cy = 0;
       for (const i of m) { cx += this.x[i]; cy += this.y[i]; }
       cx /= m.length; cy /= m.length;
       let R = 0;
-      for (const i of m) { R = Math.max(R, Math.hypot(this.x[i] - cx, this.y[i] - cy) + this.r[i]); this.vx[i] -= (this.x[i] - cx) * 0.012 * alpha; this.vy[i] -= (this.y[i] - cy) * 0.012 * alpha; }
-      R += 16;
+      for (const i of m) { R = Math.max(R, Math.hypot(this.x[i] - cx, this.y[i] - cy) + this.r[i]); this.vx[i] -= (this.x[i] - cx) * pull * alpha; this.vy[i] -= (this.y[i] - cy) * pull * alpha; }
+      R = this.hullMembers.length > 1 ? Math.min(R + 34, 40 * Math.sqrt(m.length) + 50) : R + 16; // one that strays must not push the neighbours away
       for (let i = 0; i < this.n; i++) {
         if (this.hullOf[i] === h) continue;
         const dx = this.x[i] - cx, dy = this.y[i] - cy, d = Math.hypot(dx, dy) || 0.01, need = R + this.r[i] + 4;
@@ -261,6 +262,28 @@ export class ForceSim {
   }
 }
 
+/**
+ * Start positions when several areas are open: the areas are laid out first, as one disc each (linked ones close to each other),
+ * then the members of each are spread inside its disc.
+ */
+export function placeAreas(nodes: SimNode[], links: ForceLink[], areas: readonly { key: string; members: readonly string[] }[], seed: number, aspect: number): Map<string, Point & { spread?: number }> {
+  const areaOf = new Map(areas.flatMap((a) => a.members.map((m) => [m, a] as const)));
+  const at = (id: string) => (areaOf.has(id) ? `area:${areaOf.get(id)!.key}` : id);
+  const radius = (count: number) => 34 * Math.sqrt(count) + 30;
+  const discs: SimNode[] = [...areas.map((a) => ({ id: `area:${a.key}`, r: radius(a.members.length), charge: 1 + a.members.length / 6 })), ...nodes.filter((n) => !areaOf.has(n.id))];
+  const between = new Map<string, ForceLink>();
+  for (const l of links) { const source = at(l.source), target = at(l.target); if (source !== target) between.set([source, target].sort().join("|"), { source, target, weight: 0.3 }); }
+  const sim = new ForceSim(discs, [...between.values()], { seed, aspect });
+  sim.run(400);
+  const out = new Map<string, Point & { spread?: number }>(), centres = sim.positions();
+  for (const n of nodes) if (!areaOf.has(n.id)) out.set(n.id, { ...centres.get(n.id)!, spread: 1 });
+  for (const a of areas) {
+    const c = centres.get(`area:${a.key}`)!, R = radius(a.members.length) - 32;
+    a.members.forEach((id, i) => { const d = R * Math.sqrt((i + 0.5) / a.members.length), t = i * 2.399963229728653; out.set(id, { x: c.x + Math.cos(t) * d, y: c.y + Math.sin(t) * d, spread: 1 }); });
+  }
+  return out;
+}
+
 export interface LabelCandidate { id: string; sx: number; sy: number; /** screen radius of the node */ r: number; /** text width in px */ w: number; force?: boolean }
 export interface PlacedLabel { id: string; x0: number; y0: number; x1: number; y1: number }
 
@@ -268,7 +291,7 @@ export interface PlacedLabel { id: string; x0: number; y0: number; x1: number; y
  * Greedy label declutter in screen space. Candidates come in priority order; forced ones are always placed (first), the others
  * only when their padded box misses every placed box and lies (partly) inside the view; at most `max` non-forced labels.
  */
-export function placeLabels(items: LabelCandidate[], view: { w: number; h: number }, opts: { max?: number; pad?: number; height?: number } = {}): PlacedLabel[] {
+export function placeLabels(items: LabelCandidate[], view: { w: number; h: number }, opts: { max?: number; pad?: number; height?: number; /** boxes that only a forced label may cover */ avoid?: readonly Omit<PlacedLabel, "id">[] } = {}): PlacedLabel[] {
   const max = opts.max ?? 60, pad = opts.pad ?? 4, height = opts.height ?? 16;
   const out: PlacedLabel[] = [];
   const box = (c: LabelCandidate): PlacedLabel => ({ id: c.id, x0: c.sx - c.w / 2 - pad, x1: c.sx + c.w / 2 + pad, y0: c.sy + c.r + 1, y1: c.sy + c.r + 1 + height });
@@ -280,7 +303,8 @@ export function placeLabels(items: LabelCandidate[], view: { w: number; h: numbe
     const b = box(c);
     if (b.x1 < 0 || b.x0 > view.w || b.y1 < 0 || b.y0 > view.h) continue;
     let hit = false;
-    for (const o of out) if (b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0) { hit = true; break; }
+    for (const o of opts.avoid ?? []) if (b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0) { hit = true; break; }
+    if (!hit) for (const o of out) if (b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0) { hit = true; break; }
     if (!hit) { out.push(b); n++; }
   }
   return out;

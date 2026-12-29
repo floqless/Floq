@@ -14,7 +14,7 @@ import { clearStartup, readStartup, writeStartup, type CacheScope } from "./star
 import { RuntimeClient, RuntimeError, normalizeBaseUrl } from "./client";
 import { ProjectRefreshCoordinator } from "./project-refresh";
 import { loadAutoResumeOnClick, runtimePollInterval, usePerformancePrefs } from "@/lib/prefs";
-import { isLocalOwner, opensLocalRuntime, savePendingSetupEmail, setOpensLocalRuntime, wakeLocalRuntime } from "@/lib/local-runtime";
+import { isLocalOwner, savePendingSetupEmail, setOpensLocalRuntime } from "@/lib/local-runtime";
 import { requestSettingFocus } from "@/lib/settings-index";
 import { resolveSettings } from "@/lib/settings-routes";
 import { runViewTransition } from "@/lib/view-transition";
@@ -691,11 +691,6 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const retryConnection = useCallback(async () => {
     await Promise.allSettled([refreshRef.current(), refreshProjectsRef.current(true)]);
   }, []);
-  // A runtime in WSL stops when nobody uses it, and with WSL itself; a native one ends with the app: start it again when it does not answer.
-  useEffect(() => {
-    if ((connectionState !== "connecting" && connectionState !== "failed") || !opensLocalRuntime()) return;
-    void wakeLocalRuntime().then(retryConnection, () => { /* the connection message offers Retry */ });
-  }, [connectionState, retryConnection]);
 
   /**
    * The one place the active organization changes (switcher, account menu, Tasks, invitation accept, fallback after a

@@ -39,6 +39,12 @@ async function openGroup(page: Page, theme = 'dark') {
     const request = route.request(), path = new URL(request.url()).pathname, headers = { 'access-control-allow-origin': '*' };
     if (path === '/v1/info') return route.fulfill({ headers, json: { server: { name: 'floq-runtime', version: '9.9.9', providers: ['claude', 'codex'], capabilities: ['bots', 'project-group', 'session-provider-switch', 'session-model-switch'] },
       providers: [{ id: 'claude', available: true, models: [{ id: 'default', label: 'Default' }, { id: 'opus', label: 'Opus' }] }, { id: 'codex', available: true, models: [{ id: 'gpt', label: 'GPT' }] }] } });
+    if (path === '/v1/inbox/agents/s-main/transcript') return route.fulfill({ headers, json: { state: 'ok', status: 'idle', stamp: '1', cut: false, entries: [
+      { id: 'e1', at: at(8.9), type: 'user', text: '@Nova plan the checkout page', images: 0 },
+      { id: 'e2', at: at(8.8), type: 'text', text: 'I look at the cart first.', images: 0 },
+      { id: 'e3', at: at(8.7), type: 'tool', tool: { name: 'Bash', kind: 'command', status: 'done', target: null, title: null, command: 'npm test', output: 'ok', outputCut: false, files: [], plan: [], questions: [] } },
+      { id: 'e4', at: at(8.6), type: 'tool', tool: { name: 'Read', kind: 'read', status: 'done', target: 'src/cart.ts', title: null, command: null, output: null, outputCut: false, files: [], plan: [], questions: [] } },
+      { id: 'e5', at: at(7), type: 'text', text: messages[1].body, images: 0 }] } });
     if (path === '/v1/projects/p1/group') return route.fulfill({ headers, json: { group: GROUP } });
     if (path === '/v1/bots') return route.fulfill({ headers, json: { bots: ['nova', 'rex'].map((n) => ({ id: `b-${n}`, name: n === 'nova' ? 'Nova' : 'Rex', job: '', instructions: '', avatarSeed: `face:${n}`, provider: n === 'nova' ? 'claude' : 'codex', model: null, effort: null, canRecruit: true, projectId: null, createdAt: now, updatedAt: now })) } });
     if (path === '/v1/channels/g1/messages' && request.method() === 'POST') {
@@ -60,7 +66,15 @@ for (const theme of ['dark', 'light']) test(`a project opens as a group chat wit
   const sent = await openGroup(page, theme);
   const log = page.getByRole('log');
   await expect(log.getByRole('article', { name: 'Nova' })).toContainText('Plan:');
-  await expect(log.locator('strong', { hasText: '@Rex' })).toBeVisible();
+  await expect(log.locator('.mention-chip', { hasText: 'Rex' })).toBeVisible();
+  // What it did and said on the way, not only the answer.
+  await expect(log.getByText('I look at the cart first.')).toBeVisible();
+  await log.getByRole('button', { name: /Ran 1 command, read 1 file/ }).click();
+  await expect(log.getByText('npm test')).toBeVisible();
+  await log.locator('.mention-chip', { hasText: 'Rex' }).hover();
+  await expect(page.locator('[data-slot=hover-card-content]')).toContainText('Joins when named');
+  await page.screenshot({ path: `.tmp/shots/group-mention-${theme}.png` });
+  await page.mouse.move(5, 5);
   await expect(log.getByText('Joining the group')).toBeVisible();
   await page.getByRole('button', { name: 'People: 3' }).click();
   await expect(page.getByRole('complementary', { name: 'People' })).toContainText('Joins when named');
@@ -71,11 +85,20 @@ for (const theme of ['dark', 'light']) test(`a project opens as a group chat wit
   await expect(page.getByRole('option', { name: 'Rex' })).toHaveAttribute('aria-selected', 'true');
   await page.screenshot({ path: `.tmp/shots/group-names-${theme}.png` });
   await page.keyboard.press('Enter');
-  await expect(field).toHaveValue('@Rex ');
+  await expect(field.locator('.mention-chip')).toHaveText('Rex');
+  await expect(page.getByRole('list', { name: 'What they run on' }).getByRole('button', { name: /Model: Codex/ })).toBeVisible();
   await field.pressSequentially('how is it going?');
   await page.keyboard.press('Enter');
   await expect.poll(() => sent).toEqual(['@Rex how is it going?']);
-  await expect(field).toHaveValue('');
+  await expect(field.locator('.mention-chip')).toHaveCount(0);
+  // Written in full, a name needs no picking; the second line stays a second line.
+  await field.pressSequentially('@nova and me@rex.io');
+  await page.keyboard.press('Shift+Enter');
+  await field.pressSequentially('second');
+  await expect(field.locator('.mention-chip')).toHaveText(['Nova']);
+  await page.screenshot({ path: `.tmp/shots/group-field-${theme}.png` });
+  await page.keyboard.press('Enter');
+  await expect.poll(() => sent[1]).toBe('@Nova and me@rex.io\nsecond');
   // Someone's own chat, and back.
   await page.getByRole('complementary', { name: 'People' }).getByRole('button', { name: /Helper/ }).click();
   await expect(page.getByRole('textbox', { name: 'Message Helper' })).toBeVisible();

@@ -1088,6 +1088,11 @@ export class RuntimeClient {
 
   // --- settings ---
 
+  /** Agents that a restart of the runtime would interrupt. "unknown" when it cannot tell. */
+  workingAgents(): Promise<{ working: number | "unknown" }> {
+    return this.call("GET", "/v1/working-agents");
+  }
+
   async settings(): Promise<UserSettings> {
     return this.route.note(await this.settingsGate.read(async () => (await this.call<{ settings: UserSettings }>("GET", "/v1/settings")).settings));
   }

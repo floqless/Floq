@@ -32,11 +32,11 @@ import {
   savePendingSetupEmail,
   startLocalRuntime,
   stopLocalRuntime,
-  updateLocalRuntime,
   type LocalRuntimeStatus,
 } from "@/lib/local-runtime";
 import { clearStartup } from "@/lib/runtime/startup-cache";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { updateEngine } from "@/components/notifications/engine-update-host";
 import { SettingRow, SettingsGroup } from "./ui";
 
 type BusyAction = "leave" | "start" | "stop" | "update" | "remove" | null;
@@ -153,13 +153,8 @@ export default function LocalRuntimeGroup() {
 
   async function handleUpdate() {
     setConfirmUpdateOpen(false);
-    try {
-      await runWithProgress("update", () => updateLocalRuntime());
-      await refreshStatus();
-      toast.success("Local runtime updated");
-    } catch (error) {
-      toast.error("Could not update local runtime", { description: errorMessage(error) });
-    }
+    await runWithProgress("update", async () => { await updateEngine(); });
+    await refreshStatus();
   }
 
   async function handleLeave() {

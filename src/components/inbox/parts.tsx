@@ -10,7 +10,7 @@ import { openExternal } from "@/lib/open-external";
 import { clockTime, fullDate } from "./format";
 import "./inbox.css";
 
-function openLink(event: MouseEvent<HTMLDivElement>) {
+export function openLink(event: MouseEvent<HTMLDivElement>) {
   const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
   if (!link) return;
   event.preventDefault();

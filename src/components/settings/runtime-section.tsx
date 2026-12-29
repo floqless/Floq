@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "cn";
 import { CONNECT_TO_SERVER_NOTE, describeLocalRuntimeState, isLocalMode } from "@/lib/local-mode";
-import { LOCAL_RUNTIME_URL, isLocalRuntimeUrl } from "@/lib/local-runtime";
+import { LOCAL_RUNTIME_URL, isLocalRuntimeUrl, opensLocalRuntime } from "@/lib/local-runtime";
 import { useRuntime } from "@/lib/runtime/store";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 import LocalRuntimeGroup from "./local-runtime-group";
@@ -58,7 +58,7 @@ export default function RuntimeSection() {
                         Change server
                     </Button>
                 </SettingRow>
-                <SettingRow label="Status" description={online ? "Reachable" : "Can't reach the runtime. Retrying..."}>
+                <SettingRow label="Status" description={online ? "Reachable" : opensLocalRuntime() ? "Not running yet. Floq starts it for you." : "Can't reach the runtime. Retrying..."}>
                     <span
                         aria-label={online ? "Online" : "Offline"}
                         className={cn("size-2.5 rounded-full", online ? "bg-emerald-500" : "bg-destructive")}

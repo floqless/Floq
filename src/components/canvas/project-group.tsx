@@ -1,23 +1,34 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IconArrowUp, IconPlayerStopFilled, IconUsersGroup } from "@/components/icons";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
+import { ModelPicker } from "@/components/agents/model-picker";
+import { PROVIDER_LABEL } from "@/components/agents/provider";
+import { SessionModelPicker } from "@/components/agents/session-model-picker";
 import { useChannelMessages } from "@/components/channels/use-channel-messages";
 import { dayLabel, useNow } from "@/components/inbox/format";
 import { LiveLine } from "@/components/inbox/live-line";
-import { COLUMN, DaySeparator, MessageText, Who } from "@/components/inbox/parts";
+import { ChangedFiles, Notice, PlanCard, Steps } from "@/components/inbox/transcript";
+import { turnsOf, turnThatSaid, type TurnWork } from "@/components/inbox/transcript-model";
+import { useTranscript } from "@/components/inbox/use-transcript";
+import { COLUMN, DaySeparator, Who } from "@/components/inbox/parts";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/sonner";
 import { useAsks } from "@/components/bots/use-asks";
 import { useBots } from "@/lib/bots-store";
-import { inboxMemory } from "@/lib/inbox-store";
-import { EVERYONE, groupBlocks, markMentions, mentionAt, mentionChoices } from "@/lib/project-group";
+import { inboxMemory, type AgentTranscript } from "@/lib/inbox-store";
+import { groupBlocks, mentionedMembers } from "@/lib/project-group";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
-import type { ChannelMessage, GroupMember, ProjectGroup } from "@/lib/runtime/types";
+import type { AgentProviderId, ChannelMessage, GroupMember, ProjectGroup } from "@/lib/runtime/types";
+import { GroupContext, GroupText } from "./mention-chip";
+import { MentionField, type MentionFieldHandle } from "./mention-field";
 
 const REFRESH_MS = 10_000;
+const WORKING_POLL_MS = 2_000;
+const MAX_MESSAGE = 20_000;
+const DOING: Record<string, string> = { running: "Ready", starting: "Starting", sleeping: "Asleep, wakes when named", failed: "Stopped" };
 
 /** The group of a project; undefined while it loads. It is read again when a bot or an agent comes or goes. */
 export function useProjectGroup(projectId: string | null): { group: ProjectGroup | undefined; error: string | null; reload: () => void } {
@@ -45,73 +56,83 @@ export function MemberFace({ member, size, badge = false, className }: { member:
   return <AgentAvatar session={member} size={size} badge={badge} className={className} />;
 }
 
+/** What a named member runs on, to change it before it answers. A bot that has no chat here yet starts with what is picked. */
+function MemberModel({ member }: { member: GroupMember }) {
+  const { client, sessions } = useRuntime();
+  const { bots } = useBots();
+  const [busy, setBusy] = useState(false);
+  const session = sessions.find((s) => s.id === member.sessionId);
+  const bot = bots.find((b) => b.id === member.botId);
+  if (session) return <SessionModelPicker session={session} name={member.name} />;
+  if (!client || !bot) return null;
+  const pick = async (provider: AgentProviderId, model: string | null, label: string) => {
+    setBusy(true);
+    try { await client.updateBot(bot.id, { provider, model }); toast.success(`${bot.name} now uses ${PROVIDER_LABEL[provider]}${model ? `, ${label}` : ""}`); }
+    catch (e) { toast.error(`Could not change what ${bot.name} runs on`, { description: errorMessage(e) }); }
+    finally { setBusy(false); }
+  };
+  return <ModelPicker provider={bot.provider} model={bot.model} busy={busy} onPick={(p, m, label) => void pick(p, m, label)} />;
+}
+
 function GroupComposer({ group, working, sending, onSend, onStop }: { group: ProjectGroup; working: boolean; sending: boolean; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
   const key = `group:${group.id}`;
   const [text, setText] = useState(() => inboxMemory.drafts.get(key) ?? "");
-  const [caret, setCaret] = useState(0);
-  const [picked, setPicked] = useState(0);
-  const [closed, setClosed] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const list = useId();
-  const mention = closed ? null : mentionAt(text, caret);
-  const names = mention ? mentionChoices(group.members, mention.query) : [];
-  const at = Math.min(picked, names.length - 1);
+  const field = useRef<MentionFieldHandle>(null);
   const change = (value: string) => {
     setText(value);
     if (value) inboxMemory.drafts.set(key, value); else inboxMemory.drafts.delete(key);
   };
-  useEffect(() => { if (!window.matchMedia("(pointer: coarse)").matches) field.current?.focus({ preventScroll: true }); }, []);
-  const insert = (name: string) => {
-    if (!mention) return;
-    const next = `${text.slice(0, mention.from)}@${name} `;
-    change(next + text.slice(caret).replace(/^\s/, ""));
-    setClosed(true);
-    requestAnimationFrame(() => { field.current?.focus(); field.current?.setSelectionRange(next.length, next.length); setCaret(next.length); });
-  };
+  const tooLong = text.length > MAX_MESSAGE;
   const send = async () => {
     const message = text.trim();
-    if (!message || sending) return;
-    change("");
-    if (!await onSend(message)) change(message);
+    if (!message || sending || tooLong) return;
+    field.current?.set("");
+    if (!await onSend(message)) field.current?.set(message);
     field.current?.focus();
   };
+  const named = group.members.length === 1 ? group.members : mentionedMembers(text, group.members);
   return (
     <form className={cn(COLUMN, "relative shrink-0 pt-2 pb-5")} onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      {names.length > 0 && (
-        <ul id={list} role="listbox" aria-label="People in this group" className="group-names">
-          {names.map((name, i) => {
-            const member = group.members.find((m) => m.name === name);
-            return (
-              <li key={name} id={`${list}-${i}`} role="option" aria-selected={i === at} onMouseEnter={() => setPicked(i)} onMouseDown={(e) => { e.preventDefault(); insert(name); }}>
-                {member ? <MemberFace member={member} size={24} /> : <IconUsersGroup className="size-6 p-0.5 text-muted-foreground" aria-hidden="true" />}
-                <span className="truncate">{name === EVERYONE && !member ? "everyone" : name}</span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
       <div className="composer">
         <div className="flex items-end gap-1.5 p-2">
-          <Textarea ref={field} rows={1} value={text} maxLength={20000} aria-label={`Message ${group.name}`} aria-autocomplete="list" aria-controls={names.length ? list : undefined} aria-activedescendant={names.length ? `${list}-${at}` : undefined}
-            placeholder="Message the group, or @ someone" className="max-h-48 min-h-8 flex-1 px-2 py-1.5 text-sm dark:bg-transparent"
-            onChange={(e) => { change(e.target.value); setCaret(e.target.selectionStart); setClosed(false); setPicked(0); }}
-            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (names.length) {
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setPicked((at + (e.key === "ArrowDown" ? 1 : names.length - 1)) % names.length); return; }
-                if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insert(names[at]!); return; }
-                if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setClosed(true); return; }
-              }
-              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
-            }} />
+          <MentionField ref={field} members={group.members} initial={text} label={`Message ${group.name}`} placeholder="Message the group, or @ someone" onChange={change} onSend={() => void send()} />
           {working && !text.trim()
             ? <Button type="button" variant="secondary" size="icon" aria-label="Stop everyone" title="Stop everyone" onClick={onStop}><IconPlayerStopFilled aria-hidden="true" /></Button>
-            : <Button type="submit" size="icon" aria-label="Send to the group" disabled={!text.trim() || sending}><IconArrowUp aria-hidden="true" /></Button>}
+            : <Button type="submit" size="icon" aria-label="Send to the group" disabled={!text.trim() || sending || tooLong}><IconArrowUp aria-hidden="true" /></Button>}
         </div>
+        {named.length > 0 && (
+          <ul aria-label="What they run on" className="group-models">
+            {named.map((m) => <li key={m.id}><MemberFace member={m} size={16} /><span className="sr-only">{m.name}</span><MemberModel member={m} /></li>)}
+          </ul>
+        )}
       </div>
+      {tooLong && <p role="alert" className="mt-1.5 text-xs text-destructive">Too long by {(text.length - MAX_MESSAGE).toLocaleString()} characters.</p>}
     </form>
   );
+}
+
+/** What a member said and did for one message, in the order it happened. Its questions are answered in its own chat. */
+function TurnBlocks({ blocks, onOpen }: { blocks: TurnWork["blocks"]; onOpen: (sessionId: string) => void }) {
+  return <>{blocks.map((b) => (
+    b.type === "steps" ? <Steps key={b.id} steps={b.steps} live={b.live} />
+      : b.type === "text" ? <GroupText key={b.id} text={b.text} onOpen={onOpen} />
+      : b.type === "plan" ? <PlanCard key={b.id} plan={b.plan} />
+      : b.type === "changes" ? <ChangedFiles key={b.id} files={b.files} />
+      : b.type === "notice" ? <Notice key={b.id} level={b.level} text={b.text} detail={b.detail} /> : null
+  ))}</>;
+}
+
+/** Reads what a member's own CLI recorded, for the steps behind its answers. Shows nothing itself. */
+function SeatRecord({ sessionId, working, answers, onRecord }: { sessionId: string; working: boolean; answers: number; onRecord: (sessionId: string, record: AgentTranscript) => void }) {
+  const { transcript, load } = useTranscript(sessionId);
+  useEffect(() => { onRecord(sessionId, transcript); }, [sessionId, transcript, onRecord]);
+  useEffect(() => { void load(); }, [load, answers, working]);
+  useEffect(() => {
+    if (!working) return;
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, WORKING_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load, working]);
+  return null;
 }
 
 /** Everyone of a project in one conversation. Who is named answers; without a name, whoever spoke last does. */
@@ -125,7 +146,8 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
   const log = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const blocks = useMemo(() => groupBlocks(chat.messages), [chat.messages]);
-  useLayoutEffect(() => { const el = log.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks, chat.workingIds]);
+  const [records, setRecords] = useState<ReadonlyMap<string, AgentTranscript>>(new Map());
+  useLayoutEffect(() => { const el = log.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks, chat.workingIds, records]);
 
   /** The speaker, also one whose chat here was replaced or removed since. */
   const speaker = (id: string | null, said?: ChannelMessage): GroupMember => {
@@ -140,9 +162,28 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
   const busy = sessions.filter((s) => s.activity === "working" && !s.archived && (seats.has(s.id) || (s.parentSessionId && seats.has(s.parentSessionId)))).map((s) => s.id);
   const working = [...new Map([...chat.workingIds, ...busy].map((id) => [speaker(id).id, speaker(id)])).values()];
   const asks = group.members.filter((m) => m.sessionId && (waiting.requests.has(m.sessionId) || waiting.questions.has(m.sessionId) || sessions.some((s) => s.id === m.sessionId && s.activity === "waiting-for-input")));
+  const onRecord = useCallback((id: string, record: AgentTranscript) => setRecords((all) => (all.get(id) === record ? all : new Map(all).set(id, record))), []);
+  const turns = useMemo(() => new Map([...records].map(([id, r]) => [id, turnsOf(r.entries, r.status === "working" ? "working" : "over")])), [records]);
+  // Everyone who spoke or speaks here, as long as the chat it spoke from is still there.
+  const spoke = new Map<string, number>();
+  for (const m of chat.messages) if (m.authorKind === "agent" && m.authorId && !m.threadId) spoke.set(m.authorId, (spoke.get(m.authorId) ?? 0) + 1);
+  for (const id of [...seats, ...working.flatMap((m) => m.sessionId ?? [])]) if (!spoke.has(id)) spoke.set(id, 0);
+  /** What a member does right now: the turn after the last word from it, or about it, in the group. */
+  const current = (m: GroupMember) => {
+    const all = turns.get(m.sessionId ?? "") ?? [];
+    const last = all[all.length - 1];
+    const before = [...chat.messages].reverse().find((x) => !x.threadId && (x.authorKind === "system" || x.authorId === m.sessionId));
+    return last && (!before || Date.parse(last.at) > Date.parse(before.createdAt)) ? last : undefined;
+  };
+  const doing = (m: GroupMember) => {
+    const s = sessions.find((x) => x.id === m.sessionId);
+    return !s ? "Joins when named" : s.activity === "waiting-for-input" ? "Waiting for you" : s.activity === "working" ? "Working" : DOING[s.state] ?? "Stopped";
+  };
   const stop = () => { if (client) void client.stopChannel(group.id).then(chat.poll, () => undefined); };
 
   return (
+    <GroupContext value={{ members: group.members, doing }}>
+    {[...spoke].filter(([id]) => sessions.some((s) => s.id === id)).map(([id, answers]) => <SeatRecord key={id} sessionId={id} answers={answers} working={working.some((m) => m.sessionId === id)} onRecord={onRecord} />)}
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={`Group chat of ${group.name}`}>
       <div ref={log} role="log" aria-label={`Messages in ${group.name}`} aria-busy={chat.loading} tabIndex={0} className="chat-log min-h-0 flex-1 overflow-y-auto py-6 outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
         onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
@@ -169,17 +210,29 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
                   <article aria-label={`${who.name}`} className={newDay ? "" : "mt-6"}>
                     <Who at={block.at} avatar={<MemberFace member={who} size={28} />}
                       name={who.sessionId ? <button type="button" className="group-name" title={`Open the chat with ${who.name}`} onClick={() => onOpen(who.sessionId!)}>{who.name}</button> : who.name} />
-                    <div className="chat-said space-y-3">{block.messages.map((m) => <MessageText key={m.id} text={markMentions(m.body, group.members)} />)}</div>
+                    <div className="chat-said space-y-3">{block.messages.map((m) => {
+                      const did = turnThatSaid(turns.get(m.authorId ?? "") ?? [], m.body);
+                      return did ? <TurnBlocks key={m.id} blocks={did.blocks} onOpen={onOpen} /> : <GroupText key={m.id} text={m.body} onOpen={onOpen} />;
+                    })}</div>
                   </article>
                 ) : block.kind === "user" ? (
-                  <article className={cn("space-y-1.5", !newDay && "mt-6")}><p className="sr-only">You</p>{block.messages.map((m) => <div key={m.id} className="chat-bubble"><MessageText text={markMentions(m.body, group.members)} /></div>)}</article>
+                  <article className={cn("space-y-1.5", !newDay && "mt-6")}><p className="sr-only">You</p>{block.messages.map((m) => <div key={m.id} className="chat-bubble"><GroupText text={m.body} onOpen={onOpen} /></div>)}</article>
                 ) : <div className="mt-5 space-y-1 text-center text-xs text-muted-foreground wrap-anywhere">{block.messages.map((m) => <p key={m.id}>{m.body}</p>)}</div>}
               </div>
             );
           })}
-          {working.map((m) => (
-            <div key={m.id} className="mt-6"><Who avatar={<MemberFace member={m} size={28} />} name={m.name} /><LiveLine className="chat-said">{m.sessionId ? "Working" : "Joining the group"}</LiveLine></div>
-          ))}
+          {working.map((m) => {
+            const now = current(m);
+            return (
+              <div key={m.id} className="mt-6">
+                <Who avatar={<MemberFace member={m} size={28} />} name={m.name} />
+                <div className="chat-said space-y-3">
+                  {now && <TurnBlocks blocks={now.blocks} onOpen={onOpen} />}
+                  <LiveLine since={now?.at}>{m.sessionId ? "Working" : "Joining the group"}</LiveLine>
+                </div>
+              </div>
+            );
+          })}
           {asks.map((m) => (
             <div key={`ask-${m.id}`} role="status" className="group-ask"><MemberFace member={m} size={24} /><span className="min-w-0 flex-1">{m.name} is waiting for your answer.</span><Button type="button" size="sm" onClick={() => onOpen(m.sessionId!)}>Answer</Button></div>
           ))}
@@ -187,5 +240,6 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
       </div>
       <GroupComposer key={group.id} group={group} working={working.length > 0} sending={chat.sending} onStop={stop} onSend={(text) => { atEnd.current = true; return chat.send(text); }} />
     </section>
+    </GroupContext>
   );
 }

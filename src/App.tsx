@@ -20,6 +20,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { SubagentToaster } from "./components/canvas/subagent-toaster";
 import { NotificationToaster } from "./components/notifications/notification-toaster";
+import { EngineUpdateHost } from "./components/notifications/engine-update-host";
 import { UpdateHost } from "./components/notifications/update-host";
 import { FallbackToaster } from "./components/canvas/fallback-toaster";
 import { BrowserEgressRelay } from "./components/canvas/browser-egress-relay";
@@ -34,6 +35,7 @@ import HomeView from "./components/home/home-view";
 import SettingsDialog from "./components/settings/settings-dialog";
 import { useRuntime } from "./lib/runtime/store";
 import SkillsPage from "./components/skills/skills-page";
+import MemoriesPage from "./components/memories/memories-page";
 import SecretsPage from "./components/secrets/secrets-page";
 import PermissionsPage from "./components/permissions/permissions-page";
 import AgentCanvasPage from "./components/canvas/agent-canvas-page";
@@ -68,7 +70,7 @@ function App() {
   const waitingForUser = usePendingApprovals() + useAttentionState().decisions.length;
   useInboxSync(user ? client : null);
   useEffect(() => {
-    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "bot" ? `${botName ?? "Bots"} — Floq` : view === "inbox" ? "Inbox — Floq" : view === "channels" ? "Channels — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "permissions" ? "Permissions — Floq" : view === "canvas" ? "Canvas — Floq" : view === "chat" ? "Chat — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", waitingForUser);
+    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "bot" ? `${botName ?? "Bots"} — Floq` : view === "inbox" ? "Inbox — Floq" : view === "channels" ? "Channels — Floq" : view === "memories" ? "Memories — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "permissions" ? "Permissions — Floq" : view === "canvas" ? "Canvas — Floq" : view === "chat" ? "Chat — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", waitingForUser);
     document.title = title;
     // Native window title too, so the taskbar shows "(1) Floq" while the window is minimized or unfocused.
     if (isTauri()) void getCurrentWindow().setTitle(title).catch(() => undefined);
@@ -102,6 +104,7 @@ function App() {
             {view === "channels" && <div className="absolute inset-0 overflow-hidden"><ChannelsPage /></div>}
             {view === "chat" && <ProjectChatPage />}
             {view === "canvas" && <div className="absolute inset-0 overflow-hidden"><AgentCanvasPage /></div>}
+            {view === "memories" && <div className="absolute inset-0 overflow-hidden"><MemoriesPage /></div>}
             {view === "skills" && <div className="absolute inset-0 overflow-y-auto"><SkillsPage /></div>}
             {view === "secrets" && <div className="absolute inset-0 overflow-y-auto"><SecretsPage /></div>}
             {view === "permissions" && <div className="absolute inset-0 overflow-y-auto"><PermissionsPage /></div>}
@@ -128,6 +131,7 @@ function App() {
       {user && ready && <BrowserEgressRelay />}
       {user && ready && <CrossProjectToaster />}
       {user && <ConnectionToast />}
+      {user && ready && <EngineUpdateHost />}
       {user && ready && <AskDialogHost />}
       {user && ready && <AutoApproveConfirmHost />}
       {user && ready && <LocalFirstStartHost onSettled={setFirstStartSettled} />}

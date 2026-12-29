@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { resolveChannelMentions, routeGroupMessage, routeUserMessage } from "../src/channels.ts";
 import { PGlite } from "@electric-sql/pglite";
 import { migrateApp } from "../src/db.ts";
+import { Bots } from "../dist/bots.js";
 import { Channels } from "../src/channels.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -226,4 +227,22 @@ test("a project group: every bot is in it, one starts when named, and a reply ha
   await waitUntil(() => f.delivered.length === 3);
   assert.equal(f.delivered[2]!.target, ids[1]);
   assert.equal(started.length, 2);
+
+  // Nova's own chat moves to another provider: Nova moves, and its chat in the group follows. Rex and other chats stay.
+  const own = "aaaaaaaa-0000-4000-8000-000000000009";
+  await f.pool.query("INSERT INTO agent_sessions(id,user_id,provider,title,cwd,state,cols,rows,bot_id) VALUES($1,'u1','codex','Own','/tmp','sleeping',80,24,$2)", [own, nova]);
+  const bots = new Bots(f.pool as never);
+  await bots.chatSwitched("u1", own);
+  const next = async () => (await f.pool.query("SELECT id, next_provider FROM agent_sessions WHERE next_provider IS NOT NULL")).rows;
+  assert.deepEqual(await next(), [{ id: ids[0], next_provider: { provider: "codex", model: null } }]);
+  assert.equal((await f.pool.query("SELECT provider FROM floq_bots WHERE id=$1", [nova])).rows[0].provider, "codex");
+  // Back again before it was used: nothing is left to do.
+  await f.pool.query("UPDATE agent_sessions SET provider='claude' WHERE id=$1", [ids[0]]);
+  await f.pool.query("UPDATE agent_sessions SET provider='claude' WHERE id=$1", [own]);
+  await bots.chatSwitched("u1", own);
+  assert.deepEqual(await next(), []);
+
+  await f.service.stop("u1", group.id);
+  await f.service.stop("u1", group.id);
+  assert.equal((await f.service.messages("u1", group.id)).messages.filter((m) => m.body === "Stopped").length, 1);
 });
