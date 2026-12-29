@@ -31,8 +31,10 @@ export function useChannelMessages({ client, channelId, threadId, onUnavailable,
   const key = channelId ? `${channelId}:${threadId ?? ""}` : null;
   const keyRef = useRef(key);
   keyRef.current = key;
+  // The last message the runtime listed. One that was just sent does not count: an answer posted right before it is still to come.
   const lastSeqRef = useRef(0);
-  lastSeqRef.current = lastChannelSeq(messages);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const busyRef = useRef(false);
   const unavailableRef = useRef(onUnavailable);
   unavailableRef.current = onUnavailable;
@@ -51,6 +53,7 @@ export function useChannelMessages({ client, channelId, threadId, onUnavailable,
           limit: 100,
         });
         if (keyRef.current !== requestKey) return;
+        lastSeqRef.current = Math.max(lastSeqRef.current, lastChannelSeq(result.messages));
         setMessages((prev) => mergeChannelMessages(mode === "initial" ? [] : prev, result.messages));
         setWorkingIds(result.working ?? []);
         setError(null);
@@ -67,6 +70,7 @@ export function useChannelMessages({ client, channelId, threadId, onUnavailable,
   );
 
   useEffect(() => {
+    lastSeqRef.current = 0;
     setMessages([]);
     setWorkingIds([]);
     setError(null);
@@ -88,7 +92,7 @@ export function useChannelMessages({ client, channelId, threadId, onUnavailable,
     async (body: string): Promise<boolean> => {
       if (!client || !channelId || sending) return false;
       setSending(true);
-      setPending({ key: keyRef.current ?? "", id: "pending", seq: lastSeqRef.current, authorKind: "user", authorId: null, body, mentions: [], createdAt: new Date().toISOString(), threadId });
+      setPending({ key: keyRef.current ?? "", id: "pending", seq: lastChannelSeq(messagesRef.current), authorKind: "user", authorId: null, body, mentions: [], createdAt: new Date().toISOString(), threadId });
       try {
         const message = await client.sendChannelMessage(channelId, body, threadId);
         setMessages((prev) => mergeChannelMessages(prev, [message]));

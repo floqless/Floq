@@ -10,6 +10,11 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useVoice } from "@/lib/voice/use-voice";
 import { wakePhrases, type SttModelId, type TtsEngineId, type VoiceLang, type VoiceModelStatus, type VoiceSettings } from "@/lib/voice/contract";
+import { AgentAvatar } from "@/components/agents/agent-avatar";
+import { ModelPicker } from "@/components/agents/model-picker";
+import { useUsableProviders } from "@/components/agents/use-usable-providers";
+import { useBots } from "@/lib/bots-store";
+import type { AgentProviderId } from "@/lib/runtime/types";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 
 /** Words so common that a wake phrase made of them alone fires on ordinary speech. */
@@ -121,7 +126,15 @@ export default function VoiceSection() {
     const allReady = voice.models.length > 0 && voice.models.every((m) => m.state === "ready");
     const [testing, setTesting] = useState(false);
     useEffect(() => { if (!testing) return; const t = setTimeout(() => setTesting(false), 2500); return () => clearTimeout(t); }, [testing]);
-    const target = settings.target.kind;
+    const { bots } = useBots();
+    const { usable } = useUsableProviders();
+    const own = bots.filter((b) => !b.recruitedBy);
+    const assistant = name || "Floq";
+    const runsOn: AgentProviderId = settings.assistant?.provider ?? usable[0] ?? "claude";
+    // A bot that was deleted since cannot get a request: the choice then shows empty instead of someone else.
+    const target = settings.target.kind === "bot" ? `bot:${settings.target.id}` : settings.target.kind;
+    const chosenBot = settings.target.kind === "bot" ? own.find((b) => target === `bot:${b.id}`) : undefined;
+    const chooseTarget = (value: string) => patch({ target: value.startsWith("bot:") ? { kind: "bot", id: value.slice(4) } : { kind: value === "last" ? "last" : "general" } });
     return (
         <SettingsPage title="Voice" description="Talk to your agents.">
             <SettingsGroup>
@@ -224,16 +237,21 @@ export default function VoiceSection() {
                         <SettingRow settingId="voice-push-to-talk" label="Push-to-talk shortcut" htmlFor="voice-ptt" description="Works anywhere, even when Floq is in the background. Needs at least one modifier key.">
                             <ShortcutRecorder value={settings.pushToTalk} onChange={(pushToTalk) => patch({ pushToTalk })} />
                         </SettingRow>
-                        <SettingRow settingId="voice-target" label="Send requests to" htmlFor="voice-target" description={target === "general" ? `Your General agent "${settings.name.trim() || "Floq"}" knows every project and hands work to the right one. It starts the first time you call it.` : undefined}>
-                            <Select value={target === "session" ? "orchestrator" : target} onValueChange={(kind) => patch({ target: { kind: kind as "general" | "orchestrator" | "last" } })}>
-                                <SelectTrigger id="voice-target" className="w-60"><SelectValue /></SelectTrigger>
+                        <SettingRow settingId="voice-target" label="Send requests to" htmlFor="voice-target" description={target === "general" ? `${assistant} is there for voice only and stays out of your bots. It knows every project and hands work to the right agent.` : target === "last" ? "The agent whose chat you opened last." : chosenBot ? `Goes on in the latest chat with ${chosenBot.name}.` : "This bot was deleted. Choose who gets your requests."}>
+                            <Select value={target.startsWith("bot:") && !chosenBot ? "" : target} onValueChange={chooseTarget}>
+                                <SelectTrigger id="voice-target" className="w-60"><SelectValue placeholder="Choose a bot" /></SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="general">General agent (all projects)</SelectItem>
-                                    <SelectItem value="orchestrator">Orchestrator of the project</SelectItem>
-                                    <SelectItem value="last">Last used agent</SelectItem>
+                                    <SelectItem value="general">{assistant}, voice assistant</SelectItem>
+                                    {own.map((b) => <SelectItem key={b.id} value={`bot:${b.id}`}><span className="flex items-center gap-2"><AgentAvatar session={{ id: b.id, botId: b.id, provider: b.provider }} size={18} badge={false} />{b.name}</span></SelectItem>)}
+                                    <SelectItem value="last">Last opened agent</SelectItem>
                                 </SelectContent>
                             </Select>
                         </SettingRow>
+                        {target === "general" && (
+                            <SettingRow settingId="voice-assistant-model" label={`${assistant} runs on`} description="A small, fast model answers sooner.">
+                                <ModelPicker provider={runsOn} model={settings.assistant?.model ?? null} onPick={(provider, model) => patch({ assistant: { provider, model } })} />
+                            </SettingRow>
+                        )}
                         <SettingRow settingId="voice-confirm-delay" label="Confirm delay" htmlFor="voice-confirm" description="Seconds the text waits on the island, editable, before it is sent. 0 sends at once.">
                             <Input id="voice-confirm" type="number" min={0} max={10} step={1} value={settings.confirmSeconds} className="w-20" onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) patch({ confirmSeconds: Math.min(10, Math.max(0, Math.round(n))) }); }} />
                             <span className="text-xs text-muted-foreground">s</span>

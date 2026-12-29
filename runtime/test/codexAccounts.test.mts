@@ -77,6 +77,16 @@ test("legacy primary is retained and linking/reauthentication persist distinct e
   assert.equal((await restarted.listCodexAccounts(user)).find((account) => account.id === "different-slot")?.state, "disconnected");
 });
 
+test("another account never replaces a working primary, only one that must sign in again", async () => {
+  const broker = new CredentialBroker(pool, config);
+  await broker.importCodexLogin(user, auth("primary-user", "one"), false);
+  const other = await broker.importCodexLogin(user, auth("secondary-user", "two"), false);
+  assert.notEqual(other, "primary");
+  assert.equal(refreshTokenOf("codex", (await broker.get(user, "codex"))!), "one");
+  await database.query("UPDATE provider_credentials SET status = 'disconnected' WHERE user_id = $1", [user]);
+  assert.equal(await broker.importCodexLogin(user, auth("third-user", "three"), false), "primary");
+});
+
 test("refresh and file adoption target the selected slot and reject stale or mismatched auth files", async (t) => {
   const broker = new CredentialBroker(pool, config);
   const primary = auth("primary-user", "primary-grant");
@@ -150,7 +160,7 @@ test("manager distributes and adopts Codex credentials only for the session's la
 
 test("added login uses its temporary Codex home and reports completion for each attempt", async (t) => {
   const mount = mkdtempSync(join(tmpdir(), "floq-codex-login-"));
-  const handle = { mountPath: mount, uid: process.getuid!(), userId: user };
+  const handle = { mountPath: mount, uid: process.getuid?.() ?? 0, userId: user };
   let finishPty: (data: ReturnType<typeof auth>) => void;
   const driver = {
     hostPath: (_handle: unknown, rel: string) => join(mount, rel),
@@ -183,23 +193,25 @@ test("added login uses its temporary Codex home and reports completion for each 
   const complete = async (data: ReturnType<typeof auth>) => {
     const session = await manager.startLogin(user, "codex", {} as never, true);
     writeFileSync(join(mount, ".codex/auth.json"), JSON.stringify(primary));
-    assert.deepEqual(manager.codexLoginStatus(user, session.id), { state: "pending" });
-    assert.throws(() => manager.codexLoginStatus(otherUser, session.id), { status: 404 });
+    assert.deepEqual(manager.loginStatus(user, session.id), { state: "pending" });
+    assert.throws(() => manager.loginStatus(otherUser, session.id), { status: 404 });
     finishPty(data);
     for (let i = 0; internal.logins.has(session.id) && i < 100; i++) await delay(20);
     assert.equal(existsSync(join(mount, ".floq/login-codex-" + session.id)), false);
-    const result = manager.codexLoginStatus(user, session.id);
+    const result = manager.loginStatus(user, session.id);
     assert.equal(result.state, "connected");
-    return { id: session.id, accountId: result.accountId };
+    return { id: session.id, accountId: result.accountId, renewed: result.renewed, label: result.label };
   };
   const first = await complete(auth("secondary-user", "new-grant"));
   const second = await complete(auth("secondary-user", "reauth-grant"));
   assert.notEqual(first.id, second.id);
   assert.notEqual(first.accountId, "primary");
   assert.equal(first.accountId, second.accountId);
+  // The browser was still signed in to the same account: nothing new was added, and the app can say so.
+  assert.deepEqual([first.renewed, second.renewed, second.label], [false, true, "secondary-user@example.test"]);
   assert.deepEqual(await broker.get(user, "codex"), primary);
   assert.equal(refreshTokenOf("codex", (await broker.get(user, "codex", undefined, second.accountId))!), "reauth-grant");
   const canceled = await manager.startLogin(user, "codex", {} as never, true);
   internal.endLogin(canceled.id);
-  assert.deepEqual(manager.codexLoginStatus(user, canceled.id), { state: "failed" });
+  assert.deepEqual(manager.loginStatus(user, canceled.id), { state: "failed" });
 });

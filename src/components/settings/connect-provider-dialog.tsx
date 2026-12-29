@@ -4,6 +4,8 @@ import { IconCheck, IconClipboard, IconCopy, IconExternalLink } from "@/componen
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import ClaudeOAuthDialog from "./claude-oauth-dialog";
+import { OtherAccountHint, SameAccount } from "./other-account";
+import { askWhichAccount, readLoginOutput } from "@/lib/login-output";
 import { AppDialog, CodeBox, ErrorBanner, FlowStep } from "@/components/ui/app-dialog";
 import IconBrandClaude from "@/components/ui/brand/IconBrandClaude";
 import IconBrandCodex from "@/components/ui/brand/IconBrandCodex";
@@ -22,9 +24,10 @@ import type { LoginProviderId, SessionSummary } from "@/lib/runtime/types";
 
 const NAME: Record<LoginProviderId, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 
-// eslint-disable-next-line no-control-regex
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
-const URL_PATTERN = /https?:\/\/[^\s"'<>\x1b\x07]+/g;
+/** The account the user signs in with, as its maker calls it. */
+export const LOGIN_ACCOUNT: Record<LoginProviderId, string> = { claude: "Claude account", codex: "ChatGPT account", antigravity: "Google account" };
+/** Terminal output kept for reading: a whole sign-in screen, drawn more than once. */
+const TAIL = 24_000;
 
 interface Props {
     provider: LoginProviderId;
@@ -32,15 +35,18 @@ interface Props {
     onOpenChange: (open: boolean) => void;
     onConnected?: () => void;
     addAccount?: boolean;
+    /** Signing in again to this linked account. */
+    relogin?: string;
 }
 
-function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnected, addAccount = false }: Props) {
+function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnected, addAccount = false, relogin }: Props) {
     const { client } = useRuntime();
     const [session, setSession] = useState<SessionSummary | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [connected, setConnected] = useState(false);
     const [url, setUrl] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
+    const [linkCopied, setLinkCopied] = useState(false);
     const tail = useRef("");
     const sessionRef = useRef<SessionSummary | null>(null);
     sessionRef.current = session;
@@ -60,7 +66,8 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
     const [showDetails, setShowDetails] = useState(false);
     const isCodex = provider === "codex";
     const [finishFailed, setFinishFailed] = useState(false);
-    const [promptSeen, setPromptSeen] = useState(false);
+    /** Linked already: the account the user signed in with instead of another one. */
+    const [same, setSame] = useState<string | null>(null);
     const [loginFailed, setLoginFailed] = useState<string | null>(null);
     const [code, setCode] = useState("");
     const [sending, setSending] = useState(false);
@@ -84,7 +91,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
         setExpiresMin(null);
         setOpened(false);
         setFinishFailed(false);
-        setPromptSeen(false);
+        setSame(null);
         setLoginFailed(null);
         setCode("");
         setCodeError(null);
@@ -139,17 +146,21 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
 
     const sessionId = session?.id;
     useEffect(() => {
-        if (!isOpen || !client || !sessionId || finishFailed || connected || (stopped && !isCodex)) return;
+        if (!isOpen || !client || !sessionId || finishFailed || connected || same !== null || (stopped && provider === "claude")) return;
         const started = startRef.current;
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout>;
-        let checkAttempt = isCodex;
+        let checkAttempt = provider !== "claude";
         const current = () => !cancelled && startRef.current === started;
 
-        function complete() {
+        function complete(result?: { renewed?: boolean; label?: string }) {
             doneRef.current = true;
-            setConnected(true);
-            toast.success(addAccount ? "Codex account linked" : NAME[provider] + " connected");
+            if (addAccount && relogin === undefined && result?.renewed) setSame(result.label ?? "an account that is already here");
+            else {
+                setConnected(true);
+                if (relogin !== undefined && addAccount && result?.renewed === false) toast.info("That was another account", { description: `${result.label ?? "It"} was added. ${relogin} still needs its sign-in.` });
+                else toast.success(relogin !== undefined ? `${relogin} is signed in again` : addAccount ? `${NAME[provider]} account added` : NAME[provider] + " connected", { description: result?.label && relogin === undefined ? result.label : undefined });
+            }
             window.dispatchEvent(new Event("floq:vault-changed"));
             callbacks.current.onConnected?.();
         }
@@ -157,18 +168,18 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
         async function poll(runtime: NonNullable<typeof client>, id: string) {
             try {
                 if (checkAttempt) {
-                    const result = await runtime.codexLoginStatus(id).catch((error: unknown) => {
+                    const result = await runtime.providerLoginStatus(provider as "codex" | "antigravity", id).catch((error: unknown) => {
                         if (error instanceof RuntimeError && (error.status === 404 || error.status === 405)) return null;
                         throw error;
                     });
                     if (!current()) return;
                     if (result?.state === "connected") {
-                        if (result.accountId === "primary") confirmProviderStatus(runtime, "codex", { connected: true });
-                        complete();
+                        if (provider === "antigravity" || result.accountId === "primary") confirmProviderStatus(runtime, provider, { connected: true });
+                        complete(result);
                         return;
                     }
                     if (result?.state === "failed" || (result === null && addAccount)) {
-                        setLoginFailed(result === null ? "This runtime doesn't support linking another Codex account." : "Codex sign-in did not complete. Try again.");
+                        setLoginFailed(result === null ? `Update the Floq engine to link another ${LOGIN_ACCOUNT[provider]}.` : result.reason ?? `${NAME[provider]} sign-in did not complete. Try again.`);
                         return;
                     }
                     checkAttempt = result !== null;
@@ -193,7 +204,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [isOpen, client, sessionId, stopped, finishFailed, connected, provider, isCodex, addAccount]);
+    }, [isOpen, client, sessionId, stopped, finishFailed, connected, same, provider, addAccount, relogin]);
 
     useEffect(() => {
         if (!connected || !isOpen) return;
@@ -203,27 +214,18 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
 
     const onOutput = useCallback((data: string) => {
         setGotOutput(true);
-        tail.current = (tail.current + data.replace(ANSI, "")).slice(-4000);
-        if (/paste code|paste the authorization code/i.test(tail.current)) setPromptSeen(true);
-        if (/invalid code/i.test(tail.current)) {
+        tail.current = (tail.current + data).slice(-TAIL);
+        const out = readLoginOutput(provider, tail.current);
+        if (out.invalidCode) {
             setCodeError("That code wasn't accepted. Copy the whole code from the sign-in page and try again.");
             setSending(false);
         }
-        if (/login successful|successfully logged in|logged in as/i.test(tail.current)) setFinishing(true);
-        const failedLine = /login failed:?.*|couldn.t log in:.*/i.exec(tail.current);
-        if (failedLine) setLoginFailed(failedLine[0].trim());
-        if (provider === "codex") {
-            // Device flow: the one-time code appears after "Enter this one-time code".
-            const at = tail.current.search(/one-time code/i);
-            const scope = at >= 0 ? tail.current.slice(at) : tail.current;
-            const codeMatch = /\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/.exec(scope);
-            if (codeMatch) setDeviceCode(codeMatch[0]);
-            const expiry = /expires in (\d+) minutes?/i.exec(tail.current);
-            if (expiry) setExpiresMin(Number(expiry[1]));
-        }
-        const matches = tail.current.match(URL_PATTERN);
-        if (matches) setUrl(provider === "antigravity" ? matches.find((m) => m.includes("accounts.google.com")) ?? matches[matches.length - 1] : matches[matches.length - 1]);
-    }, [provider]);
+        if (out.loggedIn) setFinishing(true);
+        if (out.failed) setLoginFailed(out.failed);
+        if (out.deviceCode) setDeviceCode(out.deviceCode);
+        if (out.expiresMin !== null) setExpiresMin(out.expiresMin);
+        if (out.url) setUrl(addAccount ? askWhichAccount(out.url) : out.url);
+    }, [provider, addAccount]);
 
     /** Deletes the login session this instance started (even if the request is still in flight). */
     function discardLogin() {
@@ -256,8 +258,8 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
         if (!url) return;
         try {
             await copyText(url);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
+            setLinkCopied(true);
+            setTimeout(() => setLinkCopied(false), 1500);
         } catch {
             toast.error("Could not copy the link", { description: "Use the button to open it in your browser instead." });
         }
@@ -265,12 +267,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
 
     const BrandIcon = provider === "claude" ? IconBrandClaude : provider === "antigravity" ? IconBrandAntigravity : IconBrandCodex;
     const failed = !connected && (error !== null || stopped || loginFailed !== null || finishFailed);
-    const lastLines = tail.current
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .slice(-5)
-        .join("\n");
+    const lastLines = readLoginOutput(provider, tail.current).lastLines;
 
     const cleanCode = (raw: string) =>
         [...raw]
@@ -333,15 +330,15 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
             onOpenChange={close}
             size="lg"
             icon={<BrandIcon />}
-            title={addAccount ? "Add Codex account" : "Connect " + NAME[provider]}
-            description={addAccount ? "Sign in with the ChatGPT account you want to link." : "Sign in with your subscription."}
+            title={relogin !== undefined ? "Sign in again" : addAccount ? `Add ${NAME[provider]} account` : "Connect " + NAME[provider]}
+            description={relogin !== undefined ? `Use ${relogin}.` : addAccount ? `Sign in with the other ${LOGIN_ACCOUNT[provider]}.` : `Sign in with your ${LOGIN_ACCOUNT[provider]}.`}
             footer={
                 <Button variant="secondary" onClick={() => close(false)}>
-                    {connected ? "Close" : "Cancel"}
+                    {connected || same !== null ? "Close" : "Cancel"}
                 </Button>
             }
             footerStart={
-                connected || failed ? null : (
+                connected || failed || same !== null ? null : (
                     <span className="flex items-center gap-1.5">
                         <Spinner className="size-3" /> {finishing ? "Finishing sign-in..." : slow && !gotOutput ? "Still starting... this can take a moment on first use" : "Waiting for sign-in..."}
                     </span>
@@ -358,13 +355,16 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
                         <Button onClick={retry}>Try again</Button>
                     </div>
                 </div>
+            ) : same !== null ? (
+                <SameAccount label={same} account={LOGIN_ACCOUNT[provider]} onRetry={retry} />
             ) : connected ? (
                 <p className="flex items-center gap-2 text-sm">
                     <IconCheck className="size-4 text-emerald-500" />
-                    {addAccount ? "Codex account linked." : NAME[provider] + " is connected."}
+                    {relogin !== undefined ? "Signed in." : addAccount ? `${NAME[provider]} account added.` : NAME[provider] + " is connected."}
                 </p>
             ) : (
                 <div className="flex flex-col gap-3">
+                    {addAccount && <OtherAccountHint account={LOGIN_ACCOUNT[provider]} />}
                     {isCodex ? (
                         <>
                             <FlowStep index={1} state={opened || finishing ? "done" : "active"} title="Your one-time code" hint="Enter this code on the sign-in page.">
@@ -388,6 +388,9 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
                                         <IconExternalLink />
                                         Open sign-in page
                                     </Button>
+                                    <Button variant="secondary" size="icon" aria-label="Copy link" title="Copy link" disabled={!url} onClick={() => void copy()}>
+                                        {linkCopied ? <IconCheck /> : <IconCopy />}
+                                    </Button>
                                     <p className="flex items-center gap-2 text-xs text-muted-foreground">
                                         <Spinner className="size-3" /> Waiting for you to approve...
                                     </p>
@@ -396,7 +399,7 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
                         </>
                     ) : (
                         <>
-                            <FlowStep index={1} state={url ? "done" : "active"} title="Open the sign-in link" hint="Sign in with your Claude account and approve access.">
+                            <FlowStep index={1} state={url ? "done" : "active"} title="Open the sign-in link" hint={`Sign in with your ${LOGIN_ACCOUNT[provider]} and approve access.`}>
                                 {url ? (
                                     <div className="flex flex-wrap items-center gap-2">
                                         <Button onClick={() => void openExternal(url).catch((e) => toast.error("Could not open the browser", { description: errorMessage(e) }))}>
@@ -404,14 +407,14 @@ function TerminalConnectDialog({ provider, open: isOpen, onOpenChange, onConnect
                                             Open sign-in page
                                         </Button>
                                         <Button variant="secondary" size="icon" aria-label="Copy link" onClick={() => void copy()}>
-                                            {copied ? <IconCheck /> : <IconCopy />}
+                                            {linkCopied ? <IconCheck /> : <IconCopy />}
                                         </Button>
                                     </div>
                                 ) : (
                                     <Skeleton className="h-8 w-44" />
                                 )}
                             </FlowStep>
-                            <FlowStep index={2} state={promptSeen || url ? "active" : "idle"} title="Paste the code if asked" hint={provider === "antigravity" ? "Sign in with your Google account. After approving, copy the code shown on antigravity.google and paste it here." : "Copy the authorization code shown after you approve, then paste it here."}>
+                            <FlowStep index={2} state={url ? "active" : "idle"} title={provider === "antigravity" ? "Paste the code" : "Paste the code if asked"} hint={provider === "antigravity" ? "After you approve, copy the code shown on antigravity.google and paste it here." : "Copy the authorization code shown after you approve, then paste it here."}>
                                 <Label htmlFor="auth-code" className="sr-only">Authorization code</Label>
                                 <Input
                                     id="auth-code"

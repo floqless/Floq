@@ -3,12 +3,13 @@ import { toast } from "@/components/ui/sonner";
 import { sendToTargets, type Attachment } from "@/components/canvas/canvas-send";
 import { useOptionalNotifications } from "@/components/notifications/notifications-provider";
 import { useNotificationAction } from "@/components/notifications/use-notification-action";
-import { markApprovalOutcome, useApprovalState, type ApprovalItem } from "@/lib/approvals";
+import { markApprovalOutcome, removeApproval, useApprovalState, type ApprovalItem } from "@/lib/approvals";
 import { applyDecisionFrame, useAttentionState } from "@/lib/attention";
 import { markAllInboxItemsRead, markInboxItemsRead, patchInboxItemState, refreshInbox, removeInboxItems, useInboxStore } from "@/lib/inbox-store";
 import type { AppNotification } from "@/lib/notifications";
 import { errorMessage, RuntimeContext } from "@/lib/runtime/store";
 import type { DecisionAnswer, DecisionView, SessionSummary } from "@/lib/runtime/types";
+import { endedStatus, isGoneError } from "./agent-card-state";
 
 /** What the Inbox reads and does: items, agents, and the answers to requests. */
 function useInboxValue() {
@@ -87,8 +88,8 @@ function useInboxValue() {
   }, [client]);
 
   const getDecision = useCallback((id: string): DecisionView | null => decisions.find((d) => d.id === id) ?? stored.find((d) => d.id === id) ?? null, [decisions, stored]);
-  const closeRequest = useCallback((itemId: string) => {
-    patchInboxItemState(itemId, { pending: false });
+  const closeRequest = useCallback((itemId: string, status?: string) => {
+    patchInboxItemState(itemId, { pending: false, ...(status ? { status } : {}) });
     void markInboxItemsRead(client, [itemId]);
   }, [client]);
 
@@ -113,9 +114,13 @@ function useInboxValue() {
   const getApproval = useCallback((id: string): ApprovalItem | null => approvals.find((a) => a.approval.id === id) ?? null, [approvals]);
   const answerApproval = useCallback(async (id: string, decision: "allow" | "deny") => {
     if (!client) throw new Error("Not signed in");
-    await client.resolveApproval(id, decision);
+    try { await client.resolveApproval(id, decision); } catch (e) {
+      // Answered elsewhere, or over: it leaves every list, with how it really ended.
+      if (isGoneError(errorMessage(e))) { removeApproval(id); closeRequest(`a:${id}`, endedStatus(e)); }
+      throw e;
+    }
     markApprovalOutcome(id, decision === "allow" ? "allowed" : "denied");
-    closeRequest(`a:${id}`);
+    closeRequest(`a:${id}`, decision === "allow" ? "granted" : "denied");
   }, [client, closeRequest]);
 
   const getNotification = useCallback((id: string): AppNotification | null => notifications?.items.find((n) => n.id === id) ?? null, [notifications?.items]);

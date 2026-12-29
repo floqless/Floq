@@ -35,7 +35,7 @@ async function setup() {
   const settings = { get: async () => ({ allowCrossProjectAgents: true }), profile: async () => ({}) };
   const links = { record: async () => undefined, upsert: async () => ({ id: "l" }) };
   const orch = new Orchestrator(pool as never, manager as never, settings as never, links as never, new CrossProjectGuard(), new MessageInbox(pool as never), { quietMs: 0, timeoutMs: 500, pollMs: 5 });
-  return { db, orch, writes };
+  return { db, orch, writes, manager };
 }
 
 test("validators", () => {
@@ -183,4 +183,20 @@ test("a rate-limited long question is stored for watch but neither typed nor put
   if (inbox) assert.equal(Number(inbox.rows[0].n), 0, "no inbox row for an unpushed event");
   const w = await orch.watch(U, PARENT, CHILD, 0, 0);
   assert.ok(w.events[w.events.length - 1].message.endsWith("FINAL-WORDS"));
+});
+
+test("a report wakes a parent that fell asleep on its own, not one the user put to sleep", async (t) => {
+  const { db, orch, manager } = await setup();
+  t.after(() => db.close());
+  const woken: string[] = [];
+  Object.assign(manager, { findLive: () => undefined, resume: async (_u: string, _p: unknown, id: string) => { woken.push(id); } });
+  const report = async (reason: string, message: string) => {
+    await db.query("UPDATE agent_sessions SET state='sleeping', sleep_reason=$1 WHERE id=$2", [reason, PARENT]);
+    await orch.reportProgress(U, CHILD, { message, status: "done" });
+    await new Promise((r) => setTimeout(r, 20));
+  };
+  await report("manual", "one");
+  assert.deepEqual(woken, []);
+  await report("idle", "two");
+  assert.deepEqual(woken, [PARENT]);
 });

@@ -151,14 +151,18 @@ export async function typeMessage(write: (data: string) => void, text: string, o
 export const needsInbox = (body: string) => body.length > INLINE_MAX_CHARS;
 
 /** The body part typed for an inbox message: a preview and how to read the rest. Single line. */
-export function inboxPointer(body: string, id: string, chars: number): string {
-  const preview = clip(body.replace(/\s+/g, " ").trim(), PREVIEW_CHARS);
+export function inboxPointer(body: string, id: string, chars: number, max = PREVIEW_CHARS): string {
+  const preview = clip(body.replace(/\s+/g, " ").trim(), max);
   return `${preview} ... [preview only: the full message is ${chars} chars. Read all of it with: floq inbox read ${id}]`;
 }
 
 export interface InboxItem { id: string; fromId: string; fromTitle: string; chars: number; sha256: string; createdAt: string }
 
-/** Long agent-to-agent bodies, readable only by the receiving session of the same user. */
+/** Stands for a sender that is no agent (the user, a client): the column holds session ids only. */
+const NO_SESSION = "00000000-0000-0000-0000-000000000000";
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Long bodies from other agents, or from the user in a group, readable only by the receiving session of the same user. */
 export class MessageInbox {
   constructor(private readonly pool: pg.Pool) {}
 
@@ -168,7 +172,7 @@ export class MessageInbox {
     const id = randomBytes(8).toString("hex");
     await this.pool.query(
       "INSERT INTO agent_inbox (id, user_id, from_session_id, from_title, to_session_id, body, chars, sha256) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-      [id, userId, from.id, from.title.slice(0, 120), toSessionId, body, body.length, sha256Prefix(body)],
+      [id, userId, SESSION_ID.test(from.id) ? from.id : NO_SESSION, from.title.slice(0, 120), toSessionId, body, body.length, sha256Prefix(body)],
     );
     return { id, chars: body.length, sha256: sha256Prefix(body) };
   }

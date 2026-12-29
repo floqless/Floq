@@ -5,13 +5,14 @@ import { FLOQ_BROWSER_MCP_SPEC, mergeGlobalCodexMcp, resolveReservedMcpUrl } fro
 import { FLOQ_RULES_GUIDANCE, agyTokenValid, antigravityPrompt, antigravitySettings, opencodeConfigContent, opencodeHomeRel, parseAntigravityConversationId, parseOpencodeSessionId } from "./cliProviders.js";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, lchownSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type pg from "pg";
 import type { Config, ModelEntry } from "./config.js";
 import { HttpError, badRequest, conflict, notFound, tooMany, unavailable } from "./errors.js";
 import { log } from "./logger.js";
 import { stripAnsi } from "./orchestrator.js";
-import { showsText } from "./debugLinks.js";
+import { showsText, stripAnsi as terminalText } from "./debugLinks.js";
+import { agyLoginEmail, type AgyAccount, type AgyAccounts } from "./agyAccounts.js";
 import { streamToFile, validAttachmentName } from "./attachments.js";
 import type { Readable } from "node:stream";
 import { buildWiredNotice, type WireRef, type WiredContext } from "./wiredContext.js";
@@ -58,6 +59,7 @@ import { REASONING_EFFORTS, decideAutoModel, isAutoModel, type AutoModel, type M
 import type { ReasoningEffort } from "./modelRouting/types.js";
 import { buildRecruitSkillsBlock, storedRecruitSkills } from "./recruitSkills.js";
 import { botOfSession, buildBotBlock, requireBot, sessionInputForBot, teammatesOf } from "./bots.js";
+import { COMPACTION_KEY_ENV, COMPACTION_MARKETPLACE, COMPACTION_PLUGIN, compactionEnabled, compactionView, parseCompactionUpdate, withCompaction, type CompactionView } from "./compaction.js";
 import { MANAGED_FILE, promoteUserPlugins } from "./claudeManagedPlugins.js";
 import { linkSharedCliCache } from "./sharedCliCache.js";
 
@@ -390,7 +392,7 @@ interface LoginState {
   poll?: NodeJS.Timeout;
   dir: string;
   finishing: boolean;
-  /** ANSI-stripped tail of the terminal output, for diagnostics only (scrubbed before logging). */
+  /** End of the terminal output as it came: an escape sequence can be split between two pieces. Scrubbed before logging. */
   tail: string;
   startedAt: number;
   session: Session;
@@ -398,7 +400,8 @@ interface LoginState {
   saving?: Promise<void>;
 }
 
-type CodexLoginResult = { state: "pending" | "failed" } | { state: "connected"; accountId: string };
+/** `renewed`: the account was already here. The browser is often still signed in to it when the user wants to add another. */
+type LoginResult = { state: "pending" } | { state: "failed"; reason?: string } | { state: "connected"; accountId: string; renewed?: boolean; label?: string };
 const CODEX_FILE_AUTH = 'cli_auth_credentials_store="file"';
 
 export interface CreateSessionOptions {
@@ -493,7 +496,7 @@ export class SessionManager {
   /** Fixed always-recruit-subagents policy block, injected for every agent start and resume (set at startup). */
   subagents?: { blockFor(userId: string, sessionId: string): Promise<string>; assertCanWake?(userId: string, sessionId: string): Promise<() => void> };
   private readonly logins = new Map<string, LoginState>();
-  private readonly codexLoginResults = new Map<string, { userId: string; result: CodexLoginResult }>();
+  private readonly loginResults = new Map<string, { userId: string; result: LoginResult }>();
   private readonly codexDisconnects = new Map<string, Promise<void>>();
   private readonly codexCredentialStamps = new WeakMap<Session, string>();
   /** mtime of credential files we wrote or last read, to detect a CLI refreshing on its own. */
@@ -610,6 +613,8 @@ export class SessionManager {
   codexAccountRoom?: CodexAccountRoomHost;
   private readonly codexFallbackContinued = new WeakSet<Session>();
   /** Extra Claude logins (set by index.ts): attributes CLI-refreshed credentials to the right account and forgets extras on disconnect. */
+  /** Google logins of Antigravity. Without it only the token file counts. */
+  agyAccounts?: AgyAccounts;
   accounts?: { adoptAttributed(userId: string, data: CredentialData): Promise<"single" | "active" | "reserve" | "unmatched" | "retry">; reset(userId: string): Promise<void>; activeSlot?(userId: string): Promise<string> };
   /** Claude account slot each Claude agent's CLI process was launched with (the usage-limit fallback attributes a limit to it). */
   private readonly launchSlots = new Map<string, string>();
@@ -745,7 +750,6 @@ export class SessionManager {
       const profile: RuntimeProfile = { claudeAutoApprove: false, codexAutoApprove: false, opencodeAutoApprove: false, antigravityAutoApprove: false, gitName: null, gitEmail: null, gitCoauthor: "", githubToken: null };
       const env = buildSessionEnv(this.config, provider, profile, "model-discovery");
       if (provider === "opencode") env.OPENCODE_DISABLE_AUTOUPDATE = "1";
-      else env.AGY_CLI_DISABLE_AUTO_UPDATE = "true";
       const text = await new Promise<string>((resolveRun) => {
         const child = this.shards.driver.spawn(handle, { file: this.config.providers[provider], args: ["models"], env, cwd: ".", cols: 4096, rows: 100 });
         let out = "";
@@ -2250,6 +2254,11 @@ export class SessionManager {
     // Secrets the user marked "env" are injected; the rest are only reachable through `floq-vault`.
     Object.assign(env, await this.vault.reveal(row.user_id, null, "env", row.id));
     Object.assign(env, forcedSessionEnv(row.provider, { cacheDisable: this.config.cacheDisable, codeMode: this.config.claudeCodeMode })); // a vault entry must not undo the renderer pin or the FLOQ_CACHE_DISABLE kill switch
+    // The compaction plugin reads its key from here. A key of that name in the user's vault wins.
+    if (row.provider === "claude" && this.typesafeKeys && !env[COMPACTION_KEY_ENV] && compactionEnabled(this.readHomeJson(handle, this.shards.driver.hostPath(handle, ".claude/settings.json"))?.value ?? {})) {
+      const key = await this.typesafeKeys.get(row.user_id).catch(() => undefined);
+      if (key) env[COMPACTION_KEY_ENV] = key;
+    }
     // Clear secret files that older versions wrote under <home>/.floq/secrets/<sessionId>/ (nothing writes them any more).
     // Vault secrets marked "env" were injected above; the rest are reached through `floq secret get` / the floq-vault skill.
     try { this.syncSecretFiles(handle, row.id, {}); } catch (error) { log.warn("secret.sync_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 120) : "unknown" }); }
@@ -2333,6 +2342,7 @@ export class SessionManager {
       } catch (error) {
         log.warn("antigravity.session_setup_failed", { sessionId: row.id, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
       }
+      await this.syncAgyAccount(handle);
       // A Google login (token file) wins over GEMINI_API_KEY; the key only drives agy when there is no login.
       const oauth = this.antigravityTokenPresent(handle) && !this.agyExpired.has(row.user_id);
       agyUsedOauth = oauth;
@@ -2965,6 +2975,66 @@ export class SessionManager {
 
   /** Advises "auto" model picks for users who turned model routing on (wired at boot). */
   modelRouter: ModelRouter | null = null;
+  /** The TypeSafe key of a user (stored with model routing). Absent in tests: compaction then has no key. */
+  typesafeKeys: { has(userId: string): Promise<boolean>; get(userId: string): Promise<string | undefined>; set(userId: string, key: string | null): Promise<void> } | null = null;
+  /** Users whose compaction plugin is being installed or changed: one at a time. */
+  private readonly compactionJobs = new Map<string, Promise<unknown>>();
+
+  /** Settings > Compaction, as the user's Claude home has it. */
+  async compaction(userId: string): Promise<CompactionView> {
+    const hasKey = (await this.typesafeKeys?.has(userId)) ?? false;
+    return this.withUserShardActivity(userId, async (handle) => this.readCompaction(handle, hasKey));
+  }
+
+  private readCompaction(handle: ShardHandle, hasKey: boolean): CompactionView {
+    const read = (rel: string) => this.readHomeJson(handle, this.shards.driver.hostPath(handle, rel))?.value ?? {};
+    return compactionView(read(".claude/settings.json"), read(".claude/plugins/installed_plugins.json"), hasKey);
+  }
+
+  /** The key first, then the plugin, then its switch and options: a switch that is on always has something to run. */
+  async setCompaction(userId: string, body: unknown): Promise<CompactionView> {
+    const update = parseCompactionUpdate(body);
+    const before = this.compactionJobs.get(userId) ?? Promise.resolve();
+    const job = before.catch(() => undefined).then(async () => {
+      if (update.key !== undefined) await this.typesafeKeys?.set(userId, update.key);
+      const hasKey = (await this.typesafeKeys?.has(userId)) ?? false;
+      return this.withUserShardActivity(userId, async (handle) => {
+        if (update.enabled && !this.readCompaction(handle, hasKey).installed) await this.installCompaction(handle);
+        if (update.enabled !== undefined || Object.keys(update.options).length) {
+          const path = this.shards.driver.hostPath(handle, ".claude/settings.json");
+          const settings = this.readHomeJson(handle, path)?.value ?? {};
+          mkdirOwned(handle.mountPath, dirname(path), handle.uid);
+          writeFileOwned(handle.mountPath, path, JSON.stringify(withCompaction(settings, update), null, 2), handle.uid, 0o644);
+        }
+        log.info("compaction.updated", { userId, ...(update.enabled === undefined ? {} : { enabled: update.enabled }), options: Object.keys(update.options), key: update.key === undefined ? "same" : update.key === null ? "removed" : "set" });
+        return this.readCompaction(handle, hasKey);
+      });
+    });
+    this.compactionJobs.set(userId, job);
+    try { return await job; } finally { if (this.compactionJobs.get(userId) === job) this.compactionJobs.delete(userId); }
+  }
+
+  /** The way a user does it: `claude plugin marketplace add`, then `claude plugin install`, in their own home. */
+  private async installCompaction(handle: ShardHandle): Promise<void> {
+    const profile: RuntimeProfile = { claudeAutoApprove: false, codexAutoApprove: false, opencodeAutoApprove: false, antigravityAutoApprove: false, gitName: null, gitEmail: null, gitCoauthor: "", githubToken: null };
+    const env = { ...buildSessionEnv(this.config, "claude", profile, "compaction"), ...forcedSessionEnv("claude"), GIT_TERMINAL_PROMPT: "0" };
+    for (const args of [["plugin", "marketplace", "add", COMPACTION_MARKETPLACE], ["plugin", "install", COMPACTION_PLUGIN]]) {
+      const { code, output } = await new Promise<{ code: number | null; output: string }>((done, fail) => {
+        const run = this.shards.driver.spawnPipe(handle, { file: this.config.providers.claude, args, env, cwd: "." });
+        let output = "";
+        const add = (data: Buffer) => { if (output.length < 64 * 1024) output += data.toString("utf8"); };
+        run.stdout?.on("data", add); run.stderr?.on("data", add);
+        const timer = setTimeout(() => run.kill("SIGKILL"), 120_000);
+        run.on("error", (error) => { clearTimeout(timer); fail(error); });
+        run.on("close", (code) => { clearTimeout(timer); done({ code, output: stripAnsi(output) }); });
+      });
+      if (code === 0) continue;
+      const reason = output.split("\n").map((l) => l.trim()).filter(Boolean).pop()?.slice(0, 300);
+      log.warn("compaction.install_failed", { step: args[1], code, reason });
+      throw new HttpError(502, "plugin_install_failed", `Claude Code could not install the compaction plugin. ${reason ?? "It took too long."}`);
+    }
+  }
+
 
   private async autoModel(userId: string, provider: string, role: Parameters<typeof decideAutoModel>[0]["role"], task: string | null, catalog: () => Promise<ModelEntry[]>): Promise<AutoModel> {
     let cached: Promise<ModelEntry[]> | undefined;
@@ -4191,21 +4261,21 @@ export class SessionManager {
     if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") throw badRequest("provider must be claude, codex or antigravity", "invalid_provider");
     const key = userId + ":" + provider;
     const loginKey = key + ":" + addAccount;
-    if (this.loginTasks.has(key + ":" + !addAccount)) throw conflict("A Codex login is already in progress.", "login_in_progress");
+    if (this.loginTasks.has(key + ":" + !addAccount)) throw conflict("A sign-in is already in progress.", "login_in_progress");
     return coalesce(this.loginTasks, loginKey, () => this.startLoginOnce(userId, provider, profile, addAccount));
   }
 
-  codexLoginStatus(userId: string, id: string): CodexLoginResult {
-    const result = this.codexLoginResults.get(id);
+  loginStatus(userId: string, id: string): LoginResult {
+    const result = this.loginResults.get(id);
     if (result?.userId === userId) return result.result;
     const active = this.logins.get(id);
-    if (active?.userId === userId && active.provider === "codex") return { state: "pending" };
-    throw notFound("Codex login attempt not found.");
+    if (active?.userId === userId && active.provider !== "claude") return { state: "pending" };
+    throw notFound("Login attempt not found.");
   }
 
-  private rememberCodexLogin(id: string, userId: string, result: CodexLoginResult): void {
-    this.codexLoginResults.set(id, { userId, result });
-    setTimeout(() => this.codexLoginResults.delete(id), LOGIN_TIMEOUT_MS).unref();
+  private rememberLogin(id: string, userId: string, result: LoginResult): void {
+    this.loginResults.set(id, { userId, result });
+    setTimeout(() => this.loginResults.delete(id), LOGIN_TIMEOUT_MS).unref();
   }
 
   private async startLoginOnce(userId: string, provider: ProviderId, profile: RuntimeProfile, addAccount: boolean): Promise<SessionSummary> {
@@ -4216,6 +4286,7 @@ export class SessionManager {
     for (const state of this.logins.values()) {
       if (state.userId !== userId || state.provider !== provider) continue;
       if (provider === "codex" && state.addAccount !== addAccount) throw conflict("A Codex login is already in progress.", "login_in_progress");
+      if (provider === "antigravity" && state.addAccount !== addAccount) { if (!state.finishing) this.endLogin(state.session.id); continue; }
       if (provider === "codex" || (!state.finishing && state.session.isAlive)) return state.session.toSummary();
     }
     const handle = await this.shards.wake(userId);
@@ -4227,16 +4298,16 @@ export class SessionManager {
     const env = buildSessionEnv(this.config, provider, profile, id);
     const rel = ".floq/login-" + provider + "-" + id;
     const dir = this.shards.driver.hostPath(handle, rel);
-    if (provider !== "antigravity") mkdirOwned(handle.mountPath, dir, handle.uid);
+    mkdirOwned(handle.mountPath, dir, handle.uid);
     const home = this.shards.driver.homePath(handle);
     let args: string[];
     if (provider === "antigravity") {
-      // agy keeps its token under the real ~/.gemini and refreshes it itself: log in with the real HOME, no throwaway dir.
-      // The sandbox has no D-Bus session, so agy stores the token in a file. Make sure nothing can send it to a keyring.
-      // Limitation: the non-bwrap local driver shares the host /run/user/<uid>/bus, which agy probes even without DBUS_* env, so there
-      // the token may go to the host keyring and the login is never detected. The bwrap (linux) driver mounts a tmpfs /run.
+      // It signs in with a home of its own, so the account in use stays as it is until the new one is complete.
       for (const name of Object.keys(env)) if (name.startsWith("DBUS_") || name === "GEMINI_API_KEY") delete env[name];
-      try { mkdirOwned(handle.mountPath, this.shards.driver.hostPath(handle, ".gemini/antigravity-cli"), handle.uid); } catch { /* agy creates it */ }
+      for (const sub of [".gemini/antigravity-cli", ...(NATIVE_ENGINE ? ["AppData/Local/Temp", "AppData/Roaming"] : [])]) mkdirOwned(handle.mountPath, join(dir, sub), handle.uid);
+      // On Windows agy opens the browser by itself, which finds an empty profile in that home, with none of the user's sign-ins,
+      // and keeps its files in use. Floq shows the link instead, so agy gets a PATH without the program that opens it.
+      if (process.platform === "win32") env.PATH = (env.PATH ?? "").split(delimiter).filter((entry) => entry && existsSync(join(entry, "agy.exe"))).join(delimiter);
       args = ["acp", "--login"];
     } else if (provider === "claude") {
       env.CLAUDE_CONFIG_DIR = home + "/" + rel;
@@ -4248,7 +4319,7 @@ export class SessionManager {
     // Where the CLI may leave its credential: the throwaway config dir (CLAUDE_CONFIG_DIR / CODEX_HOME), or,
     // if it ignores that, the user's real config dir. The latter only counts if written after this login began.
     const name = provider === "claude" ? ".credentials.json" : "auth.json";
-    const candidates = provider === "antigravity" ? [{ path: this.shards.driver.hostPath(handle, AGY_TOKEN_REL), fresh: true }] : [
+    const candidates = provider === "antigravity" ? [{ path: join(dir, AGY_TOKEN_REL), fresh: false }] : [
       { path: join(dir, name), fresh: false },
       ...(provider === "claude" ? [
         { path: join(dir, ".claude", name), fresh: false },
@@ -4257,7 +4328,7 @@ export class SessionManager {
     ];
     let pty;
     try {
-      pty = this.shards.driver.spawn(handle, { file: definition.bin, args, env, cwd: "", cols: LOGIN_COLS, rows: 40 });
+      pty = this.shards.driver.spawn(handle, { file: definition.bin, args, env, cwd: "", ...(provider === "antigravity" ? { homeRel: rel } : {}), cols: LOGIN_COLS, rows: 40 });
     } catch (error) {
       try { removeHomeTree(handle.mountPath, dir); } catch { /* best effort */ }
       this.scheduleLock(userId);
@@ -4280,17 +4351,12 @@ export class SessionManager {
     this.logins.set(id, state);
     state.timers.push(setTimeout(() => this.endLogin(id), LOGIN_TIMEOUT_MS));
 
-    const readAgy = (): boolean => {
-      const file = this.readHome(handle, candidates[0]!.path);
-      return Boolean(file && file.mtimeMs >= state.startedAt - 1000 && agyTokenValid(file.text));
+    const agyToken = (): string | null => {
+      try { return this.readHome(handle, candidates[0]!.path)?.text ?? null; } catch { return null; }
     };
-    // The token format is not verified: a clean exit (code 0) with a fresh, non-empty token file also counts as signed in.
-    const readAgyOnExit = (code: number | null): boolean => {
-      if (readAgy()) return true;
-      if (code !== 0) return false;
-      const file = this.readHome(handle, candidates[0]!.path);
-      return Boolean(file && file.mtimeMs >= state.startedAt - 1000 && file.text.trim().length > 0);
-    };
+    const readAgy = (): boolean => { const text = agyToken(); return text !== null && agyTokenValid(text); };
+    // The token format is not verified: a clean exit (code 0) with a non-empty token file also counts as signed in.
+    const readAgyOnExit = (code: number | null): boolean => readAgy() || (code === 0 && Boolean(agyToken()?.trim()));
     const readCred = (): CredentialData | null => {
       if (provider === "antigravity") return null;
       for (const candidate of candidates) {
@@ -4303,7 +4369,7 @@ export class SessionManager {
     };
     const scrub = (text: string) => text.replace(/[A-Za-z0-9_\-+/=.:%]{24,}/g, "[redacted]");
     const lastLines = () =>
-      scrub(state.tail)
+      scrub(terminalText(state.tail))
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean)
@@ -4311,11 +4377,24 @@ export class SessionManager {
     const finishAgy = () => {
       if (state.finishing) return;
       state.finishing = true;
-      this.agyExpired.delete(userId);
-      this.agyConnected.set(userId, true);
-      log.info("login.connected", { userId, provider });
-      // Let agy finish writing (projectID / tier) before the terminal goes away.
-      state.timers.push(setTimeout(() => this.endLogin(id), 1500));
+      const persist = async () => {
+        // Let agy finish writing (projectID / tier) and say whose login it is.
+        await new Promise((resolveWait) => setTimeout(resolveWait, 1500));
+        if (this.logins.get(id) !== state) return; // cancelled meanwhile
+        const text = agyToken();
+        if (!text?.trim()) throw new Error("The token file is gone");
+        const file = this.agyFile(handle);
+        const saved = await this.agyAccounts?.save(userId, { text, email: agyLoginEmail(terminalText(state.tail)), addAccount, file });
+        if (saved?.active ?? true) this.writeAgyFile(handle, text);
+        this.rememberLogin(id, userId, { state: "connected", accountId: saved?.id ?? "primary", ...(saved ? { renewed: saved.renewed, label: saved.label } : {}) });
+        log.info("login.connected", { userId, provider, renewed: saved?.renewed ?? false });
+      };
+      state.saving = persist()
+        .catch((error) => {
+          log.error("login.save_failed", { userId, provider, error: error instanceof Error ? error.message : String(error) });
+          this.rememberLogin(id, userId, { state: "failed", ...(error instanceof HttpError ? { reason: error.message } : {}) });
+        })
+        .finally(() => this.endLogin(id));
     };
     const finish = (data: CredentialData) => {
       if (provider === "antigravity") return;
@@ -4326,9 +4405,11 @@ export class SessionManager {
           await this.credentials.save(userId, provider, data);
           return this.distribute(userId, provider, data);
         }
+        const before = await this.credentials.listCodexAccounts(userId);
         const accountId = await this.credentials.importCodexLogin(userId, data, addAccount);
         if (this.logins.get(id) !== state) return;
-        this.rememberCodexLogin(id, userId, { state: "connected", accountId });
+        const label = (await this.credentials.listCodexAccounts(userId)).find((account) => account.id === accountId)?.label;
+        this.rememberLogin(id, userId, { state: "connected", accountId, renewed: before.some((account) => account.id === accountId), ...(label ? { label } : {}) });
         if (accountId === PRIMARY_CODEX_ACCOUNT) this.invalidateCodexModels(userId);
         await this.distribute(userId, "codex", data, accountId);
       };
@@ -4344,7 +4425,7 @@ export class SessionManager {
     }, 2000);
     session.subscribe((frame) => {
       if (frame.type === "output") {
-        state.tail = stripAnsi(state.tail + frame.data).slice(-2000);
+        state.tail = (state.tail + frame.data).slice(-8000);
         return;
       }
       if (frame.type !== "exit") return;
@@ -4375,14 +4456,19 @@ export class SessionManager {
     const state = this.logins.get(id);
     if (!state) return;
     this.logins.delete(id);
-    if (state.provider === "codex" && !this.codexLoginResults.has(id)) this.rememberCodexLogin(id, state.userId, { state: "failed" });
+    if (state.provider !== "claude" && !this.loginResults.has(id)) this.rememberLogin(id, state.userId, { state: "failed" });
     for (const timer of state.timers) clearTimeout(timer);
     if (state.poll) clearInterval(state.poll);
-    const awakeHome = this.shards.awakeHandle(state.userId);
-    if (awakeHome) { try { removeHomeTree(awakeHome.mountPath, state.dir); } catch { /* best effort */ } }
     const session = this.live.get(id);
     this.live.delete(id);
     session?.dispose();
+    const clear = (): boolean => {
+      const awakeHome = this.shards.awakeHandle(state.userId);
+      if (!awakeHome) return true;
+      try { removeHomeTree(awakeHome.mountPath, state.dir); return true; } catch { return false; }
+    };
+    // Windows keeps the files of a program until it is gone, a moment after it was told to end.
+    if (!clear()) for (const wait of [2_000, 15_000]) setTimeout(clear, wait).unref();
     this.scheduleLock(state.userId);
   }
 
@@ -4410,9 +4496,62 @@ export class SessionManager {
     log.warn("antigravity.login_lost", { userId });
   }
 
-  private antigravityTokenPresent(handle: ShardHandle): boolean {
+  /** agy's token, null when it is signed out. */
+  private agyFile(handle: ShardHandle): string | null {
     const file = this.readHome(handle, this.shards.driver.hostPath(handle, AGY_TOKEN_REL));
-    const ok = Boolean(file && agyTokenValid(file.text));
+    return file && agyTokenValid(file.text) ? file.text : null;
+  }
+
+  private writeAgyFile(handle: ShardHandle, text: string): void {
+    const path = this.shards.driver.hostPath(handle, AGY_TOKEN_REL);
+    mkdirOwned(handle.mountPath, dirname(path), handle.uid);
+    writeFileOwned(handle.mountPath, path, text, handle.uid, 0o600);
+    this.removeHome(handle, this.shards.driver.hostPath(handle, AGY_SCOPE_REL)); // belongs to the login before
+    this.agyExpired.delete(handle.userId);
+    this.agyConnected.set(handle.userId, true);
+  }
+
+  /** Before agy starts: keep what it renewed, and put the active account back when an older agent wrote another one. */
+  private async syncAgyAccount(handle: ShardHandle): Promise<void> {
+    if (!this.agyAccounts) return;
+    try {
+      const wanted = await this.agyAccounts.reconcile(handle.userId, this.agyFile(handle));
+      if (wanted !== null) this.writeAgyFile(handle, wanted);
+    } catch (error) {
+      log.warn("agy_accounts.sync_failed", { userId: handle.userId, error: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
+    }
+  }
+
+  async listAgyAccounts(userId: string): Promise<Array<Omit<AgyAccount, "usable"> & { state: "connected" | "disconnected" }>> {
+    if (!this.agyAccounts) return [];
+    const handle = this.shards.awakeHandle(userId);
+    if (handle) await this.syncAgyAccount(handle);
+    const connected = await this.antigravityConnected(userId);
+    return (await this.agyAccounts.list(userId)).map(({ usable, ...account }) => ({ ...account, state: usable && (!account.active || connected) ? "connected" : "disconnected" }));
+  }
+
+  /** New and restarted agents use it; one that runs keeps the login it started with. */
+  async activateAgyAccount(userId: string, id: string): Promise<void> {
+    if (!this.agyAccounts) throw notFound("Account not found");
+    const handle = await this.shards.wake(userId);
+    try {
+      this.writeAgyFile(handle, await this.agyAccounts.activate(userId, id, this.agyFile(handle)));
+      this.agyCatalog.invalidate(userId);
+    } finally { this.scheduleLock(userId); }
+  }
+
+  async removeAgyAccount(userId: string, id: string): Promise<void> {
+    if (!this.agyAccounts) throw notFound("Account not found");
+    const handle = await this.shards.wake(userId);
+    try {
+      const { last, next } = await this.agyAccounts.remove(userId, id, this.agyFile(handle));
+      if (last) await this.disconnectProvider(userId, "antigravity");
+      else if (next !== null) this.writeAgyFile(handle, next);
+    } finally { this.scheduleLock(userId); }
+  }
+
+  private antigravityTokenPresent(handle: ShardHandle): boolean {
+    const ok = this.agyFile(handle) !== null;
     this.agyConnected.set(handle.userId, ok);
     return ok;
   }
@@ -4434,6 +4573,7 @@ export class SessionManager {
     if (provider === "antigravity") {
       // Running agy sessions keep their in-memory token until they restart.
       const handle = await this.shards.wake(userId);
+      await this.agyAccounts?.reset(userId);
       this.removeHome(handle, this.shards.driver.hostPath(handle, AGY_TOKEN_REL));
       this.removeHome(handle, this.shards.driver.hostPath(handle, AGY_SCOPE_REL));
       this.agyConnected.set(userId, false);

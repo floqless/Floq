@@ -2,7 +2,8 @@ import type { LastReply } from "./orchestrator.js";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { stillHere } from "./bots.js";
-import { badRequest, notFound } from "./errors.js";
+import { badRequest, HttpError, notFound } from "./errors.js";
+import { log } from "./logger.js";
 
 /** In the group of a project a bot is a member with or without a chat there: until it has one, `id` is the bot's own id. */
 export type ChannelMember = { id: string; title: string; botId?: string | null; provider?: string };
@@ -66,8 +67,8 @@ export function routeUserMessage(body: string, members: ChannelMember[], ownerId
 }
 
 type Orchestrator = {
-  deliverSystem(userId: string, sessionId: string, from: { id: string; title: string }, body: string): Promise<"delivered" | "queued">;
-  watchChannelTurn(userId: string, sessionId: string, afterPrompts: number, timeoutMs: number, waitForPrompt?: boolean, sent?: { text: string; at: number; from: { id: string; title: string } }): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }>;
+  deliverSystem(userId: string, sessionId: string, from: { id: string; title: string }, body: string, lead?: string): Promise<"delivered" | "queued">;
+  watchChannelTurn(userId: string, sessionId: string, afterPrompts: number, timeoutMs: number, waitForPrompt?: boolean, sent?: { text: string; lead?: string; at: number; from: { id: string; title: string } }): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }>;
   lastReply?(userId: string, id: string, seen?: LastReply): Promise<LastReply>;
   toolkitCaller?(userId: string, sessionId: string, requireLead?: boolean): Promise<{ name: string }>;
 };
@@ -348,10 +349,11 @@ export class Channels {
     return this.toMessage(r.rows[0] as Record<string, unknown>);
   }
   toMessage(r: Record<string, unknown>) { return { id: r.id, seq: Number(r.seq), authorKind: r.author_kind, authorId: r.author_session_id, body: r.body, mentions: r.mentions, ...(r.author_name ? { authorName: r.author_name, authorBotId: r.author_bot_id ?? null } : {}), threadId: (r.thread_id as string | null) ?? null, reactions: (r.reactions as Record<string, string[]> | null) ?? {}, createdAt: new Date(r.created_at as string).toISOString() }; }
-  async messages(userId: string, id: string, after = 0, limit = 100, threadId: string | null = null) {
+  /** Messages after `after`, oldest first. `newest`: the last ones instead, for a chat that opens. */
+  async messages(userId: string, id: string, after = 0, limit = 100, threadId: string | null = null, newest = false) {
     await this.channel(userId,id,true);
     if (threadId) await this.thread(id, threadId);
-    const r = await this.pool.query(`SELECT m.*,b.id AS author_bot_id,COALESCE(b.name,s.title) AS author_name FROM (SELECT id,seq,author_kind,author_session_id,body,mentions,created_at,thread_id,reactions FROM floq_channel_messages WHERE channel_id=$1 AND seq>$2 AND ${threadId ? "thread_id=$4" : "thread_id IS NULL"} ORDER BY seq LIMIT $3) m LEFT JOIN agent_sessions s ON s.id=m.author_session_id LEFT JOIN floq_bots b ON b.id=s.bot_id ORDER BY m.seq`, threadId ? [id,after,limit,threadId] : [id,after,limit]);
+    const r = await this.pool.query(`SELECT m.*,b.id AS author_bot_id,COALESCE(b.name,s.title) AS author_name FROM (SELECT id,seq,author_kind,author_session_id,body,mentions,created_at,thread_id,reactions FROM floq_channel_messages WHERE channel_id=$1 AND seq>$2 AND ${threadId ? "thread_id=$4" : "thread_id IS NULL"} ORDER BY seq ${newest ? "DESC" : "ASC"} LIMIT $3) m LEFT JOIN agent_sessions s ON s.id=m.author_session_id LEFT JOIN floq_bots b ON b.id=s.bot_id ORDER BY m.seq`, threadId ? [id,after,limit,threadId] : [id,after,limit]);
     return { messages: (r.rows as Array<Record<string, unknown>>).map((x) => this.toMessage(x)), working: [...(this.working.get(id) ?? [])] };
   }
   private deferredThread(thread: ThreadRow | null): boolean {
@@ -504,9 +506,11 @@ export class Channels {
       // Its bot was switched to another provider: this message is the first one there.
       await this.manager.sleepForNextProvider?.(targetId, userId);
       const sentAt = Date.now();
-      const delivery = await this.orchestrator.deliverSystem(userId,targetId,{ id: fromId ?? "user", title: author },prompt);
+      // A long message is stored for the agent to fetch; what is typed is then the message itself, not the talk before it.
+      const lead = c.is_group && !thread ? `[Group chat of the project ${c.name}] ${author} to you: ${text}` : undefined;
+      const delivery = await this.orchestrator.deliverSystem(userId,targetId,{ id: fromId ?? "user", title: author },prompt,lead);
       if (delivery === "delivered" && !this.stoppedTurns.has(turnKey)) this.atWork.add(turnKey);
-      const result = await this.orchestrator.watchChannelTurn(userId,targetId,before,30*60_000,delivery === "queued", { text: prompt, at: sentAt, from: { id: fromId ?? "user", title: author } });
+      const result = await this.orchestrator.watchChannelTurn(userId,targetId,before,30*60_000,delivery === "queued", { text: prompt, lead, at: sentAt, from: { id: fromId ?? "user", title: author } });
       this.atWork.delete(turnKey);
       if (result.status === "done" && result.output.trim()) {
         const parsed = thread ? parseThreadStatus(result.output.trim()) : { body: result.output.trim(), status: null };
@@ -519,8 +523,11 @@ export class Channels {
         if (thread && parsed.status) await this.setThreadStatus(c.id, thread.id, parsed.status, recipient.title);
       } else if (result.status === "waiting-for-input") await this.insertMessage(c.id,"system",null,`${recipient.title} is waiting for your answer`,[],threadId).then(() => { if (c.is_group && !thread) this.follow(userId, targetId); });
       else if (!this.stoppedTurns.has(turnKey)) await this.insertMessage(c.id,"system",null,result.status === "timeout" ? `${recipient.title} timed out` : `${recipient.title} stopped without replying`,[],threadId);
-    } catch {
-      if (!this.stoppedTurns.has(turnKey)) await this.insertMessage(c.id,"system",null,`${recipient.title} stopped without replying`,[],threadId);
+    } catch (error) {
+      // Only what is written for people is shown; the rest is in the log.
+      const why = error instanceof HttpError ? error.message : "The message could not be handed over.";
+      log.warn("channel.delivery_failed", { userId, channelId: c.id, sessionId: targetId, error: error instanceof Error ? error.message.slice(0, 200) : "unknown" });
+      if (!this.stoppedTurns.has(turnKey)) await this.insertMessage(c.id,"system",null,`${recipient.title} did not get the message. ${why}`,[],threadId);
     } finally {
       this.atWork.delete(turnKey);
       active.delete(targetId); if (!active.size) this.working.delete(c.id);

@@ -20,6 +20,8 @@ test("every CLI is told its mode, because Claude Code and Antigravity start in t
   assert.deepEqual(permissionArgs("claude", { permissionMode: "auto", claudeAutoApprove: true }), ["--permission-mode", "auto"]);
   assert.ok(args("claude", { permissionMode: "bypass" }).includes("--dangerously-skip-permissions"));
   assert.ok(args("codex", { permissionMode: "bypass" }).includes("--dangerously-bypass-approvals-and-sandbox"));
+  // Hooks of projects and skills need no second approval there, and only there.
+  assert.deepEqual((["ask", "edits", "auto", "bypass"] as const).map((permissionMode) => args("codex", { permissionMode }).includes("--dangerously-bypass-hook-trust")), [false, false, false, true]);
   assert.ok(args("codex", { permissionMode: "ask" }).join(" ").includes("--sandbox read-only --ask-for-approval on-request"));
   assert.ok(args("opencode", { permissionMode: "bypass" }).includes("--auto"));
   assert.ok(!args("opencode", { permissionMode: "ask", opencodeAutoApprove: true }).includes("--auto"));

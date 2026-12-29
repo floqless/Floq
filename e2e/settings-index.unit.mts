@@ -34,7 +34,8 @@ test("every indexed row id is declared by a SettingRow, and its label is the rea
         // A row rendered per item picks its id in an expression (settingId={p.id === "x" ? "id" : undefined}) and builds its label in JSX.
         const computed = new RegExp(`settingId=\\{[^}]*"${e.id}"`).test(source);
         assert.ok(literal || computed, `no SettingRow declares settingId="${e.id}"`);
-        if (literal) assert.ok(source.includes(`label="${e.label}"`), `label "${e.label}" not found in settings sources`);
+        // "Floq runs on": the name of the voice assistant is the one the user gave it.
+        if (literal && e.id !== "voice-assistant-model") assert.ok(source.includes(`label="${e.label}"`), `label "${e.label}" not found in settings sources`);
     }
     for (const [, s] of files) for (const m of s.matchAll(/settingId="([^"]+)"/g)) assert.ok(ROW_IDS.has(m[1]!), `settingId ${m[1]} missing from the index`);
 });
@@ -79,7 +80,8 @@ test("server updates are listed for administrators only", () => {
 
 test("model routing is found by its old name, and not on a runtime without it", () => {
     assert.ok(top("jev").includes("model-routing-enabled"));
-    assert.deepEqual(searchSettings("jev", { ...ALL, modelRouting: false }), []);
+    assert.ok(top("compaction").includes("compaction-enabled"));
+    assert.deepEqual(searchSettings("jev", { ...ALL, modelRouting: false, compaction: false }), []);
     assert.deepEqual(top("whatsapp"), []);
 });
 

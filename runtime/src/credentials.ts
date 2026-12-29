@@ -217,9 +217,13 @@ export class CredentialBroker {
         const previous = this.readCodexRow(userId, row);
         return previous && ((identity && codexIdentity(previous) === identity) || refreshTokenOf("codex", previous) === refreshTokenOf("codex", data));
       });
-      const primaryExists = rows.some((row) => row.account_id === PRIMARY_CODEX_ACCOUNT);
+      const primary = rows.find((row) => row.account_id === PRIMARY_CODEX_ACCOUNT);
+      const primaryExists = primary !== undefined;
       if (!match && addAccount && primaryExists && !identity) throw new Error("Could not identify the Codex account");
-      const accountId = match?.account_id ?? (addAccount && primaryExists ? randomUUID() : PRIMARY_CODEX_ACCOUNT);
+      // A working login is never replaced by another account's, even when the app did not know there was one.
+      const kept = primary && primary.status === "connected" && identity !== null ? this.readCodexRow(userId, primary) : null;
+      const separate = addAccount || (kept !== null && codexIdentity(kept) !== null);
+      const accountId = match?.account_id ?? (separate && primaryExists ? randomUUID() : PRIMARY_CODEX_ACCOUNT);
       await this.save(userId, "codex", data, db, accountId);
       this.onReplace(userId, "codex", accountId);
       return accountId;

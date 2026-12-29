@@ -44,17 +44,19 @@ function NotificationCard({ notification, send: dispatch }: { notification: AppN
   </div>;
 }
 /** Voice ("olá floq"): everything runs in the main window; the island shows the request in progress and sends the user's edits back as intents. */
-const VOICE_HIDDEN: ReadonlySet<string> = new Set(['off', 'idle', 'loading']);
-const isVoiceShown = (voice: IslandVoiceState | undefined): voice is IslandVoiceState => !!voice && !VOICE_HIDDEN.has(voice.phase);
-const VOICE_PILL_LABEL: Partial<Record<IslandVoiceState['phase'], string>> = { listening: 'Listening', transcribing: 'Transcribing', confirm: 'Confirm', sending: 'Sending', waiting: 'Sent', speaking: 'Speaking', error: 'Voice error' };
+const VOICE_HIDDEN: ReadonlySet<string> = new Set(['off', 'idle']);
+const isVoiceShown = (voice: IslandVoiceState | undefined): voice is IslandVoiceState => !!voice && !VOICE_HIDDEN.has(voice.phase) && (voice.phase !== 'loading' || !!voice.manual);
+/** The request was sent and its answer is awaited: a small sign, which gives way to a request that needs the user. */
+const isVoiceQuiet = (voice: IslandVoiceState) => voice.phase === 'waiting' && !!voice.quiet;
+const VOICE_PILL_LABEL: Partial<Record<IslandVoiceState['phase'], string>> = { loading: 'Starting', listening: 'Listening', transcribing: 'Transcribing', confirm: 'Confirm', sending: 'Sending', waiting: 'Sent', speaking: 'Speaking', error: 'Voice error' };
 const VOICE_BARS = [0.55, 0.85, 1, 0.75, 0.5];
 function VoiceBars({ level, small }: { level: number; small?: boolean }) {
   return <span className={'island-voice-bars' + (small ? ' island-voice-bars-small' : '')} aria-hidden="true">{VOICE_BARS.map((w, i) => <i key={i} style={{ '--l': Math.max(0.12, Math.min(1, level * w * 1.4 + 0.1)) } as CSSProperties}/>)}</span>;
 }
 function VoicePill({ voice }: { voice: IslandVoiceState }) {
-  const label = voice.phase === 'waiting' && voice.target ? 'Sent' : VOICE_PILL_LABEL[voice.phase] ?? '';
+  const label = voice.phase === 'waiting' && voice.target ? voice.target.title : VOICE_PILL_LABEL[voice.phase] ?? '';
   return <div className={'island-bubble island-bubble-selected island-pill island-pill-voice'} data-phase={voice.phase} style={{ '--x': '-110px', '--w': '220px' } as CSSProperties}><span className="island-bubble-face"><span className="island-ear">
-    {voice.phase === 'error' ? <IconAlertTriangle size={16} className="island-voice-warn"/> : voice.phase === 'transcribing' || voice.phase === 'sending' ? <IconLoader2 className="island-spinner" size={16}/> : <IconMicrophone size={16} className="island-voice-mic"/>}
+    {voice.phase === 'error' ? <IconAlertTriangle size={16} className="island-voice-warn"/> : voice.phase === 'loading' || voice.phase === 'transcribing' || voice.phase === 'sending' ? <IconLoader2 className="island-spinner" size={16}/> : <IconMicrophone size={16} className="island-voice-mic"/>}
     <strong>{label}</strong></span><span className="island-ear island-ear-end">
     {voice.phase === 'listening' && <VoiceBars level={voice.level} small/>}
     {(voice.phase === 'waiting') && <span className="island-typing" aria-hidden="true"><i/><i/><i/></span>}
@@ -78,17 +80,18 @@ function VoiceCard({ voice, dispatch }: { voice: IslandVoiceState; dispatch: (op
   if (until && totalRef.current.until !== until) totalRef.current = { until, ms: Math.max(1, until - Date.now()) };
   const submit = () => { if (text.trim()) dispatch('send', text.trim()); };
   const target = voice.target?.title;
-  const heading: [string, string] = voice.phase === 'listening' ? ['Listening…', voice.wakePhrase ? 'Say your request' : 'Say your request']
+  const heading: [string, string] = voice.phase === 'loading' ? ['Getting ready', 'One moment…']
+    : voice.phase === 'listening' ? ['Listening…', voice.wakePhrase ? 'Say your request' : 'Say your request']
     : voice.phase === 'transcribing' ? ['Transcribing', 'One moment…']
     : voice.phase === 'confirm' ? [until ? `Sending in ${Math.ceil(remainingMs / 1000)}s` : 'Edit, then send', 'Is this right?']
     : voice.phase === 'sending' || voice.phase === 'waiting' ? [target ? `Sent to ${target}` : 'Sent', voice.phase === 'waiting' ? 'Waiting for the reply' : 'Sending…']
     : voice.phase === 'speaking' ? [target ?? 'Reply', 'Speaking']
-    : ['Voice error', voice.error ?? 'Something went wrong'];
+    : [voice.error ?? 'Something went wrong', 'Voice'];
   const closeLabel = voice.phase === 'error' ? 'Dismiss error' : voice.phase === 'confirm' ? 'Cancel request' : 'Cancel';
   return <>
     <div className="island-card-header">
       <span className={'island-badge island-voice-badge' + (voice.phase === 'listening' ? ' island-voice-live' : '') + (voice.phase === 'error' ? ' island-voice-error' : '')}>
-        {voice.phase === 'error' ? <IconAlertTriangle size={20}/> : voice.phase === 'transcribing' || voice.phase === 'sending' ? <IconLoader2 className="island-spinner" size={20}/> : <IconMicrophone size={20}/>}
+        {voice.phase === 'error' ? <IconAlertTriangle size={20}/> : voice.phase === 'loading' || voice.phase === 'transcribing' || voice.phase === 'sending' ? <IconLoader2 className="island-spinner" size={20}/> : <IconMicrophone size={20}/>}
       </span>
       <div className="island-heading"><span>{heading[1]}</span><strong>{heading[0]}</strong></div>
       {voice.phase === 'listening' && <VoiceBars level={voice.level}/>}
@@ -104,7 +107,7 @@ function VoiceCard({ voice, dispatch }: { voice: IslandVoiceState; dispatch: (op
     </form>}
     {(voice.phase === 'sending' || voice.phase === 'waiting') && <div className="island-voice-body"><p className="island-voice-text">{voice.transcript}</p>{voice.phase === 'waiting' && <span className="island-typing" aria-hidden="true"><i/><i/><i/></span>}</div>}
     {voice.phase === 'speaking' && voice.reply && <p className="island-voice-text island-voice-reply">{voice.reply}</p>}
-    {voice.phase === 'listening' && <p className="island-voice-hint">{voice.wakePhrase ? `Heard “${voice.wakePhrase}”. ` : ''}Stop talking to finish.</p>}
+    {voice.phase === 'listening' && <p className="island-voice-hint">{voice.wakePhrase && !voice.manual ? `Heard “${voice.wakePhrase}”. ` : ''}Stop talking to finish.</p>}
   </>;
 }
 function Avatar({ src, name, small }: { src: string | null; name: string; small?: boolean }) {
@@ -296,11 +299,12 @@ export default function IslandRoot({ initialSnapshot = null, initialExpanded = f
   const cardDirection = useRef(1);
   const shownCard = useRef<string | undefined>(undefined);
   // Voice takes the card while it is active: the island opens expanded and stays pinned (no hover collapse) until the phase returns to off/idle.
-  const voice = isVoiceShown(snapshot?.voice) ? snapshot!.voice! : null;
+  const voice = isVoiceShown(snapshot?.voice) && !(isVoiceQuiet(snapshot!.voice!) && snapshot!.items.length > 0) ? snapshot!.voice! : null;
+  const voiceOpen = !!voice && !isVoiceQuiet(voice);
   const shellLayout = useIslandLayout({
     active: (!!snapshot?.items.length && (!!displaySnapshot || !!outcome)) || !!voice,
-    expanded: expanded || !!voice,
-    pinned: pinned || !!voice || !!submission || (!!current && !!snapshot?.busy.includes(current.id)),
+    expanded: voice ? voiceOpen : expanded,
+    pinned: pinned || voiceOpen || !!submission || (!!current && !!snapshot?.busy.includes(current.id)),
     requestKey: voice ? 'voice' : outcome ? `result:${outcome.id}` : ended ? `ended:${currentId}` : currentId,
     content,
     collapsedWidth: geo.windowWidth,

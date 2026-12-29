@@ -29,7 +29,7 @@ export interface ApprovalStateInput {
 
 /** Only "pending" may show Deny / Allow once: a finished, expired or consumed request shows its final state instead. */
 export function approvalCardState(input: ApprovalStateInput): CardState {
-  const final = finalStateOf(input.outcome) ?? finalStateOf(input.live) ?? finalStateOf(input.recorded);
+  const final = finalStateOf(input.outcome) ?? finalStateOf(input.recorded) ?? finalStateOf(input.live);
   if (final) return final === "answered" ? "closed" : final;
   if (!input.itemPending) return "closed";
   if (input.deadline != null && input.now != null && Number.isFinite(input.deadline) && input.now >= input.deadline) return "expired";
@@ -53,6 +53,12 @@ export function cardStateLabel(state: CardState): string {
     case "answered": return "Answered";
     default: return "Closed";
   }
+}
+
+/** How a request that is already gone ended, as the runtime says it ("closed" when it does not say). */
+export function endedStatus(error: unknown): string {
+  const status = (error as { details?: { status?: unknown } } | null)?.details?.status;
+  return typeof status === "string" ? status : "closed";
 }
 
 /** The runtime answers 404 / 409 "no longer pending (it may have expired)" for a request that is already gone. */

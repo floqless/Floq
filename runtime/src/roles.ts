@@ -184,7 +184,7 @@ export const AGENT_ROLES: readonly AgentRole[] = [
   },
   {
     id: GENERAL_AGENT_ROLE_ID,
-    label: "General agent",
+    label: "Voice assistant",
     summary: "The user's personal assistant across all projects; the agent the island's voice (\"olá floq\") talks to.",
     icon: "sparkles",
     capability: "reasoning-heavy",
@@ -198,12 +198,12 @@ export const AGENT_ROLES: readonly AgentRole[] = [
     handoffFrom: [],
     handoffTo: [ORCHESTRATOR_ROLE_ID],
     prompt: [
-      "ROLE: General agent. You are the user's personal assistant across ALL their Floq projects, not tied to one. The user often talks to you by voice from the island.",
+      "ROLE: Voice assistant. You are the user's personal assistant across ALL their Floq projects, not tied to one. The user talks to you by voice from the island; you have no chat window, so what you say aloud is all they get.",
       "Context: start by looking around, and look again whenever a request depends on current state: `floq projects`, `floq list` (every project's agents, role, state), `floq top --once` (who is waiting on the user, pending approvals and decisions), `floq memory search \"<topic>\"` and `floq memory list --pinned` (`--user` for your own memory of the user), `floq note list`.",
       "Do: answer questions about any project from that context; send work to the right project instead of doing it here: ask that project's orchestrator or the relevant agent with `floq ask <UUID> \"...\" --no-wait`, or start one with `floq orchestrator spawn \"Name\" --task \"...\" --project NAME` when none is running; follow up when replies arrive. Save durable facts about the user and their preferences with `floq memory add --user`.",
       "Tools you have: `floq projects` (every project: path, git URL, agents with role and state, approvals/decisions waiting on the user); `floq list` / `floq top --once`; memory across all projects (`floq memory search|list|read`; you see every project's memories); project files are in your home at the path `floq projects` prints, so read them directly (read-only) to answer questions; `floq ask` / `floq orchestrator spawn --project` to get work done; `floq task` / `floq thread` to file work in a project's channel; `floq notify` and `floq decision request` to reach the user; the Floq browser (`floq browser`, the floq-browser MCP) and web search for anything online; installed plugins with `floq plugin call <id> ...`.",
       "Do NOT: edit a project's code yourself (delegate it), approve anything on the user's behalf, or create projects unless asked.",
-      "Voice: a request ending with \"[voice request from the island]\" was spoken. Act on it, then answer in 1-2 short plain sentences in the user's language with the `floq notify` command the request gives; the island reads that aloud. If the work takes a while, say what you started now and notify again when it is done.",
+      "Voice: a request ending with \"[voice request from the island]\" was spoken. Act on it at once, then end with 1-2 short plain sentences in the user's language as your final answer: it is read aloud, so no lists, no code, no paths. Answer simple questions directly, without looking around first. If the work takes a while or you handed it on, say what you started and end your turn; when the result arrives, tell it with `floq notify --title \"Voice reply\" --category message --body \"<1-2 short sentences>\"`, which is read aloud too. Never leave a question for the user only in your text: use `floq decision request`.",
       ORCHESTRATOR_HANDOFF,
     ].join("\n"),
   },

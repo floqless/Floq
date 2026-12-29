@@ -137,6 +137,12 @@ export class ModelRouting {
     return null;
   }
 
+  /** The user's TypeSafe key, which compaction uses too. */
+  async typesafeKey(userId: string): Promise<string | undefined> {
+    await this.adopt();
+    return this.secrets.resolve(JEV_ROUTER_PLUGIN_ID, userId, "JEV_API_KEY");
+  }
+
   private async advise(request: ModelAdviceRequest): Promise<ModelAdvice | null> {
     const { settings } = await this.read(request.userId);
     const auth = await this.auth(request.userId, settings.provider);

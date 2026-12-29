@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  agentOfRow, agentRowId, countUnread, groupAgentItems, inboxRows, markItemsRead, searchAgents, unreadIdsOf, upsertInboxItem, waitingRequest, type InboxItem,
+  agentOfRow, agentRowId, countUnread, groupAgentItems, inboxRows, keepEnded, markItemsRead, searchAgents, unreadIdsOf, upsertInboxItem, waitingRequest, type InboxItem,
 } from "../src/components/inbox/inbox-model.ts";
 
 const item = (over: Partial<InboxItem> & { id: string; kind: InboxItem["kind"] }): InboxItem => ({
@@ -34,6 +34,13 @@ const mixed = [
   item({ id: "a:3", kind: "approval", title: "Closed", sessionId: null, sessionTitle: null, createdAt: at(12) }),
   item({ id: "n:4", kind: "notification", title: "Release ready", sessionId: null, sessionTitle: null, createdAt: at(11) }),
 ];
+
+test("a request that ended does not wait again when an older reading of it comes in", () => {
+  const ended = item({ id: "a:1", kind: "approval", status: "granted", read: true });
+  const late = item({ id: "a:1", kind: "approval", pending: true, status: "pending" });
+  assert.deepEqual(upsertInboxItem([ended], late).map((x) => [x.pending, x.status, x.read]), [[false, "granted", true]]);
+  assert.equal(keepEnded([], late).pending, true);
+});
 
 test("rows: what waits is on top, then newest first; a closed request has no row", () => {
   assert.deepEqual(ids(inboxRows(mixed, "all")), ["d:2", "n:4", "agent:s1"]);

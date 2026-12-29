@@ -14,6 +14,7 @@ import ModelSelect, { normalizeModels } from "@/components/agents/model-select";
 import { useAcpAgents } from "@/components/agents/use-acp-agents";
 import { useUsableProviders } from "@/components/agents/use-usable-providers";
 import { filterTransferTargets, limitTransferDraft, TRANSFER_TEXT_LIMIT } from "@/lib/conversation-transfer";
+import { GENERAL_AGENT_ROLE } from "@/lib/voice/contract";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { AgentProviderId, ConversationTransferMode, SessionSummary } from "@/lib/runtime/types";
 
@@ -52,7 +53,7 @@ export default function ConversationTransferDialog({ open, onOpenChange, source,
 
   useEffect(() => {
     if (!client || !open) return;
-    client.agentRoles().then(setRoles).catch(() => undefined);
+    client.agentRoles().then((all) => setRoles(all.filter((r) => r.id !== GENERAL_AGENT_ROLE))).catch(() => undefined);
   }, [client, open]);
 
   useEffect(() => {

@@ -512,3 +512,15 @@ test("a plugin approval nobody answers is withdrawn after the wait and resolves 
   assert.equal(approvals.list(U).length, 0);
   assert.ok(frames.some((f) => f.type === "approval-resolved" && f.status === "cancelled"));
 });
+
+test("the row is written in order, and an answered request says how it ended", async () => {
+  const written: string[] = [];
+  const pool = { query: async (_sql: string, values: unknown[]) => { const status = String(values[9]); await new Promise((r) => setTimeout(r, status === "granted" ? 30 : 0)); written.push(status); return { rows: [] }; } };
+  const { approvals } = make({ pool });
+  const { id } = await ask(approvals);
+  await approvals.resolve(U, id, "allow");
+  await approvals.verify(U, tgtB.id, id, { consume: true });
+  await approvals.saved(id);
+  assert.deepEqual(written, ["pending", "granted", "consumed"]);
+  await assert.rejects(approvals.resolve(U, id, "allow"), (e: any) => e.status === 409 && e.details.status === "consumed");
+});

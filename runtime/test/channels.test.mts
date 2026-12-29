@@ -1,3 +1,4 @@
+import { conflict } from "../src/errors.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveChannelMentions, routeGroupMessage, routeUserMessage } from "../src/channels.ts";
@@ -298,4 +299,12 @@ test("a dismissed recruit is no longer in the group and comes back with its chat
   assert.deepEqual(await names(), ["Nova", "Rex"]);
   await f.pool.query("UPDATE agent_sessions SET archived_at=now() WHERE id=$1", [ids[0]]);
   assert.deepEqual(await names(), ["Nova", "Rex"]);
+});
+
+test("a message that cannot be handed over says why", async (t) => {
+  const f = await fixture(t); const c = await f.create();
+  (f.service as unknown as { orchestrator: unknown }).orchestrator = { deliverSystem: async () => { throw conflict("Claude Code is not connected for this account.", "provider_not_connected"); } };
+  await f.service.postUser("u1", c.id, "hello");
+  await waitUntil(async () => (await f.service.messages("u1", c.id)).messages.at(-1)?.authorKind === "system");
+  assert.match((await f.service.messages("u1", c.id)).messages.at(-1)!.body, /did not get the message\. Claude Code is not connected/);
 });

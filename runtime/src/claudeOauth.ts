@@ -77,7 +77,7 @@ export class ClaudeOAuth {
     return { flowId, authorizeUrl: url.toString() };
   }
 
-  async finish(userId: string, flowId: unknown, pasted: unknown, extra: { addAccount?: boolean; label?: unknown } = {}): Promise<{ connected: true; plan: string | null; slot?: string }> {
+  async finish(userId: string, flowId: unknown, pasted: unknown, extra: { addAccount?: boolean; label?: unknown } = {}): Promise<{ connected: true; plan: string | null; slot?: string; label?: string; renewed?: boolean }> {
     this.prune();
     if (typeof flowId !== "string" || typeof pasted !== "string" || !pasted.trim() || pasted.length > 2000) {
       throw badRequest("flowId and code are required");
@@ -132,11 +132,20 @@ export class ClaudeOAuth {
       scopes: typeof payload.scope === "string" && payload.scope ? payload.scope.split(" ") : CLAUDE_SCOPES,
       ...(await this.profile(payload.access_token)),
     };
-    if (extra.addAccount) {
-      if (!this.accounts) throw badRequest("Multiple Claude accounts are not available", "accounts_unavailable");
-      const added = await this.accounts.add(userId, data, extra.label);
-      log.info("login.connected", { userId, provider: "claude", via: "oauth", slot: added.slot });
-      return { connected: true, plan: added.plan, slot: added.slot };
+    if (extra.addAccount && !this.accounts) throw badRequest("Multiple Claude accounts are not available", "accounts_unavailable");
+    // A working login is never replaced by another account's, even when the app did not know there was one.
+    const inUse = !extra.addAccount && this.accounts
+      ? (await this.accounts.list(userId).catch(() => [])).some((account) => account.active && account.status === "connected")
+      : false;
+    if (this.accounts && (extra.addAccount || inUse)) {
+      const added = await this.accounts.add(userId, data, extra.label).catch((error: unknown) => {
+        if (inUse && error instanceof HttpError && error.code === "account_unknown") return null; // cannot tell whose it is: keep it as before
+        throw error;
+      });
+      if (added) {
+        log.info("login.connected", { userId, provider: "claude", via: "oauth", slot: added.slot, renewed: added.renewed });
+        return { connected: true, plan: added.plan, slot: added.slot, label: added.label, renewed: added.renewed };
+      }
     }
     await this.credentials.save(userId, "claude", data);
     this.onConnected(userId, data);

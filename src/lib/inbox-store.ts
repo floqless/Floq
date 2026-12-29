@@ -3,7 +3,7 @@ import { subscribeConnect, subscribeFrames } from "@/lib/runtime/event-frames";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import type { InboxItem, ProviderId } from "@/lib/runtime/types";
 import type { AgentActivity, TranscriptEntry } from "@/components/inbox/transcript-model";
-import { countUnread, markItemsRead, upsertInboxItem, type InboxFilter } from "@/components/inbox/inbox-model";
+import { countUnread, keepEnded, markItemsRead, upsertInboxItem, type InboxFilter } from "@/components/inbox/inbox-model";
 
 export interface InboxStoreState {
   items: InboxItem[];
@@ -102,14 +102,14 @@ export function applyInboxFrame(frame: unknown): void {
   if (f.type === "decision-resolved" && typeof f.id === "string") {
     const targetId = `d:${f.id}`;
     if (state.items.some((x) => x.id === targetId && x.pending)) {
-      set({ items: state.items.map((x) => (x.id === targetId ? { ...x, pending: false } : x)) });
+      set({ items: state.items.map((x) => (x.id === targetId ? { ...x, pending: false, ...(typeof f.status === "string" ? { status: f.status } : {}) } : x)) });
     }
     return;
   }
   if (f.type === "approval-resolved" && typeof f.id === "string") {
     const targetId = `a:${f.id}`;
     if (state.items.some((x) => x.id === targetId && x.pending)) {
-      set({ items: state.items.map((x) => (x.id === targetId ? { ...x, pending: false } : x)) });
+      set({ items: state.items.map((x) => (x.id === targetId ? { ...x, pending: false, ...(typeof f.status === "string" ? { status: f.status } : {}) } : x)) });
     }
     return;
   }
@@ -151,7 +151,7 @@ export async function refreshInbox(client: Pick<RuntimeClient, "inbox"> | null |
   set({ loading: true });
   try {
     const items = await client.inbox({ limit: 100 });
-    set({ supported: true, loading: false, error: "", items: items });
+    set({ supported: true, loading: false, error: "", items: items.map((x) => keepEnded(state.items, x)) });
   } catch (err) {
     if (isNotFound(err)) {
       set({ supported: false, loading: false, error: "", items: [] });

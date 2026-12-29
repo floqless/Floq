@@ -485,6 +485,17 @@ export async function migrateApp(pool: pg.Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (user_id, account_id)
     );
+    -- Google logins of Antigravity (agyAccounts.ts): the active one is also the token file in the user's home.
+    CREATE TABLE IF NOT EXISTS antigravity_accounts (
+      user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+      id TEXT NOT NULL,
+      label TEXT NOT NULL,
+      email TEXT,
+      data_enc TEXT NOT NULL,
+      active BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, id)
+    );
     ALTER TABLE github_credentials ADD COLUMN IF NOT EXISTS gh_id BIGINT;
     ALTER TABLE github_credentials ADD COLUMN IF NOT EXISTS gh_name TEXT;
     CREATE TABLE IF NOT EXISTS canvas_notes (

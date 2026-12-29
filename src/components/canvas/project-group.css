@@ -13,8 +13,16 @@
 .group-names > li { display: flex; min-height: 36px; cursor: pointer; align-items: center; gap: 10px; border-radius: 8px; padding: 4px 8px; font-size: 13px; }
 .group-names > li[aria-selected="true"] { background: var(--muted); }
 @media (forced-colors: active) { .group-names > li[aria-selected="true"], .group-person[aria-current="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
-.mention-chip { display: inline-flex; max-width: 100%; align-items: center; gap: 4px; border-radius: 6px; background: color-mix(in oklab, var(--foreground) 10%, transparent); padding: 1px 6px 1px 3px; font-weight: 550; line-height: 18px; vertical-align: bottom; white-space: nowrap; outline: none; }
-.mention-chip > svg { width: 16px; height: 16px; }
+/* Inline, so that the name stands on the line of the text around it; the face hangs at its middle. */
+.mention-chip { display: inline-block; max-width: 100%; border-radius: 6px; background: color-mix(in oklab, var(--foreground) 10%, transparent); padding: 1px 6px 1px 3px; font-weight: 550; line-height: 18px; vertical-align: baseline; white-space: nowrap; outline: none; }
+.mention-chip > :is(svg, span) { display: inline-block; width: 16px; height: 16px; margin-right: 4px; vertical-align: -3px; }
+.group-helpers { display: flex; width: 100%; min-height: 32px; cursor: pointer; align-items: center; gap: 8px; border-radius: 8px; padding: 4px 8px 4px 4px; color: var(--muted-foreground); font-size: 13px; text-align: left; outline: none; }
+.group-helpers:hover { background: var(--muted); color: var(--foreground); }
+.group-helpers:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+.group-helpers-mark { transition: transform 150ms; }
+.group-helpers[aria-expanded="true"] .group-helpers-mark { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .group-helpers-mark { transition: none; } }
+.floq-reduced-motion .group-helpers-mark { transition: none; }
 button.mention-chip { cursor: pointer; }
 .mention-chip:hover { background: color-mix(in oklab, var(--foreground) 16%, transparent); }
 .mention-chip:focus-visible { box-shadow: 0 0 0 2px var(--ring); }

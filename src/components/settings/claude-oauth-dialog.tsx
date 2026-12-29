@@ -12,6 +12,7 @@ import { canReadClipboard, copyText, pasteShortcut, readClipboardText } from "@/
 import { openExternal } from "@/lib/open-external";
 import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
+import { OtherAccountHint, SameAccount } from "./other-account";
 import { confirmProviderStatus } from "./use-provider-status";
 import type { ClaudeOAuthStart } from "@/lib/runtime/types";
 
@@ -21,6 +22,8 @@ interface Props {
     onConnected?: () => void;
     /** Connect this login as an extra Claude account (the active one stays as it is). */
     addAccount?: boolean;
+    /** Signing in again to this linked account. */
+    relogin?: string;
     /** The runtime has no oauth/start endpoint: use the terminal flow instead. */
     onUnsupported: () => void;
 }
@@ -36,7 +39,7 @@ const isMissing = (e: unknown) => e instanceof RuntimeError && (e.status === 404
 const isExpired = (e: unknown) =>
     e instanceof RuntimeError && (e.status === 410 || /expired|flow_not_found|unknown_flow/i.test(e.code + " " + e.message));
 
-export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnected, onUnsupported, addAccount }: Props) {
+export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnected, onUnsupported, addAccount, relogin }: Props) {
     const { client } = useRuntime();
     const [flow, setFlow] = useState<ClaudeOAuthStart | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -48,6 +51,7 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
     const [sending, setSending] = useState(false);
     const [plan, setPlan] = useState<string | null | undefined>(undefined);
     const [connected, setConnected] = useState(false);
+    const [same, setSame] = useState<string | null>(null);
     const [attempt, setAttempt] = useState(0);
     const [cooldown, setCooldown] = useState(0);
     const startRef = useRef<{ key: number; promise: Promise<ClaudeOAuthStart> } | null>(null);
@@ -66,6 +70,7 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
         let cancelled = false;
         setFlow(null);
         setError(null);
+        setSame(null);
         if (startRef.current?.key !== attempt) startRef.current = { key: attempt, promise: client.claudeOAuthStart() };
         const started = startRef.current;
         started.promise
@@ -124,9 +129,18 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
             const result = await client.claudeOAuthFinish(flow.flowId, clean, addAccount ? { addAccount: true } : undefined);
             if (!result.connected) throw new Error("Claude did not connect. Try again.");
             setPlan(result.plan);
+            if (addAccount && relogin === undefined && result.renewed) {
+                setSame(result.label ?? "an account that is already here");
+                setCode("");
+                setOpened(false);
+                onConnected?.();
+                return;
+            }
             setConnected(true);
             if (!addAccount) confirmProviderStatus(client, "claude", result);
-            toast.success(addAccount ? "Claude account added" : "Claude connected", { description: addAccount ? "It stays in reserve until a usage limit moves your agents to it." : "Claude sessions can now use your account." });
+            if (relogin !== undefined && addAccount && result.renewed === false) toast.info("That was another account", { description: `${result.label ?? "It"} was added. ${relogin} still needs its sign-in.` });
+            else if (relogin !== undefined) toast.success(`${relogin} is signed in again`);
+            else toast.success(addAccount ? "Claude account added" : "Claude connected", { description: addAccount ? "It stays in reserve until a usage limit moves your agents to it." : "Claude sessions can now use your account." });
             onConnected?.();
             setTimeout(() => close(false), 1000);
         } catch (e) {
@@ -166,11 +180,11 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
             onOpenChange={close}
             size="md"
             icon={<IconBrandClaude />}
-            title="Connect Claude"
-            description="Sign in with your Claude subscription. No API key needed."
+            title={relogin !== undefined ? "Sign in again" : addAccount ? "Add Claude account" : "Connect Claude"}
+            description={relogin !== undefined ? `Use ${relogin}.` : addAccount ? "Sign in with the other Claude account." : "Sign in with your Claude subscription. No API key needed."}
             footer={
                 <Button variant="secondary" onClick={() => close(false)}>
-                    {connected ? "Close" : "Cancel"}
+                    {connected || same !== null ? "Close" : "Cancel"}
                 </Button>
             }
         >
@@ -181,6 +195,8 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
                         <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
                     </div>
                 </div>
+            ) : same !== null ? (
+                <SameAccount label={same} account="Claude account" onRetry={() => setAttempt((n) => n + 1)} />
             ) : connected ? (
                 <p className="flex items-center gap-2 text-sm">
                     <IconCheck className="size-4 text-emerald-500" />
@@ -188,6 +204,7 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
                 </p>
             ) : (
                 <div className="flex flex-col gap-3">
+                    {addAccount && <OtherAccountHint account="Claude account" />}
                     {notice && <p className="rounded-xl bg-muted/60 px-3 py-2 text-xs text-muted-foreground">{notice}</p>}
                     <FlowStep index={1} state={opened ? "done" : "active"} title="Open the sign-in page" hint="Sign in with your Claude account and approve access.">
                         {flow ? (

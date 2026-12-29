@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { inboxMemory, type AgentTranscript } from "@/lib/inbox-store";
+import { keepEarlier } from "./transcript-model";
 import { RuntimeError } from "@/lib/runtime/client";
 import { RuntimeContext } from "@/lib/runtime/store";
 
@@ -28,7 +29,7 @@ export function useTranscript(sessionId: string) {
       const known = current.current;
       const answer = await client.agentTranscript(sessionId, { depth, since: depth === known.depth ? known.stamp : null });
       if (turn !== latest.current) return;
-      const next: AgentTranscript = answer.state === "ok" ? { entries: answer.entries, status: answer.status, stamp: answer.stamp, cut: answer.cut, depth } : { ...known, status: answer.status };
+      const next: AgentTranscript = answer.state === "ok" ? { entries: answer.cut ? keepEarlier(known.entries, answer.entries) : answer.entries, status: answer.status, stamp: answer.stamp, cut: answer.cut, depth } : { ...known, status: answer.status };
       if (answer.state !== "ok" && next.status === known.status) return;
       current.current = next;
       inboxMemory.transcripts.set(sessionId, next);

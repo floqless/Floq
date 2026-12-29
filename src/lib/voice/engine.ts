@@ -1,12 +1,13 @@
 /**
  * The voice engine: one instance for the app, living in the MAIN window (the island is only its remote, like notification
  * audio). Pipeline: microphone -> Silero VAD (segments) -> Vosk with a grammar of the wake phrases -> Whisper for the request
- * -> confirm on the island -> the target session's input -> the agent's "Voice reply" notification is spoken.
+ * -> confirm on the island -> the target session's input -> the agent's answer is spoken.
  * Nothing here talks to a server except to download models; no audio leaves the computer.
  */
 import { DEFAULT_VOICE_SETTINGS, wakePhrases, type IslandVoiceState, type SttModelId, type VoiceController, type VoiceModelStatus, type VoicePhase, type VoiceSettings, type VoiceTarget } from './contract';
 import { SUPERTONIC_BASE, SUPERTONIC_BYTES, SUPERTONIC_CACHE, SUPERTONIC_FILES } from './supertonic-config';
-import { mergeVoiceSettings, stripWakePhrase, summaryForSpeech, voiceRequestText, wakeGrammar, wakeHit } from './engine-utils';
+import { mergeVoiceSettings, stripWakePhrase, summaryForSpeech, voiceRequestText } from './engine-utils';
+import { fileFromTarGz, wakeHeard, wakePlan, wordsOfFst, type WakePlan } from './vocabulary';
 
 declare const __VAD_ORT_VERSION__: string;
 
@@ -24,19 +25,27 @@ const LABELS: Record<VoiceModelStatus['id'], string> = { vad: 'Speech detection 
 /** After the wake phrase alone, how long to wait for the request to start. */
 const FOLLOW_UP_MS = 8000;
 /** Push-to-talk / "Try it" recording cap. */
-const MAX_RECORD_MS = 20000;
+const MAX_RECORD_MS = 60000;
+/** A request that never pauses (noise taken for speech) is closed here. */
+const MAX_SPEECH_MS = 45000;
 /** How long "Sent to X" stays on the island before it steps aside; the reply is still awaited in the background. */
 const SENT_SHOWN_MS = 2500;
 const REPLY_WAIT_MS = 10 * 60_000;
+/** A message such as "I didn't hear anything" leaves by itself: while it stays, the wake phrase would not be heard. */
+const PROBLEM_SHOWN_MS = 9000;
+/** Longer than any wake phrase with the silence after it: the request came in the same breath, also when only the phrase was recognised. */
+const ONE_BREATH_SAMPLES = 16000 * 3.4;
 
 type VadInstance = { start(): Promise<void> | void; pause(): Promise<void> | void; destroy(): Promise<void> | void };
-type Recognizer = { on(event: 'result' | 'partialresult', cb: (m: { result: { text?: string } }) => void): void; acceptWaveformFloat(b: Float32Array, rate: number): void; retrieveFinalResult(): void; remove(): void };
+type Recognizer = { on(event: 'result' | 'partialresult', cb: (m: { result?: { text?: string } }) => void): void; acceptWaveformFloat(b: Float32Array, rate: number): void; retrieveFinalResult(): void; remove(): void };
 type VoskModel = { KaldiRecognizer: new (rate: number, grammar?: string) => Recognizer; terminate(): void };
 
 export interface VoiceHost {
   /** Sends text to the resolved target; returns it, or null when there is no session to talk to. */
   send(text: string, target: VoiceTarget): Promise<{ id: string; title: string } | null>;
-  /** The first "Voice reply" notification of that session created after sentAt. */
+  /** The agent's answer to that request, null while it is at it. */
+  answer(sessionId: string, transcript: string, sentAt: number): Promise<{ id: string; text: string } | null>;
+  /** News the agent sent by itself later: the first "Voice reply" notification of that session created after sentAt. */
   findReply(sessionId: string, sentAt: number): { id: string; body: string | null } | null;
   markRead(id: string): void;
 }
@@ -73,7 +82,7 @@ export class VoiceEngine {
   private vad: VadInstance | null = null;
   private vadStarting: Promise<VadInstance> | null = null;
   private micOpen = false;
-  private vosk: { lang: string; model: VoskModel; recognizer: Recognizer | null; grammar: string; pending: ((text: string) => void) | null } | null = null;
+  private vosk: { lang: string; model: VoskModel; recognizer: Recognizer | null; grammar: string; pending: { first: boolean; text: string; done: (text: string) => void } | null } | null = null;
   private voskLoading: Promise<VoskModel> | null = null;
   private worker: Worker | null = null;
   private workerJobs = new Map<number, { resolve: (t: string) => void; reject: (e: Error) => void }>();
@@ -87,6 +96,17 @@ export class VoiceEngine {
   private followUpTimer: ReturnType<typeof setTimeout> | null = null;
   private confirmTimer: ReturnType<typeof setTimeout> | null = null;
   private lastLevelAt = 0;
+  /** Loudest frame of the current request, to tell a silent microphone from a user who said nothing. */
+  private peak = 0;
+  private speaking = false;
+  private holding = false;
+  private heard: Float32Array[] = [];
+  private micLabel = '';
+  private audioCtx: AudioContext | null = null;
+  private problemTimer: ReturnType<typeof setTimeout> | null = null;
+  private startProblem: string | null = null;
+  private words = new Map<string, Set<string>>();
+  private plan: (WakePlan & { key: string }) | null = null;
   private started = false;
 
   constructor() {
@@ -104,8 +124,12 @@ export class VoiceEngine {
     this.state = { ...this.state, ...patch, phase, wakePhrase: wakePhrases(this.settings)[0] ?? '', rev: this.state.rev + 1 };
     if (phase !== 'error') delete this.state.error;
     if (patch.error) this.state.error = patch.error;
+    if (phase === 'idle' || phase === 'off') { delete this.state.manual; delete this.state.quiet; }
+    if (this.problemTimer) { clearTimeout(this.problemTimer); this.problemTimer = null; }
+    if (phase === 'error') this.problemTimer = setTimeout(() => { if (this.state.phase === 'error') this.setPhase(this.restPhase(), { transcript: '' }); }, PROBLEM_SHOWN_MS);
     this.emit();
   }
+  private fail(error: string) { this.setPhase('error', { error, level: 0 }); }
   private restPhase(): VoicePhase { return this.settings.enabled && this.settings.wakeEnabled && this.micOpen ? 'idle' : 'off'; }
 
   // ---- lifecycle ----
@@ -136,7 +160,8 @@ export class VoiceEngine {
   }
 
   private async apply() {
-    if (!this.settings.enabled) { this.cancel(); await this.closeMic(); this.setPhase('off'); return; }
+    this.startProblem = null;
+    if (!this.settings.enabled) { this.cancel(); await this.closeMic(); this.refreshWarnings(); this.setPhase('off'); return; }
     if (!this.settings.wakeEnabled) { await this.closeMic(); if (this.state.phase === 'idle' || this.state.phase === 'loading') this.setPhase('off'); return; }
     try {
       this.setPhase('loading');
@@ -144,10 +169,13 @@ export class VoiceEngine {
       await this.downloadModels(['tts-supertonic']);
       await this.ensureVosk();
       await this.openMic();
+      this.refreshWarnings();
       this.setPhase('idle');
       if (this.models.some(m => m.id === 'tts-supertonic' && m.state !== 'ready' && m.state !== 'downloading')) void this.downloadModels().catch(() => undefined);
     } catch (error) {
-      this.setPhase('error', { error: `Voice could not start: ${error instanceof Error ? error.message : String(error)}` });
+      this.startProblem = `Voice could not start: ${error instanceof Error ? error.message : String(error)}`;
+      this.refreshWarnings();
+      this.fail(this.startProblem);
     }
   }
 
@@ -232,19 +260,30 @@ export class VoiceEngine {
       const [wasm, loader] = await Promise.all([cachedBytes(VAD_ORT_WASM()).then(b => b.arrayBuffer()), cachedBytes(VAD_ORT_MJS()).then(b => b.text())]);
       const loaderUrl = URL.createObjectURL(new Blob([loader], { type: 'text/javascript' }));
       const { MicVAD } = await import('@ricky0123/vad-web');
+      // Our own audio context: one made before the user touched the window can be suspended, and then no sound ever arrives.
+      const context = this.audioCtx ??= new AudioContext();
+      const resume = () => { if (context.state === 'suspended') void context.resume().catch(() => undefined); };
+      for (const type of ['pointerdown', 'keydown', 'focus']) window.addEventListener(type, resume);
+      resume();
+      const stream = () => this.microphone();
       const vad = await MicVAD.new({
         model: 'v5',
         baseAssetPath: '/voice/',
         onnxWASMBasePath: '/voice/',
         ortConfig: (ort: { env: { wasm: { wasmBinary?: ArrayBuffer; numThreads?: number; wasmPaths?: unknown } } }) => { ort.env.wasm.wasmBinary = wasm; ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = { mjs: loaderUrl }; },
         startOnLoad: false,
-        positiveSpeechThreshold: 0.5,
-        negativeSpeechThreshold: 0.35,
+        audioContext: context,
+        getStream: stream,
+        resumeStream: stream,
+        positiveSpeechThreshold: 0.35,
+        negativeSpeechThreshold: 0.25,
         redemptionMs: 1200,
         minSpeechMs: 250,
         preSpeechPadMs: 300,
         onFrameProcessed: (probs: { isSpeech: number }, frame: Float32Array) => this.onFrame(probs.isSpeech, frame),
-        onSpeechEnd: (audio: Float32Array) => { this.queue = this.queue.then(() => this.onSegment(audio)).catch(() => undefined); },
+        onSpeechStart: () => this.onSpeechStart(),
+        onVADMisfire: () => { this.speaking = false; if (this.state.phase === 'listening' && !this.recording) this.waitForSpeech(); },
+        onSpeechEnd: (audio: Float32Array) => { this.speaking = false; this.queue = this.queue.then(() => this.onSegment(audio)).catch(() => undefined); },
       } as never) as unknown as VadInstance;
       await vad.start();
       this.vad = vad; this.micOpen = true;
@@ -256,17 +295,27 @@ export class VoiceEngine {
       throw new Error(name === 'NotAllowedError' || name === 'SecurityError' ? 'Microphone access was blocked.' : name === 'NotFoundError' ? 'No microphone was found.' : error instanceof Error ? error.message : String(error));
     } finally { this.vadStarting = null; }
   }
+  private async microphone(): Promise<MediaStream> {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true } });
+    const track = stream.getAudioTracks()[0];
+    this.micLabel = track?.label ?? '';
+    // Unplugged, or taken away: open whatever Windows offers next instead of listening to nothing.
+    if (track) track.onended = () => { setTimeout(() => { void this.closeMic().catch(() => { this.micOpen = false; }).then(() => { if (this.settings.enabled && this.settings.wakeEnabled) return this.apply(); }); }, 1500); };
+    return stream;
+  }
   private async closeMic() {
     if (this.vad && this.micOpen) await this.vad.pause();
     this.micOpen = false;
   }
   private onFrame(isSpeech: number, frame: Float32Array) {
     if (this.recording) this.recording.push(new Float32Array(frame));
+    else if (this.state.phase === 'listening' && this.speaking) this.heard.push(new Float32Array(frame));
     if (this.state.phase !== 'listening') return;
+    let sum = 0; for (const v of frame) sum += v * v;
+    this.peak = Math.max(this.peak, Math.sqrt(sum / Math.max(1, frame.length)));
     const now = performance.now();
     if (now - this.lastLevelAt < 100) return;
     this.lastLevelAt = now;
-    let sum = 0; for (const v of frame) sum += v * v;
     const level = Math.min(1, Math.sqrt(sum / Math.max(1, frame.length)) * 4 + isSpeech * 0.15);
     this.state = { ...this.state, level, rev: this.state.rev + 1 }; this.emit();
   }
@@ -280,6 +329,7 @@ export class VoiceEngine {
     if (!this.voskLoading) {
       this.voskLoading = (async () => {
         const blob = await cachedBytes(WAKE_URLS[lang]);
+        await this.loadWords(lang, blob);
         const url = URL.createObjectURL(blob);
         try { const vosk = await import('vosk-browser'); return await vosk.createModel(url) as unknown as VoskModel; }
         finally { setTimeout(() => URL.revokeObjectURL(url), 60_000); }
@@ -289,14 +339,43 @@ export class VoiceEngine {
     this.vosk = { lang, model, recognizer: null, grammar: '', pending: null };
     return model;
   }
+  /** The words the wake model knows, read out of the model once and kept. */
+  private async loadWords(lang: 'pt' | 'en', model: Blob) {
+    if (this.words.has(lang)) return;
+    const key = `${WAKE_URLS[lang]}?words=1`;
+    const cache = await caches.open(CACHE);
+    let list = (await (await cache.match(key))?.text())?.split('\n') ?? [];
+    if (!list.length) {
+      const file = await fileFromTarGz(model, name => /(^|\/)Gr\.fst$/.test(name)).catch(() => null);
+      list = file ? wordsOfFst(file) : [];
+      if (list.length) await cache.put(key, new Response(list.join('\n'))).catch(() => undefined);
+    }
+    // Not readable: listen for the usual words, which both models are known to have.
+    this.words.set(lang, new Set(list.length ? list : lang === 'pt' ? ['floco', 'loque', 'olá', 'oi', 'ok', 'ei'] : ['flock', 'hey', 'hi', 'hello', 'okay']));
+  }
+  private wakePlan(): WakePlan {
+    const lang = this.settings.lang, phrases = wakePhrases(this.settings), key = `${lang}|${phrases.join('|')}`;
+    if (this.plan?.key !== key) this.plan = { ...wakePlan(phrases, lang, this.words.get(lang) ?? new Set()), key };
+    return this.plan;
+  }
   private recognizer(): Recognizer | null {
     if (!this.vosk) return null;
-    const grammar = JSON.stringify(wakeGrammar(wakePhrases(this.settings)));
+    const grammar = JSON.stringify(this.wakePlan().grammar);
     if (this.vosk.recognizer && this.vosk.grammar === grammar) return this.vosk.recognizer;
     this.vosk.recognizer?.remove();
     const rec = new this.vosk.model.KaldiRecognizer(16000, grammar);
     const v = this.vosk;
-    rec.on('result', m => { const done = v.pending; v.pending = null; done?.(m.result?.text ?? ''); });
+    // The audio is answered first (a result when it held a pause, a partial one otherwise), then the request for the rest: always two messages.
+    // Taking the first alone left the second to answer the next phrase.
+    const answer = (text: string) => {
+      const p = v.pending;
+      if (!p) return;
+      p.text = `${p.text} ${text}`.trim();
+      if (p.first) { p.first = false; return; }
+      v.pending = null; p.done(p.text);
+    };
+    rec.on('result', m => answer(m.result?.text ?? ''));
+    rec.on('partialresult', () => { if (v.pending?.first) answer(''); });
     this.vosk.recognizer = rec; this.vosk.grammar = grammar;
     return rec;
   }
@@ -305,15 +384,50 @@ export class VoiceEngine {
     if (!rec || !this.vosk) return Promise.resolve('');
     const v = this.vosk;
     return new Promise(resolve => {
-      const timer = setTimeout(() => { if (v.pending === done) v.pending = null; resolve(''); }, 4000);
-      const done = (text: string) => { clearTimeout(timer); resolve(text); };
-      v.pending = done;
+      // Late answers would be taken for those of the next phrase: a recogniser that did not answer is replaced.
+      const timer = setTimeout(() => { v.pending = null; if (v.recognizer === rec) { rec.remove(); v.recognizer = null; } resolve(''); }, 6000);
+      v.pending = { first: true, text: '', done: text => { clearTimeout(timer); resolve(text); } };
       rec.acceptWaveformFloat(audio, 16000);
       rec.retrieveFinalResult();
     });
   }
 
   // ---- segments ----
+  /** The user began to speak: from here the end of the sentence closes the request, not the clock. */
+  private onSpeechStart() {
+    this.speaking = true;
+    if (this.state.phase !== 'listening' || this.recording) return;
+    this.clearFollowUp();
+    this.heard = [];
+    const seq = this.seq;
+    this.followUpTimer = setTimeout(() => {
+      if (this.seq !== seq || this.state.phase !== 'listening') return;
+      const frames = this.heard; this.heard = [];
+      void this.transcribeRequest(concat(frames), null, seq);
+    }, MAX_SPEECH_MS);
+  }
+  /** Listens until the user speaks. A request the user started by hand never ends without a word about why. */
+  private waitForSpeech() {
+    this.clearFollowUp();
+    const seq = this.seq;
+    this.followUpTimer = setTimeout(() => {
+      if (this.seq !== seq || this.state.phase !== 'listening') return;
+      if (!this.settings.wakeEnabled) void this.closeMic();
+      if (!this.state.manual) { this.setPhase(this.restPhase(), { transcript: '' }); return; }
+      this.fail(this.nothingHeard());
+    }, FOLLOW_UP_MS);
+  }
+  private nothingHeard(): string {
+    const mic = this.micLabel ? `“${this.micLabel}”` : 'the microphone';
+    return this.peak < 0.002 ? `No sound comes from ${mic}. Choose another input in Windows sound settings.` : `I didn't hear any speech from ${mic}.`;
+  }
+  private listen(manual: boolean) {
+    this.peak = 0; this.heard = []; this.speaking = false;
+    this.setPhase('listening', { transcript: '', reply: null, target: null, confirmUntil: null, level: 0, manual, quiet: false });
+    // The model takes a moment to load: do that while the user speaks.
+    void this.loadWhisper(this.settings.sttModel).catch(() => undefined);
+    this.waitForSpeech();
+  }
   private async onSegment(audio: Float32Array) {
     if (this.recording) return; // push-to-talk owns the microphone
     const phase = this.state.phase;
@@ -323,21 +437,20 @@ export class VoiceEngine {
       await this.transcribeRequest(audio, null);
       return;
     }
-    if (phase !== 'idle' || !this.settings.wakeEnabled) return;
-    const text = await this.recognizeWake(audio);
-    const phrases = wakePhrases(this.settings);
-    const { hit, more } = wakeHit(text, phrases);
-    if (!hit || this.state.phase !== 'idle') return;
+    // An answer still awaited does not keep the user from the next request.
+    const free = () => this.state.phase === 'idle' || (this.state.phase === 'waiting' && !!this.state.quiet);
+    if (!free() || !this.settings.wakeEnabled) return;
+    const { hit, more, phrase } = wakeHeard(await this.recognizeWake(audio), this.wakePlan());
+    if (!hit || !free()) return;
     const seq = ++this.seq;
-    if (more) { await this.transcribeRequest(audio, phrases[0]?.split(' ').length ?? 2, seq); return; }
-    this.setPhase('listening', { transcript: '', reply: null, target: null, confirmUntil: null, level: 0 });
-    this.followUpTimer = setTimeout(() => { if (this.seq === seq && this.state.phase === 'listening') this.setPhase(this.restPhase(), { transcript: '' }); }, FOLLOW_UP_MS);
+    if (more || audio.length > ONE_BREATH_SAMPLES) { await this.transcribeRequest(audio, phrase.split(' ').length, seq); return; }
+    this.listen(false);
   }
   private clearFollowUp() { if (this.followUpTimer) { clearTimeout(this.followUpTimer); this.followUpTimer = null; } }
 
   /** stripWords: the segment began with the wake phrase (that many words) and must lose it. */
   private async transcribeRequest(audio: Float32Array, stripWords: number | null, seq = this.seq) {
-    if (audio.length < 16000 * 0.3) { this.setPhase(this.restPhase()); return; }
+    if (audio.length < 16000 * 0.3) { this.fail('That was too short. Hold the shortcut while you speak.'); return; }
     this.setPhase('transcribing', { level: 0 });
     let text: string;
     try { text = await this.transcribe(audio); }
@@ -345,7 +458,9 @@ export class VoiceEngine {
     if (this.seq !== seq) return;
     if (stripWords !== null) text = stripWakePhrase(text, this.settings.name, stripWords);
     text = text.trim();
-    if (!text) { this.setPhase(this.restPhase(), { transcript: '' }); return; }
+    // Only the wake phrase was said, slowly: the request comes next.
+    if (!text && stripWords !== null) { this.listen(false); return; }
+    if (!text) { this.fail(this.peak < 0.002 ? this.nothingHeard() : 'I could not make out any words. Try again.'); return; }
     this.confirm(text, seq);
   }
   private confirm(text: string, seq: number) {
@@ -401,26 +516,33 @@ export class VoiceEngine {
     try { target = await host.send(voiceRequestText(text, this.settings.lang), this.settings.target); }
     catch (error) { if (this.seq === seq) this.setPhase('error', { error: `Could not send: ${error instanceof Error ? error.message : String(error)}` }); return; }
     if (this.seq !== seq) return;
-    if (!target) { this.setPhase('error', { error: 'No agent to send to. Open a project with an agent first.' }); return; }
+    if (!target) { this.fail('No agent to send to. Choose who gets your requests in Settings, Voice.'); return; }
     this.setPhase('waiting', { target, reply: null });
-    setTimeout(() => { if (this.seq === seq && this.state.phase === 'waiting') this.setPhase(this.restPhase(), { transcript: '' }); }, SENT_SHOWN_MS);
-    void this.awaitReply(target, sentAt, seq);
+    setTimeout(() => { if (this.seq === seq && this.state.phase === 'waiting') this.setPhase('waiting', { quiet: true }); }, SENT_SHOWN_MS);
+    void this.awaitReply(target, text, sentAt, seq);
   }
-  private async awaitReply(target: { id: string; title: string }, sentAt: number, seq: number) {
-    const deadline = sentAt + REPLY_WAIT_MS;
+  private async awaitReply(target: { id: string; title: string }, request: string, sentAt: number, seq: number) {
+    const deadline = Date.now() + REPLY_WAIT_MS;
+    let answered = false;
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 2000));
       if (this.seq !== seq || !this.host) return;
-      const reply = this.host.findReply(target.id, sentAt);
-      if (!reply) continue;
-      this.host.markRead(reply.id);
-      const text = summaryForSpeech(reply.body ?? '');
-      if (!text) return;
-      // Never talk over a new request the user already started.
-      if (this.state.phase !== 'idle' && this.state.phase !== 'off' && this.state.phase !== 'waiting') return;
+      // The answer itself, then what the agent reports later about work it started or handed on.
+      const answer = answered ? null : await this.host.answer(target.id, request, sentAt).catch(() => null);
+      if (this.seq !== seq) return;
+      const news = answer ? null : this.host.findReply(target.id, sentAt);
+      if (!answer && !news) continue;
+      if (news) this.host.markRead(news.id);
+      const text = summaryForSpeech(answer?.text ?? news?.body ?? '');
+      if (!text) { if (answer) { answered = true; this.setPhase(this.restPhase(), { transcript: '' }); } continue; }
+      // Never talk over the user, nor over the answer before.
+      while (this.seq === seq && this.state.phase !== 'idle' && this.state.phase !== 'off' && this.state.phase !== 'waiting') await new Promise(r => setTimeout(r, 500));
+      if (this.seq !== seq) return;
+      answered = true;
+      sentAt = Math.max(sentAt, news ? Date.now() : sentAt);
       this.speak(text, target);
-      return;
     }
+    if (!answered && this.seq === seq && this.state.phase === 'waiting') this.fail(`${target.title} has not answered yet.`);
   }
   private speak(text: string, target: { id: string; title: string } | null) {
     this.setPhase('speaking', { reply: text, target, transcript: '' });
@@ -516,22 +638,26 @@ export class VoiceEngine {
     if (!this.settings.enabled) return;
     this.cancel();
     const seq = this.seq;
+    this.holding = hold;
     try {
-      this.setPhase('loading');
-      await this.downloadModels();
+      this.setPhase('loading', { manual: true, transcript: '', reply: null, target: null });
+      await this.downloadModels(['tts-supertonic']);
       await this.openMic();
+      await this.audioCtx?.resume();
     } catch (error) { this.setPhase('error', { error: error instanceof Error ? error.message : String(error) }); return; }
     if (this.seq !== seq) return;
-    this.setPhase('listening', { transcript: '', reply: null, target: null, confirmUntil: null, level: 0 });
+    // Released before the microphone was open: nothing was recorded.
+    if (hold && !this.holding) { if (!this.settings.wakeEnabled) void this.closeMic(); this.fail('The microphone was still starting. Hold the shortcut again and speak.'); return; }
+    this.listen(true);
     if (hold) {
+      this.clearFollowUp();
       this.recording = [];
       this.recordTimer = setTimeout(() => this.stopManual(), MAX_RECORD_MS);
-    } else {
-      this.followUpTimer = setTimeout(() => { if (this.seq === seq && this.state.phase === 'listening') this.setPhase(this.restPhase()); }, FOLLOW_UP_MS);
     }
   }
   /** Push-to-talk release. */
   stopManual() {
+    this.holding = false;
     if (this.recordTimer) { clearTimeout(this.recordTimer); this.recordTimer = null; }
     const frames = this.recording; this.recording = null;
     if (!frames) return;
@@ -561,6 +687,11 @@ export class VoiceEngine {
 
   private refreshWarnings() {
     const w: string[] = [];
+    if (this.startProblem) w.push(this.startProblem);
+    if (this.settings.enabled && this.settings.wakeEnabled && this.words.has(this.settings.lang)) {
+      const { unheard, phrases } = this.wakePlan();
+      if (unheard.length) w.push(`${phrases.length ? 'These phrases' : 'Your wake phrase'} cannot be recognised in this language: ${unheard.map(p => `“${p}”`).join(', ')}. Try another name or prefix.`);
+    }
     const name = this.settings.name.trim();
     if (name.length < 3) w.push('Use a name with at least 3 letters, or the wake phrase will trigger by accident.');
     if (/^(o|a|e|oi|ok|sim|não|nao|yes|no|hey|hi)$/i.test(name)) w.push('That name is a very common word; pick something more distinctive.');

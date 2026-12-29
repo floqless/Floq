@@ -15,6 +15,7 @@ if (q.get("theme") === "dark") document.documentElement.classList.add("dark");
 const w = window as unknown as { __calls: Array<{ name: string; args: unknown }>; __runtime?: string };
 w.__calls = [];
 let settings: Record<string, unknown> = { claudeAutoApprove: true, codexAutoApprove: true, gitName: null, gitEmail: null, github: null, agentBrowser: true, agentBrowserEgress: "server" };
+let compaction: Record<string, unknown> = { installed: false, enabled: false, hasKey: false, compactAtPercent: 60, keepThreshold: 0.5, preserveRecentMessages: 6, minReductionRatio: 0.25 };
 const client = {
   ...permissionsClient,
   settings: async () => settings,
@@ -27,6 +28,8 @@ const client = {
   browserStatus: async () => ({ state: "running", agents: 1, tabs: 2, profile: "~/.floq/browser/profile" }),
   browserData: async () => ({ domains: [], bookmarks: 0 }),
   fallbackAction: async () => ({ applied: true }),
+  compaction: async () => compaction,
+  setCompaction: async ({ key, ...u }: { key?: string | null }) => { w.__calls.push({ name: "setCompaction", args: { ...u, ...(key ? { key: true } : {}) } }); compaction = { ...compaction, ...u, ...(key !== undefined ? { hasKey: !!key } : {}) }; return compaction; },
   acpAgents: async () => [],
   agUiTokens: async () => [],
   baseUrl: "http://127.0.0.1:8787",
@@ -40,7 +43,7 @@ const info = { server: { capabilities: ["bots", "ag-ui-bots"] } };
 function App() {
   const nav = useSettingsNav({ open: true, section: q.get("section") ?? "account" });
   return (
-    <RuntimeContext.Provider value={{ client, sessions, projects: q.has("bots") ? [{ id: "p1", name: "My project" }] : [], ...(q.has("bots") ? { info } : {}), ...nav } as never}>
+    <RuntimeContext.Provider value={{ client, sessions, projects: q.has("bots") ? [{ id: "p1", name: "My project" }] : [], ...(q.has("bots") ? { info } : q.get("section") === "compaction" ? { info: { server: { capabilities: ["compaction"] } } } : {}), ...nav } as never}>
       <TooltipProvider><PermissionsView view={nav.view} /><SettingsDialog /><Toaster /></TooltipProvider>
     </RuntimeContext.Provider>
   );

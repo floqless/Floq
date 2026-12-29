@@ -279,3 +279,37 @@ test('what is written to a bot directly stays in the group when its work is over
   await expect(log.getByText('I look where each one keeps its skills.')).toHaveCount(1);
   await page.screenshot({ path: '.tmp/shots/group-direct.png' });
 });
+
+for (const theme of ['dark', 'light']) test(`helpers fold under the bots, files are at hand, an answered request says so (${theme})`, async ({ page }) => {
+  await openGroup(page, theme);
+  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+  const extra = [
+    { id: 'm3', seq: 3, authorKind: 'agent', authorId: 's-helper', authorName: 'Helper', body: 'Cart totals checked.\n\nEverything adds up.', mentions: [], createdAt: at(6) },
+    { id: 'm4', seq: 4, authorKind: 'agent', authorId: 's-main', body: 'The helper is done. Ask @Rex for the rest.', mentions: ['b-rex'], createdAt: at(1) },
+  ];
+  await page.route('**/v1/channels/g1/messages*', async (route) => route.fulfill({ headers, json: { working: [], messages: [
+    { id: 'm1', seq: 1, authorKind: 'user', authorId: null, body: '@Nova check the cart', mentions: ['s-main'], createdAt: at(9) }, ...extra] } }));
+  // The inbox was read before the answer was stored: it still says pending.
+  const item = { id: 'a:AAAA', refId: 'AAAA', kind: 'approval', title: 'git push origin main', body: null, createdAt: at(0.5), read: false, pending: true, status: 'pending', sessionId: 's-main', sessionTitle: 'Main agent', projectId: 'p1', level: null, category: null };
+  await page.route('**/v1/inbox?*', (route) => route.fulfill({ headers, json: { items: [item] } }));
+  await page.route('**/v1/approvals/AAAA/resolve', (route) => (route.request().method() === 'OPTIONS' ? route.fulfill({ headers }) : route.fulfill({ status: 409, headers, json: { error: { code: 'not_pending', message: 'That approval request is no longer pending (it may have expired)', details: { status: 'consumed' } } } })));
+  await page.route('**/v1/projects/p1/artifacts*', (route) => route.fulfill({ headers, json: { dir: '/w/Artifacts/storefront', entries: [{ path: 'report.md', name: 'report.md', size: 2048, modifiedAt: Date.now() - 300_000 }], truncated: false } }));
+  await page.reload();
+  await page.locator('[data-slot=sidebar-inner]').getByText('Storefront', { exact: true }).click();
+  const log = page.getByRole('log');
+  const row = log.getByRole('button', { name: /Helper reported/ });
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+  await expect(log.getByRole('article', { name: 'Helper' })).toHaveCount(0);
+  await expect(log.getByRole('article', { name: 'Nova', exact: true })).toContainText('The helper is done.');
+  await expect(log.getByRole('button', { name: 'Allow' })).toBeVisible();
+  await page.screenshot({ path: `.tmp/shots/group-helpers-${theme}.png` });
+  await row.click();
+  await expect(log.getByRole('article', { name: 'Helper' })).toContainText('Everything adds up.');
+  // Answered somewhere else meanwhile: how it really ended, and it does not wait again.
+  await log.getByRole('button', { name: 'Allow' }).click();
+  await expect(log.getByRole('button', { name: 'Allow' })).toHaveCount(0);
+  await expect(log.getByText('Expired')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Artifacts' }).click();
+  await expect(page.getByText('report.md')).toBeVisible();
+  await page.screenshot({ path: `.tmp/shots/group-artifacts-${theme}.png` });
+});

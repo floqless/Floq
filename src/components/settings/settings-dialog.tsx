@@ -8,6 +8,7 @@ import {
     IconTerminal2,
     IconKey,
     IconPlug,
+    IconArrowsMinimize,
     IconRoute,
     IconCreditCard,
     IconPalette,
@@ -44,6 +45,7 @@ import GitSection from "./git-section";
 import RuntimeSection from "./runtime-section";
 import UsersSection from "./users-section";
 import PluginsSection from "./plugins-section";
+import CompactionSection from "./compaction-section";
 import ModelRoutingSection from "./model-routing-section";
 import AgUiSection from "./ag-ui-section";
 import DesktopSection from "./desktop-section";
@@ -78,6 +80,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
             { id: PERMISSIONS_SUMMARY, label: "Permissions", icon: IconShieldLock },
             { id: "accounts", label: "Providers", icon: IconCreditCard },
             { id: "model-routing", label: "Model routing", icon: IconRoute },
+            { id: "compaction", label: "Compaction", icon: IconArrowsMinimize },
             { id: "browser", label: "Browser", icon: IconWorldWww },
             { id: "git", label: "Git & GitHub", icon: IconBrandGithub },
         ],
@@ -108,8 +111,8 @@ const GROUPS: { title: string; items: Item[] }[] = [
 ];
 
 /** Section list for this person: Users is for administrators only. */
-const groupsFor = (isAdmin: boolean, localMode: boolean, modelRouting: boolean) => {
-    const all = modelRouting ? GROUPS : GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => i.id !== "model-routing") }));
+const groupsFor = (isAdmin: boolean, localMode: boolean, modelRouting: boolean, compaction: boolean) => {
+    const all = GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => (modelRouting || i.id !== "model-routing") && (compaction || i.id !== "compaction")) }));
     const base = isAdmin ? all.map((g) => (g.title === "You" ? { ...g, items: [...g.items, USERS] } : g)) : all;
     if (!localMode) return base;
     return base
@@ -161,7 +164,8 @@ export default function SettingsDialog() {
     const localMode = isLocalMode(info?.server.capabilities);
     const localOwner = isLocalOwner(user);
     const modelRouting = hasModelRouting(info?.server.capabilities);
-    const groups = groupsFor(isAdmin, localMode, modelRouting);
+    const compaction = !!info?.server.capabilities?.includes("compaction");
+    const groups = groupsFor(isAdmin, localMode, modelRouting, compaction);
     const [query, setQuery] = useState("");
     const [panel, setPanel] = useState<HTMLDivElement | null>(null);
     // The page underneath keeps its state (a terminal, a draft) but cannot be reached.
@@ -170,7 +174,7 @@ export default function SettingsDialog() {
         for (const el of covered) el.setAttribute("inert", "");
         return () => { for (const el of covered) el.removeAttribute("inert"); };
     }, [panel]);
-    const hits = useMemo(() => searchSettings(query, { admin: isAdmin, desktopWindows: isWindowsApp(), localMode, localOwner, modelRouting }, 20), [query, isAdmin, localMode, localOwner, modelRouting]);
+    const hits = useMemo(() => searchSettings(query, { admin: isAdmin, desktopWindows: isWindowsApp(), localMode, localOwner, modelRouting, compaction }, 20), [query, isAdmin, localMode, localOwner, modelRouting, compaction]);
     const openEntry = (entry: SettingsEntry) => openSettings(entry.id ?? entry.section);
     const ALL = groups.flatMap((g) => g.items);
     const missing = missingSectionNote(settingsSection, ALL.map((i) => i.id), { localMode });
@@ -221,6 +225,7 @@ export default function SettingsDialog() {
     else if (section === "runtime") content = <RuntimeSection />;
     else if (section === "users") content = <UsersSection />;
     else if (section === "plugins") content = <PluginsSection />;
+    else if (section === "compaction") content = <CompactionSection />;
     else if (section === "model-routing") content = <ModelRoutingSection />;
     else if (section === "agui") content = <AgUiSection />;
     else content = <AboutSection />;

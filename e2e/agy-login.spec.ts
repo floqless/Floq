@@ -101,3 +101,52 @@ test('provider settings distinguish model configuration from installed CLIs and 
   await expect(page.getByText('Model credentials managed by OpenCode')).toBeVisible();
   await expect(page.getByTestId('usable')).toHaveText('opencode');
 });
+
+const E = '\u001b';
+const stream = (page: import('@playwright/test').Page, data: string) => page.routeWebSocket('ws://agy.test/stream', (ws) => {
+  ws.send(JSON.stringify({ type: 'output', seq: 1, ts: 1, data }));
+});
+
+test('the Codex code shows in the dialog with the output of Windows', async ({ page }) => {
+  await stream(page, `${E}[2J${E}[H1. Open this link${E}[7;4H${E}[94mhttps://auth.openai.com/codex/device${E}[m${E}[10;1H2. Enter this one-time code${E}[90m (expires in 15 minutes)${E}[11;1H${E}[94m${E}[3CTAV6-W55NZ${E}[90m${E}[13;1HContinue only if you started this`);
+  await page.goto('/e2e/harness/agy-login.html');
+  await openTab(page, 'Codex');
+  await page.getByRole('button', { name: 'Connect', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('TAV6-W55NZ').first()).toBeVisible();
+  await expect(dialog.getByText('The code expires in 15 min.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Open sign-in page' })).toBeEnabled();
+});
+
+test('a second Google account is added, made active and removed', async ({ page }) => {
+  await stream(page, `Open this link:${E}[3;1H  ${AUTH_URL}${E}[6;1HThen paste the authorization code`);
+  await page.goto('/e2e/harness/agy-login.html?connected=1&agy2');
+  await openTab(page, 'Antigravity');
+  await page.getByRole('button', { name: 'Add account' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Add Antigravity account')).toBeVisible();
+  await expect(dialog.getByText(/still be signed in to the first Google account/)).toBeVisible();
+  await expect(dialog.getByText(/Claude/)).toHaveCount(0);
+  await dialog.getByLabel('Authorization code').fill('4/0AbCdEf');
+  await dialog.getByRole('button', { name: 'Submit code' }).click();
+  await expect(dialog).toBeHidden({ timeout: 10_000 });
+  expect((await calls(page)).find((c) => c.name === 'login')?.args).toEqual(['antigravity', true]);
+  await page.getByRole('button', { name: 'Set Second Google active' }).click();
+  await expect.poll(async () => (await calls(page)).find((c) => c.name === 'agyActivate')?.args).toBe('agy_00000002');
+  await page.getByRole('button', { name: 'Remove First Google' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByText('First Google')).toHaveCount(0);
+});
+
+test('signing in with the same Google account again says so and stays open', async ({ page }) => {
+  await stream(page, `Open this link:\r\n  ${AUTH_URL}\r\nThen paste the authorization code`);
+  await page.goto('/e2e/harness/agy-login.html?connected=1&agy2&same');
+  await openTab(page, 'Antigravity');
+  await page.getByRole('button', { name: 'Add account' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Authorization code').fill('4/0AbCdEf');
+  await dialog.getByRole('button', { name: 'Submit code' }).click();
+  await expect(dialog.getByText('You signed in to the same account again: First Google')).toBeVisible();
+  await page.waitForTimeout(1600);
+  await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible();
+});

@@ -12,7 +12,7 @@ import { copyText } from "@/lib/clipboard";
 import { openNewStandingApproval, useStandingApprovalsState } from "@/lib/standing-approvals-store";
 import { validAnswers } from "@/lib/island-contract";
 import type { DecisionAnswer } from "@/lib/runtime/types";
-import { approvalCardState, cardStateLabel, decisionCardState, isGoneError, type CardState } from "./agent-card-state";
+import { approvalCardState, cardStateLabel, decisionCardState, endedStatus, isGoneError, type CardState } from "./agent-card-state";
 import { looksLikeCommand } from "./chat-model";
 import type { InboxItem } from "./inbox-model";
 import { CARD } from "./parts";
@@ -114,14 +114,14 @@ export function DecisionCard({ item, recorded = null, focus = false }: Props) {
 }
 
 /** An agent asks to do something. Only a request that can still be answered shows Deny and Allow. */
-export function ApprovalCard({ item, recorded = null }: Props) {
+export function ApprovalCard({ item, recorded = item.status ?? null }: Props) {
   const { getApproval, answerApproval, getSession, openAgent } = useInbox();
   const { bots } = useBots();
   const { supported: standing } = useStandingApprovalsState();
   const live = getApproval(item.refId);
   const approval = live?.approval ?? null;
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
-  const [outcome, setOutcome] = useState<"allowed" | "denied" | "expired" | null>(null);
+  const [outcome, setOutcome] = useState<string | null>(null);
   const [error, setError] = useState("");
   const action = approval?.action ?? item.title;
   const detail = approval?.detail || item.body || "";
@@ -146,7 +146,7 @@ export function ApprovalCard({ item, recorded = null }: Props) {
       setOutcome(decision === "allow" ? "allowed" : "denied");
     } catch (e) {
       const text = failure(e, "");
-      if (isGoneError(text)) setOutcome("expired"); // the runtime no longer waits for it
+      if (isGoneError(text)) setOutcome(endedStatus(e)); // the runtime no longer waits for it
       else setError(text || "Could not send your answer.");
     } finally { setBusy(null); }
   }

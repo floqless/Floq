@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { IconArrowUp, IconPlayerStopFilled, IconUsersGroup } from "@/components/icons";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { IconArrowUp, IconChevronRight, IconPlayerStopFilled, IconUsersGroup } from "@/components/icons";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { ModelPicker } from "@/components/agents/model-picker";
@@ -7,19 +7,23 @@ import { PROVIDER_LABEL } from "@/components/agents/provider";
 import { SessionModelPicker } from "@/components/agents/session-model-picker";
 import { useChannelMessages } from "@/components/channels/use-channel-messages";
 import { dayLabel, useNow } from "@/components/inbox/format";
+import { agentPreviewText } from "@/components/inbox/agent-text";
 import { LiveLine } from "@/components/inbox/live-line";
+import { InboxProvider, useInbox } from "@/components/inbox/use-inbox";
+import { RequestCard } from "@/components/inbox/request-card";
 import { ChangedFiles, Notice, PlanCard, Steps } from "@/components/inbox/transcript";
 import { turnsOf, turnThatSaid, type TurnWork } from "@/components/inbox/transcript-model";
 import { useTranscript } from "@/components/inbox/use-transcript";
 import { COLUMN, DaySeparator, Who } from "@/components/inbox/parts";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/sonner";
 import { useAsks } from "@/components/bots/use-asks";
 import { useBots } from "@/lib/bots-store";
 import { inboxMemory, type AgentTranscript } from "@/lib/inbox-store";
-import { groupBlocks, mentionedMembers, withSteered } from "@/lib/project-group";
+import { foldHelpers, groupBlocks, mentionedMembers, withSteered } from "@/lib/project-group";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { AgentProviderId, ChannelMessage, GroupMember, ProjectGroup } from "@/lib/runtime/types";
 import { GroupContext, GroupText } from "./mention-chip";
@@ -122,6 +126,25 @@ function TurnBlocks({ blocks, onOpen }: { blocks: TurnWork["blocks"]; onOpen: (s
   ))}</>;
 }
 
+/** What helpers of a bot said or do, in one closed row: the bot sums it up. */
+function Helpers({ who, state, preview, children }: { who: GroupMember[]; state: "reported" | "working"; preview?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const names = who.length > 3 ? `${who.slice(0, 2).map((m) => m.name).join(", ")} and ${who.length - 2} more` : who.map((m) => m.name).join(", ");
+  return (
+    <div className="mt-4">
+      <button type="button" className="group-helpers" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+        <span className="group-faces shrink-0" aria-hidden="true">{who.slice(0, 3).map((m) => <MemberFace key={m.id} member={m} size={20} />)}</span>
+        <span className="shrink-0"><span className="font-medium text-foreground">{names}</span> {state === "reported" ? "reported" : who.length > 1 ? "are working" : "is working"}</span>
+        {state === "working" && <Spinner role="presentation" aria-hidden="true" className="size-3.5 shrink-0" />}
+        <span className="min-w-0 flex-1 truncate">{!open && preview}</span>
+        <IconChevronRight aria-hidden="true" className="group-helpers-mark size-3.5 shrink-0" />
+      </button>
+      {open && <div id={id} className="ml-3.5 border-l border-border pb-1 pl-4">{children}</div>}
+    </div>
+  );
+}
+
 /** Reads what a member's own CLI recorded, for the steps behind its answers. Shows nothing itself. */
 function SeatRecord({ sessionId, working, answers, onRecord }: { sessionId: string; working: boolean; answers: number; onRecord: (sessionId: string, record: AgentTranscript) => void }) {
   const { transcript, load } = useTranscript(sessionId);
@@ -136,11 +159,16 @@ function SeatRecord({ sessionId, working, answers, onRecord }: { sessionId: stri
 }
 
 /** Everyone of a project in one conversation. Who is named answers; without a name, whoever spoke last does. */
-export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; onOpen: (sessionId: string) => void; onNewBot: () => void }) {
-  const { client, sessions } = useRuntime();
+export function GroupChat(props: { group: ProjectGroup; onOpen: (sessionId: string) => void; onNewBot: () => void }) {
+  return <InboxProvider><GroupConversation {...props} /></InboxProvider>;
+}
+
+function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; onOpen: (sessionId: string) => void; onNewBot: () => void }) {
+  const { client, sessions, archivedSessions } = useRuntime();
   const { bots } = useBots();
   const now = useNow();
   const waiting = useAsks();
+  const { items } = useInbox();
   const [gone, setGone] = useState(false);
   const chat = useChannelMessages({ client, channelId: group.id, threadId: null, onUnavailable: () => setGone(true) });
   const log = useRef<HTMLDivElement>(null);
@@ -151,24 +179,45 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
   const seats = new Set(group.members.flatMap((m) => (m.sessionId && m.botId ? [m.sessionId] : [])));
   const busy = sessions.filter((s) => s.activity === "working" && !s.archived && (seats.has(s.id) || (s.parentSessionId && seats.has(s.parentSessionId)))).map((s) => s.id);
   const running = [...new Set([...chat.workingIds, ...busy])].sort().join();
+  // A record read from the middle begins with a later turn, unless that is still the first task of the agent.
+  const later = [...records].filter(([id, r]) => { const s = sessions.find((x) => x.id === id), first = r.entries[0]?.at; return r.cut && !!s && !!first && Date.parse(first) - Date.parse(s.createdAt) > 5 * 60_000; }).map(([id]) => id).sort().join();
   const { blocks, pieces } = useMemo(() => {
     // Which turn each answer closes, so that no work is shown twice.
     const closed = new Set(chat.messages.flatMap((m) => (m.authorKind === "agent" && turnThatSaid(turns.get(m.authorId ?? "") ?? [], m.body)) || []));
-    const { messages, pieces } = withSteered(chat.pending ? [...chat.messages, chat.pending] : chat.messages, turns, group.members, (_id, turn) => closed.has(turn), new Set(running.split(",")));
+    const { messages, pieces } = withSteered(chat.pending ? [...chat.messages, chat.pending] : chat.messages, turns, group.members, (_id, turn) => closed.has(turn), new Set(running.split(",")), new Set(later.split(",")));
     return { blocks: groupBlocks(messages), pieces };
-  }, [chat.messages, chat.pending, turns, group.members, running]);
-  useLayoutEffect(() => { const el = log.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks, chat.workingIds, records]);
+  }, [chat.messages, chat.pending, turns, group.members, running, later]);
+  useLayoutEffect(() => { const el = log.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks, chat.workingIds, records, items]);
 
   /** The speaker, also one whose chat here was replaced or removed since. */
   const speaker = (id: string | null, said?: ChannelMessage): GroupMember => {
     const known = group.members.find((m) => m.id === id || m.sessionId === id);
     if (known) return known;
-    const session = sessions.find((s) => s.id === id);
+    const session = sessions.find((s) => s.id === id) ?? archivedSessions?.find((s) => s.id === id);
     const bot = bots.find((b) => b.id === (session?.botId ?? said?.authorBotId ?? id));
     return { id: bot?.id ?? id ?? "gone", name: bot?.name ?? session?.title ?? said?.authorName ?? "Someone who left", botId: bot?.id ?? null, sessionId: session?.id ?? null, provider: bot?.provider ?? session?.provider ?? "claude" };
   };
   const working = [...new Map([...chat.workingIds, ...busy].map((id) => [speaker(id).id, speaker(id)])).values()];
-  const asks = group.members.filter((m) => m.sessionId && (waiting.requests.has(m.sessionId) || waiting.questions.has(m.sessionId) || sessions.some((s) => s.id === m.sessionId && s.activity === "waiting-for-input")));
+  /** Recruited by someone here, also when dismissed since. */
+  const helper = (id: string | null) => { const s = sessions.find((x) => x.id === id) ?? archivedSessions?.find((x) => x.id === id); return !!s?.parentSessionId && !s.botId; };
+  // What the agents of the group, and their helpers, ask the user: answered right here. An answered question stays where it was asked.
+  const requests = items.filter((x) => {
+    if (!x.sessionId || (x.kind !== "decision" && x.kind !== "approval")) return false;
+    const parent = sessions.find((s) => s.id === x.sessionId)?.parentSessionId;
+    return seats.has(x.sessionId) || (!!parent && seats.has(parent));
+  }).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const open = requests.filter((x) => x.pending);
+  const settled = requests.filter((x) => !x.pending && x.kind === "decision");
+  const request = (x: (typeof requests)[number]) => {
+    const who = speaker(x.sessionId);
+    return (
+      <article key={`request-${x.id}`} aria-label={`${who.name} asks`} className="mt-6">
+        <Who at={x.createdAt} avatar={<MemberFace member={who} size={28} />} name={who.name} />
+        <div className="chat-said"><RequestCard item={x} /></div>
+      </article>
+    );
+  };
+  const asks = group.members.filter((m) => m.sessionId && !open.some((x) => x.sessionId === m.sessionId) && (waiting.requests.has(m.sessionId) || waiting.questions.has(m.sessionId) || sessions.some((s) => s.id === m.sessionId && s.activity === "waiting-for-input")));
   const onRecord = useCallback((id: string, record: AgentTranscript) => setRecords((all) => (all.get(id) === record ? all : new Map(all).set(id, record))), []);
   // Everyone who spoke or speaks here, as long as the chat it spoke from is still there.
   const spoke = new Map<string, number>();
@@ -181,6 +230,13 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
     const before = [...chat.messages].reverse().find((x) => !x.threadId && (x.authorKind === "system" || x.authorId === m.sessionId));
     return last && (!before || Date.parse(last.at) > Date.parse(before.createdAt)) ? last : undefined;
   };
+  // Work that was on the screen stays there until its answer is in the group.
+  const shown = useRef(new Set<string>());
+  useEffect(() => { for (const m of working) { const turn = current(m); if (turn) shown.current.add(`${m.sessionId}:${turn.id}`); } });
+  const ending = group.members.flatMap((m) => {
+    const turn = working.some((w) => w.id === m.id) ? undefined : current(m);
+    return turn?.blocks.length && shown.current.has(`${m.sessionId}:${turn.id}`) && ![...pieces.values()].includes(turn) ? [{ m, turn }] : [];
+  });
   /** Since when a member works on what it was last told: a message during its work starts the count again. */
   const since = (m: GroupMember, began?: string) => {
     let told: string | undefined;
@@ -197,6 +253,39 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
     return !s ? "Joins when named" : s.activity === "waiting-for-input" ? "Waiting for you" : s.activity === "working" ? "Working" : DOING[s.state] ?? "Stopped";
   };
   const stop = () => { if (client) void client.stopChannel(group.id).then(chat.poll, () => undefined); };
+
+  const rows = foldHelpers(blocks, helper);
+  const helpersNow = working.filter((m) => helper(m.sessionId));
+  const name = (m: GroupMember) => (m.sessionId ? <button type="button" className="group-name" title={`Open the chat with ${m.name}`} onClick={() => onOpen(m.sessionId!)}>{m.name}</button> : m.name);
+  const said = (block: (typeof blocks)[number], m: GroupMember, first: boolean) => (
+    <article key={block.key} aria-label={m.name} className={first ? "" : "mt-6"}>
+      <Who at={block.at} avatar={<MemberFace member={m} size={28} />} name={name(m)} />
+      <div className="chat-said space-y-3">{block.messages.map((x) => {
+        const did = pieces.get(x.id) ?? turnThatSaid(turns.get(x.authorId ?? "") ?? [], x.body);
+        return did ? <TurnBlocks key={x.id} blocks={did.blocks} onOpen={onOpen} /> : <GroupText key={x.id} text={x.body} onOpen={onOpen} />;
+      })}</div>
+    </article>
+  );
+  const ended = ({ m, turn }: { m: GroupMember; turn: TurnWork }) => (
+    <article key={`end-${m.id}`} aria-label={m.name} className="mt-6">
+      <Who avatar={<MemberFace member={m} size={28} />} name={m.name} />
+      <div className="chat-said space-y-3"><TurnBlocks blocks={turn.blocks} onOpen={onOpen} /></div>
+    </article>
+  );
+  const atWork = (m: GroupMember) => {
+    const now = current(m);
+    // Written to it since: that work stands above the message, and the message is next.
+    const above = !!now && [...pieces.values()].includes(now);
+    return (
+      <div key={m.id} className="mt-6">
+        <Who avatar={<MemberFace member={m} size={28} />} name={m.name} />
+        <div className="chat-said space-y-3">
+          {now && !above && <TurnBlocks blocks={now.blocks} onOpen={onOpen} />}
+          <LiveLine since={since(m, now?.at)}>{above ? `Working. ${m.name} reads your message after this step` : m.sessionId ? "Working" : "Joining the group"}</LiveLine>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <GroupContext value={{ members: group.members, doing }}>
@@ -216,44 +305,37 @@ export function GroupChat({ group, onOpen, onNewBot }: { group: ProjectGroup; on
           ) : (
             <Empty><EmptyHeader><EmptyMedia variant="icon"><IconUsersGroup /></EmptyMedia><EmptyTitle>Nobody is here yet</EmptyTitle><EmptyDescription>Every bot you create joins the group of each project.</EmptyDescription></EmptyHeader><EmptyContent><Button type="button" onClick={onNewBot}>New bot</Button></EmptyContent></Empty>
           ))}
-          {blocks.map((block, i) => {
+          {rows.map((row, i) => {
+            const block = row.blocks[0]!, end = row.blocks[row.blocks.length - 1]!.at;
+            const before = i ? rows[i - 1]!.blocks[rows[i - 1]!.blocks.length - 1]!.at : null;
             const day = dayLabel(block.at, now);
-            const newDay = i === 0 || dayLabel(blocks[i - 1]!.at, now) !== day;
-            const who = block.kind === "agent" ? speaker(block.authorId, block.messages[0]) : null;
+            const newDay = !before || dayLabel(before, now) !== day;
+            const who = block.kind === "agent" && !row.helpers ? speaker(block.authorId, block.messages[0]) : null;
             return (
-              <div key={block.key}>
+              <div key={row.key}>
+                {before && settled.filter((x) => x.createdAt > before && x.createdAt <= end).map(request)}
                 {newDay && <div className={i ? "mt-7" : ""}><DaySeparator label={day} /></div>}
-                {who ? (
-                  <article aria-label={`${who.name}`} className={newDay ? "" : "mt-6"}>
-                    <Who at={block.at} avatar={<MemberFace member={who} size={28} />}
-                      name={who.sessionId ? <button type="button" className="group-name" title={`Open the chat with ${who.name}`} onClick={() => onOpen(who.sessionId!)}>{who.name}</button> : who.name} />
-                    <div className="chat-said space-y-3">{block.messages.map((m) => {
-                      const piece = pieces.get(m.id);
-                      if (piece) return <TurnBlocks key={m.id} blocks={piece.blocks} onOpen={onOpen} />;
-                      const did = turnThatSaid(turns.get(m.authorId ?? "") ?? [], m.body);
-                      return did ? <TurnBlocks key={m.id} blocks={did.blocks} onOpen={onOpen} /> : <GroupText key={m.id} text={m.body} onOpen={onOpen} />;
-                    })}</div>
-                  </article>
-                ) : block.kind === "user" ? (
+                {row.helpers ? (
+                  <Helpers who={[...new Map(row.blocks.map((b) => speaker(b.authorId, b.messages[0])).map((m) => [m.id, m])).values()]} state="reported" preview={row.blocks.length === 1 ? agentPreviewText(block.messages[block.messages.length - 1]!.body) : undefined}>
+                    {row.blocks.map((b, n) => said(b, speaker(b.authorId, b.messages[0]), n === 0))}
+                  </Helpers>
+                ) : who ? said(block, who, newDay)
+                : block.kind === "user" ? (
                   <article className={cn("space-y-1.5", !newDay && "mt-6")}><p className="sr-only">You</p>{block.messages.map((m) => <div key={m.id} className="chat-bubble"><GroupText text={m.body} onOpen={onOpen} /></div>)}</article>
                 ) : <div className="mt-5 space-y-1 text-center text-xs text-muted-foreground wrap-anywhere">{block.messages.map((m) => <p key={m.id}>{m.body}</p>)}</div>}
               </div>
             );
           })}
-          {working.map((m) => {
-            const now = current(m);
-            // Written to it since: that work stands above the message, and the message is next.
-            const above = !!now && [...pieces.values()].includes(now);
-            return (
-              <div key={m.id} className="mt-6">
-                <Who avatar={<MemberFace member={m} size={28} />} name={m.name} />
-                <div className="chat-said space-y-3">
-                  {now && !above && <TurnBlocks blocks={now.blocks} onOpen={onOpen} />}
-                  <LiveLine since={since(m, now?.at)}>{above ? `Working. ${m.name} reads your message after this step` : m.sessionId ? "Working" : "Joining the group"}</LiveLine>
-                </div>
-              </div>
-            );
-          })}
+          {ending.filter(({ m }) => !helper(m.sessionId)).map(ended)}
+          {working.filter((m) => !helper(m.sessionId)).map(atWork)}
+          {helpersNow.length > 0 && (
+            <Helpers key="helpers-now" who={helpersNow} state="working">
+              {ending.filter(({ m }) => helper(m.sessionId)).map(ended)}
+              {helpersNow.map(atWork)}
+            </Helpers>
+          )}
+          {blocks.length > 0 && settled.filter((x) => x.createdAt > blocks[blocks.length - 1]!.at).map(request)}
+          {open.map(request)}
           {asks.map((m) => (
             <div key={`ask-${m.id}`} role="status" className="group-ask"><MemberFace member={m} size={24} /><span className="min-w-0 flex-1">{m.name} is waiting for your answer.</span><Button type="button" size="sm" onClick={() => onOpen(m.sessionId!)}>Answer</Button></div>
           ))}

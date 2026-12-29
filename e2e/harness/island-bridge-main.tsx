@@ -13,7 +13,7 @@ const w = window as unknown as { __client: Array<{ name: string; args: unknown[]
 w.__client = []; w.__nav = [];
 w.__frame = injectNotificationFrame;
 const client = {
-  notifications: async () => [],
+  notifications: async () => [], providersStatus: async () => ({ providers: [] }),
   markNotificationsRead: async (ids: unknown) => { w.__client.push({ name: "markRead", args: [ids] }); return {}; },
   clearNotifications: async () => ({}),
   eventsUrl: () => "ws://127.0.0.1:9/none",
@@ -24,7 +24,7 @@ const client = {
   },
 };
 const runtime = {
-  client, loaded: true, sessions: [], projects: [], activeProjectId: null,
+  client, loaded: true, sessions: [], archivedSessions: [], voiceSessions: [], projects: [], activeProjectId: null,
   navigate: (...args: unknown[]) => { w.__nav.push(args); }, openSettings: () => undefined, openSession: () => undefined, focusOnCanvas: () => undefined, openCanvas: () => undefined,
 };
 function Bridge() { const ok = useIslandBridge(); return <p data-testid="bridge">{ok ? "ready" : "off"}</p>; }

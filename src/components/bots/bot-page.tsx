@@ -1,6 +1,7 @@
 import { useTitlebarEnd } from "@/lib/titlebar-end";
 import { useEffect, useRef, useState } from "react";
 import { IconArrowLeft, IconLayoutSidebarRight, IconPlus, IconRestore, IconRobot, IconX } from "@/components/icons";
+import ArtifactsTab from "@/components/agents/right-sidebar/artifacts-tab";
 import { ChangesPanel } from "@/components/agents/changes-panel";
 import { AgentChat } from "@/components/inbox/agent-chat";
 import { Button } from "@/components/ui/button";
@@ -53,7 +54,7 @@ function Dismissed({ bot, sessionId }: { bot: Bot; sessionId: string }) {
 }
 
 function BotView({ bot }: { bot: Bot }) {
-    const { sessions, archivedSessions, projects, navigate } = useRuntime();
+    const { client, sessions, archivedSessions, projects, navigate } = useRuntime();
     const { from } = useProjectChat();
     const { open } = useBots();
     const asks = useAsks();
@@ -89,7 +90,7 @@ function BotView({ bot }: { bot: Bot }) {
         <div ref={page} className="bot-page">
             <PageTitle icon={<BotAvatar bot={bot} size={24} badge={false} className="block" />} title={bot.name} detail={(roomy || !current) && [bot.job, place && `${bot.job ? "in" : "In"} ${place}`].filter(Boolean).join(", ") || undefined}>
                 {group && <Button type="button" variant="ghost" size="sm" title={`Back to the group of ${group.displayName?.trim() || group.name}`} onClick={() => { setChatAgent(group.id, null); navigate("chat", group.id); }}><IconArrowLeft aria-hidden="true" />Group</Button>}
-                <Button ref={toggle} type="button" variant="ghost" size="icon-sm" aria-label="Profile and changes" title={shown ? "Hide profile and changes" : "Show profile and changes"} aria-expanded={shown} onClick={() => setChoice(!shown)}><IconLayoutSidebarRight aria-hidden="true" /></Button>
+                <Button ref={toggle} type="button" variant="ghost" size="icon-sm" aria-label="Profile, changes and artifacts" title={shown ? "Hide profile, changes and artifacts" : "Show profile, changes and artifacts"} aria-expanded={shown} onClick={() => setChoice(!shown)}><IconLayoutSidebarRight aria-hidden="true" /></Button>
                 {current && !dismissed && <Button type="button" size="sm" onClick={() => showConversation(bot.id, null)}><IconPlus aria-hidden="true" />New chat</Button>}
             </PageTitle>
             <div className="bot-page-main">
@@ -99,10 +100,13 @@ function BotView({ bot }: { bot: Bot }) {
                 <aside ref={about} aria-label={`About ${bot.name}`} className="bot-panel" data-over={!roomy} onKeyDown={(e) => { if (e.key === "Escape" && !roomy && !e.defaultPrevented) close(); }}>
                     <Tabs value={side} onValueChange={(value) => { lastSide = value; setSide(value); }} className="min-h-0 flex-1 gap-0">
                         <div className="flex shrink-0 items-center gap-2 p-4">
-                            <TabsList className="h-9! w-full flex-1"><TabsTrigger value="profile" className="text-xs">Profile</TabsTrigger><TabsTrigger value="changes" className="text-xs">Changes</TabsTrigger></TabsList>
+                            <TabsList className="h-9! w-full flex-1"><TabsTrigger value="profile" className="text-xs">Profile</TabsTrigger><TabsTrigger value="changes" className="text-xs">Changes</TabsTrigger><TabsTrigger value="artifacts" className="text-xs">Artifacts</TabsTrigger></TabsList>
                             {!roomy && <Button type="button" variant="ghost" size="icon" aria-label="Close the panel" onClick={close}><IconX aria-hidden="true" /></Button>}
                         </div>
                         <TabsContent value="profile" className="min-h-0 overflow-y-auto"><BotProfile row={row} asks={asks} current={current} /></TabsContent>
+                        <TabsContent value="artifacts" className="min-h-0 overflow-hidden">
+                            {current && client ? <ArtifactsTab client={client} target={current.id} active={side === "artifacts"} /> : <p className="px-4 text-[13px] text-muted-foreground">Files {bot.name} makes for you show here once a chat has started.</p>}
+                        </TabsContent>
                         <TabsContent value="changes" className="relative flex min-h-0 flex-col overflow-hidden">
                             {current ? <ChangesPanel key={current.id} sessionId={current.id} /> : <p className="px-4 text-[13px] text-muted-foreground">Changed files show here once a chat has started.</p>}
                         </TabsContent>

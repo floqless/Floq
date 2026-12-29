@@ -38,7 +38,7 @@ test("antigravity buildArgs/resumeArgs", () => {
 
 test("env: autoupdate off, no claude-only vars, vault-style keys are not dropped by the builder", () => {
   assert.deepEqual(forcedSessionEnv("opencode"), { OPENCODE_DISABLE_AUTOUPDATE: "1" });
-  assert.deepEqual(forcedSessionEnv("antigravity"), { AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
+  assert.deepEqual(forcedSessionEnv("antigravity"), { AGY_CLI_DISABLE_AUTO_UPDATE: "true", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" });
   for (const p of ["opencode", "antigravity"]) {
     const env = buildSessionEnv(cfg, p, profile, "s1");
     assert.equal(env.FLOQ_PROVIDER, p);

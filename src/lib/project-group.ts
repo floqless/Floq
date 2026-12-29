@@ -64,8 +64,9 @@ export interface GroupTurn { id: string; at: string; blocks: readonly unknown[];
  * each such piece of work, and those pieces. Work that a posted answer shows already is left to that answer.
  * What the user wrote to a member directly (on the canvas, for example) is part of the conversation too, with what came of it.
  * `running`: sessions at work, whose last turn stands at the end of the chat and gets no second place.
+ * `later`: sessions whose record was read from the middle, so that its first turn is not where they began.
  */
-export function withSteered<T extends GroupTurn>(messages: readonly ChannelMessage[], turns: ReadonlyMap<string, readonly T[]>, members: readonly GroupMember[], posted: (sessionId: string, turn: T) => boolean, running: ReadonlySet<string> = new Set()): { messages: ChannelMessage[]; pieces: Map<string, T> } {
+export function withSteered<T extends GroupTurn>(messages: readonly ChannelMessage[], turns: ReadonlyMap<string, readonly T[]>, members: readonly GroupMember[], posted: (sessionId: string, turn: T) => boolean, running: ReadonlySet<string> = new Set(), later: ReadonlySet<string> = new Set()): { messages: ChannelMessage[]; pieces: Map<string, T> } {
   const pieces = new Map<string, T>();
   const placed: ChannelMessage[] = [];
   const began = messages[0] ? Date.parse(messages[0].createdAt) : Infinity;
@@ -81,7 +82,7 @@ export function withSteered<T extends GroupTurn>(messages: readonly ChannelMessa
       if (from < began) return; // before anyone wrote here
       const key = `turn:${sessionId}:${turn.id}`;
       // The first turn of a recruited agent is its task, written by its recruiter.
-      const direct = i > 0 ? turn.direct : undefined;
+      const direct = i > 0 || later.has(sessionId) ? turn.direct : undefined;
       if (direct) placed.push({ id: `told:${sessionId}:${turn.id}`, seq: 0, authorKind: "user", authorId: null, body: direct, mentions: [], createdAt: turn.at, threadId: null });
       const over = !!direct && !(until === Infinity && running.has(sessionId));
       if (!turn.blocks.length || !(over || told.some((at) => at > from && at <= until)) || posted(sessionId, turn)) return;
@@ -98,6 +99,18 @@ export function withSteered<T extends GroupTurn>(messages: readonly ChannelMessa
     out.push(m);
   }
   return { messages: [...out, ...placed.slice(next)], pieces };
+}
+
+/** Neighbouring blocks of helpers become one row, so that what the bots say stands out. */
+export function foldHelpers<B extends { key: string; authorId: string | null; kind: string }>(blocks: readonly B[], helper: (authorId: string | null) => boolean): { key: string; helpers: boolean; blocks: B[] }[] {
+  const out: { key: string; helpers: boolean; blocks: B[] }[] = [];
+  for (const b of blocks) {
+    const helpers = b.kind === "agent" && helper(b.authorId);
+    const last = out[out.length - 1];
+    if (helpers && last?.helpers) last.blocks.push(b);
+    else out.push({ key: b.key, helpers, blocks: [b] });
+  }
+  return out;
 }
 
 /** Consecutive messages of one speaker within five minutes are one block under one name. */

@@ -195,13 +195,23 @@ export class Approvals {
     const pool = this.options.pool;
     if (!pool) return;
     const meta = JSON.stringify({ requester: a.requester, target: a.target, irreversible: a.irreversible, ttlMs: a.ttlMs, ...(a.admin ? { admin: a.admin } : {}), ...(a.resolvedVia ? { resolvedVia: a.resolvedVia } : {}) });
-    void Promise.resolve(pool.query(
+    const values = [a.id, a.userId, persistedPartyId(a.requester), persistedPartyId(a.target), a.requester.projectId, a.target.projectId, a.action, a.actionHash, a.detail, a.status, meta, a.createdAt, a.expiresAt, a.validUntil, a.decidedAt];
+    const write = () => Promise.resolve(pool.query(
       `INSERT INTO agent_approvals (id,user_id,requester_session_id,target_session_id,requester_project_id,target_project_id,action,action_hash,detail,status,meta,created_at,expires_at,valid_until,decided_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,to_timestamp($12/1000.0),to_timestamp($13/1000.0),to_timestamp($14/1000.0),to_timestamp($15/1000.0))
        ON CONFLICT (id) DO UPDATE SET meta=EXCLUDED.meta, status=EXCLUDED.status, valid_until=EXCLUDED.valid_until, decided_at=EXCLUDED.decided_at`,
-      [a.id, a.userId, persistedPartyId(a.requester), persistedPartyId(a.target), a.requester.projectId, a.target.projectId, a.action, a.actionHash, a.detail, a.status, meta, a.createdAt, a.expiresAt, a.validUntil, a.decidedAt],
-    )).catch((error) => log.warn("approval.persist_failed", { approvalId: a.id, error: String(error).slice(0, 120) }));
+      values,
+    )).then(() => undefined, (error) => { log.warn("approval.persist_failed", { approvalId: a.id, error: String(error).slice(0, 120) }); });
+    // One write at a time per request: on two connections "granted" could land after "consumed".
+    const before = this.saving.get(a.id);
+    const done = before ? before.then(write) : write();
+    this.saving.set(a.id, done);
+    void done.then(() => { if (this.saving.get(a.id) === done) this.saving.delete(a.id); });
   }
+  private readonly saving = new Map<string, Promise<void>>();
+
+  /** Resolves once what is known about this request is in the database. Whoever reads the row after a frame waits for it. */
+  async saved(id: string): Promise<void> { await this.saving.get(id); }
 
   /** Looks the record up in memory, then in the database (after a restart). Applies lazy expiry. */
   private async load(id: string): Promise<ApprovalRecord | undefined> {
@@ -378,7 +388,7 @@ export class Approvals {
     if (decision !== "allow" && decision !== "deny") throw badRequest("decision must be allow or deny", "invalid_decision");
     const a = typeof id === "string" ? await this.load(id) : undefined;
     if (!a || a.userId !== userId) throw notFound("That approval request is no longer pending (it may have expired)");
-    if (a.status !== "pending") throw new HttpError(409, "not_pending", "That approval request is no longer pending (it may have expired)");
+    if (a.status !== "pending") throw new HttpError(409, "not_pending", "That approval request is no longer pending (it may have expired)", { status: a.status === "expired" && a.validUntil !== null ? "granted" : a.status });
     if (opts.via) {
       // A plugin answering on the user's behalf: never its own requests, and never an Allow for an irreversible action (the app is required).
       if (a.requester.kind === "plugin") throw new HttpError(403, "plugin_approval", "A plugin cannot answer plugin approval requests");

@@ -182,6 +182,8 @@ export interface SpawnSpec {
   env: Record<string, string>;
   /** Relative to the user's home. */
   cwd: string;
+  /** Another folder inside the user's home to be the program's home (a sign-in that must not touch the current login). */
+  homeRel?: string;
   cols: number;
   rows: number;
   /** spawnPipe only: give the child a stdin pipe (default: stdin is closed). For runtime-driven daemons such as floq-browserd. */
@@ -1009,7 +1011,7 @@ export class LinuxShardDriver implements ShardDriver {
       cols: spec.cols,
       rows: spec.rows,
       cwd: "/",
-      env: { ...spec.env, HOME: SANDBOX_HOME, USER: "agent", LOGNAME: "agent" },
+      env: { ...spec.env, HOME: spec.homeRel ? SANDBOX_HOME + "/" + safeRelative(spec.homeRel) : SANDBOX_HOME, USER: "agent", LOGNAME: "agent" },
     });
   }
 
@@ -1138,8 +1140,10 @@ export class LocalShardDriver implements ShardDriver {
 
   constructor(private readonly config: Config) {}
 
-  private env(handle: ShardHandle, env: Record<string, string>): Record<string, string> {
-    return NATIVE_ENGINE ? nativeEnv(handle.mountPath, env) : env;
+  private env(handle: ShardHandle, env: Record<string, string>, homeRel?: string): Record<string, string> {
+    const home = homeRel ? this.hostPath(handle, homeRel) : handle.mountPath;
+    if (NATIVE_ENGINE) return nativeEnv(home, env);
+    return homeRel ? { ...env, HOME: home } : env;
   }
 
   async wake(identity: ShardIdentity): Promise<ShardHandle> {
@@ -1175,7 +1179,7 @@ export class LocalShardDriver implements ShardDriver {
       cols: spec.cols,
       rows: spec.rows,
       cwd,
-      env: this.env(handle, spec.env),
+      env: this.env(handle, spec.env, spec.homeRel),
     });
   }
 

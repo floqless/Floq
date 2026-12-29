@@ -73,6 +73,7 @@ import type {
   SwitchAgentProviderInput,
   SettingsPatch,
   ClaudeAccount,
+  AntigravityAccount,
   CodexAccount,
   CodexLoginAttempt,
   FallbackActionResult,
@@ -84,7 +85,7 @@ import type {
   IssuedOrganizationInvitation,
   IncomingOrganizationInvitation,
   TaskBoard,
-  ModelRoutingSettings, ModelRoutingUpdate, PluginInfo,
+  CompactionSettings, CompactionUpdate, ModelRoutingSettings, ModelRoutingUpdate, PluginInfo,
   PluginSecretMigration,
   PluginSecretStatus,
   PluginSettingValues,
@@ -700,6 +701,9 @@ export class RuntimeClient {
 
   // --- plugins ---
 
+  compaction = () => this.call<CompactionSettings>("GET", "/v1/compaction");
+  /** Turning it on the first time downloads the plugin, which can take a while. */
+  setCompaction = (body: CompactionUpdate) => this.call<CompactionSettings>("PUT", "/v1/compaction", body, { timeoutMs: 250_000 });
   modelRouting = () => this.call<ModelRoutingSettings>("GET", "/v1/model-routing");
   setModelRouting = (body: ModelRoutingUpdate) => this.call<ModelRoutingSettings>("PUT", "/v1/model-routing", body);
   async listPlugins(): Promise<PluginInfo[]> {
@@ -1053,8 +1057,17 @@ export class RuntimeClient {
     return (await this.call<{ session: SessionSummary }>("POST", `/v1/providers/${id}/login`, options ?? {})).session;
   }
 
-  codexLoginStatus = (sessionId: string) =>
-    this.call<CodexLoginAttempt>("GET", `/v1/providers/codex/login/${encodeURIComponent(sessionId)}`);
+  providerLoginStatus = (provider: "codex" | "antigravity", sessionId: string) =>
+    this.call<CodexLoginAttempt>("GET", `/v1/providers/${provider}/login/${encodeURIComponent(sessionId)}`);
+
+  antigravityAccounts = async () =>
+    (await this.call<{ accounts: AntigravityAccount[] }>("GET", "/v1/providers/antigravity/accounts")).accounts;
+  activateAntigravityAccount = async (id: string) =>
+    (await this.call<{ accounts: AntigravityAccount[] }>("POST", `/v1/providers/antigravity/accounts/${encodeURIComponent(id)}/activate`, {})).accounts;
+  renameAntigravityAccount = async (id: string, label: string) =>
+    (await this.call<{ accounts: AntigravityAccount[] }>("PATCH", `/v1/providers/antigravity/accounts/${encodeURIComponent(id)}`, { label })).accounts;
+  removeAntigravityAccount = async (id: string) =>
+    (await this.call<{ accounts: AntigravityAccount[] }>("DELETE", `/v1/providers/antigravity/accounts/${encodeURIComponent(id)}`)).accounts;
 
   codexAccounts = async () =>
     (await this.call<{ accounts: CodexAccount[] }>("GET", "/v1/providers/codex/accounts")).accounts;

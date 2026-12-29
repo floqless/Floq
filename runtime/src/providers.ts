@@ -262,8 +262,10 @@ export function forcedSessionEnv(provider: ProviderId, opts: { cacheDisable?: bo
   // the operator turns it off with FLOQ_CLAUDE_CODE_MODE=0.
   // FLOQ_CACHE_DISABLE=1 is a debugging kill switch for Claude's prompt cache; forced here so a vault entry cannot flip it.
   // opencode / agy self-update in the background; the image pins their versions, so both are switched off here.
+  // agy keeps its Google login in the system keyring when there is one (Windows Credential Manager), where Floq cannot see it
+  // or keep several: this makes it use the file in the home everywhere.
   if (provider === "opencode") return { OPENCODE_DISABLE_AUTOUPDATE: "1" };
-  if (provider === "antigravity") return { AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
+  if (provider === "antigravity") return { AGY_CLI_DISABLE_AUTO_UPDATE: "true", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" };
   return provider === "claude"
     ? { CLAUDE_CODE_NO_FLICKER: "1", DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: "1", ...(opts.codeMode !== false ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}), ...(opts.cacheDisable ? { DISABLE_PROMPT_CACHING: "1" } : {}) }
     : {};

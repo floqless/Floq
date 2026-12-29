@@ -31,7 +31,7 @@ function relativeTime(ms: number): string {
 
 /**
  * Files agents saved to the project's shared Artifacts folder, grouped under one header per day (newest first).
- * Day headers always start collapsed; a search opens every day with a match and clearing it collapses them again.
+ * The newest day starts open, the others closed; a search opens every day with a match and clearing it collapses them again.
  * Click opens the viewer; the icon downloads.
  */
 export default function ArtifactsTab({ client, target, active }: { client: RuntimeClient; target: RuntimeDataTarget; active: boolean }) {
@@ -39,7 +39,7 @@ export default function ArtifactsTab({ client, target, active }: { client: Runti
   const [error, setError] = useState<string | null>(null);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  // Days the user opened while browsing, and days the user closed while searching. Neither survives a remount.
+  // Days the user opened or closed while browsing, and days the user closed while searching. Neither survives a remount.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [closedInSearch, setClosedInSearch] = useState<ReadonlySet<string>>(() => new Set());
   const requestId = useRef(0);
@@ -70,7 +70,7 @@ export default function ArtifactsTab({ client, target, active }: { client: Runti
 
   const searching = query.trim().length > 0;
   const groups = useMemo(() => (listing ? groupArtifacts(listing.entries, query) : []), [listing, query]);
-  const isOpen = (key: string) => (searching ? !closedInSearch.has(key) : expanded.has(key));
+  const isOpen = (key: string) => (searching ? !closedInSearch.has(key) : expanded.has(key) !== (key === groups[0]?.key));
   const toggle = (key: string) => {
     const flip = (set: ReadonlySet<string>) => { const next = new Set(set); if (next.has(key)) next.delete(key); else next.add(key); return next; };
     if (searching) setClosedInSearch(flip); else setExpanded(flip);

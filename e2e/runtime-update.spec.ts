@@ -29,7 +29,7 @@ test('the app updates the runtime it installed on this computer', async ({ page 
   await desktop(page, { url: 'http://127.0.0.1:8787', updateAvailable: true });
   await page.goto('/e2e/harness/settings.html?section=about&admin=1&theme=dark');
   await update(page);
-  await expect(page.getByText('Floq Runtime updated to 1.0.2')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Floq's engine is up to date")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Installed 1.0.2 / latest 1.0.2')).toBeVisible();
   expect(await commands(page)).toContain('local_runtime_update');
   expect(await asked(page)).toBe(0);

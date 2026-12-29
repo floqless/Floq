@@ -10,12 +10,13 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NewAgentDialog from "@/components/agents/new-agent-dialog";
 import AccountsSection from "@/components/settings/accounts-section";
 import { useUsableProviders } from "@/components/agents/use-usable-providers";
-import type { CodexAccount, ProvidersStatus, UserSettings } from "@/lib/runtime/types";
+import type { AntigravityAccount, CodexAccount, ProvidersStatus, UserSettings } from "@/lib/runtime/types";
 
 const q = new URLSearchParams(location.search);
 const w = window as unknown as {
   __calls: Array<{ name: string; args: unknown }>;
   __agyConnected: boolean;
+  __agySubmitted?: boolean;
   __codexConnected: boolean;
   __codexAttempt: "pending" | "connected";
   __holdStatus: () => void;
@@ -26,6 +27,7 @@ w.__calls = [];
 w.__agyConnected = q.get("connected") === "1";
 w.__codexConnected = q.get("codex") === "1";
 w.__codexAttempt = "pending";
+let agyAccounts: AntigravityAccount[] = [{ id: "agy_00000001", label: "First Google", active: true, state: "connected" }];
 let holdNextStatus = false;
 let codexAccounts: CodexAccount[] = w.__codexConnected
   ? [{ id: "primary", label: "Primary account", state: "connected", plan: "Pro", detail: null, expiresAt: null }]
@@ -46,7 +48,13 @@ const client = {
     return { ...session, provider: id };
   },
   codexAccounts: async () => codexAccounts,
-  codexLoginStatus: async () => {
+  providerLoginStatus: async (provider: string) => {
+    if (provider === "antigravity") {
+      if (!q.has("agy2") || !w.__agyConnected || !w.__agySubmitted) { if (!q.has("agy2")) throw new RuntimeError(404, "not_found", "No attempt endpoint"); return { state: "pending" }; }
+      if (q.has("same")) return { state: "connected", accountId: agyAccounts[0]!.id, renewed: true, label: agyAccounts[0]!.label };
+      agyAccounts = [...agyAccounts, { id: "agy_00000002", label: "Second Google", active: false, state: "connected" }];
+      return { state: "connected", accountId: "agy_00000002", renewed: false, label: "Second Google" };
+    }
     if (q.has("legacy")) throw new RuntimeError(404, "not_found", "No attempt endpoint");
     w.__calls.push({ name: "codexLoginStatus", args: session.id });
     if (w.__codexAttempt !== "connected") return { state: "pending" };
@@ -55,6 +63,9 @@ const client = {
     w.__codexConnected = true;
     return { state: "connected", accountId: id };
   },
+  antigravityAccounts: async () => { if (!q.has("agy2")) throw new RuntimeError(404, "not_found", "No accounts endpoint"); return agyAccounts; },
+  activateAntigravityAccount: async (id: string) => { w.__calls.push({ name: "agyActivate", args: id }); return (agyAccounts = agyAccounts.map((a) => ({ ...a, active: a.id === id }))); },
+  removeAntigravityAccount: async (id: string) => { w.__calls.push({ name: "agyRemove", args: id }); return (agyAccounts = agyAccounts.filter((a) => a.id !== id)); },
   agentRoles: async () => [],
   settings: async () => ({ autoApproveAcknowledged: true }),
   createSession: async (input: unknown) => {
@@ -62,7 +73,7 @@ const client = {
     return { ...session, id: "created-agent", provider: "codex", projectId: "test-project" };
   },
   providerLogout: async (id: string) => { w.__calls.push({ name: "logout", args: id }); w.__agyConnected = false; },
-  sendInput: async (id: string, data: string) => { w.__calls.push({ name: "input", args: [id, data] }); w.__agyConnected = true; },
+  sendInput: async (id: string, data: string) => { w.__calls.push({ name: "input", args: [id, data] }); w.__agyConnected = true; w.__agySubmitted = true; },
   deleteSession: async (id: string) => { w.__calls.push({ name: "delete", args: id }); },
   streamUrl: () => "ws://agy.test/stream",
   claudeAccounts: async () => [],

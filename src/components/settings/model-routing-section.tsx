@@ -1,60 +1,18 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { PasswordInput } from "@/components/ui/password-input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useModelRouting } from "@/lib/model-routing";
 import { errorMessage } from "@/lib/runtime/store";
 import type { ModelRoutingKey, ModelRoutingUpdate } from "@/lib/runtime/types";
+import { Choice, KeyControl, withCurrent } from "./setting-controls";
 import { SettingRow, SettingsGroup, SettingsPage } from "./ui";
 
 const PROVIDERS = [{ value: "auto", label: "The one with a key" }, { value: "typesafe", label: "TypeSafe" }, { value: "openrouter", label: "OpenRouter" }];
 const MODELS = [{ value: "typesafe/jev-1.14", label: "Jev 1.14" }, { value: "~typesafe/jev-latest", label: "Latest Jev" }];
 const FLOORS = [0.5, 0.6, 0.7, 0.8, 0.9];
 const WAITS = [300, 600, 1000, 1500, 2000];
-
-/** The offered values, with the stored one added when it is another. */
-const withCurrent = (values: number[], current: number) => (values.includes(current) ? values : [...values, current].sort((a, b) => a - b));
-
-function Choice({ id, value, options, disabled, onChange }: { id: string; value: string; options: { value: string; label: string }[]; disabled: boolean; onChange: (value: string) => void }) {
-    return (
-        <Select value={value} disabled={disabled} onValueChange={onChange}>
-            <SelectTrigger id={id} className="w-48"><SelectValue /></SelectTrigger>
-            <SelectContent>{options.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
-        </Select>
-    );
-}
-
-/** One key. The runtime never sends it back, so the field only takes a new one, and it is emptied on every try. */
-function KeyControl({ id, name, present, busy, onSave }: { id: string; name: string; present: boolean; busy: boolean; onSave: (value: string | null) => Promise<boolean> }) {
-    const [editing, setEditing] = useState(false);
-    const [value, setValue] = useState("");
-    const close = () => { setEditing(false); setValue(""); };
-    async function submit(event: FormEvent) {
-        event.preventDefault();
-        const key = value.trim();
-        if (!key || busy) return;
-        setValue("");
-        if (await onSave(key)) close();
-    }
-    if (editing) return (
-        <form className="flex flex-wrap items-center gap-2" onSubmit={submit}>
-            <div className="w-56"><PasswordInput id={id} aria-label={`${name} API key`} autoFocus autoComplete="off" spellCheck={false} value={value} disabled={busy} onChange={(e) => setValue(e.target.value)} /></div>
-            <Button type="submit" size="sm" disabled={!value.trim() || busy} loading={busy}>Save key</Button>
-            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
-        </form>
-    );
-    return (
-        <>
-            <Badge variant={present ? "secondary" : "outline"}>{present ? "Set" : "Not set"}</Badge>
-            <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)}>{present ? "Replace" : "Add key"}<span className="sr-only"> for {name}</span></Button>
-            {present && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void onSave(null)}>Remove<span className="sr-only"> the key for {name}</span></Button>}
-        </>
-    );
-}
 
 /** Settings > Model routing: Jev picks the model of agents that start with "Auto". Off until the user turns it on. */
 export default function ModelRoutingSection() {

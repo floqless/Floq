@@ -270,3 +270,10 @@ test("orderCodexAccountIds and mergeProviderAccounts apply fallback slot order w
     assert.equal(merged[0]?.active, false);
     assert.equal(merged[1]?.active, true);
 });
+
+test("mergeProviderAccounts lists every Google account; only the one in use has usage", () => {
+    const merged = mergeProviderAccounts({ provider: "antigravity", usageRows: [], antigravityAccounts: [
+        { id: "a", label: "First", active: true, state: "connected" }, { id: "b", label: "Second", active: false, state: "connected" }, { id: "c", label: "Out", active: false, state: "disconnected" },
+    ] });
+    assert.deepEqual(merged.map((m) => [m.id, m.active, m.canSetActive]), [["a", true, false], ["b", false, true], ["c", false, false]]);
+});

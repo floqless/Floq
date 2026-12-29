@@ -4,7 +4,7 @@ import { defaultFilter } from "cmdk";
 import {
     IconBrain,
     IconBrandGithub, IconBuilding, IconCreditCard, IconDeviceDesktop, IconFolder, IconHome, IconInbox,
-    IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlus, IconRefresh, IconRobot, IconRoute, IconServer, IconSettings, IconShieldLock, IconShieldPlus, IconSparkles, IconTerminal2, IconUser, IconUsers,
+    IconKey, IconLock, IconMicrophone, IconPalette, IconPlug, IconPlus, IconRefresh, IconRobot, IconArrowsMinimize, IconRoute, IconServer, IconSettings, IconShieldLock, IconShieldPlus, IconSparkles, IconTerminal2, IconUser, IconUsers,
     IconWorldWww, IconX,
 } from "@/components/icons";
 import { useIsAdmin } from "@/components/settings/use-admin";
@@ -35,7 +35,7 @@ import { resolvePluginIcon } from "@/plugins/icons";
 
 const SECTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
     account: IconUser, organization: IconBuilding, accounts: IconCreditCard, appearance: IconPalette, terminal: IconTerminal2, voice: IconMicrophone,
-    "model-routing": IconRoute, agui: IconKey, plugins: IconPlug, agents: IconRobot, permissions: IconShieldLock, browser: IconWorldWww, git: IconBrandGithub, desktop: IconDeviceDesktop, runtime: IconServer,
+    "model-routing": IconRoute, compaction: IconArrowsMinimize, agui: IconKey, plugins: IconPlug, agents: IconRobot, permissions: IconShieldLock, browser: IconWorldWww, git: IconBrandGithub, desktop: IconDeviceDesktop, runtime: IconServer,
     about: IconRefresh, users: IconUsers,
 };
 
@@ -61,8 +61,8 @@ export default function CommandPalette() {
     const isAdmin = useIsAdmin();
     const settingsHits = useMemo(
         // Permissions is a page: "Go to" has it, and its rows are found here.
-        () => searchSettings(query, { admin: isAdmin, desktopWindows: isTauri() && /Windows/i.test(navigator.userAgent), localMode, localOwner, modelRouting }).filter((entry) => entry.id || entry.section !== "permissions"),
-        [query, isAdmin, localMode, localOwner, modelRouting],
+        () => searchSettings(query, { admin: isAdmin, desktopWindows: isTauri() && /Windows/i.test(navigator.userAgent), localMode, localOwner, modelRouting, compaction: !!info?.server.capabilities?.includes("compaction") }).filter((entry) => entry.id || entry.section !== "permissions"),
+        [query, isAdmin, localMode, localOwner, modelRouting, info],
     );
     const openSetting = (entry: SettingsEntry) => run(() => openSettings(entry.id ?? entry.section));
 

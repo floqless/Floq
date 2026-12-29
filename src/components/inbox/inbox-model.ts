@@ -23,6 +23,8 @@ export interface InboxItem {
   level: InboxItemLevel | null;
   category: string | null;
   refId: string;
+  /** How a decision or approval ended, or "pending" (older runtimes omit it). */
+  status?: string;
   /** An explicit grouping key for repeated notices (plugin tag), when the runtime provides one. */
   tag?: string | null;
 }
@@ -144,8 +146,15 @@ export function unreadIdsOf(items: readonly InboxItem[], rowId: string): string[
   return own.filter((x) => !x.read).map((x) => x.id);
 }
 
+/** A request that ended never waits again: what was read before the answer was stored must not bring its buttons back. */
+export function keepEnded(known: readonly InboxItem[], incoming: InboxItem): InboxItem {
+  if (!incoming.pending) return incoming;
+  const ended = known.find((x) => x.id === incoming.id && !x.pending);
+  return ended ? { ...incoming, pending: false, read: incoming.read || ended.read, status: ended.status } : incoming;
+}
+
 export function upsertInboxItem(items: readonly InboxItem[], incoming: InboxItem, limit = 200): InboxItem[] {
-  return [incoming, ...items.filter((x) => x.id !== incoming.id)]
+  return [keepEnded(items, incoming), ...items.filter((x) => x.id !== incoming.id)]
     .sort((a, b) => compareTimeDesc(a.createdAt, b.createdAt) || b.id.localeCompare(a.id))
     .slice(0, limit);
 }

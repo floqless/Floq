@@ -7,8 +7,11 @@ export type InboxItem = {
   id: string; kind: 'agent-message' | 'decision' | 'approval' | 'notification'; title: string; body: string | null;
   createdAt: string; read: boolean; pending: boolean; sessionId: string | null; sessionTitle: string | null; /** Provider of the agent (also for agents no longer on the canvas), for its avatar badge. */ provider?: string | null;
   projectId: string | null; level: 'info' | 'success' | 'warning' | 'error' | null; category: string | null; refId: string;
+  /** How a decision or approval ended (or 'pending'). */ status?: string;
 };
 type Row = Record<string, any>;
+/** The user said yes, and the agent let it lapse: to the user it was approved, not expired. */
+const allowed = (r: Row) => r.status === 'expired' && r.valid_until != null;
 const iso = (v: unknown) => new Date(v as string | number | Date).toISOString();
 
 /** Merges existing user-owned stores. Only progress/questions explicitly addressed to the user are surfaced as agent messages. */
@@ -23,8 +26,8 @@ export async function listInbox(pool: Pick<pg.Pool, 'query'>, userId: string, li
   ]);
   const items: InboxItem[] = [];
   for (const r of notifications.rows as Row[]) items.push({ id: `n:${r.id}`, refId: r.id, kind: 'notification', title: r.title, body: r.body, createdAt: iso(r.created_at), read: !!r.read_at || !!r.inbox_read, pending: false, sessionId: r.session_id, sessionTitle: r.session_name, projectId: r.project_id, level: r.level, category: r.category });
-  for (const r of decisions.rows as Row[]) items.push({ id: `d:${r.id}`, refId: r.id, kind: 'decision', title: r.questions?.[0]?.question ?? 'Agent needs a decision', body: null, createdAt: iso(r.created_at), read: !!r.inbox_read, pending: r.status === 'pending', sessionId: r.requester_session_id, sessionTitle: r.session_title ?? r.meta?.sessionName ?? null, provider: r.session_provider ?? null, projectId: r.requester_project_id, level: null, category: null });
-  for (const r of approvals.rows as Row[]) items.push({ id: `a:${r.id}`, refId: r.id, kind: 'approval', title: r.action, body: r.detail || null, createdAt: iso(r.created_at), read: !!r.inbox_read || String(r.meta?.resolvedVia ?? '').startsWith('mode:'), pending: r.status === 'pending', sessionId: r.requester_session_id, sessionTitle: r.session_title ?? r.meta?.requester?.name ?? null, provider: r.session_provider ?? null, projectId: r.requester_project_id, level: null, category: null });
+  for (const r of decisions.rows as Row[]) items.push({ id: `d:${r.id}`, refId: r.id, kind: 'decision', title: r.questions?.[0]?.question ?? 'Agent needs a decision', body: null, createdAt: iso(r.created_at), read: !!r.inbox_read, pending: r.status === 'pending', status: r.status, sessionId: r.requester_session_id, sessionTitle: r.session_title ?? r.meta?.sessionName ?? null, provider: r.session_provider ?? null, projectId: r.requester_project_id, level: null, category: null });
+  for (const r of approvals.rows as Row[]) items.push({ id: `a:${r.id}`, refId: r.id, kind: 'approval', title: r.action, body: r.detail || null, createdAt: iso(r.created_at), read: !!r.inbox_read || String(r.meta?.resolvedVia ?? '').startsWith('mode:'), pending: r.status === 'pending', status: allowed(r) ? 'granted' : r.status, sessionId: r.requester_session_id, sessionTitle: r.session_title ?? r.meta?.requester?.name ?? null, provider: r.session_provider ?? null, projectId: r.requester_project_id, level: null, category: null });
   for (const r of progress.rows as Row[]) items.push({ id: `m:${r.seq}`, refId: String(r.seq), kind: 'agent-message', title: r.kind === 'question' ? 'Agent question' : `Agent ${r.status}`, body: r.message, createdAt: iso(r.created_at), read: !!r.inbox_read, pending: false, sessionId: r.session_id, sessionTitle: r.session_title, provider: r.session_provider ?? null, projectId: r.project_id, level: r.status === 'blocked' ? 'warning' : r.status === 'done' ? 'success' : null, category: 'agent' });
   return items.sort((a,b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).slice(0, Math.min(200, Math.max(1, limit)));
 }
@@ -62,7 +65,7 @@ export async function listAgentChat(pool: Pick<pg.Pool, 'query'>, userId: string
       SELECT 'decision', d.id, d.created_at, COALESCE(d.questions->0->>'question','Agent needs a decision'), d.status, 'decision', to_jsonb(d), 'agent'
         FROM agent_decisions d WHERE d.user_id=$1 AND d.requester_session_id=$2
       UNION ALL
-      SELECT 'approval', a.id, a.created_at, a.action || CASE WHEN COALESCE(a.detail,'')='' THEN '' ELSE E'\\n' || a.detail END, a.status, 'approval', to_jsonb(a), 'agent'
+      SELECT 'approval', a.id, a.created_at, a.action || CASE WHEN COALESCE(a.detail,'')='' THEN '' ELSE E'\\n' || a.detail END, CASE WHEN a.status='expired' AND a.valid_until IS NOT NULL THEN 'granted' ELSE a.status END, 'approval', to_jsonb(a), 'agent'
         FROM agent_approvals a WHERE a.user_id=$1 AND a.requester_session_id=$2
       UNION ALL
       SELECT 'message', i.id, i.created_at, i.body, NULL, 'agent-inbox', jsonb_build_object('fromId',i.from_session_id,'fromTitle',i.from_title), 'agent'

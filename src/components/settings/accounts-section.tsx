@@ -28,7 +28,7 @@ import {
 import { RuntimeError } from "@/lib/runtime/client";
 import { errorMessage, useClient, useRuntime } from "@/lib/runtime/store";
 import { useCachedResource, usageCacheFor } from "@/lib/usage-cache";
-import type { ClaudeAccount, CodexAccount, LoginProviderId, UserSettings } from "@/lib/runtime/types";
+import type { AntigravityAccount, ClaudeAccount, CodexAccount, LoginProviderId, UserSettings } from "@/lib/runtime/types";
 import { SETTING_FOCUS_EVENT, peekSettingFocus } from "@/lib/settings-index";
 import { AcpAgentsGroup } from "./acp-agents-group";
 import ConnectProviderDialog from "./connect-provider-dialog";
@@ -104,10 +104,12 @@ export default function AccountsSection({ settings, onChange }: { settings: User
     const { agents: acpAgents, loading: acpLoading } = useAcpAgents(true);
 
     const [tab, setTab] = useState<ProviderTabId>(() => providerTabForSettingId(peekSettingFocus()) ?? "claude");
-    const [connecting, setConnecting] = useState<{ id: LoginProviderId; addAccount?: boolean } | null>(null);
+    const [connecting, setConnecting] = useState<{ id: LoginProviderId; addAccount?: boolean; relogin?: string } | null>(null);
     const [busyKey, setBusyKey] = useState<string | null>(null);
     const [claudeAccounts, setClaudeAccounts] = useState<ClaudeAccount[] | null>(null);
     const [codexAccounts, setCodexAccounts] = useState<CodexAccount[] | null>(null);
+    /** Null while loading, and on a runtime that knows one Google account only. */
+    const [agyAccounts, setAgyAccounts] = useState<AntigravityAccount[] | null>(null);
     const [revision, setRevision] = useState(0);
     const [confirmDisconnect, setConfirmDisconnect] = useState<LoginProviderId | null>(null);
     const [confirmRemoveAccount, setConfirmRemoveAccount] = useState<MergedProviderAccount | null>(null);
@@ -162,6 +164,28 @@ export default function AccountsSection({ settings, onChange }: { settings: User
         return () => { active = false; };
     }, [client, revision, codexConnected]);
 
+    const agyConnected = status?.antigravity?.connected;
+    useEffect(() => {
+        if (typeof client.antigravityAccounts !== "function") return;
+        let active = true;
+        client.antigravityAccounts().then((list) => { if (active) setAgyAccounts(list); }, () => { if (active) setAgyAccounts(null); });
+        return () => { active = false; };
+    }, [client, revision, agyConnected]);
+
+    async function changeAgyAccount(id: string, change: () => Promise<AntigravityAccount[]>, failure: string, done?: { title: string; description?: string }) {
+        setBusyKey(`antigravity:${id}`);
+        try {
+            setAgyAccounts(await change());
+            setRevision((v) => v + 1);
+            void reloadStatus();
+            if (done) toast.success(done.title, { description: done.description });
+        } catch (e) {
+            toast.error(failure, { description: errorMessage(e) });
+        } finally {
+            setBusyKey(null);
+        }
+    }
+
     // Usage comes from the app-wide cache shared with the footer: opening this screen shows the last reading at once
     // and only refetches when it is older than a minute, on Refresh, or after an account change (revision).
     const usageResource = typeof client.providersUsageAccounts === "function" ? usageCacheFor(client).accounts : null;
@@ -188,6 +212,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
             confirmProviderStatus(client, id, { connected: false });
             if (id === "claude") setClaudeAccounts([]);
             if (id === "codex") setCodexAccounts([]);
+            if (id === "antigravity") setAgyAccounts([]);
             setRevision((v) => v + 1);
             window.dispatchEvent(new Event("floq:vault-changed"));
             toast.success("Disconnected");
@@ -290,6 +315,10 @@ export default function AccountsSection({ settings, onChange }: { settings: User
     }
 
     async function removeAccount(account: MergedProviderAccount) {
+        if (account.provider === "antigravity" && agyAccounts?.some((a) => a.id === account.id)) {
+            await changeAgyAccount(account.id, () => client.removeAntigravityAccount(account.id), "Could not remove account", { title: "Account removed" });
+            return;
+        }
         setBusyKey(`${account.provider}:${account.id}`);
         try {
             if (account.provider === "claude") {
@@ -363,6 +392,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
             claudeAccounts,
             codexAccounts,
             codexFallbackStep: codexAccountStep?.kind === "account" ? codexAccountStep : null,
+            antigravityAccounts: agyAccounts,
             antigravityStatus: status?.antigravity ?? null,
             antigravityOauthConnected: Boolean(info?.providers.some((entry) => entry.id === "antigravity" && entry.oauthConnected)),
             usageLoadFailed: usageFailed,
@@ -389,7 +419,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
         const login = isLoginProvider(id) ? status?.[id] : undefined;
         const oauthConnected = login?.connected ?? (id === "antigravity" && Boolean(info?.providers.some((entry) => entry.id === "antigravity" && entry.oauthConnected)));
         const canDisconnect = isLoginProvider(id) && (oauthConnected || (id === "codex" && Boolean(codexAccounts?.length)) || (id === "claude" && Boolean(claudeAccounts?.length)));
-        const multipleAccounts = (id === "codex" && (codexAccounts?.length ?? 0) > 1) || (id === "claude" && (claudeAccounts?.length ?? 0) > 1);
+        const multipleAccounts = (id === "codex" && (codexAccounts?.length ?? 0) > 1) || (id === "claude" && (claudeAccounts?.length ?? 0) > 1) || (id === "antigravity" && (agyAccounts?.length ?? 0) > 1);
         const disconnectingThis = busyKey === `disconnect:${id}`;
 
         return (
@@ -516,9 +546,9 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                         onSetActive={(slot) => void activateClaudeAccount(slot)}
                         onRename={(slot, label) => void renameClaudeAccount(slot, label)}
                         onReorder={(slots) => void reorderClaudeAccounts(slots)}
-                        onRelogin={() => setConnecting({ id: "claude", addAccount: claudeRows.length > 0 })}
+                        onRelogin={(account) => setConnecting({ id: "claude", addAccount: claudeRows.length > 0, relogin: account.label })}
                         onRequestRemove={(account) => setConfirmRemoveAccount(account)}
-                        onAddAccount={() => setConnecting({ id: "claude", addAccount: claudeRows.length > 0 })}
+                        onAddAccount={() => setConnecting({ id: "claude", addAccount: claudeRows.length > 0 || claudeConnected === true })}
                     >
                         <InlineUsageFallbackRows
                             settings={settings}
@@ -544,9 +574,9 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                         busyKey={busyKey}
                         onRefreshUsage={() => void loadUsageAccounts(true)}
                         onReorder={reorderCodexAccounts}
-                        onRelogin={(account) => setConnecting({ id: "codex", addAccount: account.id !== "primary" })}
+                        onRelogin={(account) => setConnecting({ id: "codex", addAccount: account.id !== "primary", relogin: account.label })}
                         onRequestRemove={(account) => setConfirmRemoveAccount(account)}
-                        onAddAccount={() => setConnecting({ id: "codex", addAccount: codexRows.length > 0 })}
+                        onAddAccount={() => setConnecting({ id: "codex", addAccount: codexRows.length > 0 || codexConnected === true })}
                     >
                         <InlineUsageFallbackRows
                             settings={settings}
@@ -588,9 +618,11 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                         statusReady={Boolean(status) && !statusUnsupported}
                         busyKey={busyKey}
                         onRefreshUsage={() => void loadUsageAccounts(true)}
-                        onRelogin={() => setConnecting({ id: "antigravity" })}
+                        onSetActive={(id) => void changeAgyAccount(id, () => client.activateAntigravityAccount(id), "Could not switch active account", { title: "Active account updated", description: "Agents that run now use it after a restart." })}
+                        onRename={(id, label) => void changeAgyAccount(id, () => client.renameAntigravityAccount(id, label), "Could not rename account")}
+                        onRelogin={(account) => setConnecting({ id: "antigravity", addAccount: !account.active, relogin: account.label })}
                         onRequestRemove={(account) => setConfirmRemoveAccount(account)}
-                        onAddAccount={() => setConnecting({ id: "antigravity" })}
+                        onAddAccount={() => setConnecting({ id: "antigravity", addAccount: Boolean(agyAccounts?.length) })}
                     />
                     <DestinationFallbackGroup provider="antigravity" settings={settings} onOpenTab={setTab} />
                 </TabsContent>
@@ -630,6 +662,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                 <ConnectProviderDialog
                     provider={connecting.id}
                     addAccount={connecting.addAccount}
+                    relogin={connecting.relogin}
                     open
                     onOpenChange={(open) => !open && setConnecting(null)}
                     onConnected={() => {
@@ -647,6 +680,8 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                                 ? "Disconnect all Codex accounts?"
                                 : confirmDisconnect === "claude" && (claudeAccounts?.length ?? 0) > 1
                                     ? "Disconnect all Claude accounts?"
+                                    : confirmDisconnect === "antigravity" && (agyAccounts?.length ?? 0) > 1
+                                    ? "Disconnect all Google accounts?"
                                     : `Disconnect ${confirmDisconnect ? TAB_LABEL[confirmDisconnect] : "provider"}?`}
                         </AlertDialogTitle>
                         <AlertDialogDescription>
@@ -654,7 +689,7 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                                 ? "This removes every linked Codex login from this runtime. Agents will need a connected account to start or resume."
                                 : confirmDisconnect === "claude"
                                     ? "This signs out every linked Claude login from this runtime. Agents will need a connected account to start or resume."
-                                    : "This removes your Google sign-in from Antigravity. You can sign in again or use GEMINI_API_KEY from your vault."}
+                                    : (agyAccounts?.length ?? 0) > 1 ? "This removes every Google sign-in from Antigravity. You can sign in again or use GEMINI_API_KEY from your vault." : "This removes your Google sign-in from Antigravity. You can sign in again or use GEMINI_API_KEY from your vault."}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
@@ -683,6 +718,8 @@ export default function AccountsSection({ settings, onChange }: { settings: User
                                     : confirmRemoveAccount.active
                                         ? "Agents move to the next connected account. You can sign in to this account again later."
                                         : "You can sign in to this account again later."
+                                : confirmRemoveAccount?.provider === "antigravity" && (agyAccounts?.length ?? 0) > 1
+                                ? "You can sign in to this account again later. If it is the active one, agents use another account."
                                 : `This signs ${confirmRemoveAccount ? TAB_LABEL[confirmRemoveAccount.provider] : "this account"} out of this runtime. You can sign in again later.`}
                         </AlertDialogDescription>
                     </AlertDialogHeader>

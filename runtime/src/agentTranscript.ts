@@ -392,10 +392,15 @@ export function codexEntries(text: string): TranscriptEntry[] {
     return { text: texts.join("\n\n"), images };
   };
   const summary = (v: unknown): string => list(v).map((s) => (typeof s === "string" ? s : str(obj(s)?.text) ?? "")).filter(Boolean).join("\n\n");
-  records(text).forEach((r, n) => {
+  // Only the end of a long record is read, so a row is named by its time and not by its place.
+  const sameTime = new Map<string, number>();
+  records(text).forEach((r) => {
     const p = obj(r.payload) ?? r;
     const at = time(r.timestamp);
-    const id = "c" + (str(p.id) ?? `${str(r.timestamp) ?? ""}:${n}`);
+    const stamp = str(r.timestamp) ?? "";
+    const n = sameTime.get(stamp) ?? 0;
+    sameTime.set(stamp, n + 1);
+    const id = "c" + (str(p.id) ?? `${stamp}:${n}`);
     const callId = str(p.call_id) ?? id;
     if (r.type === "compacted") return log.notice(id, at, "Earlier messages were summarized to make room");
     if (r.type === "event_msg") {
@@ -543,7 +548,10 @@ try {
 const DECODERS = { claude: claudeEntries, codex: codexEntries, antigravity: antigravityEntries };
 export const decodeTranscript = (provider: keyof typeof DECODERS, text: string): TranscriptEntry[] => DECODERS[provider](text);
 
-/** The newest entries that fit in one answer. `cut` says that older ones were left out. */
+/**
+ * The newest entries that fit in one answer. `cut` says that older ones were left out. When they begin inside a turn, the
+ * message that started the turn comes first, so that long work never loses what it was asked.
+ */
 export function newestEntries(entries: readonly TranscriptEntry[], max = MAX_ENTRIES, maxChars = MAX_RESPONSE_CHARS): { entries: TranscriptEntry[]; cut: boolean } {
   let size = 0;
   let from = entries.length;
@@ -552,5 +560,10 @@ export function newestEntries(entries: readonly TranscriptEntry[], max = MAX_ENT
     if (size > maxChars && from < entries.length) break;
     from--;
   }
-  return { entries: entries.slice(from), cut: from > 0 };
+  const page = entries.slice(from);
+  if (from > 0 && page[0]?.type !== "user") {
+    const asked = entries.slice(0, from).reverse().find((e) => e.type === "user");
+    if (asked) page.unshift(asked);
+  }
+  return { entries: page, cut: from > 0 };
 }

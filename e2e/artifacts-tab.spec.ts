@@ -5,7 +5,7 @@ test.use({ viewport: { width: 420, height: 640 } });
 const list = (page: Page) => page.getByRole('list', { name: 'Artifacts' });
 const header = (page: Page, name: string | RegExp) => list(page).getByRole('button', { name });
 
-test('day headers start collapsed, newest day first', async ({ page }) => {
+test('the newest day starts open, the others closed', async ({ page }) => {
   await page.goto('/e2e/harness/artifacts.html');
   const headers = list(page).locator('button[aria-expanded]');
   await expect(headers).toHaveCount(3);
@@ -13,15 +13,14 @@ test('day headers start collapsed, newest day first', async ({ page }) => {
   await expect(headers.nth(0)).toContainText('1');
   await expect(headers.nth(1)).toContainText('Yesterday');
   await expect(headers.nth(1)).toContainText('2');
-  for (let i = 0; i < 3; i++) await expect(headers.nth(i)).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByText('report.md')).toHaveCount(0);
+  for (let i = 0; i < 3; i++) await expect(headers.nth(i)).toHaveAttribute('aria-expanded', String(i === 0));
+  await expect(page.getByText('report.md')).toBeVisible();
   await expect(page.getByText('/home/user/Artifacts/p1')).toBeVisible();
   await page.screenshot({ path: '.tmp/shots/artifacts-collapsed.png' });
 });
 
 test('expanding a day lists its files; opening one shows the viewer', async ({ page }) => {
   await page.goto('/e2e/harness/artifacts.html');
-  await header(page, /Today/).click();
   await expect(header(page, /Today/)).toHaveAttribute('aria-expanded', 'true');
   const today = page.getByRole('list', { name: 'Artifacts from Today' });
   await expect(today.getByRole('listitem')).toHaveCount(1);
@@ -50,7 +49,7 @@ test('download action requests a link from the artifacts endpoint', async ({ pag
   await expect.poll(() => page.evaluate(() => (window as unknown as { __links: string[] }).__links)).toEqual(['charts/chart.png']);
 });
 
-test('search shows matching days already open; clearing it collapses them again', async ({ page }) => {
+test('search shows matching days already open; clearing it closes them again', async ({ page }) => {
   await page.goto('/e2e/harness/artifacts.html');
   const search = page.getByRole('textbox', { name: 'Search artifacts' });
   await search.fill('Q3');
@@ -65,7 +64,7 @@ test('search shows matching days already open; clearing it collapses them again'
   await expect(search).toHaveValue('');
   const headers = list(page).locator('button[aria-expanded]');
   await expect(headers).toHaveCount(3);
-  for (let i = 0; i < 3; i++) await expect(headers.nth(i)).toHaveAttribute('aria-expanded', 'false');
+  for (let i = 0; i < 3; i++) await expect(headers.nth(i)).toHaveAttribute('aria-expanded', String(i === 0));
 });
 
 test('search with no match and the clear button', async ({ page }) => {

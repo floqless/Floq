@@ -74,7 +74,7 @@ export function ProviderAccountsList({
     const [announcement, setAnnouncement] = useState("");
 
     const canReorder = Boolean(onReorder) && accounts.length > 1;
-    const sectionTitle = provider === "antigravity" ? "Linked account & usage" : "Accounts & usage-limit fallback";
+    const sectionTitle = provider === "antigravity" ? "Accounts & usage" : "Accounts & usage-limit fallback";
 
     function moveAccount(fromIndex: number, toIndex: number) {
         if (!onReorder || fromIndex === toIndex || toIndex < 0 || toIndex >= accounts.length) return;
@@ -335,6 +335,8 @@ export function ProviderAccountsList({
                                         <div>
                                             {account.state === "disconnected" ? (
                                                 <p className="text-xs text-muted-foreground">Sign in again to load usage.</p>
+                                            ) : provider === "antigravity" && !account.active ? (
+                                                <p className="text-xs text-muted-foreground">Usage shows for the active account.</p>
                                             ) : usageLoading && account.windows.length === 0 && !account.error ? (
                                                 <div className="space-y-1.5" role="status" aria-label={`Loading ${account.label} usage`}>
                                                     <Skeleton className="h-2.5 w-44 max-w-full" />
@@ -423,6 +425,24 @@ export function ProviderAccountsList({
                         settingId="accounts-add-codex"
                         label="Link another ChatGPT login"
                         description="Sign in to add an account or renew a linked account."
+                    >
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={!statusReady || busyKey !== null}
+                            onClick={onAddAccount}
+                        >
+                            Add account
+                        </Button>
+                    </SettingRow>
+                )}
+
+                {installed && onAddAccount && provider === "antigravity" && accounts.length > 0 && (
+                    <SettingRow
+                        settingId="accounts-add-antigravity"
+                        label="Add another Google account"
+                        description="Agents use the active one. Signing in to an account that is already here renews its login."
                     >
                         <Button
                             type="button"

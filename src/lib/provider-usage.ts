@@ -1,5 +1,5 @@
 import type {
-  ClaudeAccount,
+  AntigravityAccount, ClaudeAccount,
   CodexAccount,
   ProviderLoginStatus,
   ProviderUsage,
@@ -26,6 +26,7 @@ const SETTING_ID_TO_TAB: Record<string, ProviderTabId> = {
   "accounts-add-codex": "codex",
   "accounts-opencode": "opencode",
   "accounts-antigravity-google": "antigravity",
+  "accounts-add-antigravity": "antigravity",
   "accounts-acp": "acp",
   "accounts-acp-custom": "acp",
 };
@@ -240,6 +241,8 @@ export interface MergeProviderAccountsInput {
   claudeAccounts?: readonly ClaudeAccount[] | null;
   codexAccounts?: readonly CodexAccount[] | null;
   codexFallbackStep?: { slots?: readonly string[]; excluded?: readonly string[] } | null;
+  /** Null or empty on a runtime that knows one Google account only. */
+  antigravityAccounts?: readonly AntigravityAccount[] | null;
   antigravityStatus?: ProviderLoginStatus | null;
   antigravityOauthConnected?: boolean;
   usageLoadFailed?: boolean;
@@ -252,6 +255,7 @@ export function mergeProviderAccounts({
   claudeAccounts,
   codexAccounts,
   codexFallbackStep,
+  antigravityAccounts,
   antigravityStatus,
   antigravityOauthConnected = false,
   usageLoadFailed = false,
@@ -343,6 +347,27 @@ export function mergeProviderAccounts({
   }
 
   // antigravity
+  if (antigravityAccounts?.length) {
+    // Google tells the usage of the login in use only.
+    const inUse = usageForProvider.find((row) => row.active) ?? usageForProvider[0];
+    return antigravityAccounts.map((acc) => {
+      const usage = acc.active ? inUse : undefined;
+      return {
+        provider: "antigravity",
+        id: acc.id,
+        label: acc.label,
+        plan: usage?.plan ?? null,
+        active: acc.active,
+        state: acc.state,
+        windows: usage?.windows ?? [],
+        fetchedAt: usage?.fetchedAt ?? null,
+        error: acc.active ? rowError(acc.state, usage, usageLoadFailed, usageUnsupported) : null,
+        canSetActive: !acc.active && acc.state === "connected",
+        canRename: true,
+        canRemove: true,
+      };
+    });
+  }
   if (usageForProvider.length > 0) {
     return usageForProvider.map((usage) => ({
       provider: "antigravity",

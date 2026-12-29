@@ -80,15 +80,15 @@ export function closingText(entries: readonly TranscriptEntry[]): { reply: strin
   return { reply: said.join("\n\n") || null, at };
 }
 
-export interface SentMessage { text: string; at: number; from: { id: string; title: string } }
+export interface SentMessage { text: string; /** What was typed instead when the text was too long. */ lead?: string; at: number; from: { id: string; title: string } }
 
 /** The turn a sent message began in an agent's conversation record, and the text it ended with. Null: the message is not there. */
-export function recordedTurn(entries: readonly TranscriptEntry[], sent: { text: string; at: number }): { reply: string | null } | null {
+export function recordedTurn(entries: readonly TranscriptEntry[], sent: { text: string; lead?: string; at: number }): { reply: string | null } | null {
   const plain = (text: string) => text.replace(/\s+/g, " ").trim();
   // A long message is typed as a preview, so its beginning has to do; the time tells two alike apart.
-  const wanted = plain(sent.text).slice(0, 120);
+  const wanted = [sent.text, ...(sent.lead ? [sent.lead] : [])].map((text) => plain(text).slice(0, 120));
   let start = -1;
-  entries.forEach((e, i) => { if (e.type === "user" && plain(e.text).includes(wanted) && (!e.at || Date.parse(e.at) >= sent.at - 2_000)) start = i; });
+  entries.forEach((e, i) => { if (e.type === "user" && wanted.some((w) => plain(e.text).includes(w)) && (!e.at || Date.parse(e.at) >= sent.at - 2_000)) start = i; });
   if (start < 0) return null;
   const said: string[] = [];
   for (const e of entries.slice(start + 1)) {
@@ -364,12 +364,13 @@ export class Orchestrator {
   }
 
   /**
+   * `lead`: what a long message is about, typed in place of its beginning.
    * Runtime-originated message (task dispatch): persisted in the outbox FIRST, so a sleeping target, a slow start or a
    * restart never loses it. Wakes a sleeping target (refused with provider_not_connected when the user is logged out of
    * its provider: nothing is queued then). Long bodies go through the target's inbox like a long `floq ask`.
    * "delivered" = typed now; "queued" = stored, typed on the target's next ready.
    */
-  async deliverSystem(userId: string, sessionId: string, from: { id: string; title: string }, body: string): Promise<"delivered" | "queued"> {
+  async deliverSystem(userId: string, sessionId: string, from: { id: string; title: string }, body: string, lead?: string): Promise<"delivered" | "queued"> {
     const other = (await this.rows(userId)).find((r) => r.id === sessionId);
     if (!other) throw notFound("Target agent not found");
     let live = this.manager.findLive(sessionId, userId);
@@ -378,7 +379,7 @@ export class Orchestrator {
     let typedBody = one;
     if (needsInbox(one)) {
       const stored = await this.inbox.store(userId, from, sessionId, body);
-      typedBody = inboxPointer(one, stored.id, stored.chars);
+      typedBody = lead ? inboxPointer(lead, stored.id, stored.chars, 1_000) : inboxPointer(one, stored.id, stored.chars);
     }
     const outboxId = await this.outbox.enqueue(userId, sessionId, "message", neutralizeApprovalMarker("[Message from " + from.title + "] " + typedBody));
     if (!live || !live.isAlive) {
@@ -846,7 +847,7 @@ export class Orchestrator {
         else if (step === 1 && waited > RECORD_RETYPE_MS) {
           step = 2;
           log.warn("agent.message_typed_again", { userId, toSessionId: live.id });
-          await this.deliverSystem(userId, live.id, sent.from, sent.text);
+          await this.deliverSystem(userId, live.id, sent.from, sent.text, sent.lead);
         } else if (step === 2 && waited > RECORD_GIVE_UP_MS) return { status: "exit", output: "" };
       }
       await new Promise((r) => setTimeout(r, this.readiness.pollMs));
@@ -916,8 +917,8 @@ export class Orchestrator {
         await this.groups.reported(userId, parent.id, me.id, said).catch((error) => log.warn("group.report_failed", { userId, sessionId: me.id, error: String(error).slice(0, 120) }));
         this.groups.follow(userId, parent.id);
       }
-      // A parent put to sleep to make room for its child must hear the child.
-      if ((parent as { sleep_reason?: string | null }).sleep_reason === "memory-pressure") {
+      // A parent that fell asleep while its helper worked must hear the helper. One the user put to sleep stays asleep.
+      if (["idle", "memory-pressure"].includes((parent as { sleep_reason?: string | null }).sleep_reason ?? "") && !this.manager.findLive(parent.id, userId)?.isAlive) {
         void this.settings.profile(userId).then((profile) => this.manager.resume(userId, profile, parent.id, { byAgent: true }))
           .catch((error) => log.warn("agent.parent_wake_failed", { userId, toSessionId: parent.id, error: String(error).slice(0, 120) }));
       }

@@ -69,3 +69,10 @@ test("what the user wrote to a member directly stays in the group, with the work
   assert.deepEqual(place([turn("task", 2, "Do this")]).messages.map((m) => m.id), ["m1", "m3"]);
   assert.deepEqual(place([turn("x", -9), turn("early", -5, "hello")]).messages.map((m) => m.id), ["m1", "m3"]);
 });
+
+test("reports of helpers that follow each other are one row, apart from the bots", async () => {
+  const { foldHelpers } = await import("../src/lib/project-group.ts");
+  const b = (key: string, kind: string, authorId: string | null) => ({ key, kind, authorId });
+  const rows = foldHelpers([b("1", "user", null), b("2", "agent", "win"), b("3", "agent", "gpu"), b("4", "agent", "nova"), b("5", "agent", "win"), b("6", "system", "win")], (id) => id === "win" || id === "gpu");
+  assert.deepEqual(rows.map((r) => [r.helpers, r.blocks.map((x) => x.key).join("")]), [[false, "1"], [true, "23"], [false, "4"], [true, "5"], [false, "6"]]);
+});

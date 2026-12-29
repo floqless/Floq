@@ -1,3 +1,4 @@
+import { recordedTurn } from "../src/orchestrator.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn } from "node:child_process";
@@ -326,6 +327,22 @@ test("the CLI sends stdin and --file content byte for byte and prints the delive
   assert.equal(read.stdout.trim(), "full text");
   const list = await run(["inbox", "list"]);
   assert.match(list.stdout, /0123456789abcdef/);
+});
+
+test("a long message of the user reaches a bot: the user's words are typed, the rest is stored", async (t) => {
+  const { db, orchestrator, writes, inbox } = await setup();
+  t.after(() => db.close());
+  const lead = "[Group chat of the project X] User to you: is my PC slow?";
+  const body = "[Group chat of the project X] Said before in the group:\nWinScout: " + CONTENT.plain(4_000) + "\n\nUser to you: is my PC slow?";
+  assert.equal(await orchestrator.deliverSystem(U, S2, { id: "user", title: "User" }, body, lead), "delivered");
+  const got = receive(writes.get(S2)!);
+  assert.ok(got.submitted);
+  assert.ok(got.text.startsWith("[Message from User] " + lead));
+  const [stored] = await inbox.list(U, S2);
+  assert.match(got.text, new RegExp("floq inbox read " + stored!.id));
+  assert.equal((await inbox.read(U, S2, stored!.id)).body, body);
+  const at = Date.now();
+  assert.deepEqual(recordedTurn([{ type: "user", id: "1", at: new Date(at).toISOString(), text: got.text }, { type: "text", id: "2", at: null, text: "Yes" }] as never, { text: body, lead, at }), { reply: "Yes" });
 });
 
 // ---------- real PTY (raw mode) ----------

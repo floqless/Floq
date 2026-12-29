@@ -10,6 +10,7 @@ import { CodexAccountFallback } from "./codexAccountFallback.js";
 import { NEAR_FULL_PERCENT } from "./limitText.js";
 import { buildHandoff, parseClaudeContext } from "./handoff.js";
 import { ClaudeAccounts } from "./claudeAccounts.js";
+import { AgyAccounts } from "./agyAccounts.js";
 import { CredentialBroker } from "./credentials.js";
 import { createPool, migrateApp } from "./db.js";
 import { conflict } from "./errors.js";
@@ -154,6 +155,7 @@ claudeOauth.accounts = claudeAccounts;
 claudeAccounts.beforeSwitch = (userId) => manager.syncClaudeNow(userId);
 claudeAccounts.onReset = (userId) => void fallback.accountChangedByUser(userId).catch(() => undefined);
 manager.accounts = claudeAccounts;
+manager.agyAccounts = new AgyAccounts(pool, config);
 claudeAccounts.start();
 // Claude usage-limit fallback: lower model or pause at a limit block, and back again when the window resets.
 const fallbackHost: FallbackHost = {
@@ -320,6 +322,11 @@ plugins.setSecretMigrationPort({
 await plugins.load();
 const modelRouting = new ModelRouting({ pool, encryptionKey: config.encryptionKey });
 manager.modelRouter = modelRouting.router;
+manager.typesafeKeys = {
+  has: async (userId) => (await modelRouting.view(userId)).keys.JEV_API_KEY,
+  get: (userId) => modelRouting.typesafeKey(userId),
+  set: async (userId, key) => { await modelRouting.update(userId, { keys: { JEV_API_KEY: key } }); },
+};
 // A dead gocryptfs mount was remounted: live agent sandboxes still hold the dead mount, so restart them (guarded) and tell the user.
 const notifications = new Notifications({ pool });
 manager.onDiskSpaceChange((level, body) => {

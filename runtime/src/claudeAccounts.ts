@@ -31,6 +31,9 @@ export interface AccountInfo {
   status: "connected" | "disconnected";
 }
 
+/** `renewed`: the login was for an account that is already here. */
+export type AddedAccount = AccountInfo & { renewed: boolean };
+
 interface AccountRow {
   slot: string;
   label: string;
@@ -250,7 +253,7 @@ export class ClaudeAccounts {
   }
 
   /** Connect another login as a reserve slot. The active credential is not touched. Refuses a login that is already connected. */
-  add(userId: string, data: CredentialData, labelInput?: unknown): Promise<AccountInfo> {
+  add(userId: string, data: CredentialData, labelInput?: unknown): Promise<AddedAccount> {
     return this.serial(userId, async () => {
       if (!validCredential("claude", data)) throw badRequest("Not a valid Claude login", "invalid_code");
       await this.ensureActiveMeta(userId);
@@ -275,7 +278,7 @@ export class ClaudeAccounts {
         }
         this.usageCache.delete(userId + ":" + row.slot);
         log.info("claude_accounts.renewed", { userId, slot: row.slot });
-        return { slot: row.slot, label: row.label, plan: plan ?? row.plan, active: row.slot === active, status: "connected" as const };
+        return { slot: row.slot, label: row.label, plan: plan ?? row.plan, active: row.slot === active, status: "connected" as const, renewed: true };
       }
       if (rows.length >= 8) throw badRequest("At most 8 Claude accounts can be connected", "too_many_accounts");
       const slot = "acct_" + randomBytes(4).toString("hex");
@@ -285,7 +288,7 @@ export class ClaudeAccounts {
         [userId, slot, label, uuid, plan, encryptSecret(this.config.encryptionKey, JSON.stringify(data), this.aad(userId, slot)), expires ? new Date(expires) : null],
       );
       log.info("claude_accounts.added", { userId, slot });
-      return { slot, label, plan, active: false, status: "connected" as const };
+      return { slot, label, plan, active: false, status: "connected" as const, renewed: false };
     });
   }
 

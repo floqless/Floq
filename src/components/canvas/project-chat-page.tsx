@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { IconArrowLeft, IconBox, IconGitCompare, IconMessage, IconPlus, IconTerminal2, IconUsersGroup, IconX } from "@/components/icons";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { IconArrowLeft, IconBox, IconGitCompare, IconMessage, IconPackage, IconPlus, IconTerminal2, IconUsersGroup, IconX } from "@/components/icons";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
+import ArtifactsTab from "@/components/agents/right-sidebar/artifacts-tab";
 import { ChangesPanel } from "@/components/agents/changes-panel";
 import { AgentChat } from "@/components/inbox/agent-chat";
 import { Button } from "@/components/ui/button";
@@ -18,18 +19,20 @@ import "@/components/bots/bots.css";
 import "./project-group.css";
 
 const ROOMY = 900;
+type Side = "people" | "changes" | "artifacts";
+const SIDE_TITLE: Record<Side, string> = { people: "People", changes: "Changes", artifacts: "Artifacts" };
 const STATE: Record<string, string> = { running: "Ready", starting: "Starting", sleeping: "Asleep, wakes when named", failed: "Stopped" };
 
 /** A project as a group chat with everyone who works on it. A member's own chat leads back to the group. */
 export default function ProjectChatPage() {
-  const { chatProjectId, projects, sessions, loaded, info, activateSession, selectProject, setNewAgentOpen, navigate } = useRuntime();
+  const { client, chatProjectId, projects, sessions, loaded, info, activateSession, selectProject, setNewAgentOpen, navigate } = useRuntime();
   const { agents: chosen } = useProjectChat();
   const { bots } = useBots();
-  const [side, setSide] = useState<"people" | "changes" | null>(null);
+  const [side, setSide] = useState<Side | null>(null);
   const [roomy, setRoomy] = useState(true);
   const page = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
-  const toggles = { people: useRef<HTMLButtonElement>(null), changes: useRef<HTMLButtonElement>(null) };
+  const toggles = { people: useRef<HTMLButtonElement>(null), changes: useRef<HTMLButtonElement>(null), artifacts: useRef<HTMLButtonElement>(null) };
   const grouped = !!info?.server.capabilities?.includes("project-group");
   const { group, error, reload } = useProjectGroup(grouped ? chatProjectId : null);
   const project = projects.find((p) => p.id === chatProjectId);
@@ -39,7 +42,8 @@ export default function ProjectChatPage() {
   // A runtime without groups shows one agent at a time, as before.
   const own = agents.find((s) => s.id === chosen[chatProjectId ?? ""]) ?? (grouped || !info ? undefined : main);
   const changesOf = own ?? main;
-  const shown = side === "changes" ? !!changesOf : side === "people";
+  const artifactsOf = useMemo(() => (chatProjectId ? { projectId: chatProjectId } : null), [chatProjectId]);
+  const shown = side === "changes" ? !!changesOf : side === "artifacts" ? !!artifactsOf : side === "people";
   useTitlebarEnd(panel, shown);
   useEffect(() => {
     if (!page.current) return;
@@ -61,7 +65,7 @@ export default function ProjectChatPage() {
   };
   const newAgent = () => { if (project) { selectProject(project.id); setNewAgentOpen(true); } };
   const close = () => { if (side) toggles[side].current?.focus(); setSide(null); };
-  const toggle = (next: "people" | "changes") => setSide(side === next ? null : next);
+  const toggle = (next: Side) => setSide(side === next ? null : next);
   const people: GroupMember[] = group?.members ?? agents.map((s) => ({ id: s.id, name: agentName(s, bots), botId: s.botId ?? null, sessionId: s.id, provider: s.provider }));
   const doing = (m: GroupMember) => {
     const s = sessions.find((x) => x.id === m.sessionId);
@@ -78,6 +82,7 @@ export default function ProjectChatPage() {
             <span className="group-faces" aria-hidden="true">{people.slice(0, 3).map((m) => <MemberFace key={m.id} member={m} size={20} />)}</span>{people.length}
           </Button>
         )}
+        {artifactsOf && <Button ref={toggles.artifacts} type="button" variant="ghost" size="icon-sm" aria-label="Artifacts" title={side === "artifacts" ? "Hide artifacts" : "Files the agents made"} aria-expanded={side === "artifacts"} onClick={() => toggle("artifacts")}><IconPackage aria-hidden="true" /></Button>}
         {changesOf && <Button ref={toggles.changes} type="button" variant="ghost" size="icon-sm" aria-label="Changes" title={side === "changes" ? "Hide changes" : "Show changes"} aria-expanded={side === "changes"} onClick={() => toggle("changes")}><IconGitCompare aria-hidden="true" /></Button>}
       </PageTitle>
       <div className="bot-page-main">
@@ -88,9 +93,9 @@ export default function ProjectChatPage() {
           : <div role="status" aria-label="Loading the group" className="mx-auto w-full max-w-[700px] space-y-6 px-6 py-8"><Skeleton rows={2} className="h-12 w-3/5" /><Skeleton rows={1} className="ml-auto h-8 w-2/5" /></div>}
       </div>
       {shown && (
-        <aside ref={panel} aria-label={side === "people" ? "People" : "Changes"} className="bot-panel" data-over={!roomy} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) close(); }}>
-          <header className="flex shrink-0 items-center gap-2 py-3 pr-3 pl-4"><h2 className="flex-1 text-sm font-semibold">{side === "people" ? "People" : "Changes"}</h2><Button type="button" variant="ghost" size="icon-sm" aria-label={side === "people" ? "Close the list" : "Close the changes"} onClick={close}><IconX aria-hidden="true" /></Button></header>
-          {side === "changes" ? <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden"><ChangesPanel key={changesOf!.id} sessionId={changesOf!.id} /></div> : (
+        <aside ref={panel} aria-label={side ? SIDE_TITLE[side] : undefined} className="bot-panel" data-over={!roomy} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) close(); }}>
+          <header className="flex shrink-0 items-center gap-2 py-3 pr-3 pl-4"><h2 className="flex-1 text-sm font-semibold">{side && SIDE_TITLE[side]}</h2><Button type="button" variant="ghost" size="icon-sm" aria-label={side === "people" ? "Close the list" : side === "artifacts" ? "Close the artifacts" : "Close the changes"} onClick={close}><IconX aria-hidden="true" /></Button></header>
+          {side === "artifacts" ? <div className="min-h-0 flex-1 overflow-hidden">{client && artifactsOf && <ArtifactsTab client={client} target={artifactsOf} active />}</div> : side === "changes" ? <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden"><ChangesPanel key={changesOf!.id} sessionId={changesOf!.id} /></div> : (
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
               <ul>
                 {people.map((m) => (

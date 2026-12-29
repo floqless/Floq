@@ -6,7 +6,7 @@
 import { isHiddenInLocalMode, LOCAL_OWNER_HIDDEN_ROWS } from "./local-mode.ts";
 import { ACP_RELEASED } from "./runtime/types.ts";
 
-export type SettingsVisibility = { admin: boolean; desktopWindows: boolean; localMode?: boolean; localOwner?: boolean; /** False on a runtime without model routing. */ modelRouting?: boolean };
+export type SettingsVisibility = { admin: boolean; desktopWindows: boolean; localMode?: boolean; localOwner?: boolean; /** False on a runtime without model routing. */ modelRouting?: boolean; /** False on a runtime without compaction settings. */ compaction?: boolean };
 
 export type SettingsEntry = {
     /** Section id. Rows of "permissions" are on the Permissions page, not in the dialog: open an entry by its row id. */
@@ -31,6 +31,7 @@ const SECTIONS: { section: string; label: string; keywords: string; admin?: bool
     { section: "accounts", label: "Providers", keywords: "llm claude codex openai anthropic opencode antigravity agy gemini google login accounts api key vault connections usage limit fallback" },
     { section: "browser", label: "Browser", keywords: "chromium cookies proxy egress ip" },
     { section: "git", label: "Git & GitHub", keywords: "github repositories clone push token commits coauthor" },
+    { section: "compaction", label: "Compaction", keywords: "compact context memory full summary jev typesafe fast-jev-compaction claude long chat" },
     { section: "model-routing", label: "Model routing", keywords: "jev typesafe openrouter auto model router pick choose privacy" },
     { section: "plugins", label: "Plugins", keywords: "extensions install catalog" },
     { section: "agui", label: "External access", keywords: "ag-ui agui openbot copilotkit bot token bearer endpoint api access outside apps" },
@@ -85,6 +86,7 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "accounts", id: "accounts-opencode", label: "Configure OpenCode", description: "Set model credentials in OpenCode or supply API keys through your vault.", keywords: "opencode model credentials api key vault" },
     { section: "accounts", id: "accounts-add-codex", label: "Link another ChatGPT login", description: "Add a Codex account or renew a linked account.", keywords: "openai codex account add link multiple subscription" },
     { section: "accounts", id: "accounts-antigravity-google", label: "Sign in to Antigravity with Google", description: "Use your Google account (Gemini subscription) instead of an API key.", keywords: "antigravity agy gemini google oauth sign in login account disconnect api key" },
+    { section: "accounts", id: "accounts-add-antigravity", label: "Add another Google account", description: "Switch between Google accounts for Antigravity.", keywords: "gemini google antigravity second account switch" },
     { section: "accounts", id: "accounts-add-claude", label: "Add another Claude account", description: "A second login stays in reserve for usage limits.", keywords: "second account login switch" },
     { section: "accounts", id: "accounts-acp", label: "ACP agents", description: "Built-in and custom ACP-compatible agent commands.", keywords: "acp agents cursor cline kimi copilot devin vibe hermes" },
     { section: "accounts", id: "accounts-acp-custom", label: "Custom ACP agents", description: "Add, edit or remove custom ACP-compatible agent commands.", keywords: "acp agents custom command args" },
@@ -102,6 +104,12 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "runtime", id: "runtime-local-logs", label: "Local runtime logs", description: "View recent redacted output from the local runtime.", keywords: "logs tail debug docker wsl local" },
     { section: "runtime", id: "runtime-local-update", label: "Local runtime version", description: "Check for and apply updates to the local runtime.", keywords: "update upgrade docker wsl image local" },
     { section: "runtime", id: "runtime-local-remove", label: "Remove local runtime", description: "Remove the local runtime and optionally delete its data.", keywords: "remove uninstall delete data docker wsl local" },
+    { section: "compaction", id: "compaction-enabled", label: "Compact with Jev", description: "Keeps the conversation and drops tool results that are no longer needed.", keywords: "jev typesafe summary claude plugin privacy" },
+    { section: "compaction", id: "compaction-key", label: "TypeSafe API key", description: "The key compaction and model routing use.", keywords: "jev secret token" },
+    { section: "compaction", id: "compaction-at", label: "Compact at", description: "How full the memory is when it starts.", keywords: "percent context auto" },
+    { section: "compaction", id: "compaction-keep", label: "Keep when Jev is", description: "How sure Jev must be to keep a tool result.", keywords: "threshold" },
+    { section: "compaction", id: "compaction-recent", label: "Never touch", description: "Newest messages that always stay.", keywords: "recent messages preserve" },
+    { section: "compaction", id: "compaction-minimum", label: "Write a summary instead", description: "When too little would be freed.", keywords: "minimum reduction fallback" },
     { section: "model-routing", id: "model-routing-enabled", label: "Pick models with Jev", description: "Sends the role and up to 4 KB of the task to TypeSafe or OpenRouter.", keywords: "jev auto model router privacy" },
     { section: "model-routing", id: "model-routing-send-role", label: "Also send the role", description: "Helps Jev choose.", keywords: "jev privacy" },
     { section: "model-routing", id: "model-routing-provider", label: "Send to", description: "The service Floq asks.", keywords: "jev typesafe openrouter provider" },
@@ -121,7 +129,8 @@ const ROWS: { section: string; id: string; label: string; description: string; k
     { section: "voice", id: "voice-speak-replies", label: "Speak replies", description: "Reads a short summary of the answer aloud.", keywords: "tts read aloud" },
     { section: "voice", id: "voice-engine", label: "Voice engine", description: "Supertonic or the voices installed in Windows.", keywords: "tts supertonic windows" },
     { section: "voice", id: "voice-push-to-talk", label: "Push-to-talk shortcut", description: "Works anywhere, even when Floq is in the background.", keywords: "ptt hotkey keyboard microphone" },
-    { section: "voice", id: "voice-target", label: "Send requests to", description: "The agent that receives your spoken requests.", keywords: "general orchestrator last agent" },
+    { section: "voice", id: "voice-target", label: "Send requests to", description: "The voice assistant or one of your bots.", keywords: "bot assistant floq agent" },
+    { section: "voice", id: "voice-assistant-model", label: "Floq runs on", description: "Provider and model of the voice assistant.", keywords: "model provider claude codex" },
     { section: "voice", id: "voice-confirm-delay", label: "Confirm delay", description: "Seconds the text waits before it is sent.", keywords: "countdown edit send" },
     { section: "voice", id: "voice-try", label: "Try it", description: "Start listening now.", keywords: "test microphone" },
     { section: "desktop", id: "desktop-keep-running", label: "Keep Floq running when closed", description: "Floq stays in the tray.", keywords: "tray background close windows", windowsDesktop: true },
@@ -183,7 +192,7 @@ export function scoreEntry(entry: SettingsEntry, query: string): number {
 const ACP_ROWS = new Set(["agents-acp-auto-approve", "accounts-acp", "accounts-acp-custom"]);
 
 export function visibleEntries(vis: SettingsVisibility): SettingsEntry[] {
-    return SETTINGS_INDEX.filter((e) => (ACP_RELEASED || !e.id || !ACP_ROWS.has(e.id)) && (vis.admin || !e.admin) && (vis.desktopWindows || !e.windowsDesktop) && (vis.modelRouting !== false || e.section !== "model-routing") && (!vis.localMode || !isHiddenInLocalMode(e.section, e.id)) && !(vis.localOwner && e.id && LOCAL_OWNER_HIDDEN_ROWS.has(e.id)));
+    return SETTINGS_INDEX.filter((e) => (ACP_RELEASED || !e.id || !ACP_ROWS.has(e.id)) && (vis.admin || !e.admin) && (vis.desktopWindows || !e.windowsDesktop) && (vis.modelRouting !== false || e.section !== "model-routing") && (vis.compaction !== false || e.section !== "compaction") && (!vis.localMode || !isHiddenInLocalMode(e.section, e.id)) && !(vis.localOwner && e.id && LOCAL_OWNER_HIDDEN_ROWS.has(e.id)));
 }
 
 export function searchSettings(query: string, vis: SettingsVisibility, limit = 8): SettingsEntry[] {

@@ -1,3 +1,4 @@
+import { isVoiceAssistant } from "@/lib/voice/contract";
 import { IconGitBranch } from "@/components/icons";
 import {
   createContext,
@@ -116,6 +117,8 @@ interface RuntimeContextValue {
   sessions: SessionSummary[];
   /** Conversations of removed agents: kept by the server, hidden from the canvas, restorable from the Conversations tab. */
   archivedSessions: SessionSummary[];
+  /** The voice assistant's own sessions. It is a bot for voice only: `sessions` and every list leave it out. */
+  voiceSessions: SessionSummary[];
   /** Brings an archived conversation back (resumes it) and returns it. */
   restoreConversation: (id: string) => Promise<SessionSummary>;
   projects: RuntimeProject[];
@@ -1137,8 +1140,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   }, [client, refreshProjects, updateUserPreferences]);
 
   // Every consumer sees sessions, tabs and selection without the ids whose delete is pending.
-  const visibleSessions = useMemo(() => allSessions.filter((s) => !s.archived && !pendingDeleteIds.has(s.id)), [allSessions, pendingDeleteIds]);
-  const archivedSessions = useMemo(() => allSessions.filter((s) => s.archived), [allSessions]);
+  const visibleSessions = useMemo(() => allSessions.filter((s) => !s.archived && !pendingDeleteIds.has(s.id) && !isVoiceAssistant(s)), [allSessions, pendingDeleteIds]);
+  const archivedSessions = useMemo(() => allSessions.filter((s) => s.archived && !isVoiceAssistant(s)), [allSessions]);
+  const voiceSessions = useMemo(() => allSessions.filter(isVoiceAssistant), [allSessions]);
   const visibleOpenedIds = useMemo(() => openedIds.filter((id) => !pendingDeleteIds.has(id)), [openedIds, pendingDeleteIds]);
   const visibleAgentTabIds = useMemo(() => agentTabIds.filter((id) => !pendingDeleteIds.has(id)), [agentTabIds, pendingDeleteIds]);
   const visibleTerminalTabIds = useMemo(() => terminalTabIds.filter((id) => !pendingDeleteIds.has(id)), [terminalTabIds, pendingDeleteIds]);
@@ -1155,6 +1159,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       infoState,
       sessions: visibleSessions,
       archivedSessions,
+      voiceSessions,
       restoreConversation,
       projects,
       projectsLoading,
@@ -1243,6 +1248,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       infoState,
       visibleSessions,
       archivedSessions,
+      voiceSessions,
       restoreConversation,
       projects,
       projectsLoading,

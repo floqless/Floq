@@ -33,7 +33,7 @@ import { selectableAgentModels, type Orchestrator, type PendingCounts } from "./
 import { buildSubagentInstruction, TOOL_SPECS, type SubagentService } from "./subagents.js";
 import type { PatchSecret, PutSecret, Vault } from "./vault.js";
 import { VaultUnlock } from "./vaultUnlock.js";
-import { listProviders } from "./providers.js";
+import { forcedSessionEnv, listProviders } from "./providers.js";
 import { IdempotencyCache } from "./idempotency.js";
 import { ConversationTransferService } from "./conversationTransfer.js";
 import type { SettingsPatch, SettingsStore } from "./settings.js";
@@ -195,7 +195,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
           file: config.providers.antigravity,
           args: ["usage", "--json"],
           cwd: ".",
-          env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8", AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+          env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8", ...forcedSessionEnv("antigravity") },
         });
       } catch { reject(new Error("Could not start Antigravity usage command")); return; }
       let output = "";
@@ -1305,7 +1305,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       if (channelMatch[2] === "messages" && method === "GET") {
         const after = Math.max(0, Number(url.searchParams.get("after")) || 0);
         const limit = clampInt(Number(url.searchParams.get("limit")) || 100, 1, 100);
-        return send(res, 200, await channels.messages(userId,id,after,limit,url.searchParams.get("threadId")));
+        return send(res, 200, await channels.messages(userId,id,after,limit,url.searchParams.get("threadId"),after === 0));
       }
       if (channelMatch[2] === "messages" && method === "POST") {
         const body = await readJson<Record<string, unknown>>(req);
@@ -1378,6 +1378,12 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     if (url.pathname === "/v1/model-routing" && modelRouting) {
       if (method === "GET") return send(res, 200, await modelRouting.view(userId));
       if (method === "PUT") return send(res, 200, await modelRouting.update(userId, await readJson<unknown>(req, 32 * 1024)));
+      throw new HttpError(405, "method_not_allowed", "Method not allowed");
+    }
+
+    if (url.pathname === "/v1/compaction") {
+      if (method === "GET") return send(res, 200, await manager.compaction(userId));
+      if (method === "PUT") return send(res, 200, await manager.setCompaction(userId, await readJson<unknown>(req, 32 * 1024)));
       throw new HttpError(405, "method_not_allowed", "Method not allowed");
     }
 
@@ -1790,12 +1796,31 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     if (method === "GET" && url.pathname === "/v1/providers/codex/accounts") {
       return send(res, 200, { accounts: await credentials.listCodexAccounts(userId) });
     }
-    const codexLogin = /^\/v1\/providers\/codex\/login\/([\w-]+)$/.exec(url.pathname);
-    if (codexLogin && method === "GET") return send(res, 200, manager.codexLoginStatus(userId, codexLogin[1]!));
+    if (method === "GET" && url.pathname === "/v1/providers/antigravity/accounts") {
+      return send(res, 200, { accounts: await manager.listAgyAccounts(userId) });
+    }
+    const agyAccount = /^\/v1\/providers\/antigravity\/accounts\/(agy_[0-9a-f]{8})(\/activate)?$/.exec(url.pathname);
+    if (agyAccount && manager.agyAccounts) {
+      const id = agyAccount[1]!;
+      const act = agyAccount[2] ? method === "POST" && (() => manager.activateAgyAccount(userId, id))
+        : method === "DELETE" ? () => manager.removeAgyAccount(userId, id)
+        : method === "PATCH" && (async () => manager.agyAccounts!.rename(userId, id, (await readJson<{ label?: unknown }>(req)).label));
+      if (act) {
+        await act();
+        antigravityUsageCache.delete(userId);
+        return send(res, 200, { accounts: await manager.listAgyAccounts(userId) });
+      }
+    }
+    const attempt = /^\/v1\/providers\/(codex|antigravity)\/login\/([\w-]+)$/.exec(url.pathname);
+    if (attempt && method === "GET") {
+      const result = manager.loginStatus(userId, attempt[2]!);
+      if (attempt[1] === "antigravity" && result.state === "connected") antigravityUsageCache.delete(userId);
+      return send(res, 200, result);
+    }
     const login = /^\/v1\/providers\/(claude|codex|antigravity)\/login$/.exec(url.pathname);
     if (login) {
       if (method === "POST") {
-        const body = login[1] === "codex" ? await readJson<{ addAccount?: unknown } | null>(req) : null;
+        const body = login[1] !== "claude" ? await readJson<{ addAccount?: unknown } | null>(req) : null;
         const session = await manager.startLogin(userId, login[1] as ProviderId, await settings.profile(userId), body?.addAccount === true);
         return send(res, 201, { session });
       }
@@ -2648,7 +2673,7 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
           const off = links.hub.subscribe(userId, (event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event)); });
           const offPorts = portRequests.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
           const emitInboxRef = async (prefix: string, refId: string) => {
-            try { const item = (await listInbox(pool, userId, 200)).find((x) => x.id === `${prefix}:${refId}`); if (item && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'inbox', item })); } catch { /* best effort live refresh */ }
+            try { if (prefix === 'a') await approvals.saved(refId); const item = (await listInbox(pool, userId, 200)).find((x) => x.id === `${prefix}:${refId}`); if (item && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'inbox', item })); } catch { /* best effort live refresh */ }
           };
           const offApprovals = approvals.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); if (frame.type === 'approval-request') void emitInboxRef('a', frame.approval.id); else if (frame.type === 'approval-resolved') void emitInboxRef('a', frame.id); });
           const offStanding = standingApprovals.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });

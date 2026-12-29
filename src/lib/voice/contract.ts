@@ -6,17 +6,21 @@
  * from the user's name + prefixes (wake) -> Whisper (transformers.js) for the request -> confirm on the island
  * -> POST /v1/sessions/:id/input -> the agent's reply is spoken with speechSynthesis (Windows voices).
  */
+import type { AgentProviderId } from '@/lib/runtime/types';
+
 export type VoiceLang = 'pt' | 'en';
 export type SttModelId = 'whisper-base' | 'whisper-small';
 export type TtsEngineId = 'system' | 'supertonic';
 /**
- * Where a spoken request goes. 'general' (default): the user's General agent, a project-less lead session with the
- * "general" role that knows every project (created on first use, named after VoiceSettings.name). Or the active project's
- * orchestrator, the session the user last used, or one session id.
+ * Where a spoken request goes. 'general' (default): the voice assistant, a hidden bot that exists for voice only and
+ * knows every project (see isVoiceAssistant; made on first use, named after VoiceSettings.name). Or one of the user's
+ * bots, or the agent the user last opened.
  */
-export type VoiceTarget = { kind: 'general' } | { kind: 'orchestrator' } | { kind: 'last' } | { kind: 'session'; id: string };
-/** Role id of the General agent (runtime/src/roles.ts GENERAL_AGENT_ROLE_ID). */
+export type VoiceTarget = { kind: 'general' } | { kind: 'bot'; id: string } | { kind: 'last' };
+/** Role id of the voice assistant (runtime/src/roles.ts GENERAL_AGENT_ROLE_ID). */
 export const GENERAL_AGENT_ROLE = 'general';
+/** The voice assistant's own session. It is no bot of the user's list and no agent of a project: the app shows it nowhere. */
+export const isVoiceAssistant = (s: { role?: string | null; projectId?: string | null; botId?: string | null }): boolean => s.role === GENERAL_AGENT_ROLE && !s.projectId && !s.botId;
 
 /** Per device (localStorage), not per runtime: the microphone belongs to this computer. */
 export interface VoiceSettings {
@@ -41,6 +45,8 @@ export interface VoiceSettings {
   /** Global push-to-talk accelerator in Tauri format ("CommandOrControl+Shift+Space"); null: none. */
   pushToTalk: string | null;
   target: VoiceTarget;
+  /** What the voice assistant runs on; null: the first provider that is connected. */
+  assistant: { provider: AgentProviderId; model: string | null } | null;
   /** Seconds the transcript waits on the island (editable, cancellable) before it is sent; 0 sends at once. */
   confirmSeconds: number;
 }
@@ -58,6 +64,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   ttsStyle: 'F1',
   pushToTalk: 'CommandOrControl+Shift+Space',
   target: { kind: 'general' },
+  assistant: null,
   confirmSeconds: 3,
 };
 
@@ -98,6 +105,10 @@ export interface IslandVoiceState {
   /** The wake phrase as the user configured it, e.g. "olá Floq" (for hints). */
   wakePhrase: string;
   error?: string;
+  /** Started with the button or the shortcut, not by the wake phrase: the island then also shows the preparation. */
+  manual?: boolean;
+  /** The request was shown as sent; from now on only a small sign says that the answer is awaited. */
+  quiet?: boolean;
   rev: number;
 }
 

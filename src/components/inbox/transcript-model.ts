@@ -172,6 +172,24 @@ export function timeline<T extends ChatMessage>(messages: readonly T[], entries:
   return blocks;
 }
 
+const MAX_KEPT = 6_000;
+/**
+ * The runtime sends the end of a long record. What was already read before it stays, so nothing said disappears from the chat
+ * while the agent goes on. The first entry can be older than the rest: the message its turn began with.
+ */
+export function keepEarlier(known: readonly TranscriptEntry[], next: readonly TranscriptEntry[]): TranscriptEntry[] {
+  const first = next[0];
+  if (!first) return [...known];
+  const place = (e: TranscriptEntry | undefined) => (e ? known.findIndex((k) => k.id === e.id) : -1);
+  const second = place(next[1]);
+  if (second > 0) {
+    const before = known.slice(0, second);
+    return [...before, ...(before.some((e) => e.id === first.id) ? next.slice(1) : next)].slice(-MAX_KEPT);
+  }
+  const at = place(first);
+  return at > 0 ? [...known.slice(0, at), ...next].slice(-MAX_KEPT) : [...next];
+}
+
 /** One request to the agent and everything it did for it. */
 export interface TurnWork { id: string; at: string; blocks: TimelineBlock<ChatMessage>[]; answer: string; /** What the user wrote to the agent itself: on the canvas, in its own chat or in its terminal, not through a group. */ direct?: string }
 export function turnsOf(entries: readonly TranscriptEntry[], turn: TurnState): TurnWork[] {

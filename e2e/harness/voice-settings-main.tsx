@@ -4,6 +4,8 @@ import "@/index.css";
 import "./font-shim";
 import VoiceSection from "@/components/settings/voice-section";
 import { voiceEngine } from "@/lib/voice/engine";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { RuntimeContext } from "@/lib/runtime/store";
 
 const q = new URLSearchParams(location.search);
 document.documentElement.classList.toggle("dark", q.get("theme") !== "light");
@@ -21,6 +23,7 @@ e.voices = [
 ];
 e.speak = () => {}; // never talk in a harness
 
+const runtime = { client: null, sessions: [], archivedSessions: [], voiceSessions: [], projects: [], info: null, usage: null, providerUsage: {} };
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <div style={{ maxWidth: 760, margin: "24px auto", padding: "0 16px" }}><VoiceSection /></div>,
+  <div style={{ maxWidth: 760, margin: "24px auto", padding: "0 16px" }}><RuntimeContext.Provider value={runtime as never}><TooltipProvider><VoiceSection /></TooltipProvider></RuntimeContext.Provider></div>,
 );

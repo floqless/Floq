@@ -3,8 +3,8 @@ import type { AppNotification } from '../notifications.ts';
 
 export function voiceRequestText(transcript: string, lang: VoiceSettings['lang']): string {
   const instruction = lang === 'pt'
-    ? 'Ao terminar, também execute: floq notify --title "Voice reply" --category message --body "Resuma sua resposta em 1–2 frases curtas, em linguagem simples, sem código, em português."'
-    : 'When you finish, also run: floq notify --title "Voice reply" --category message --body "Summarize your reply in 1–2 short sentences, in plain language, no code, in English."';
+    ? 'Sua resposta final será lida em voz alta: 1–2 frases curtas, em linguagem simples, sem código, em português.'
+    : 'Your final answer is read aloud: 1–2 short sentences, in plain language, no code, in English.';
   // One line: a newline typed into an agent's terminal would submit the transcript alone.
   return `${transcript.replace(/\s+/g, ' ').trim()}  [voice request from the island] ${instruction}`;
 }
@@ -13,8 +13,20 @@ export function matchVoiceReplyNotification(items: readonly Pick<AppNotification
   return items.find(item => item.title === 'Voice reply' && item.sessionId === sessionId && Date.parse(item.createdAt) > sentAt) ?? null;
 }
 
-export function wakeGrammar(phrases: string[]): string[] {
-  return [...new Set([...phrases.map(p => p.trim().toLowerCase()).filter(Boolean), '[unk]'])];
+type SpokenEntry = { id: string; at: string | null; type: string; text?: string };
+/**
+ * What the agent answered to a request, from its own record. The request is found by its words (Floq wraps them in
+ * more text). `since` keeps an equal request from before out. Null while there is no answer.
+ */
+export function answerTo(entries: readonly SpokenEntry[], transcript: string, since: number): { id: string; text: string } | null {
+  const wanted = normalized(transcript).slice(0, 120);
+  if (!wanted) return null;
+  let from = -1;
+  entries.forEach((e, i) => { if (e.type === 'user' && normalized(e.text ?? '').includes(wanted) && (!e.at || Date.parse(e.at) >= since)) from = i; });
+  if (from < 0) return null;
+  let answer: { id: string; text: string } | null = null;
+  for (const e of entries.slice(from + 1)) if (e.type === 'text' && e.text?.trim()) answer = { id: e.id, text: e.text };
+  return answer;
 }
 
 export function normalized(value: string): string {
@@ -34,19 +46,6 @@ function editDistance(a: string, b: string): number {
   return row[b.length];
 }
 
-export function matchesWakePhrase(recognized: string, phrases: string[]): boolean {
-  const heard = normalized(recognized);
-  if (!heard || heard === 'unk') return false;
-  return phrases.some(phrase => {
-    const expected = normalized(phrase);
-    if (!expected) return false;
-    const words = heard.split(' '), expectedWords = expected.split(' ');
-    if (words.length < expectedWords.length || words.length > expectedWords.length + 2) return false;
-    const candidate = words.slice(0, expectedWords.length).join(' ');
-    return editDistance(candidate, expected) <= Math.max(1, Math.floor(expected.length * 0.18));
-  });
-}
-
 /** Rough sound-alike key so "Floq", "Flock" and "flok" compare equal (Whisper spells an invented name freely). */
 export function soundKey(word: string): string {
   return normalized(word).replace(/\s+/g, '')
@@ -55,27 +54,6 @@ export function soundKey(word: string): string {
 }
 
 const near = (a: string, b: string) => editDistance(soundKey(a), soundKey(b)) <= (soundKey(b).length >= 6 ? 2 : 1);
-
-/**
- * Vosk with a grammar returns the wake phrase plus "[unk]" for anything else. A hit is the phrase at the start of the
- * segment (one stray leading "[unk]" allowed); `more` tells whether the user kept talking in the same breath
- * ("olá floq, abre o terminal"), in which case the same audio also holds the request.
- */
-export function wakeHit(recognized: string, phrases: string[]): { hit: boolean; more: boolean } {
-  const words = recognized.toLowerCase().replace(/\[unk\]/g, ' unk ').split(/\s+/).map(w => (w === 'unk' ? w : normalized(w))).filter(Boolean);
-  for (const phrase of phrases) {
-    const expected = normalized(phrase).split(' ').filter(Boolean);
-    if (!expected.length) continue;
-    for (const start of [0, 1]) {
-      if (start === 1 && words[0] !== 'unk') break;
-      const slice = words.slice(start, start + expected.length);
-      if (slice.length === expected.length && slice.every((w, i) => w !== 'unk' && near(w, expected[i]))) {
-        return { hit: true, more: words.length > start + expected.length };
-      }
-    }
-  }
-  return { hit: false, more: false };
-}
 
 /** Whisper's text of a segment that began with the wake phrase, without it: cut after the name when it appears in the first words, else drop as many words as the phrase has. */
 export function stripWakePhrase(text: string, name: string, phraseWords: number): string {
@@ -110,7 +88,8 @@ export function mergeVoiceSettings(value: unknown): VoiceSettings {
     ttsStyle: typeof input.ttsStyle === 'string' && /^[FM][1-5]$/.test(input.ttsStyle) ? input.ttsStyle : DEFAULT_VOICE_SETTINGS.ttsStyle,
     // Absent: the default shortcut; null: the user cleared it.
     pushToTalk: typeof input.pushToTalk === 'string' ? input.pushToTalk : input.pushToTalk === null ? null : DEFAULT_VOICE_SETTINGS.pushToTalk,
-    target: target.kind === 'session' && typeof target.id === 'string' ? { kind: 'session', id: target.id } : target.kind === 'last' ? { kind: 'last' } : target.kind === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'general' },
+    target: target.kind === 'bot' && typeof target.id === 'string' ? { kind: 'bot', id: target.id } : target.kind === 'last' ? { kind: 'last' } : { kind: 'general' },
+    assistant: input.assistant && typeof input.assistant.provider === 'string' ? { provider: input.assistant.provider, model: typeof input.assistant.model === 'string' ? input.assistant.model : null } : null,
     confirmSeconds: Math.min(15, Math.max(0, Number.isFinite(input.confirmSeconds) ? Math.round(input.confirmSeconds!) : DEFAULT_VOICE_SETTINGS.confirmSeconds)),
   };
 }

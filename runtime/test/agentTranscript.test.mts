@@ -159,4 +159,11 @@ test("broken and huge input is survived and capped", () => {
   const page = newestEntries(many, 10);
   assert.deepEqual([page.entries.length, page.cut, (page.entries[9] as { text: string }).text], [10, true, "m29"]);
   assert.equal(newestEntries(many, 100, 1).entries.length, 1, "at least the newest one");
+  // Long work keeps the message it began with, or the chat would lose both.
+  const long = claudeEntries(jl(claude("user", "early"), claude("user", "asked"), ...Array.from({ length: 30 }, (_, i) => claude("assistant", [{ type: "text", text: "t" + i }]))));
+  const end = newestEntries(long, 5);
+  assert.deepEqual(end.entries.map((e) => (e as { text: string }).text), ["asked", "t25", "t26", "t27", "t28", "t29"]);
+  // Only the end of a long Codex record is read: a row keeps its name when the lines before it are gone.
+  const rows = Array.from({ length: 6 }, (_, i) => JSON.stringify({ timestamp: `2026-01-01T00:00:${i * 5 + 10}.000Z`, type: "event_msg", payload: { type: "agent_message", message: "m" + i } }));
+  assert.deepEqual(codexEntries(rows.slice(3).join("\n")).map((e) => e.id), codexEntries(rows.join("\n")).slice(3).map((e) => e.id));
 });

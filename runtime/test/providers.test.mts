@@ -37,10 +37,10 @@ test("Codex resumed sessions place no-daemon before the resume subcommand", () =
 test("Codex no-daemon args preserve the explicit approval setting", () => {
   const enabled = { codexAutoApprove: true };
   assert.deepEqual(getProviderDefinition("codex", providerConfig).buildArgs(enabled, "session", null), [
-    "--no-daemon", "-c", "check_for_update_on_startup=false", "--dangerously-bypass-approvals-and-sandbox",
+    "--no-daemon", "-c", "check_for_update_on_startup=false", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
   ]);
   assert.deepEqual(getProviderDefinition("codex", providerConfig).resumeArgs(enabled, "thread", null), [
-    "--no-daemon", "-c", "check_for_update_on_startup=false", "--dangerously-bypass-approvals-and-sandbox", "resume", "thread",
+    "--no-daemon", "-c", "check_for_update_on_startup=false", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "resume", "thread",
   ]);
 });
 

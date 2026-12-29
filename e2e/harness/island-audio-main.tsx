@@ -30,7 +30,7 @@ function wav(seconds: number, hz: number): Blob {
 }
 let busy = Number(q.get("busy")) || 0;
 const client = {
-  notifications: async () => [],
+  notifications: async () => [], providersStatus: async () => ({ providers: [] }),
   markNotificationsRead: async (ids: unknown) => { w.__client.push({ name: "markRead", args: [ids] }); return {}; },
   clearNotifications: async () => ({}),
   eventsUrl: () => "ws://127.0.0.1:9/none",
@@ -44,7 +44,7 @@ const client = {
   },
   notificationAudioPlayed: async (id: string) => { w.__client.push({ name: "notificationAudioPlayed", args: [id] }); return { ok: true }; },
 };
-const runtime = { client, loaded: true, sessions: [], projects: [], activeProjectId: null, navigate: () => undefined, openSettings: () => undefined, openSession: () => undefined, focusOnCanvas: () => undefined, openCanvas: () => undefined };
+const runtime = { client, loaded: true, sessions: [], archivedSessions: [], voiceSessions: [], projects: [], activeProjectId: null, navigate: () => undefined, openSettings: () => undefined, openSession: () => undefined, focusOnCanvas: () => undefined, openCanvas: () => undefined };
 function Bridge() { const ok = useIslandBridge(); return <p data-testid="bridge" hidden>{ok ? "ready" : "off"}</p>; }
 setAttentionConnected(true);
 ReactDOM.createRoot(document.getElementById("bridge")!).render(<RuntimeContext.Provider value={runtime as never}><NotificationsProvider><Bridge /></NotificationsProvider></RuntimeContext.Provider>);

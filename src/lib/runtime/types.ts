@@ -808,12 +808,21 @@ export interface CodexAccount {
 }
 
 export type CodexLoginAttempt =
-  | { state: "pending" | "failed" }
-  | { state: "connected"; accountId: string };
+  | { state: "pending" }
+  | { state: "failed"; reason?: string }
+  /** `renewed`: the login belongs to an account that was already linked (`label`). */
+  | { state: "connected"; accountId: string; renewed?: boolean; label?: string };
+
+/** A Google account of Antigravity. New and restarted agents use the active one. */
+export interface AntigravityAccount { id: string; label: string; active: boolean; state: "connected" | "disconnected" }
 
 export interface ClaudeOAuthResult {
   connected: boolean;
   plan?: string | null;
+  slot?: string;
+  label?: string;
+  /** The login belongs to an account that was already linked. */
+  renewed?: boolean;
 }
 
 export interface UsageWindow {
@@ -955,6 +964,7 @@ export interface InboxItem {
   createdAt: string; read: boolean; pending: boolean; sessionId: string | null; sessionTitle: string | null;
   /** Agent provider, also for agents no longer on the canvas (older runtimes omit it). */ provider?: ProviderId | null;
   projectId: string | null; level: 'info' | 'success' | 'warning' | 'error' | null; category: string | null; refId: string;
+  /** How a decision or approval ended, or "pending" (older runtimes omit it). */ status?: string;
 }
 
 // ---- Plugins (hand-mirrored from runtime/src/plugins/sdk.ts and host.ts; keep key lists identical) ----
@@ -1282,6 +1292,10 @@ export interface RoutineInput {
   catchUp: import("@/lib/project-tasks").CatchUp;
   targetId: string | null;
 }
+
+/** GET /v1/compaction: the Claude Code plugin fast-jev-compaction. The key is never sent back. */
+export interface CompactionSettings { installed: boolean; enabled: boolean; hasKey: boolean; compactAtPercent: number; keepThreshold: number; preserveRecentMessages: number; minReductionRatio: number }
+export type CompactionUpdate = Partial<Omit<CompactionSettings, "installed" | "hasKey">> & { key?: string | null };
 
 export type ModelRoutingKey = "JEV_API_KEY" | "OPENROUTER_API_KEY";
 /** GET /v1/model-routing: Jev model routing of the signed-in user. `keys` says whether each key is set, never its value. */

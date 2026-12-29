@@ -49,7 +49,9 @@ const FLAGS: Partial<Record<ProviderId, Partial<Record<PermissionMode, readonly 
     edits: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
     // What `--approve-for-me` sets, which a resumed conversation would not keep.
     auto: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=auto_review"],
-    bypass: ["--dangerously-bypass-approvals-and-sandbox"],
+    // Codex runs no hook of a project or skill until someone approves it in /hooks, and each agent has its own Codex home, so
+    // that answer would be asked again for every agent. One that may run anything runs those too.
+    bypass: ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"],
   },
   // "ask" and "edits" are rules in its config (opencodePermissions).
   opencode: { bypass: ["--auto"] },
