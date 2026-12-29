@@ -26,6 +26,38 @@ test("an OpenCode bot in a group is heard, also when its first message was lost"
   assert.deepEqual([typed, again], [["\r"], 1]);
 });
 
+test("a Claude bot that slept: its answer from before is never the reply, also when another message is read first", async () => {
+  const entries: unknown[] = [entry("user", "[Message from User] earlier", -900), entry("text", "OLD ANSWER", -890)];
+  let turn = { prompts: 7, status: "idle", reply: "OLD ANSWER" as string | null }, looks = 0;
+  const live = { id: "s", provider: "claude", state: "running", isAlive: true, lastActivity: 0, write: () => undefined, replaySince: () => ({ chunks: [] }) };
+  const manager = {
+    findLive: () => live, readAgentTurn: () => turn,
+    readAgentTranscript: async () => {
+      looks++;
+      if (looks === 4) { entries.push(entry("user", "[Floq DONE from subagent Gpu] report", 3)); turn = { prompts: 8, status: "working", reply: null }; }
+      if (looks === 8) entries.push(prompt(40));
+      if (looks === 9) { entries.push(entry("text", "NEW ANSWER", 50)); turn = { prompts: 8, status: "idle", reply: "NEW ANSWER" }; }
+      return { state: "ok", stamp: String(looks), entries };
+    },
+  };
+  const o = new Orchestrator({} as never, manager as never, {} as never, undefined, undefined, {} as never, { quietMs: 1, timeoutMs: 10, pollMs: 1 }, {} as never, {} as never);
+  // Asleep when it was sent: no turns were known, so the count says 0.
+  const watch = (at0: number) => o.watchChannelTurn("u", "s", 0, 300_000, false, { ...sent, at: at0 });
+  // The message is read at look 8; the answer follows at 9, after the message was found.
+  const result = watch(at);
+  await new Promise((r) => setTimeout(r, 300));
+  turn = { prompts: 8, status: "idle", reply: "NEW ANSWER" };
+  assert.deepEqual(await result, { status: "done", output: "NEW ANSWER" });
+});
+
+test("a message a Claude bot never read is not answered with its last words", async () => {
+  const live = { id: "s", provider: "claude", state: "running", isAlive: true, lastActivity: 0, write: () => undefined, replaySince: () => ({ chunks: [] }) };
+  const manager = { findLive: () => live, readAgentTurn: () => ({ prompts: 7, status: "idle", reply: "OLD ANSWER" }), readAgentTranscript: async () => ({ state: "ok", stamp: "1", entries: [entry("text", "OLD ANSWER", -890)] }) };
+  const o = new Orchestrator({} as never, manager as never, {} as never, undefined, undefined, {} as never, { quietMs: 1, timeoutMs: 10, pollMs: 1 }, {} as never, {} as never);
+  const real = Date.now; let skew = 0; Date.now = () => real() + (skew += 200);
+  try { assert.deepEqual(await o.watchChannelTurn("u", "s", 0, 600_000, false, sent), { status: "exit", output: "" }); } finally { Date.now = real; }
+});
+
 test("a message waits for the screen of a chat that was only just started", async () => {
   const order: string[] = [];
   const live = { id: "s", provider: "opencode", isAlive: true, lastActivity: 0, write: (d: string) => order.push(d), replaySince: () => ({ chunks: [] }) };

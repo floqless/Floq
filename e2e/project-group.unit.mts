@@ -52,6 +52,15 @@ test("a message written during the work stands after the work done until then", 
   assert.deepEqual(place([said(1, "@Nova find"), said(5, "Found", "s"), said(9, "thanks")], [turn("a", 2)], ["a"]), ["m1", "m5", "m9"]);
 });
 
+test("a sleeping member that wakes to other news keeps that work on the screen when it reads the group", () => {
+  const nova = { ...member("Nova"), sessionId: "s" };
+  const at = (n: number) => new Date(1_700_000_000_000 + n * 1000).toISOString();
+  const chat = [{ id: "m1", seq: 1, authorKind: "user" as const, authorId: null, body: "@Nova go on", mentions: [], createdAt: at(1) }];
+  const place = (second: object) => withSteered(chat, new Map([["s", [{ id: "report", at: at(6), blocks: [1] }, { id: "read", at: at(30), blocks: [1], ...second }]]]), [nova], () => false, new Set(["s"])).messages.map((m) => m.id);
+  assert.deepEqual(place({ group: true }), ["m1", "turn:s:report"]);
+  assert.deepEqual(place({}), ["m1"]);
+});
+
 test("what the user wrote to a member directly stays in the group, with the work and the answer", () => {
   const nova = { ...member("Nova"), sessionId: "s" };
   const at = (n: number) => new Date(1_700_000_000_000 + n * 1000).toISOString();

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconArrowLeft, IconBox, IconGitCompare, IconMessage, IconPackage, IconPlus, IconTerminal2, IconUsersGroup, IconX } from "@/components/icons";
+import { IconArrowLeft, IconBox, IconLayoutSidebarRight, IconMessage, IconPlus, IconTerminal2, IconUsersGroup, IconX } from "@/components/icons";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import ArtifactsTab from "@/components/agents/right-sidebar/artifacts-tab";
 import { ChangesPanel } from "@/components/agents/changes-panel";
@@ -7,6 +7,7 @@ import { AgentChat } from "@/components/inbox/agent-chat";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageTitle } from "@/components/window/page-title";
 import { agentName, NEW_BOT, recruitedBy } from "@/lib/bots";
 import { editBot, showConversation, useBots } from "@/lib/bots-store";
@@ -19,8 +20,9 @@ import "@/components/bots/bots.css";
 import "./project-group.css";
 
 const ROOMY = 900;
-type Side = "people" | "changes" | "artifacts";
-const SIDE_TITLE: Record<Side, string> = { people: "People", changes: "Changes", artifacts: "Artifacts" };
+type Side = "people" | "work";
+/** The section of the work panel the user looked at last, kept while the app is open. */
+let lastSection = "changes";
 const STATE: Record<string, string> = { running: "Ready", starting: "Starting", sleeping: "Asleep, wakes when named", failed: "Stopped" };
 
 /** A project as a group chat with everyone who works on it. A member's own chat leads back to the group. */
@@ -29,10 +31,11 @@ export default function ProjectChatPage() {
   const { agents: chosen } = useProjectChat();
   const { bots } = useBots();
   const [side, setSide] = useState<Side | null>(null);
+  const [section, setSection] = useState(lastSection);
   const [roomy, setRoomy] = useState(true);
   const page = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
-  const toggles = { people: useRef<HTMLButtonElement>(null), changes: useRef<HTMLButtonElement>(null), artifacts: useRef<HTMLButtonElement>(null) };
+  const toggles = { people: useRef<HTMLButtonElement>(null), work: useRef<HTMLButtonElement>(null) };
   const grouped = !!info?.server.capabilities?.includes("project-group");
   const { group, error, reload } = useProjectGroup(grouped ? chatProjectId : null);
   const project = projects.find((p) => p.id === chatProjectId);
@@ -43,7 +46,7 @@ export default function ProjectChatPage() {
   const own = agents.find((s) => s.id === chosen[chatProjectId ?? ""]) ?? (grouped || !info ? undefined : main);
   const changesOf = own ?? main;
   const artifactsOf = useMemo(() => (chatProjectId ? { projectId: chatProjectId } : null), [chatProjectId]);
-  const shown = side === "changes" ? !!changesOf : side === "artifacts" ? !!artifactsOf : side === "people";
+  const shown = side === "work" ? !!artifactsOf : side === "people";
   useTitlebarEnd(panel, shown);
   useEffect(() => {
     if (!page.current) return;
@@ -82,8 +85,7 @@ export default function ProjectChatPage() {
             <span className="group-faces" aria-hidden="true">{people.slice(0, 3).map((m) => <MemberFace key={m.id} member={m} size={20} />)}</span>{people.length}
           </Button>
         )}
-        {artifactsOf && <Button ref={toggles.artifacts} type="button" variant="ghost" size="icon-sm" aria-label="Artifacts" title={side === "artifacts" ? "Hide artifacts" : "Files the agents made"} aria-expanded={side === "artifacts"} onClick={() => toggle("artifacts")}><IconPackage aria-hidden="true" /></Button>}
-        {changesOf && <Button ref={toggles.changes} type="button" variant="ghost" size="icon-sm" aria-label="Changes" title={side === "changes" ? "Hide changes" : "Show changes"} aria-expanded={side === "changes"} onClick={() => toggle("changes")}><IconGitCompare aria-hidden="true" /></Button>}
+        {artifactsOf && <Button ref={toggles.work} type="button" variant="ghost" size="icon-sm" aria-label="Changes and artifacts" title={side === "work" ? "Hide changes and artifacts" : "Show changes and artifacts"} aria-expanded={side === "work"} onClick={() => toggle("work")}><IconLayoutSidebarRight aria-hidden="true" /></Button>}
       </PageTitle>
       <div className="bot-page-main">
         {own ? <AgentChat key={own.id} sessionId={own.id} hideHeader name={agentName(own, bots)} />
@@ -93,9 +95,22 @@ export default function ProjectChatPage() {
           : <div role="status" aria-label="Loading the group" className="mx-auto w-full max-w-[700px] space-y-6 px-6 py-8"><Skeleton rows={2} className="h-12 w-3/5" /><Skeleton rows={1} className="ml-auto h-8 w-2/5" /></div>}
       </div>
       {shown && (
-        <aside ref={panel} aria-label={side ? SIDE_TITLE[side] : undefined} className="bot-panel" data-over={!roomy} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) close(); }}>
-          <header className="flex shrink-0 items-center gap-2 py-3 pr-3 pl-4"><h2 className="flex-1 text-sm font-semibold">{side && SIDE_TITLE[side]}</h2><Button type="button" variant="ghost" size="icon-sm" aria-label={side === "people" ? "Close the list" : side === "artifacts" ? "Close the artifacts" : "Close the changes"} onClick={close}><IconX aria-hidden="true" /></Button></header>
-          {side === "artifacts" ? <div className="min-h-0 flex-1 overflow-hidden">{client && artifactsOf && <ArtifactsTab client={client} target={artifactsOf} active />}</div> : side === "changes" ? <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden"><ChangesPanel key={changesOf!.id} sessionId={changesOf!.id} /></div> : (
+        <aside ref={panel} aria-label={side === "work" ? "Changes and artifacts" : "People"} className="bot-panel" data-over={!roomy} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) close(); }}>
+          {side === "work" ? (
+            <Tabs value={section} onValueChange={(value) => { lastSection = value; setSection(value); }} className="min-h-0 flex-1 gap-0">
+              <div className="flex shrink-0 items-center gap-2 p-4">
+                <TabsList className="h-9! w-full flex-1"><TabsTrigger value="changes" className="text-xs">Changes</TabsTrigger><TabsTrigger value="artifacts" className="text-xs">Artifacts</TabsTrigger></TabsList>
+                {!roomy && <Button type="button" variant="ghost" size="icon" aria-label="Close the panel" onClick={close}><IconX aria-hidden="true" /></Button>}
+              </div>
+              <TabsContent value="changes" className="relative flex min-h-0 flex-col overflow-hidden">
+                {changesOf ? <ChangesPanel key={changesOf.id} sessionId={changesOf.id} /> : <p className="px-4 text-[13px] text-muted-foreground">Changed files show here once someone starts working.</p>}
+              </TabsContent>
+              <TabsContent value="artifacts" className="min-h-0 overflow-hidden">
+                {client && artifactsOf && <ArtifactsTab client={client} target={artifactsOf} active={section === "artifacts"} />}
+              </TabsContent>
+            </Tabs>
+          ) : (<>
+            <header className="flex shrink-0 items-center gap-2 py-3 pr-3 pl-4"><h2 className="flex-1 text-sm font-semibold">People</h2><Button type="button" variant="ghost" size="icon-sm" aria-label="Close the list" onClick={close}><IconX aria-hidden="true" /></Button></header>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
               <ul>
                 {people.map((m) => (
@@ -108,7 +123,7 @@ export default function ProjectChatPage() {
               </ul>
               <div className="mt-3 flex gap-2 px-2"><Button type="button" variant="secondary" className="flex-1" onClick={() => navigate("bot", NEW_BOT)}><IconPlus aria-hidden="true" />New bot</Button><Button type="button" variant="secondary" className="flex-1" onClick={newAgent}><IconPlus aria-hidden="true" />New agent</Button></div>
             </div>
-          )}
+          </>)}
         </aside>
       )}
     </div>

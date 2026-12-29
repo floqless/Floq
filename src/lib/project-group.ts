@@ -57,7 +57,7 @@ export function mentionedMembers(text: string, members: readonly GroupMember[]):
   return [...names].flatMap((n) => members.find((m) => m.name === n) ?? []);
 }
 
-export interface GroupTurn { id: string; at: string; blocks: readonly unknown[]; direct?: string }
+export interface GroupTurn { id: string; at: string; blocks: readonly unknown[]; direct?: string; group?: true }
 /**
  * What the user writes while a member works stands where it was written: after the work so far. `turns`: what each session did,
  * from its own record, which begins a new turn where it read the message. Returns the messages with a place (`turn:` + id) for
@@ -84,8 +84,10 @@ export function withSteered<T extends GroupTurn>(messages: readonly ChannelMessa
       // The first turn of a recruited agent is its task, written by its recruiter.
       const direct = i > 0 || later.has(sessionId) ? turn.direct : undefined;
       if (direct) placed.push({ id: `told:${sessionId}:${turn.id}`, seq: 0, authorKind: "user", authorId: null, body: direct, mentions: [], createdAt: turn.at, threadId: null });
+      // It woke to other news and read the message of the group, written just before, while it was at it.
+      const early = !turn.group && !!list[i + 1]?.group && told.some((at) => at <= from && from - at < 2 * 60_000);
       const over = !!direct && !(until === Infinity && running.has(sessionId));
-      if (!turn.blocks.length || !(over || told.some((at) => at > from && at <= until)) || posted(sessionId, turn)) return;
+      if (!turn.blocks.length || !(over || early || told.some((at) => at > from && at <= until)) || posted(sessionId, turn)) return;
       pieces.set(key, turn);
       placed.push({ id: key, seq: 0, authorKind: "agent", authorId: sessionId, body: "", mentions: [], createdAt: turn.at, threadId: null });
     });

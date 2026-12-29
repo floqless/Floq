@@ -223,12 +223,13 @@ function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; o
   const spoke = new Map<string, number>();
   for (const m of chat.messages) if (m.authorKind === "agent" && m.authorId && !m.threadId) spoke.set(m.authorId, (spoke.get(m.authorId) ?? 0) + 1);
   for (const id of [...seats, ...working.flatMap((m) => m.sessionId ?? [])]) if (!spoke.has(id)) spoke.set(id, 0);
-  /** What a member does right now: the turn after the last word from it, or about it, in the group. */
+  /** What a member does right now: the turn that went on after the last word from it, or about it, in the group. A helper it brought in ends nothing. */
   const current = (m: GroupMember) => {
     const all = turns.get(m.sessionId ?? "") ?? [];
     const last = all[all.length - 1];
-    const before = [...chat.messages].reverse().find((x) => !x.threadId && (x.authorKind === "system" || x.authorId === m.sessionId));
-    return last && (!before || Date.parse(last.at) > Date.parse(before.createdAt)) ? last : undefined;
+    const before = [...chat.messages].reverse().find((x) => !x.threadId && ((x.authorKind === "system" && !/ brought in /.test(x.body)) || x.authorId === m.sessionId));
+    const answered = !!last && chat.messages.some((x) => x.authorId === m.sessionId && !!turnThatSaid([last], x.body));
+    return last && !answered && (!before || Date.parse(last.until) > Date.parse(before.createdAt)) ? last : undefined;
   };
   // Work that was on the screen stays there until its answer is in the group.
   const shown = useRef(new Set<string>());

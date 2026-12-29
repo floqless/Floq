@@ -309,7 +309,34 @@ for (const theme of ['dark', 'light']) test(`helpers fold under the bots, files 
   await log.getByRole('button', { name: 'Allow' }).click();
   await expect(log.getByRole('button', { name: 'Allow' })).toHaveCount(0);
   await expect(log.getByText('Expired')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Artifacts' }).click();
-  await expect(page.getByText('report.md')).toBeVisible();
+  // One button for what was made: two sections in one panel.
+  await page.getByRole('button', { name: 'Changes and artifacts' }).click();
+  const panel = page.getByRole('complementary', { name: 'Changes and artifacts' });
+  await expect(panel.getByRole('tab')).toHaveText(['Changes', 'Artifacts']);
+  await expect(panel.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'true');
+  await page.screenshot({ path: `.tmp/shots/group-changes-${theme}.png` });
+  await panel.getByRole('tab', { name: 'Artifacts' }).click();
+  await expect(panel.getByText('report.md')).toBeVisible();
   await page.screenshot({ path: `.tmp/shots/group-artifacts-${theme}.png` });
+  await page.getByRole('button', { name: 'Changes and artifacts' }).click();
+  await expect(panel).toHaveCount(0);
+});
+
+test('a bot that woke up shows its steps in the group, also after it brought in a helper', async ({ page }) => {
+  await openGroup(page);
+  const headers = { 'access-control-allow-origin': '*' }, log = page.getByRole('log');
+  await page.route('**/v1/channels/g1/messages*', (route) => route.fulfill({ headers, json: { working: ['s-main'], messages: [
+    { id: 'm20', seq: 20, authorKind: 'user', authorId: null, body: '@Nova measure the disk', mentions: ['s-main'], createdAt: at(5) },
+    { id: 'm21', seq: 21, authorKind: 'system', authorId: null, body: 'Nova brought in GpuScout', mentions: [], createdAt: at(1) }] } }));
+  await page.route('**/v1/inbox/agents/s-main/transcript*', (route) => route.fulfill({ headers, json: { state: 'ok', status: 'working', stamp: '1', cut: false, entries: [
+    { id: 'w1', at: at(4.9), type: 'user', text: '[Floq DONE from subagent WinScout (0)] All read.', images: 0 },
+    { id: 'w2', at: at(4), type: 'text', text: 'I read the report first.' },
+    { id: 'w3', at: at(2), type: 'tool', tool: { name: 'Bash', kind: 'command', status: 'running', target: null, title: null, command: 'python sz.py', output: null, outputCut: false, files: [], plan: [], questions: [] } }] } }));
+  await page.reload();
+  await page.locator('[data-slot=sidebar-inner]').getByText('Storefront', { exact: true }).click();
+  await expect(log.getByText('I read the report first.')).toBeVisible();
+  await expect(log.getByText(/python sz\.py/).first()).toBeVisible();
+  // Counted from when it began, not from when the page opened.
+  await expect(log.locator('.live-line').last()).toContainText(/[45]m/);
+  await page.screenshot({ path: '.tmp/shots/group-woke.png' });
 });

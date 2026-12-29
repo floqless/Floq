@@ -191,18 +191,21 @@ export function keepEarlier(known: readonly TranscriptEntry[], next: readonly Tr
 }
 
 /** One request to the agent and everything it did for it. */
-export interface TurnWork { id: string; at: string; blocks: TimelineBlock<ChatMessage>[]; answer: string; /** What the user wrote to the agent itself: on the canvas, in its own chat or in its terminal, not through a group. */ direct?: string }
+export interface TurnWork { id: string; at: string; blocks: TimelineBlock<ChatMessage>[]; answer: string; /** What the user wrote to the agent itself: on the canvas, in its own chat or in its terminal, not through a group. */ direct?: string; /** It began with a message of the group chat. */ group?: true; /** When the newest entry was written. */ until: string }
 export function turnsOf(entries: readonly TranscriptEntry[], turn: TurnState): TurnWork[] {
   const turns: TurnWork[] = [];
   // What Floq types itself begins with a mark in brackets.
   const typed = new Set(entries.flatMap((e) => (e.type === "user" && e.text.trim() && !/^\s*\[/.test(e.text) ? [e.id] : [])));
+  const grouped = new Set(entries.flatMap((e) => (e.type === "user" && /^\s*(?:\[Message from [^\]]*\]\s*)?\[Group chat of the project /.test(e.text) ? [e.id] : [])));
   for (const block of timeline<ChatMessage>([], entries, turn)) {
-    if (block.type === "user" || block.type === "peer") { turns.push({ id: block.id, at: block.at, blocks: [], answer: "", ...(block.type === "user" && typed.has(block.id) ? { direct: block.text } : {}) }); continue; }
+    if (block.type === "user" || block.type === "peer") { turns.push({ id: block.id, at: block.at, until: block.at, blocks: [], answer: "", ...(grouped.has(block.id) ? { group: true as const } : {}), ...(block.type === "user" && typed.has(block.id) ? { direct: block.text } : {}) }); continue; }
     const now = turns[turns.length - 1];
     if (!now) continue; // the record begins in the middle of a turn
     now.blocks.push(block);
     if (block.type === "text") now.answer = block.text;
   }
+  const last = turns[turns.length - 1];
+  if (last) last.until = entries.reduce((end, e) => (e.at && Date.parse(e.at) > Date.parse(end) ? e.at : end), last.until);
   return turns;
 }
 /** The turn that ended with this message. The two ways to read an answer may cut its beginning differently. */

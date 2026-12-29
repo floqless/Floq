@@ -806,14 +806,14 @@ export class Orchestrator {
       if (current.status === "working") return { status: "busy", output: "" };
     }
     const afterPrompts = this.manager.readAgentTurn(targetId, userId)?.prompts ?? 0;
-    const delivery = await this.deliverSystem(userId, targetId, { id: targetId, title: "AG-UI client" }, prompt);
+    const from = { id: targetId, title: "AG-UI client" }, at = Date.now();
+    const delivery = await this.deliverSystem(userId, targetId, from, prompt);
     live = this.manager.findLive(targetId, userId);
     if (delivery === "queued" || !live?.isAlive) return { status: "queued", output: "" };
-    const { why, turn } = await this.awaitTurn(live, userId, afterPrompts, 600_000, Date.now());
-    if (why === "waiting-for-input") return { status: "waiting-for-input", output: "This agent needs your input in Floq before it can continue." };
-    if (why === "timeout") return { status: "timeout", output: "" };
-    if (why === "exit") return { status: "queued", output: "" };
-    return { status: "done", output: turn?.reply ? await this.scrub(userId, [targetId], turn.reply) : "" };
+    const result = await this.watchChannelTurn(userId, targetId, afterPrompts, 600_000, false, { text: prompt, at, from });
+    if (result.status === "waiting-for-input") return { status: "waiting-for-input", output: "This agent needs your input in Floq before it can continue." };
+    if (result.status === "exit") return live.isAlive ? { status: "done", output: "" } : { status: "queued", output: "" };
+    return { status: result.status, output: result.output };
   }
 
   /**
@@ -855,6 +855,41 @@ export class Orchestrator {
     return { status: "timeout", output: "" };
   }
 
+  /**
+   * Claude and Codex: the turn that read the message, found by the message itself. A count of turns does not do: a bot that
+   * slept had none when it was sent, so its last answer from before looked like the reply, and another message can come first.
+   */
+  private async watchReadTurn(live: Session, userId: string, sent: SentMessage, afterPrompts: number, deadline: number, queued: boolean): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }> {
+    let entries: readonly TranscriptEntry[] = [];
+    let stamp: string | null = null;
+    let read = false;
+    let idleSince: number | null = null;
+    while (Date.now() < deadline) {
+      let unknown = false;
+      if (!read) {
+        const record: Awaited<ReturnType<SessionManager["readAgentTranscript"]>> | null = await this.manager.readAgentTranscript(live.id, userId, stamp, 1).catch(() => null);
+        if (record?.state === "ok") { entries = record.entries; stamp = record.stamp; read = recordedTurn(entries, sent) !== null; }
+        unknown = record?.state === "none";
+      }
+      const { turn, status } = this.snapshot(live, userId);
+      if (status === "exited" || status === "asleep") return { status: "exit", output: "" };
+      if (status === "waiting-for-input") return { status: "waiting-for-input", output: "" };
+      if (status !== "idle") idleSince = null;
+      else {
+        idleSince ??= Date.now();
+        // A new chat has no known record at first, and no answer from before either.
+        if (read || (unknown && !!turn && turn.prompts > afterPrompts)) return turn?.reply ? { status: "done", output: await this.scrub(userId, [live.id], turn.reply) } : { status: "exit", output: "" };
+        if (!queued && Date.now() - idleSince > RECORD_GIVE_UP_MS) {
+          // Recorded in words that were not recognised: what it said since is the answer. Nothing older is.
+          const said = closingText(entries);
+          return said.reply && said.at && Date.parse(said.at) >= sent.at ? { status: "done", output: await this.scrub(userId, [live.id], said.reply) } : { status: "exit", output: "" };
+        }
+      }
+      await new Promise((r) => setTimeout(r, Math.max(this.readiness.pollMs, 1)));
+    }
+    return { status: "timeout", output: "" };
+  }
+
   /** Background capture for a channel delivery. Unlike askExternal, this watches up to 30 minutes and never blocks an HTTP request. */
   async watchChannelTurn(userId: string, targetId: string, afterPrompts: number, timeoutMs: number, waitForPrompt = false, sent?: SentMessage): Promise<{ status: "done" | "waiting-for-input" | "timeout" | "exit"; output: string }> {
     const deadline = Date.now() + Math.min(Math.max(timeoutMs, 1_000), 30 * 60_000);
@@ -865,6 +900,7 @@ export class Orchestrator {
     }
     if (!live?.isAlive) return { status: "exit", output: "" };
     if (sent && (live.provider === "opencode" || live.provider === "antigravity")) return this.watchRecordedTurn(live, userId, sent, deadline, waitForPrompt);
+    if (sent && (live.provider === "claude" || live.provider === "codex")) return this.watchReadTurn(live, userId, sent, afterPrompts, deadline, waitForPrompt);
     // A queued delivery may be waiting behind an already-running turn. Do not capture that turn's reply; wait until
     // the outbox types this delivery and it appears as a new transcript prompt.
     while (waitForPrompt && (this.manager.readAgentTurn(targetId, userId)?.prompts ?? 0) <= afterPrompts && Date.now() < deadline) {
