@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { IconArrowUp, IconChevronRight, IconPlayerStopFilled, IconUsersGroup } from "@/components/icons";
+import { IconArrowUp, IconChevronRight, IconPaperclip, IconPlayerStopFilled, IconUsersGroup } from "@/components/icons";
+import { AttachmentChips, useAttachments, useTauriDrop } from "./canvas-attachments";
+import { uploadAttachments, withPaths } from "./canvas-send";
 import { cn } from "cn";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { ModelPicker } from "@/components/agents/model-picker";
@@ -82,6 +84,15 @@ function GroupComposer({ group, working, sending, onSend, onStop }: { group: Pro
   const key = `group:${group.id}`;
   const [text, setText] = useState(() => inboxMemory.drafts.get(key) ?? "");
   const field = useRef<MentionFieldHandle>(null);
+  const { client, sessions } = useRuntime();
+  const files = useAttachments();
+  const root = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [drop, setDrop] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const busy = sending || uploading;
+  const filled = !!text.trim() || files.items.length > 0;
+  useTauriDrop(root, (items) => { if (!busy) files.add(items); }, setDrop);
   const change = (value: string) => {
     setText(value);
     if (value) inboxMemory.drafts.set(key, value); else inboxMemory.drafts.delete(key);
@@ -89,20 +100,63 @@ function GroupComposer({ group, working, sending, onSend, onStop }: { group: Pro
   const tooLong = text.length > MAX_MESSAGE;
   const send = async () => {
     const message = text.trim();
-    if (!message || sending || tooLong) return;
-    field.current?.set("");
-    if (!await onSend(message)) field.current?.set(message);
-    field.current?.focus();
+    if (!filled || busy || tooLong) return;
+    const draft = text;
+    let body = message;
+    setUploading(true);
+    try {
+      if (files.items.length) {
+        // The upload endpoint needs a live session. Group members share the user's storage.
+        const host = sessions.find((s) => s.state === "running" && group.members.some((m) => m.sessionId === s.id));
+        if (!client || !host) {
+          toast.error("Start a group member before sending attachments.");
+          return;
+        }
+        files.resetProgress();
+        body = withPaths(message, await uploadAttachments(client, host.id, files.items, files.setFraction));
+        if (body.length > MAX_MESSAGE) {
+          toast.error("Shorten your message to leave room for attachment paths.");
+          return;
+        }
+      }
+      if (await onSend(body)) {
+        files.clear();
+        if (inboxMemory.drafts.get(key) === draft) field.current?.set("");
+      }
+    } catch (error) {
+      toast.error("Could not send message", { description: errorMessage(error) });
+    } finally {
+      setUploading(false);
+      field.current?.focus();
+    }
   };
   const named = group.members.length === 1 ? group.members : mentionedMembers(text, group.members);
   return (
     <form className={cn(COLUMN, "relative shrink-0 pt-2 pb-5")} onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      <div className="composer">
+      <div ref={root} className="composer" data-drop={drop || undefined}
+        onPasteCapture={(e) => {
+          if (!e.clipboardData.files.length) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (!busy) files.addFiles(Array.from(e.clipboardData.files));
+        }}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrop(true); } }}
+        onDragLeave={() => setDrop(false)}
+        onDropCapture={(e) => {
+          setDrop(false);
+          if (!e.dataTransfer.files.length) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (!busy) files.addFiles(Array.from(e.dataTransfer.files));
+        }}>
+        {files.items.length > 0 && <div className="px-3 pt-3"><AttachmentChips items={files.items} progress={files.progress} uploading={busy} onRemove={files.remove} /></div>}
         <div className="flex items-end gap-1.5 p-2">
+          <Button type="button" variant="ghost" size="icon" aria-label="Attach files" disabled={busy} onClick={() => picker.current?.click()}><IconPaperclip aria-hidden="true" /></Button>
+          <input ref={picker} type="file" multiple hidden onChange={(e) => { files.addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           <MentionField ref={field} members={group.members} initial={text} label={`Message ${group.name}`} placeholder="Message the group, or @ someone" onChange={change} onSend={() => void send()} />
-          {working && !text.trim()
+          {working && !filled
             ? <Button type="button" variant="secondary" size="icon" aria-label="Stop everyone" title="Stop everyone" onClick={onStop}><IconPlayerStopFilled aria-hidden="true" /></Button>
-            : <Button type="submit" size="icon" aria-label="Send to the group" disabled={!text.trim() || sending || tooLong}><IconArrowUp aria-hidden="true" /></Button>}
+            : <Button type="submit" size="icon" aria-label="Send to the group" disabled={!filled || busy || tooLong}><IconArrowUp aria-hidden="true" /></Button>}
         </div>
         {named.length > 0 && (
           <ul aria-label="What they run on" className="group-models">

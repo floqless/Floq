@@ -1,5 +1,9 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { toast } from "@/components/ui/sonner";
+import { isLoopbackUrl, opensLocalRuntime } from "@/lib/local-runtime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconChevronRight, IconDownload, IconPackage, IconRefresh, IconSearch, IconX } from "@/components/icons";
+import { IconChevronRight, IconDownload, IconFolderOpen, IconPackage, IconRefresh, IconSearch, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { groupArtifacts } from "@/lib/artifact-groups";
@@ -32,7 +36,7 @@ function relativeTime(ms: number): string {
 /**
  * Files agents saved to the project's shared Artifacts folder, grouped under one header per day (newest first).
  * The newest day starts open, the others closed; a search opens every day with a match and clearing it collapses them again.
- * Click opens the viewer; the icon downloads.
+ * Click opens the viewer; the icon reveals local files or downloads remote ones.
  */
 export default function ArtifactsTab({ client, target, active }: { client: RuntimeClient; target: RuntimeDataTarget; active: boolean }) {
   const [listing, setListing] = useState<ArtifactListing | null>(null);
@@ -69,6 +73,20 @@ export default function ArtifactsTab({ client, target, active }: { client: Runti
   }, [active, load]);
 
   const searching = query.trim().length > 0;
+  // Native returns a Windows folder, while Docker and WSL return sandbox paths.
+  const folder = listing?.dir.replace(/\//g, "\\");
+  const reveal = folder && isTauri() && opensLocalRuntime() && isLoopbackUrl(client.baseUrl)
+    && /^[A-Za-z]:\\.+\\Artifacts\\[\w-]+$/i.test(folder)
+    ? (path: string) => {
+        const parts = path.split(/[\\/]/);
+        if (parts.some((part) => !part || part === "." || part === ".." || part.includes(":"))) {
+          toast.error("Invalid artifact path");
+          return;
+        }
+        void revealItemInDir([folder, ...parts].join("\\")).catch((error) =>
+          toast.error("Could not open the folder", { description: errorMessage(error) }));
+      }
+    : undefined;
   const groups = useMemo(() => (listing ? groupArtifacts(listing.entries, query) : []), [listing, query]);
   const isOpen = (key: string) => (searching ? !closedInSearch.has(key) : expanded.has(key) !== (key === groups[0]?.key));
   const toggle = (key: string) => {
@@ -120,7 +138,7 @@ export default function ArtifactsTab({ client, target, active }: { client: Runti
                                 <span className="block text-[10px] text-muted-foreground tabular-nums">{formatSize(entry.size)} · {relativeTime(entry.modifiedAt)}</span>
                               </span>
                             </button>
-                            <Button type="button" variant="ghost" size="icon-sm" className="mr-1 shrink-0 opacity-60 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Download ${entry.name}`} title="Download" onClick={() => void downloadWorkspacePath(client, target, entry.path, "file", entry.name, "artifacts")}><IconDownload size={14} /></Button>
+                            <Button type="button" variant="ghost" size="icon-sm" className="mr-1 shrink-0 opacity-60 group-hover:opacity-100 focus-visible:opacity-100" aria-label={reveal ? `Show ${entry.name} in folder` : `Download ${entry.name}`} title={reveal ? "Show in folder" : "Download"} onClick={() => reveal ? reveal(entry.path) : void downloadWorkspacePath(client, target, entry.path, "file", entry.name, "artifacts")}>{reveal ? <IconFolderOpen size={14} /> : <IconDownload size={14} />}</Button>
                           </li>
                         ))}
                       </ul>
@@ -132,7 +150,7 @@ export default function ArtifactsTab({ client, target, active }: { client: Runti
           )}
       </div>
       {listing?.dir && <div className="shrink-0 truncate border-t border-border/70 px-3 py-1.5 text-[10px] text-muted-foreground" title={listing.dir}>{listing.dir}</div>}
-      {openPath && <FileDialog key={openPath} client={client} target={target} path={openPath} label="Artifacts" source="artifacts" onClose={() => setOpenPath(null)} />}
+      {openPath && <FileDialog key={openPath} client={client} target={target} path={openPath} label="Artifacts" source="artifacts" onReveal={reveal ? () => reveal(openPath) : undefined} onClose={() => setOpenPath(null)} />}
     </div>
   );
 }

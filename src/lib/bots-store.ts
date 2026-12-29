@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { BOTS_CAPABILITY, NO_FINISHES, botRow, trackFinishes, type Finishes } from "@/lib/bots";
+import { BOTS_CAPABILITY, NO_FINISHES, botRow, settleBlank, trackFinishes, type Finishes } from "@/lib/bots";
 import { subscribeConnect, subscribeFrames } from "@/lib/runtime/event-frames";
 import type { RuntimeClient } from "@/lib/runtime/client";
 import { readStartup, writeStartup } from "@/lib/runtime/startup-cache";
@@ -43,11 +43,15 @@ export const takeFirstWords = (botId: string): string => { const text = firstWor
 /** Which conversation the bot's page shows. Call before navigating there. */
 export const showConversation = (botId: string, sessionId: string | null) => set({ open: { ...state.open, [botId]: sessionId } });
 
+let blank: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 let finishes: Finishes = NO_FINISHES;
 /** Chats that finished while the user was elsewhere. */
 export const useFinishedChats = (): ReadonlySet<string> => useSyncExternalStore(subscribe, () => finishes.finished, () => NO_FINISHES.finished);
 /** `botOnScreen`: the bot whose page is open. The page shows the chosen conversation, or the one its state is about. */
 export function noteSessions(sessions: readonly SessionSummary[], botOnScreen: string | null): void {
+  const settled = settleBlank(state.open, blank, sessions, botOnScreen);
+  blank = settled.blank;
+  if (settled.open !== state.open) set({ open: settled.open });
   const bot = state.bots.find((b) => b.id === botOnScreen);
   const chosen = bot && state.open[bot.id];
   const viewing = !bot || chosen === null || document.visibilityState === "hidden" ? null : chosen ?? botRow(bot, sessions, { requests: new Set(), questions: new Set() }).focus?.id ?? null;

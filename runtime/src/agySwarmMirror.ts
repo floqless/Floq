@@ -403,7 +403,11 @@ const DB_SHELL = 'ulimit -t 5; ulimit -v 1048576; exec "$0" -e "$@"';
 export const dbReaderCommand = (nodeBin: string, dbPath: string): { file: string; args: string[] } => ({ file: "sh", args: ["-c", DB_SHELL, nodeBin, DB_SCRIPT, dbPath] });
 
 /** The same limits for another script of ours; `args` follow the database path. */
-export const dbScriptCommand = (nodeBin: string, script: string, dbPath: string, ...args: string[]): { file: string; args: string[] } => ({ file: "sh", args: ["-c", DB_SHELL, nodeBin, script, dbPath, ...args] });
+export const dbScriptCommand = (nodeBin: string, script: string, dbPath: string, ...args: string[]): { file: string; args: string[] } =>
+  // Native ships Node with SQLite, but neither sh nor a compatible Node is guaranteed on PATH.
+  process.platform === "win32"
+    ? { file: process.execPath, args: ["--max-old-space-size=256", "-e", script, dbPath, ...args] }
+    : { file: "sh", args: ["-c", DB_SHELL, nodeBin, script, dbPath, ...args] };
 
 export type DbSpawn = (command: { file: string; args: string[] }) => ChildProcess;
 const defaultDbSpawn: DbSpawn = ({ file, args }) => spawn(file, args, { stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" } });

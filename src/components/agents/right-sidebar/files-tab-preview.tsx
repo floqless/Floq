@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { IconDownload, IconExternalLink, IconFileOff } from "@/components/icons";
+import { IconDownload, IconFolderOpen, IconExternalLink, IconFileOff } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { PanelEmpty, PanelError, RowSkeletons } from "./panel-states";
 
@@ -248,7 +248,7 @@ function HtmlPreview({ getUrl }: { getUrl: () => Promise<string> }) {
 }
 
 /** Preview for office-style documents; the dialog hands in how to get the signed download URL and what to do for "no preview". */
-export function DocumentPreview({ kind, path, getUrl, onDownload, onOpenExternally }: { kind: DocKind; path: string; getUrl: () => Promise<string>; onDownload: () => void; onOpenExternally: () => void }): ReactNode {
+export function DocumentPreview({ kind, path, getUrl, onReveal, onDownload, onOpenExternally }: { kind: DocKind; path: string; getUrl: () => Promise<string>; onReveal?: () => void; onDownload: () => void; onOpenExternally: () => void }): ReactNode {
   if (kind === "docx") return <DocxPreview getUrl={getUrl} />;
   if (kind === "sheet") return <SheetPreview getUrl={getUrl} path={path} />;
   if (kind === "pdf") return <PdfPreview getUrl={getUrl} />;
@@ -258,10 +258,12 @@ export function DocumentPreview({ kind, path, getUrl, onDownload, onOpenExternal
   if (kind === "html") return <HtmlPreview getUrl={getUrl} />;
   return (
     <div className="flex flex-col items-center" data-testid="no-preview">
-      <PanelEmpty icon={<IconFileOff />} title="No preview for this file type" hint="Download it or open it in another app." className="pb-3" />
+      <PanelEmpty icon={<IconFileOff />} title="No preview for this file type" hint={onReveal ? "Open the original file from its folder." : "Download it or open it in another app."} className="pb-3" />
       <div className="flex justify-center gap-2">
+        {onReveal ? <Button type="button" size="sm" variant="secondary" onClick={onReveal}><IconFolderOpen />Show in folder</Button> : <>
         <Button type="button" size="sm" variant="secondary" onClick={onDownload}><IconDownload />Download</Button>
         <Button type="button" size="sm" variant="secondary" onClick={onOpenExternally}><IconExternalLink />Open externally</Button>
+        </>}
       </div>
     </div>
   );

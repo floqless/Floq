@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { dbScriptCommand } from "../src/agySwarmMirror.js";
 import { OPENCODE_SCRIPT, STOPPED, antigravityEntries, claudeEntries, codexEntries, describeCall, newestEntries, opencodeEntries, parsePatch, type ToolCall, type TranscriptEntry } from "../src/agentTranscript.js";
 
 const at = "2026-12-25T10:00:00.000Z";
@@ -142,6 +143,11 @@ test("OpenCode: the reader script and its parts", async () => {
     db.close();
     const read = (limit: string) => JSON.parse(execFileSync(process.execPath, ["-e", OPENCODE_SCRIPT, file, "ses_1", limit], { encoding: "utf8" })) as unknown[];
     const entries = opencodeEntries(read("100"));
+    if (process.platform === "win32") {
+      const cmd = dbScriptCommand("node", OPENCODE_SCRIPT, file, "ses_1", "100");
+      const result = execFileSync(cmd.file, cmd.args, { encoding: "utf8", env: { PATH: "" } });
+      assert.deepEqual(opencodeEntries(JSON.parse(result)), entries);
+    }
     assert.deepEqual(brief(entries), ["user:Fix it", "thinking:Hmm", "tool:command:failed", "tool:edit:done", "tool:command:running", "notice:Rate limited"]);
     const [bash, edit] = tools(entries);
     assert.deepEqual([bash!.title, bash!.output, edit!.files[0]!.lines], ["Run tests", "boom", [" x", "-a", "+b"]]);

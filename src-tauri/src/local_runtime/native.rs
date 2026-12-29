@@ -443,20 +443,20 @@ pub fn wake(say: Say) -> Result<(), String> {
     if STOPPED.load(Ordering::Relaxed) {
         return Ok(());
     }
-    // Nothing runs yet, so nobody notices the change to an engine that is here already.
-    if let Some(new) = prepared(&root).filter(|new| *new != engine)
-        && healthy_port(&root)?.is_none()
-    {
-        return switch(say, &root, &new);
+    // Leave a healthy engine and its sessions alone. When it is stopped, fetch this app's
+    // hash-pinned release if needed and switch through the usual rollback path.
+    if let Some(hash) = archive_hash() {
+        let name = engine_name(hash);
+        if !engine.ends_with(&name) && !rejected(&root, &name) && healthy_port(&root)?.is_none() {
+            // prepare reuses a staged engine. A failed download must not prevent offline startup.
+            match prepare(say, &root) {
+                Ok(new) if healthy_port(&root)?.is_none() => return switch(say, &root, &new),
+                Ok(_) => {}
+                Err(_) => say("Update unavailable. Starting the installed engine"),
+            }
+        }
     }
     run(say, &root)
-}
-
-/// This version's engine, unpacked and not known to fail on this computer.
-fn prepared(root: &Path) -> Option<PathBuf> {
-    let name = engine_name(archive_hash()?);
-    let folder = root.join(&name);
-    (folder.join("node.exe").is_file() && !rejected(root, &name)).then_some(folder)
 }
 
 /// The engine that did not start here. Only the user's own Update tries it again.

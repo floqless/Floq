@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { IconCheck, IconChevronRight, IconCopy, IconDownload, IconFiles, IconX } from "@/components/icons";
+import { IconCheck, IconChevronRight, IconCopy, IconDownload, IconFolderOpen, IconFiles, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { FloqSurface } from "@/components/ui/floq-surface";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -51,7 +51,7 @@ function Breadcrumb({ path }: { path: string }) {
 }
 
 /** Modal read-only viewer for a file picked in the Files tab (text with highlighting, or an image). */
-export default function FileDialog({ client, target, path, label, source = "workspace", onClose }: { client: RuntimeClient; target: RuntimeDataTarget; path: string; label?: string; source?: "workspace" | "artifacts"; onClose: () => void }) {
+export default function FileDialog({ client, target, path, label, source = "workspace", onReveal, onClose }: { client: RuntimeClient; target: RuntimeDataTarget; path: string; label?: string; source?: "workspace" | "artifacts"; onReveal?: () => void; onClose: () => void }) {
   const isImage = IMAGE_EXT.test(path);
   const [file, setFile] = useState<FileContent | null>(null);
   const docKind = docKindForPath(path);
@@ -131,12 +131,12 @@ export default function FileDialog({ client, target, path, label, source = "work
           <DialogTitle asChild><div className="flex min-w-0 flex-1"><Breadcrumb path={label ? `${label}/${path}` : path} /></div></DialogTitle>
           <DialogDescription className="sr-only">Read-only contents of {path}</DialogDescription>
           {file && !error && <span className="shrink-0 pr-1 text-[11px] text-muted-foreground tabular-nums">{formatSize(file.size)}</span>}
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Download file" title="Download file" onClick={() => void downloadWorkspacePath(client, target, path, "file", path.split("/").pop() ?? path, source)}><IconDownload size={16} /></Button>
+          {onReveal ? <Button type="button" variant="ghost" size="icon-sm" aria-label="Show in folder" title="Show in folder" onClick={onReveal}><IconFolderOpen size={16} /></Button> : <Button type="button" variant="ghost" size="icon-sm" aria-label="Download file" title="Download file" onClick={() => void downloadWorkspacePath(client, target, path, "file", path.split("/").pop() ?? path, source)}><IconDownload size={16} /></Button>}
           <Button type="button" variant="ghost" size="icon-sm" aria-label={copied ? (copyLabel === "contents" ? "Contents copied" : "Path copied") : copiesContent ? "Copy contents" : "Copy path"} title={copiesContent ? "Copy contents" : "Copy path"} onClick={() => void copyItem()}>{copied ? <IconCheck size={16} className="text-emerald-600 dark:text-emerald-400" /> : <IconCopy size={16} />}</Button>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" title="Close (Esc)" onClick={onClose}><IconX size={16} /></Button>
         </FloqSurface>
         <div className="min-h-0 flex-1 overflow-auto bg-muted/10">
-          {docKind ? <DocumentPreview kind={docKind} path={path} getUrl={getDocUrl} onDownload={() => void downloadWorkspacePath(client, target, path, "file", path.split("/").pop() ?? path, source)} onOpenExternally={() => void openExternally(getDocUrl)} />
+          {docKind ? <DocumentPreview onReveal={onReveal} kind={docKind} path={path} getUrl={getDocUrl} onDownload={() => void downloadWorkspacePath(client, target, path, "file", path.split("/").pop() ?? path, source)} onOpenExternally={() => void openExternally(getDocUrl)} />
             : error ? <PanelError message={error} onRetry={() => setVersion((value) => value + 1)} />
             : isImage ? (imageUrl
               ? <div className="flex min-h-full items-center justify-center p-4"><img src={imageUrl} alt={path} className="max-h-full max-w-full object-contain" onError={() => setError("The image could not be loaded.")} /></div>

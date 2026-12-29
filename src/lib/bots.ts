@@ -48,6 +48,24 @@ export function trackFinishes(before: Finishes, sessions: readonly SessionSummar
   return same(working, before.working) && same(finished, before.finished) ? before : { working, finished };
 }
 
+/**
+ * A bot's blank start page is open until a chat starts, also when it starts somewhere else: in a group, on the canvas, by another agent.
+ * Then the bot opens on that chat. `before`: the chats each bot had when its blank page was chosen. The page on screen stays, the user may be writing on it.
+ */
+export function settleBlank(open: Record<string, string | null>, before: ReadonlyMap<string, ReadonlySet<string>>, sessions: readonly SessionSummary[], onScreen: string | null): { open: Record<string, string | null>; blank: Map<string, ReadonlySet<string>> } {
+  const blank = new Map<string, ReadonlySet<string>>();
+  const next = { ...open };
+  let changed = false;
+  for (const botId of Object.keys(open)) {
+    if (open[botId] !== null) continue;
+    const ids = botConversations(botId, sessions).map((s) => s.id);
+    const had = before.get(botId) ?? new Set(ids);
+    if (botId !== onScreen && ids.some((id) => !had.has(id))) { delete next[botId]; changed = true; }
+    else blank.set(botId, had);
+  }
+  return { open: changed ? next : open, blank };
+}
+
 /** What the user must know first wins. An old failure is history: only the latest conversation can make a bot "failed". `archived`: conversations that were removed or whose agent was dismissed. */
 export function botRow(bot: Bot, sessions: readonly SessionSummary[], asks: Asks, archived: readonly SessionSummary[] = []): BotRow {
   const conversations = botConversations(bot.id, sessions);

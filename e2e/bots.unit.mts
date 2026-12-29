@@ -111,3 +111,20 @@ test("a recruited agent without a chat of its own left is dismissed, and its las
   assert.equal(botRow(scout, [], none, []).state, "ready");
   assert.deepEqual([botRow(bot("a"), [], none, gone).state, botRow(bot("a"), [], none, gone).conversations], ["ready", []]);
 });
+
+test("a bot's blank start page gives way to a chat that started somewhere else", async () => {
+  const { settleBlank } = await import("../src/lib/bots.ts");
+  // A bot was just made: its page is blank, then a message in a group starts its first chat.
+  const made = settleBlank({ a: null, b: "kept" }, new Map(), [], "a");
+  assert.equal(made.open.a, null);
+  const chat = [s("group", "a", "running", 5)];
+  assert.deepEqual(settleBlank(made.open, made.blank, chat, null).open, { b: "kept" });
+  // While the user is on the blank page it stays, and gives way once they left.
+  const writing = settleBlank(made.open, made.blank, chat, "a");
+  assert.equal(writing.open, made.open);
+  assert.deepEqual(settleBlank(writing.open, writing.blank, chat, null).open, { b: "kept" });
+  // "New chat" on a bot that already has chats stays blank until another one starts.
+  const again = settleBlank({ a: null }, new Map(), chat, "a");
+  assert.equal(settleBlank(again.open, again.blank, chat, null).open.a, null);
+  assert.deepEqual(settleBlank(again.open, again.blank, [...chat, s("second", "a", "running", 9)], null).open, {});
+});
