@@ -165,7 +165,7 @@ export function buildMemoryPolicy(): string {
     MEMORY_BEGIN,
     "This Floq server has long-term agent memory (`floq memory`). It is shared by every agent of the project and survives restarts.",
     "- Before starting a task, run `floq memory search \"<topic of the task>\"` and use what it returns.",
-    "- When you learn something durable (a fact, a decision and why, a procedure that works), save it: `floq memory add \"TEXT\" --type fact|decision|procedure|episode [--title T]`. One fact per memory. Never store secrets or transient status (what you are doing right now, task progress).",
+    "- When you learn something durable (a fact, a decision and why, a procedure that works), save it: `floq memory add \"TEXT\" --type fact|decision|procedure|episode|reference [--title T]`. One fact per memory. Never store secrets or transient status (what you are doing right now, task progress).",
     "- When a memory is wrong or outdated, run `floq memory forget ID --reason \"...\"` (or `floq memory update ID --text ...`).",
     "- Pin (`--pin`) only essentials every agent of the project must always see; pinned memories are shown in your wired context.",
     MEMORY_END,

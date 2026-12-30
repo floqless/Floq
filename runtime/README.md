@@ -104,7 +104,7 @@ Check from an agent terminal: `cat /proc/self/attr/current` prints `floq-runtime
 
 ## Agent memory (optional)
 
-Agents and the user can keep durable facts, decisions, procedures and episodes (`floq memory add|search|list|read|update|forget`, and the Memory dialog in the app). It is off unless `FLOQ_REDIS_URL` is set. On a runtime set up by the desktop app, the setup screen sets it: Floq's own Dragonfly, your own Redis 8+ or Dragonfly, or no memory. The local search model is loaded at first use and unloaded after `FLOQ_EMBEDDINGS_IDLE_MS` without use (default 600000, 0 = keep it loaded).
+Agents and the user can keep durable facts, decisions, procedures, episodes and references (`floq memory add|search|list|read|update|forget`, and the Memory dialog in the app). It is off unless `FLOQ_REDIS_URL` is set. On a runtime set up by the desktop app, the setup screen sets it: Floq's own Dragonfly, your own Redis 8+ or Dragonfly, or no memory. The local search model is loaded at first use and unloaded after `FLOQ_EMBEDDINGS_IDLE_MS` without use (default 600000, 0 = keep it loaded).
 
 ## Sleep and resume
 

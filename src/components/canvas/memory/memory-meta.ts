@@ -1,11 +1,11 @@
 import type { Icon } from "@/components/icons";
-import { IconBulb, IconGitFork, IconListCheck, IconTimeline } from "@/components/icons";
+import { IconBook, IconBulb, IconGitFork, IconListCheck, IconTimeline } from "@/components/icons";
 import { compareDesc, relativeTime } from "@/lib/memory-dates";
 import type { Memory, MemoryType } from "@/lib/runtime/types";
 
 export { relativeTime };
 
-export const MEMORY_TYPES: MemoryType[] = ["fact", "decision", "procedure", "episode"];
+export const MEMORY_TYPES: MemoryType[] = ["fact", "decision", "procedure", "episode", "reference"];
 export const MAX_TEXT = 20_000;
 
 /** Fill colour of a memory type: the Floq palette (src/lib/robot-avatar.ts), defined for light and dark in index.css. */
@@ -17,6 +17,7 @@ export const TYPE_META: Record<MemoryType, { label: string; plural: string; icon
   fact: { label: "Fact", plural: "Facts", icon: IconBulb, hint: "Something true about the project" },
   decision: { label: "Decision", plural: "Decisions", icon: IconGitFork, hint: "A choice and why it was made" },
   procedure: { label: "Procedure", plural: "Procedures", icon: IconListCheck, hint: "Steps that work" },
+  reference: { label: "Reference", plural: "References", icon: IconBook, hint: "Material to consult later" },
   episode: { label: "Episode", plural: "Episodes", icon: IconTimeline, hint: "Something that happened" },
 };
 

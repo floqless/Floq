@@ -16,7 +16,7 @@
 //   floq note list | read N | write N TEXT | append N TEXT | delete N
 //   floq channel list | read ID [--after SEQ] | post ID TEXT|--file PATH
 //   floq thread list [--channel ID] [--status S] [--mine] | show ID | create "title" [--body T] [--channel ID] [--priority P] [--due ISO] [--run-at ISO] [--assign UUID] | post ID TEXT|--file PATH | status ID STATUS
-//   floq memory add "TEXT"|- [--title T] [--type fact|decision|procedure|episode] [--user] [--pin] | search "QUERY" [--type T] [--k N] | list [--type T] [--pinned] | read ID | update ID [--text T|-] [--title T] [--type T] [--pin|--unpin] | forget ID [--reason R]   long-term project memory
+//   floq memory add "TEXT"|- [--title T] [--type fact|decision|procedure|episode|reference] [--user] [--pin] | search "QUERY" [--type T] [--k N] | list [--type T] [--pinned] | read ID | update ID [--text T|-] [--title T] [--type T] [--pin|--unpin] | forget ID [--reason R]   long-term project memory
 //   floq sticky list | read ID | write ID TEXT|- | append ID TEXT|- | delete ID | new [TEXT|-] [--color C] [--kind note|memory|system]   canvas notes: wired to this agent, plus the project's memory/system notes
 //   floq recruit "Name" [--provider claude|codex|opencode|antigravity] [--model ID] [--cwd DIR] [--role ID|TEXT] [--isolated] [--skill NAME[,NAME]]   (orchestrator only)
 //   floq orchestrator spawn|list             (orchestrator/lead only) invoke another top-level lead orchestrator in this or another project
@@ -74,7 +74,7 @@ Commands:
   floq note list | read NAME | write NAME TEXT | append NAME TEXT
   floq note delete NAME                  delete a shared note and its canvas card
   floq wired                             print what the user wired to you on the canvas (notes, linked agents); re-read it after a context compaction
-  floq memory add "TEXT"|- [--title T] [--type fact|decision|procedure|episode] [--user] [--pin]   save one durable fact/decision/procedure to project memory ("-" reads stdin; --user = global to you; --pin = injected into every agent's context)
+  floq memory add "TEXT"|- [--title T] [--type fact|decision|procedure|episode|reference] [--user] [--pin]   save one durable fact/decision/procedure to project memory ("-" reads stdin; --user = global to you; --pin = injected into every agent's context)
   floq memory search "QUERY" [--type T] [--k N]   hybrid full-text + semantic search of memory (default 8 results, max 50)
   floq memory list [--type T] [--pinned]          list memories (id, type, title)
   floq memory read ID                             print one memory in full
@@ -847,7 +847,7 @@ switch (command) {
     const str = (v: string | boolean | undefined) => (typeof v === "string" ? v : undefined);
     for (const k of ["title", "type", "k", "text", "reason"]) if (named[k] !== undefined && typeof named[k] !== "string") usage();
     const type = str(named.type);
-    if (type !== undefined && !["fact", "decision", "procedure", "episode"].includes(type)) { console.error("floq: --type must be fact, decision, procedure or episode"); process.exit(2); }
+    if (type !== undefined && !["fact", "decision", "procedure", "episode", "reference"].includes(type)) { console.error("floq: --type must be fact, decision, procedure, episode or reference"); process.exit(2); }
     const argText = async (parts: string[]) => (parts.join(" ") === "-" ? await readStdinText() : parts.join(" "));
     const line = (m: Mem) => m.id + "  " + m.type + "  " + (m.score === undefined ? "-" : m.score.toFixed(3)) + "  " + ((m.title || m.text.split("\n")[0]).slice(0, 100));
     if (sub === "add" && id !== undefined) {

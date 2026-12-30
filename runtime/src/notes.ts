@@ -73,7 +73,7 @@ export function parseNoteFields(body: unknown, needPosition: boolean): NoteField
     out.kind = b.kind as NoteKind;
   }
   if (b.type !== undefined) {
-    if (typeof b.type !== "string" || !["fact", "decision", "procedure", "episode"].includes(b.type)) throw badRequest("type must be fact, decision, procedure, or episode", "invalid_note");
+    if (typeof b.type !== "string" || !["fact", "decision", "procedure", "episode", "reference"].includes(b.type)) throw badRequest("type must be fact, decision, procedure, episode, or reference", "invalid_note");
     out.type = b.type as MemoryType;
   }
   if (b.pinned !== undefined) {

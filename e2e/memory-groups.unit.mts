@@ -95,3 +95,9 @@ test("group radius grows with the member count and is capped", () => {
   assert.ok(groupRadius(4) < groupRadius(40));
   assert.equal(groupRadius(100000), 62);
 });
+
+test("reference material has its own graph group", () => {
+  const groups = groupMemories([{ ...gm[0]!, type: "reference" }], [], "type");
+  assert.equal(groups[0]?.label, "References");
+  assert.equal(groups[0]?.color, "type:reference");
+});

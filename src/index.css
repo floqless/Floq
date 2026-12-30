@@ -108,6 +108,8 @@
   --mem-fact: #1E86D4;
   --mem-decision: #F27C00;
   --mem-procedure: #0E978B;
+  --mem-reference: #B44D73;
+  --mem-reference-ink: #9A365B;
   --mem-episode: #8A52DE;
   --mem-fact-ink: #0F64A6;
   --mem-decision-ink: #A85000;
@@ -247,6 +249,8 @@
   --mem-fact: #3AA6F2;
   --mem-decision: #FF8A08;
   --mem-procedure: #22C2B2;
+  --mem-reference: #F489B1;
+  --mem-reference-ink: #FFA3C5;
   --mem-episode: #A97BF2;
   --mem-fact-ink: #6BBDF6;
   --mem-decision-ink: #FFA445;

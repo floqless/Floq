@@ -673,7 +673,7 @@ class GraphEngine {
     // Theme variables only. A missing variable falls through to another theme variable and finally to currentColor (never a literal colour).
     const v = (...names: string[]) => { for (const n of names) { const x = cs.getPropertyValue(n).trim(); if (x) return x; } return "currentColor"; };
     return {
-      types: { fact: v("--mem-fact", "--chart-2", "--foreground"), decision: v("--mem-decision", "--chart-3", "--foreground"), procedure: v("--mem-procedure", "--chart-4", "--foreground"), episode: v("--mem-episode", "--chart-5", "--foreground") },
+      types: { fact: v("--mem-fact", "--chart-2", "--foreground"), decision: v("--mem-decision", "--chart-3", "--foreground"), procedure: v("--mem-procedure", "--chart-4", "--foreground"), reference: v("--mem-reference", "--chart-1", "--foreground"), episode: v("--mem-episode", "--chart-5", "--foreground") },
       areas: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => v(`--mem-area-${n}`, "--mem-fact", "--foreground")), other: v("--mem-area-other", "--muted-foreground", "--foreground"),
       muted: v("--muted-foreground", "--foreground"), accent: v("--mem-link-supersedes", "--primary-text", "--primary", "--foreground"), fg: v("--foreground"),
       bg: v("--mem-stage", "--background", "--card"), dot: v("--mem-stage-dot", "--border", "--muted-foreground"), edge: v("--mem-link", "--muted-foreground", "--foreground"),

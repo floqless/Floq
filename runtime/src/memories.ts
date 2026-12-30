@@ -8,13 +8,13 @@ import { EMBED_DIMS, toFloat32Blob, type Embedder } from "./embeddings.js";
 import { defangText } from "./wiredContext.js";
 
 /**
- * Agent memory: durable facts, decisions, procedures and episodes agents (and the user) keep per project or per user.
+ * Agent memory: durable facts, decisions, procedures, episodes and references agents (and the user) keep per project or per user.
  * Stored in Redis (HASH `mem:{uuid}`), searched with the Redis Query Engine: full-text (BM25) plus, when embeddings are on,
  * vector KNN, fused with Reciprocal Rank Fusion. Without FLOQ_REDIS_URL, or while Redis is unreachable, every operation
  * fails with 503 `memory_unavailable` and the runtime carries on without the feature.
  */
 
-export const MEMORY_TYPES = ["fact", "decision", "procedure", "episode"] as const;
+export const MEMORY_TYPES = ["fact", "decision", "procedure", "episode", "reference"] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
 export type MemoryScope = "project" | "user";
 export type MemoryActor = "agent" | "user" | "system";

@@ -1082,7 +1082,7 @@ export interface PluginCatalogItem {
 }
 
 // --- agent memory (runtime/src/memories.ts) ---
-export type MemoryType = "fact" | "decision" | "procedure" | "episode";
+export type MemoryType = "fact" | "decision" | "procedure" | "episode" | "reference";
 export type MemoryScope = "project" | "user";
 export interface Memory {
   id: string;

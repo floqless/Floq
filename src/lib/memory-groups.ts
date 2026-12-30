@@ -14,8 +14,8 @@ export interface Group { key: string; label: string; members: string[]; color: s
 
 export const groupNodeId = (key: string): string => "g:" + key;
 export const isGroupNodeId = (id: string): boolean => id.startsWith("g:");
-export const TYPE_LABEL: Record<MemoryType, string> = { fact: "Facts", decision: "Decisions", procedure: "Procedures", episode: "Episodes" };
-const TYPES: MemoryType[] = ["fact", "decision", "procedure", "episode"];
+export const TYPE_LABEL: Record<MemoryType, string> = { fact: "Facts", decision: "Decisions", procedure: "Procedures", episode: "Episodes", reference: "References" };
+const TYPES: MemoryType[] = ["fact", "decision", "procedure", "episode", "reference"];
 
 /** Deterministic label propagation over the similarity edges (ids visited in sorted order, ties -> smallest label). */
 export function communities(ids: string[], edges: GEdge[], minWeight: number, rounds = 15): Map<string, string> {

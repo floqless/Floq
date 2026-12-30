@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -11,12 +12,13 @@ async function run(args: string[], stdin?: string) {
     const p = req.url!;
     if (p.endsWith('memory/add')) res.end(JSON.stringify({id: 'm1', action: 'added'}));
     else if (p.endsWith('memory/search')) res.end(JSON.stringify({mode: 'fulltext', results: [{id: 'm1', type: 'fact', title: 'T', text: 'x', score: 0.5}]}));
+    else if (p.endsWith('memory/list')) res.end(JSON.stringify({ memories: [] }));
     else if (p.endsWith('memory/get')) res.end(JSON.stringify({id: 'm1', type: 'fact', scope: 'project', pinned: true, title: 'T', text: 'body'}));
     else res.end('{}');
   });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as any).port;
-  const child = spawn(process.execPath, ['--import', 'tsx', new URL('../image/floq.mts', import.meta.url).pathname, ...args], {env: {...process.env, FLOQ_API_URL: `http://127.0.0.1:${port}`, FLOQ_AGENT_TOKEN: 'test'}});
+  const child = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('../image/floq.mts', import.meta.url)), ...args], {env: {...process.env, FLOQ_API_URL: `http://127.0.0.1:${port}`, FLOQ_AGENT_TOKEN: 'test'}});
   let out = ''; child.stdout.on('data', d => out += d);
   if (stdin !== undefined) child.stdin.end(stdin);
   const code = await new Promise<number | null>(r => child.on('close', r));
@@ -53,7 +55,7 @@ async function cliWith503(code: string) {
   const server = createServer(async (req, res) => { for await (const _ of req) {} res.statusCode = 503; res.end(JSON.stringify({error: {code, message: 'x'}})); });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as any).port;
-  const child = spawn(process.execPath, ['--import', 'tsx', new URL('../image/floq.mts', import.meta.url).pathname, 'memory', 'list'], {env: {...process.env, FLOQ_API_URL: `http://127.0.0.1:${port}`, FLOQ_AGENT_TOKEN: 'test'}});
+  const child = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('../image/floq.mts', import.meta.url)), 'memory', 'list'], {env: {...process.env, FLOQ_API_URL: `http://127.0.0.1:${port}`, FLOQ_AGENT_TOKEN: 'test'}});
   let err = ''; child.stderr.on('data', d => err += d);
   const exit = await new Promise<number | null>(r => child.on('close', r));
   server.closeAllConnections(); server.close();
@@ -68,4 +70,11 @@ test('memory_disabled exits 3: disabled on this server', async () => {
 test('memory_unavailable exits 3: store unreachable, not "disabled"', async () => {
   const r = await cliWith503('memory_unavailable');
   assert.equal(r.exit, 3); assert.match(r.err, /not reachable right now/); assert.doesNotMatch(r.err, /disabled/);
+});
+
+test("reference can be added, filtered and assigned to an existing memory", async () => {
+  for (const args of [["add", "manual"], ["search", "manual"], ["list"], ["update", "m1"]]) {
+    const r = await run(["memory", ...args, "--type", "reference"]);
+    assert.equal(r.calls[0]?.body.type, "reference");
+  }
 });

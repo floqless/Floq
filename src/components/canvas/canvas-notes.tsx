@@ -316,12 +316,12 @@ const NoteCard = memo(function NoteCard({ data, selected }: NodeProps<NoteNode>)
         />
         {memoryMeta && <div className="relative flex shrink-0 items-center gap-1 border-t px-1.5 py-1 text-[10px] text-muted-foreground">
           <span className="min-w-0 flex-1 truncate" title={memoryMeta}>{memoryMeta}</span>
-          <Select value={note.memoryType ?? "fact"} onValueChange={(value) => ctx.patch(note.id, { type: value as "fact" | "decision" | "procedure" | "episode" })}>
+          <Select value={note.memoryType ?? "fact"} onValueChange={(value) => ctx.patch(note.id, { type: value as "fact" | "decision" | "procedure" | "episode" | "reference" })}>
             <SelectTrigger size="sm" aria-label="Memory type" title="Memory type" className="nodrag nopan h-5! min-h-0 gap-0.5 rounded-md border-transparent bg-transparent py-0 pr-1 pl-1.5 text-[10px] capitalize text-muted-foreground shadow-none hover:bg-accent dark:bg-transparent [&_svg]:size-3!">
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end" className="min-w-28">
-              {(["fact", "decision", "procedure", "episode"] as const).map((type) => <SelectItem key={type} value={type} className="text-xs capitalize">{type}</SelectItem>)}
+              {(["fact", "decision", "procedure", "episode", "reference"] as const).map((type) => <SelectItem key={type} value={type} className="text-xs capitalize">{type}</SelectItem>)}
             </SelectContent>
           </Select>
           <button type="button" aria-label={note.memoryPinned ? "Unpin memory" : "Pin memory"} aria-pressed={note.memoryPinned === true} title={note.memoryPinned ? "Unpin memory" : "Pin memory"} onClick={() => ctx.patch(note.id, { pinned: !note.memoryPinned })} className={cn("nodrag nopan rounded p-0.5 hover:bg-accent", note.memoryPinned && "text-primary")}><IconPin aria-hidden size={12} /></button>
