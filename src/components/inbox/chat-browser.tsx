@@ -8,13 +8,18 @@ import { openExternal } from "@/lib/open-external";
 import "./chat-browser.css";
 
 type Agent = { sessionId: string | null; name: string };
-const Browser = createContext<{ open: boolean; toggle: () => void } | null>(null);
+const Browser = createContext<{ tiny: boolean; toggleTiny: () => void; open: boolean; toggle: () => void } | null>(null);
 
 export function BrowserButton() {
   const browser = useContext(Browser);
   if (!browser) return null;
   const label = browser.open ? "Hide browser" : "Open browser";
-  return <Button type="button" variant="ghost" size="icon" title={label} aria-label={label} aria-pressed={browser.open} onClick={browser.toggle}><IconWorld aria-hidden /></Button>;
+  return <>
+    {isTauri() && /Windows/i.test(navigator.userAgent) && <Button type="button" variant="ghost" size="icon" title="TinyDroid" aria-label="TinyDroid" aria-pressed={browser.tiny} onClick={browser.toggleTiny}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg>
+    </Button>}
+    <Button type="button" variant="ghost" size="icon" title={label} aria-label={label} aria-pressed={browser.open} onClick={browser.toggle}><IconWorld aria-hidden /></Button>
+  </>;
 }
 
 function address(input: string) {
@@ -33,16 +38,19 @@ export function ChatBrowser({ children, groupId, agents, share }: { agents: Agen
   const key = groupId ? "floq:group-browser:" + groupId : "";
   const [pinned, setPinned] = useState(() => !!key && localStorage.getItem(key) === "1");
   const [open, setOpen] = useState(pinned);
-  const toggle = () => setOpen((prev) => !prev);
+  const [tiny, setTiny] = useState(false);
+  const toggle = () => { setTiny(false); setOpen(prev => !prev); };
+  const toggleTiny = () => { setOpen(false); setTiny(prev => !prev); };
   const pin = () => {
     if (pinned) localStorage.removeItem(key);
     else localStorage.setItem(key, "1");
     setPinned(!pinned);
     toast.success(pinned ? "Browser removed from group" : "Browser pinned to this group on this device");
   };
-  return <Browser value={{ open, toggle }}>
+  return <Browser value={{ open, toggle, tiny, toggleTiny }}>
     <div className="chat-split">
       {children}
+      {tiny && <TinyPane agents={agents} close={toggleTiny} />}
       {open && <BrowserPane agents={agents} close={toggle} pin={key ? pin : undefined} pinned={pinned} share={share} />}
     </div>
   </Browser>;
@@ -212,4 +220,78 @@ function BrowserPane({ agents, close, pin, pinned, share }: { agents: Agent[]; c
 function geometry(element: HTMLElement) {
   const { left, top, width, height } = element.getBoundingClientRect();
   return [left, top, width, height].map((v) => Math.round(v * window.devicePixelRatio));
+}
+
+function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
+  const { client } = useRuntime();
+  const [agent, setAgent] = useState("");
+  const [online, setOnline] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  const selected = agents.find(a => a.sessionId === agent);
+  const allowed = !agent || (!!selected && !!client);
+
+  useEffect(() => {
+    if (!running) return;
+    if (!allowed) { setRunning(false); setAgent(""); return; }
+    const owner = crypto.randomUUID();
+    let disposed = false;
+    let timer: number;
+    const stop = () => invoke("tiny_stop", { owner }).catch(() => {});
+    async function poll(reply?: { id: string; result: string }) {
+      if (!client || disposed) return;
+      try {
+        const { request } = await client.tinyDroidPoll(agent, owner, reply);
+        if (disposed) {
+          await client.tinyDroidPoll(agent, owner, { stop: true });
+          return;
+        }
+        if (request) {
+          const result = await invoke<string>("tiny_action", { owner, args: request.args })
+            .catch(e => "Action failed: " + String(e));
+          if (!disposed) void poll({ id: request.id, result });
+        } else timer = window.setTimeout(() => void poll(), 400);
+      } catch (e) {
+        if (!disposed) { setError(String(e)); setRunning(false); }
+      }
+    }
+    void invoke<string>("tiny_start", { owner, online, debug: !!agent }).then(address => {
+      if (disposed) return void stop();
+      setUrl(address);
+      if (agent) void poll();
+    }).catch(e => {
+      if (!disposed) { setError(String(e)); setRunning(false); }
+    });
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      setUrl("");
+      if (agent) void client?.tinyDroidPoll(agent, owner, { stop: true }).catch(() => {});
+      void stop();
+    };
+  }, [agent, allowed, client, online, running]);
+
+  return <aside className="chat-browser" aria-label="TinyDroid">
+    <div className="flex items-center gap-2 border-b p-2 text-sm">
+      <strong>TinyDroid</strong>
+      {running && <><span className="truncate">{selected?.name ?? "Manual"} ? {online ? "Online" : "Offline"}</span>
+        <Button size="sm" variant="secondary" onClick={() => { setRunning(false); setAgent(""); }}>Stop</Button></>}
+      <Button className="ml-auto" size="icon" variant="ghost" aria-label="Close TinyDroid" onClick={close}><IconX /></Button>
+    </div>
+    {running ? url ? <iframe className="min-h-0 w-full flex-1 border-0" title="TinyDroid Android" sandbox="allow-scripts allow-same-origin" src={url} /> :
+      <p role="status" className="p-4">Starting Android?</p> :
+      <div className="m-auto flex max-w-sm flex-col gap-4 p-5 text-sm">
+        <label>Device control
+          <select className="mt-1 w-full rounded-md border bg-background p-2" value={agent} onChange={e => setAgent(e.target.value)}>
+            <option value="">Just me</option>
+            {client && agents.map(a => a.sessionId && <option key={a.sessionId} value={a.sessionId}>{a.name}</option>)}
+          </select>
+        </label>
+        {agent && <p>Starting enables local ADB and lets this agent read and operate Android until you stop the device.</p>}
+        <label><input type="checkbox" checked={online} onChange={e => setOnline(e.target.checked)} /> Allow network access</label>
+        <Button disabled={!allowed} onClick={() => { setError(""); setRunning(true); }}>Start TinyDroid</Button>
+        {error && <p role="alert">{error}</p>}
+      </div>}
+  </aside>;
 }

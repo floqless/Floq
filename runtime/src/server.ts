@@ -158,6 +158,7 @@ function toolkitProvider(provider: string): "claude" | "codex" {
 
 export function createRuntimeServer({ config, setupToken: setupTokenDep, manager, auth, settings, github, vault, orchestrator, links, notes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, projectTasks: sharedProjectTasks, automations: sharedAutomations, channels: sharedChannels, channelThreads: sharedChannelThreads, channelRoutines: sharedChannelRoutines, shards, plugins, modelRouting, browser, browserMcp, browserLinks, notifications: sharedNotifications }: Deps) {
   const chatBrowser = new ChatBrowserRelay();
+  const tinyDroid = new ChatBrowserRelay("TinyDroid");
   const channels = sharedChannels ?? new Channels(pool, manager, orchestrator);
   const channelThreads = sharedChannelThreads ?? new ChannelThreads(pool, channels);
   const channelRoutines = sharedChannelRoutines ?? new ChannelRoutines(pool, channelThreads);
@@ -613,9 +614,10 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       switch (path) {
         // `floq browser list|link|unlink`: an agent wires itself (or another agent of its project, e.g. its subagent) to a Browser node
         // of its own project on purpose. Nothing is ever wired automatically; the node must already be on the project's canvas.
+        case "tinydroid":
         case "browser/chat": {
           await orchestrator.toolkitCaller(userId, sessionId, false);
-          return send(res, 200, { result: await chatBrowser.execute(userId, sessionId, body.args) });
+          return send(res, 200, { result: await (url.pathname === "/internal/tinydroid" ? tinyDroid : chatBrowser).execute(userId, sessionId, body.args) });
         }
         case "browser/list":
         case "browser/link":
@@ -1960,11 +1962,11 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     }
 
     // Agent <-> Browser node wires (same model as note links): the agent's floq-browser MCP then drives that node's page.
-    if (url.pathname === "/v1/browser/chat" && method === "POST") {
+    if ((url.pathname === "/v1/browser/chat" || url.pathname === "/v1/tinydroid") && method === "POST") {
       const body = await readJson<Record<string, unknown>>(req);
       if (typeof body.sessionId !== "string") throw badRequest("Session required");
       await orchestrator.toolkitCaller(userId, body.sessionId, false);
-      return send(res, 200, chatBrowser.poll(userId, body.sessionId, body));
+      return send(res, 200, (url.pathname === "/v1/tinydroid" ? tinyDroid : chatBrowser).poll(userId, body.sessionId, body));
     }
     const bLink = /^\/v1\/browser\/links(?:\/([\w-]{1,64}))?(?:\/([\w-]{36}))?$/.exec(url.pathname);
     if (url.pathname === "/v1/browser/nodes" && browserLinks) {

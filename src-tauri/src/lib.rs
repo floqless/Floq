@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod tinydroid;
 mod chat_browser;
 mod egress;
 mod port_forward;
@@ -1083,6 +1085,9 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             chat_browser::chat_browser,
+            #[cfg(windows)] tinydroid::tiny_start,
+            #[cfg(windows)] tinydroid::tiny_stop,
+            #[cfg(windows)] tinydroid::tiny_action,
             set_runtime_origin,
             local_runtime::commands::local_vault_proof,
             local_runtime::local_runtime_status,

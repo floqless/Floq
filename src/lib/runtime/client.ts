@@ -510,6 +510,8 @@ export class RuntimeClient {
     url.search = "";
     return url.toString();
   }
+  tinyDroidPoll = (sessionId: string, owner: string, reply?: { id: string; result: string } | { stop: true }) =>
+    this.call<{ request: { id: string; args: string[] } | null }>("POST", "/v1/tinydroid", { sessionId, owner, ...reply });
   chatBrowserPoll = (sessionId: string, owner: string, reply?: { id: string; result: string } | { stop: true }) =>
     this.call<{ request: { id: string; args: string[] } | null }>("POST", "/v1/browser/chat", { sessionId, owner, ...reply });
 

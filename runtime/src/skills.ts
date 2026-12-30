@@ -37,7 +37,7 @@ const MAX_SKILL_PACKAGE_FILES = 120;
 const MAX_SKILL_PACKAGE_BYTES = 512 * 1024;
 const MAX_SKILL_PACKAGE_FILE_BYTES = 64 * 1024;
 /** Floq's own skills: always installed, never deletable, even when PREINSTALL_SKILLS is off. */
-export const PROTECTED_SKILLS: readonly string[] = ["floq-orchestrate", "floq-vault", "floq-app-debug", "floq-setup"];
+export const PROTECTED_SKILLS: readonly string[] = ["floq-orchestrate", "floq-vault", "floq-app-debug", "floq-setup", "floq-tinydroid"];
 /** The limit of the Agent Skills format. */
 const MAX_SKILL_DESCRIPTION = 1024;
 const SAFE_SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
