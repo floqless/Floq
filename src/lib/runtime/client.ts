@@ -990,6 +990,19 @@ export class RuntimeClient {
     await this.call("POST", `/v1/sessions/${encodeURIComponent(id)}/ready`, {});
   }
 
+  async chatAttachment(id: string, name: string, preview: boolean, signal?: AbortSignal): Promise<Blob> {
+    const url = this.baseUrl + "/v1/attachments/" + encodeURIComponent(id) + "?name=" + encodeURIComponent(name) + (preview ? "&preview=1" : "");
+    const headers: Record<string, string> = {};
+    if (this.token) headers.Authorization = "Bearer " + this.token;
+    const response = await fetch(url, { headers, signal });
+    if (!response.ok) throw new Error("Attachment unavailable. It may have expired.");
+    if (Number(response.headers.get("content-length")) > (preview ? 12 : 128) * 1024 * 1024) {
+      await response.body?.cancel();
+      throw new Error("This file is too large to open in chat.");
+    }
+    return response.blob();
+  }
+
   async uploadSessionAttachment(id: string, name: string, data: string): Promise<{ path: string; size: number }> {
     return this.call("POST", `/v1/sessions/${encodeURIComponent(id)}/attachments`, { name, data }, { timeoutMs: 90_000 });
   }

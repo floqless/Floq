@@ -1,4 +1,28 @@
 /* === The group chat of a project === */
+.group-log {
+  padding-bottom: calc(var(--composer-height, 70px) + 20px);
+  scroll-padding-bottom: calc(var(--composer-height, 70px) + 12px);
+}
+.group-log:focus-visible { box-shadow: inset 0 2px var(--muted-foreground); }
+.group-dock { position: absolute; inset: auto 0 0; pointer-events: none; }
+.group-dock .composer {
+  pointer-events: auto;
+  border-radius: 18px;
+  background: color-mix(in oklab, var(--card) 76%, transparent);
+  backdrop-filter: blur(20px) saturate(135%);
+  border-color: color-mix(in oklab, var(--foreground) 13%, transparent);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 12%), inset 0 1px rgb(255 255 255 / 5%);
+}
+.group-dock .composer:has(.mention-field:focus-visible) { border-color: color-mix(in oklab, var(--foreground) 45%, transparent); }
+.group-dock .composer[data-drop="true"] { border-color: var(--ring); box-shadow: 0 0 0 2px var(--ring); }
+@supports not (backdrop-filter: blur(1px)) { .group-dock .composer { background: var(--card); } }
+@media (prefers-reduced-transparency: reduce) {
+  .group-dock .composer { background: color-mix(in oklab, var(--card) 88%, transparent); }
+}
+@media (forced-colors: active) {
+  .group-dock .composer { background: var(--card); backdrop-filter: none; }
+}
+@media (forced-colors: active) { .group-log:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; } }
 .group-faces { display: inline-flex; align-items: center; }
 .group-faces svg { display: block; width: 100% !important; height: 100% !important; }
 .group-faces > * + * { margin-left: -4px; }

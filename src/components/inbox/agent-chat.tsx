@@ -1,3 +1,4 @@
+import { ChatMessageBody } from "@/components/inbox/chat-attachments";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconCircle, IconCircleCheck, IconExternalLink, IconMessage, IconRobot } from "@/components/icons";
 import { cn } from "cn";
@@ -243,7 +244,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: A
                   {author && <p className="sr-only">{author}, {clockTime(block.at)}</p>}
                   {block.type === "steps" ? <Steps steps={block.steps} live={block.live} />
                     : block.type === "text" ? <MessageText text={block.text} />
-                    : block.type === "user" ? <div className="chat-bubble">{block.text && <MessageText text={block.text} />}{block.images > 0 && <p className="text-xs text-muted-foreground">{block.images === 1 ? "1 image" : `${block.images} images`}</p>}</div>
+                    : block.type === "user" ? <div className="chat-bubble"><ChatMessageBody body={block.text}>{(text) => <MessageText text={text} />}</ChatMessageBody>{block.images > 0 && <p className="text-xs text-muted-foreground">{block.images === 1 ? "1 image" : `${block.images} images`}</p>}</div>
                     : block.type === "peer" ? <Peer from={block.from} agent={sessions.find((s) => s.title === block.from)} onOpen={openChat}><MessageText text={block.text} /></Peer>
                     : block.type === "notice" ? <Notice level={block.level} text={block.text} detail={block.detail} />
                     : block.type === "changes" ? <ChangedFiles files={block.files} />
@@ -251,7 +252,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: A
                     : block.type === "question" ? <QuestionCard tool={block.tool} live={working || inTerminal} onOpen={openTerminal} />
                     : block.type === "proposal" ? <ProposalCard tool={block.tool} live={working || inTerminal} onOpen={openTerminal} />
                     : block.type === "request" ? <RequestMessage message={block.message} sessionId={sessionId} sessionTitle={title} />
-                    : block.type === "mine" ? <><div className="chat-bubble"><MessageText text={splitRelayedMessage(normalizeAgentText(block.message.body || "")).text} /></div>{unread.has(block.message.id) && <p className="mt-1 text-right text-xs text-muted-foreground">Waiting. {title} reads it after this step.</p>}</>
+                    : block.type === "mine" ? <><div className="chat-bubble"><ChatMessageBody body={splitRelayedMessage(normalizeAgentText(block.message.body || "")).text}>{(text) => <MessageText text={text} />}</ChatMessageBody></div>{unread.has(block.message.id) && <p className="mt-1 text-right text-xs text-muted-foreground">Waiting. {title} reads it after this step.</p>}</>
                     : block.type === "relayed" ? <Peer from={block.from} agent={sessions.find((s) => (block.fromId ? s.id === block.fromId : s.title === block.from))} onOpen={openChat}><MessageBody message={block.message} /></Peer>
                     : <MessageBody message={block.message} />}
                 </article>

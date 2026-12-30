@@ -2098,10 +2098,13 @@ export class SessionManager {
     if (!isAllowedGitUrl(url)) throw badRequest("Unsupported git URL", "invalid_git_url");
     return new Promise((done, fail) => {
       const rel = relative(handle.mountPath, destination);
+      // Native's project prefix can push ordinary paths past MAX_PATH. Persist this
+      // in the clone before checkout so later Git operations work without a global config.
+      const checkout = process.platform === "win32" ? ["--config", "core.longpaths=true"] : [];
       // Cloned inside the sandbox (netns egress rules apply; a hostile repo's config cannot run on the host).
       const child = this.shards.driver.spawnPipe(handle, {
         file: "git",
-        args: [...GIT_HARDENING_ARGS, "clone", "--depth", "50", "--no-single-branch", "--", url, this.shards.driver.homePath(handle) + "/" + rel],
+        args: [...GIT_HARDENING_ARGS, "clone", ...checkout, "--depth", "50", "--no-single-branch", "--", url, this.shards.driver.homePath(handle) + "/" + rel],
         cwd: ".",
         env: { ...buildSessionEnv(this.config, "claude", profile, "clone"), HOME: "/tmp" },
       });

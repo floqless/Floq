@@ -1,3 +1,4 @@
+import { ChatMessageBody } from "@/components/inbox/chat-attachments";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconArrowUp, IconChevronRight, IconPaperclip, IconPlayerStopFilled, IconUsersGroup } from "@/components/icons";
 import { AttachmentChips, useAttachments, useTauriDrop } from "./canvas-attachments";
@@ -132,7 +133,7 @@ function GroupComposer({ group, working, sending, onSend, onStop }: { group: Pro
   };
   const named = group.members.length === 1 ? group.members : mentionedMembers(text, group.members);
   return (
-    <form className={cn(COLUMN, "relative shrink-0 pt-2 pb-5")} onSubmit={(e) => { e.preventDefault(); void send(); }}>
+    <form className={cn(COLUMN, "relative pb-5")} onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <div ref={root} className="composer" data-drop={drop || undefined}
         onPasteCapture={(e) => {
           if (!e.clipboardData.files.length) return;
@@ -226,7 +227,21 @@ function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; o
   const [gone, setGone] = useState(false);
   const chat = useChannelMessages({ client, channelId: group.id, threadId: null, onUnavailable: () => setGone(true) });
   const log = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    const el = log.current;
+    const bar = dock.current;
+    if (!el || !bar) return;
+    const resize = () => {
+      el.style.setProperty("--composer-height", bar.offsetHeight + "px");
+      if (atEnd.current) el.scrollTop = el.scrollHeight;
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, []);
   const [records, setRecords] = useState<ReadonlyMap<string, AgentTranscript>>(new Map());
   const turns = useMemo(() => new Map([...records].map(([id, r]) => [id, turnsOf(r.entries, r.status === "working" ? "working" : "over")])), [records]);
   // Helpers and whoever goes on after its answer work outside a message of the group, so the agents themselves are asked too.
@@ -345,8 +360,8 @@ function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; o
   return (
     <GroupContext value={{ members: group.members, doing }}>
     {[...spoke].filter(([id]) => sessions.some((s) => s.id === id)).map(([id, answers]) => <SeatRecord key={id} sessionId={id} answers={answers} working={working.some((m) => m.sessionId === id)} onRecord={onRecord} />)}
-    <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={`Group chat of ${group.name}`}>
-      <div ref={log} role="log" aria-label={`Messages in ${group.name}`} aria-busy={chat.loading} tabIndex={0} className="chat-log min-h-0 flex-1 overflow-y-auto py-6 outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+    <section className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={`Group chat of ${group.name}`}>
+      <div ref={log} role="log" aria-label={`Messages in ${group.name}`} aria-busy={chat.loading} tabIndex={0} className="chat-log group-log min-h-0 flex-1 overflow-y-auto pt-6 outline-none"
         onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
         <div className={COLUMN}>
           {chat.loading && blocks.length === 0 && <div className="space-y-4" role="status" aria-label="Loading the conversation"><Skeleton rows={2} className="h-12 w-3/5" /><Skeleton rows={1} className="ml-auto h-8 w-2/5" /></div>}
@@ -376,7 +391,7 @@ function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; o
                   </Helpers>
                 ) : who ? said(block, who, newDay)
                 : block.kind === "user" ? (
-                  <article className={cn("space-y-1.5", !newDay && "mt-6")}><p className="sr-only">You</p>{block.messages.map((m) => <div key={m.id} className="chat-bubble"><GroupText text={m.body} onOpen={onOpen} /></div>)}</article>
+                  <article className={cn("space-y-1.5", !newDay && "mt-6")}><p className="sr-only">You</p>{block.messages.map((m) => <div key={m.id} className="chat-bubble"><ChatMessageBody body={m.body}>{(text) => <GroupText text={text} onOpen={onOpen} />}</ChatMessageBody></div>)}</article>
                 ) : <div className="mt-5 space-y-1 text-center text-xs text-muted-foreground wrap-anywhere">{block.messages.map((m) => <p key={m.id}>{m.body}</p>)}</div>}
               </div>
             );
@@ -396,7 +411,9 @@ function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; o
           ))}
         </div>
       </div>
-      <GroupComposer key={group.id} group={group} working={working.length > 0} sending={chat.sending} onStop={stop} onSend={(text) => { atEnd.current = true; return chat.send(text); }} />
+      <div ref={dock} className="group-dock">
+        <GroupComposer key={group.id} group={group} working={working.length > 0} sending={chat.sending} onStop={stop} onSend={(text) => { atEnd.current = true; return chat.send(text); }} />
+      </div>
     </section>
     </GroupContext>
   );

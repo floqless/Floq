@@ -27,12 +27,13 @@ const GROUP = { id: 'g1', name: 'Storefront', projectId: 'p1', members: [
   { id: 'b-nova', name: 'Nova', botId: 'b-nova', sessionId: 's-main', provider: 'claude' }, { id: 'b-rex', name: 'Rex', botId: 'b-rex', sessionId: null, provider: 'codex' }, { id: 's-helper', name: 'Helper', botId: null, sessionId: 's-helper', provider: 'claude' }] };
 const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
-async function openGroup(page: Page, theme = 'dark') {
+async function openGroup(page: Page, theme = 'dark', extra: string[] = []) {
   const sent: string[] = [];
   const messages: Record<string, unknown>[] = [
     { id: 'm1', seq: 1, authorKind: 'user', authorId: null, body: '@Nova plan the checkout page, then get it built', mentions: ['s-main'], createdAt: at(9) },
     { id: 'm2', seq: 2, authorKind: 'agent', authorId: 's-main', body: 'Plan:\n\n1. A `CartSummary` with totals\n2. The address form\n3. Payment with Stripe\n\n@Rex please build step 1 and 2. Tests go in `checkout.spec.ts`.', mentions: ['b-rex'], createdAt: at(7) },
   ];
+  extra.forEach((body, i) => messages.push({ id: 'extra' + i, seq: 3 + i, authorKind: 'user', authorId: null, body, mentions: [], createdAt: at(1) }));
   await page.addInitScript((theme) => localStorage.setItem('theme', theme), theme);
   await open(page);
   await page.route('http://synthetic-runtime.invalid/**', async (route) => {
@@ -45,6 +46,10 @@ async function openGroup(page: Page, theme = 'dark') {
       { id: 'e3', at: at(8.7), type: 'tool', tool: { name: 'Bash', kind: 'command', status: 'done', target: null, title: null, command: 'npm test', output: 'ok', outputCut: false, files: [], plan: [], questions: [] } },
       { id: 'e4', at: at(8.6), type: 'tool', tool: { name: 'Read', kind: 'read', status: 'done', target: 'src/cart.ts', title: null, command: null, output: null, outputCut: false, files: [], plan: [], questions: [] } },
       { id: 'e5', at: at(7), type: 'text', text: messages[1].body, images: 0 }] } });
+    if (path.startsWith('/v1/attachments/') && request.method() === 'GET') return route.fulfill({ headers,
+      status: new URL(request.url()).searchParams.get('name') === 'missing.png' ? 404 : 200,
+      contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+    });
     if (path === '/v1/projects/p1/group') return route.fulfill({ headers, json: { group: GROUP } });
     if (path === '/v1/bots') return route.fulfill({ headers, json: { bots: ['nova', 'rex'].map((n) => ({ id: `b-${n}`, name: n === 'nova' ? 'Nova' : 'Rex', job: '', instructions: '', avatarSeed: `face:${n}`, provider: n === 'nova' ? 'claude' : 'codex', model: null, effort: null, canRecruit: true, projectId: null, createdAt: now, updatedAt: now })) } });
     if (path === '/v1/channels/g1/messages' && request.method() === 'POST') {
@@ -61,6 +66,32 @@ async function openGroup(page: Page, theme = 'dark') {
   await expect(page.getByRole('region', { name: 'Group chat of Storefront' })).toBeVisible();
   return sent;
 }
+
+test('group attachments and floating composer keep the last message readable', async ({ page }) => {
+  const base = 'C:\\User\\.floq\\attachments\\3331862e-58a2-45b8-83f5-66604ccaa621\\';
+  await openGroup(page, 'dark', [...Array.from({ length: 30 }, (_, i) => 'Message ' + i),
+    "Check this\n\nAttached files:\n'" + base + "image.png'\n'" + base + "missing.png'\n'" + base + "project notes.pdf'"]);
+  const log = page.getByRole('log');
+  const preview = log.getByRole('button', { name: 'Preview image.png' });
+  await expect(preview).toBeEnabled();
+  await expect(log.getByText('Preview unavailable')).toBeVisible();
+  await expect(log).not.toContainText('.floq');
+  await preview.click();
+  await expect(page.locator('[data-slot=dialog-content] img[alt="image.png"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  const field = page.getByRole('textbox', { name: 'Message Storefront' });
+  await field.fill('Line one\nLine two\nLine three');
+  const composer = page.locator('.group-dock .composer');
+  await expect(composer).not.toHaveCSS('backdrop-filter', 'none');
+  await expect.poll(async () => {
+    const file = await log.getByRole('button', { name: 'Save project notes.pdf' }).boundingBox();
+    const box = await composer.boundingBox();
+    return file && box && file.y + file.height < box.y;
+  }).toBe(true);
+  await log.focus();
+  await expect(log).toHaveCSS('outline-style', 'none');
+  await expect(log).not.toHaveCSS('box-shadow', /inset 0px 0px 0px 2px/);
+});
 
 for (const theme of ['dark', 'light']) test(`a project opens as a group chat with everyone in it (${theme})`, async ({ page }) => {
   const sent = await openGroup(page, theme);

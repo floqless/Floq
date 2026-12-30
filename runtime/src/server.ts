@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { parseStart } from "./transcode.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { DEFAULT_MAX_UPLOAD_BYTES } from "./attachments.js";
+import { serveChatAttachment } from "./chatAttachment.js";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import { WebSocketServer, type WebSocket } from "ws";
 import type pg from "pg";
@@ -2422,6 +2423,11 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
       return send(res, 200, { stopped: lease ? await stopDisplayServer(live.pid, lease.port, undefined, manager.inNetns(userId)) : false });
     }
 
+    const chatAttachment = /^\/v1\/attachments\/([\w-]+)$/.exec(url.pathname);
+    if (chatAttachment && method === "GET") {
+      return manager.withUserShardActivity(userId, (handle) =>
+        serveChatAttachment(handle.mountPath, chatAttachment[1], url.searchParams.get("name"), url.searchParams.get("preview") === "1", res));
+    }
     const attachmentMatch = /^\/v1\/sessions\/([\w-]+)\/attachments$/.exec(url.pathname);
     if (attachmentMatch && method === "PUT") {
       // Raw binary body streamed to disk; name in the query string, size capped by FLOQ_MAX_UPLOAD_BYTES.
