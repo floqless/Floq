@@ -1,4 +1,5 @@
 import { ChatMessageBody } from "@/components/inbox/chat-attachments";
+import { ClaudeProgress } from "./claude-progress";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconCircle, IconCircleCheck, IconExternalLink, IconMessage, IconRobot } from "@/components/icons";
 import { cn } from "cn";
@@ -260,6 +261,8 @@ function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: A
             );
           })}
           {activity && !newestSpeaks && <Who avatar={face} name={title} className="mt-6" />}
+          {working && session?.provider === "claude" && <ClaudeProgress session={session} transcript={transcript}
+            follow={() => { if (log.current && atEnd.current) log.current.scrollTop = log.current.scrollHeight; }} />}
           {activity && <LiveLine key={activity.kind} since={activity.kind === "waking" ? null : turnStart} className={newestSpeaks ? "chat-said mt-3" : "chat-said"}>{activity.text}</LiveLine>}
           {unanswered && quiet && transcript.entries.length === 0 && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} has not answered yet. Its terminal shows what it is waiting for.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}
           {inTerminal && !(newestBlock && (newestBlock.type === "question" || newestBlock.type === "proposal")) && <div role="status" className={cn(CARD, "mt-5 flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]")}><span className="min-w-0 flex-1">{title} is waiting for an answer in its terminal.</span><Button type="button" size="sm" onClick={openTerminal}><IconExternalLink aria-hidden="true" />Open terminal</Button></div>}

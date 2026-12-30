@@ -67,6 +67,36 @@ async function openGroup(page: Page, theme = 'dark', extra: string[] = []) {
   return sent;
 }
 
+test('live Claude progress appears before the transcript flushes and is replaced once', async ({ page }) => {
+  await openGroup(page);
+  const headers = { 'access-control-allow-origin': '*' };
+  const session = { ...SESSIONS[1], state: 'running', activity: 'working' };
+  const text = '21 of 28 installed. Retrying the other seven.';
+  let flushed = false;
+  await page.routeWebSocket(/\/v1\/sessions\/s-main\/stream/, ws => {
+    ws.send(JSON.stringify({ type: 'hello', session }));
+    ws.send(JSON.stringify({ type: 'output', seq: 1, data: '\x1b[32m●\x1b[0m 21 of 28 installed. Retrying\r\n  the other seven.\r\n\r\n● Running a command…\r\n  $ do-not-render\r\n✻ Working… (5m 36s)\r\n❯ ' }));
+  });
+  await page.route('**/v1/sessions*', route => route.fulfill({ headers, json: { sessions: [session] } }));
+  await page.route('**/v1/channels/g1/messages*', route => route.fulfill({ headers, json: { working: ['s-main'], messages: [
+    { id: 'm1', seq: 1, authorKind: 'user', body: '@Nova install', mentions: ['s-main'], createdAt: at(5) },
+  ] } }));
+  await page.route('**/v1/inbox/agents/s-main/transcript*', route => route.fulfill({ headers, json: {
+    state: 'ok', status: 'working', stamp: String(flushed), cut: false, entries: [
+      { id: 'q1', at: at(4), type: 'user', text: 'install', images: 0 },
+      ...(flushed ? [{ id: 'q2', at: at(3), type: 'text', text }] : []),
+    ],
+  } }));
+  await page.reload();
+  await page.locator('[data-slot=sidebar-inner]').getByText('Storefront', { exact: true }).click();
+  const log = page.getByRole('log');
+  await expect(log.getByRole('status').filter({ hasText: text })).toBeVisible();
+  await expect(log).not.toContainText('do-not-render');
+  flushed = true;
+  await expect(log.getByRole('status').filter({ hasText: text })).toHaveCount(0, { timeout: 10000 });
+  await expect(log.getByText(text, { exact: true })).toHaveCount(1);
+});
+
 test('group attachments and floating composer keep the last message readable', async ({ page }) => {
   const base = 'C:\\User\\.floq\\attachments\\3331862e-58a2-45b8-83f5-66604ccaa621\\';
   await openGroup(page, 'dark', [...Array.from({ length: 30 }, (_, i) => 'Message ' + i),

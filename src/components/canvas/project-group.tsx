@@ -1,4 +1,5 @@
 import { ChatMessageBody } from "@/components/inbox/chat-attachments";
+import { ClaudeProgress } from "@/components/inbox/claude-progress";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconArrowUp, IconChevronRight, IconPaperclip, IconPlayerStopFilled, IconUsersGroup } from "@/components/icons";
 import { AttachmentChips, useAttachments, useTauriDrop } from "./canvas-attachments";
@@ -351,6 +352,8 @@ function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; o
         <Who avatar={<MemberFace member={m} size={28} />} name={m.name} />
         <div className="chat-said space-y-3">
           {now && !above && <TurnBlocks blocks={now.blocks} onOpen={onOpen} />}
+          {m.sessionId && !above && <ClaudeProgress session={sessions.find((s) => s.id === m.sessionId)} transcript={records.get(m.sessionId)}
+            follow={() => { if (log.current && atEnd.current) log.current.scrollTop = log.current.scrollHeight; }} />}
           <LiveLine since={since(m, now?.at)}>{above ? `Working. ${m.name} reads your message after this step` : m.sessionId ? "Working" : "Joining the group"}</LiveLine>
         </div>
       </div>
