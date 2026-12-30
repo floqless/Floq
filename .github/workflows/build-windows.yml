@@ -5,7 +5,7 @@
 # side by side break upgrades and uninstall; the NSIS installer removes an old MSI install itself.
 #
 # Triggers
-#   - push to main (every push builds AND publishes a pre-release, see Outputs)
+#   - push to main (build only)
 #   - push of a tag matching v* (path filters are not evaluated for tag pushes)
 #   - pull_request to main (same path filters; no secrets are used)
 #   - workflow_dispatch (manual)
@@ -13,10 +13,9 @@
 # Outputs
 #   - Workflow artifact "floq-windows-<version>-<sha>" (14 days retention)
 #   - On a push to main: only the workflow artifact above (a compile and packaging check); no GitHub release.
-#   - On a v* tag: the installers are also attached to a published PRE-release
-#     for that tag.
+#   - On a v* tag: publish a regular GitHub release with the installers.
 #   - On a v* tag, a manual run or a push that changes runtime/, the runtime-image job also builds, boots and checks the Linux image that Floq runs in
-#     WSL without Docker (docs/design/bundled-desktop-runtime.md). Its two archives go to the same pre-release, and their
+#     WSL without Docker (docs/design/bundled-desktop-runtime.md). Its two archives go to the same release, and their
 #     SHA-256 are compiled into the app, which accepts no other archive. If that job fails, the installer is still built
 #     and released, without the image.
 #
@@ -31,7 +30,7 @@
 # How to cut a release: bump the version, push main, wait until its run is green, then `git tag vX.Y.Z-native-wsl` and push
 # the tag. Everything is built again when main was not green, when its last push did not change runtime/, or when the engines
 # were deleted after 3 days. Every release needs a new version, also when it only adds an engine.
-# The pre-release is published automatically; edit its notes in the GitHub UI after this workflow
+# The release is published automatically. Edit its notes in the GitHub UI after this workflow
 # has finished. (macOS builds are not published for now.)
 #
 # Release creation:
@@ -714,13 +713,13 @@ jobs:
           done
           [ ! -s engine-hashes.txt ] || sha256sum --strict -c engine-hashes.txt
 
-      - name: Create pre-release if missing (race tolerant) and upload
+      - name: Create release if missing (race tolerant) and upload
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           set -euo pipefail
           create() {
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
               --title "Floq $TAG" --generate-notes --verify-tag
           }
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -742,8 +741,8 @@ jobs:
           files+=(dist-installers/SHA256SUMS)
           gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
-      # Updater feed. The app reads https://github.com/<repo>/releases/download/updater/latest.json (a fixed pre-release tag,
-      # because v* releases are --latest=false and /releases/latest/ would not resolve). It is replaced last, after the
+      # The app reads /releases/download/updater/latest.json. Keep this machine-only feed
+      # separate from versioned releases and ineligible for Latest. It is replaced last, after the
       # versioned installer is public, and never with an older version than the feed already holds.
       - name: Publish updater feed
         if: hashFiles('dist-installers/latest.json') != ''
