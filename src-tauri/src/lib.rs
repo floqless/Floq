@@ -1051,11 +1051,7 @@ pub fn run() {
             if argv.iter().any(|arg| arg == "--background") {
                 return;
             }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            desktop::show_main(app);
         }))
         .manage(port_forward::Forwards::default())
         .manage(egress::Egress::default())

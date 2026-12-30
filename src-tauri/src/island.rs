@@ -990,9 +990,7 @@ pub fn island_intent(
     if intent.get("type").and_then(Value::as_str) == Some("notification")
         && intent.get("action").and_then(Value::as_str) == Some("open")
     {
-        let _ = main.show();
-        let _ = main.unminimize();
-        let _ = main.set_focus();
+        crate::desktop::show_main(&app);
     }
     main.emit("island:intent", intent)
         .map_err(|error| error.to_string())

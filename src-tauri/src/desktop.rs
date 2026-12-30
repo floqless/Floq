@@ -286,20 +286,59 @@ pub fn initialize(app: &tauri::AppHandle) -> Result<(), String> {
                 if should_hide {
                     api.prevent_close();
                     if let Some(main) = app_handle.get_webview_window("main") {
-                        let _ = main.hide();
+                        hide_main(&main);
                     }
                 }
             }
         });
         if is_background_launch() {
-            let _ = main.hide();
+            hide_main(&main);
         }
     }
     Ok(())
 }
 
-fn show_main(app: &tauri::AppHandle) {
+// The main webview owns the island bridge, approval requests and live connections.
+// Let WebView2 discard caches without suspending scripts or losing the current draft.
+#[cfg(windows)]
+fn set_background_memory(window: &WebviewWindow, background: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19,
+    };
+    use windows::core::Interface;
+
+    let _ = window.with_webview(move |webview| unsafe {
+        // Older WebView2 runtimes can still hide and restore the window.
+        let Ok(core) = webview
+            .controller()
+            .CoreWebView2()
+            .and_then(|core| core.cast::<ICoreWebView2_19>())
+        else {
+            return;
+        };
+        let target = if background {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        if let Err(error) = core.SetMemoryUsageTargetLevel(target) {
+            eprintln!("Could not change the main webview memory target: {error}");
+        }
+    });
+}
+
+fn hide_main(window: &WebviewWindow) {
+    if window.hide().is_ok() {
+        #[cfg(windows)]
+        set_background_memory(window, true);
+    }
+}
+
+pub(crate) fn show_main(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(windows)]
+        set_background_memory(&window, false);
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
