@@ -108,8 +108,22 @@ export function stretchToAspect(points: Map<string, Point>, aspect: number): Map
    alpha that can be re-heated (drag, new data). Typed arrays, no allocation per tick.
    ------------------------------------------------------------------------------------------------ */
 
-export interface SimNode { id: string; pinned?: boolean; /** world radius, used for collision */ r: number; /** repulsion multiplier (group bubbles push harder), default 1 */ charge?: number; /** members of an expanded group share a key: they stay together and other nodes keep out of their hull */ group?: string | null }
-export interface SimOptions { /** start these nodes here instead of on the spiral (expand / collapse keeps the picture) */ initial?: Map<string, Point & { /** radius of the disc the node is scattered in around its start */ spread?: number }>; seed?: number; linkDistance?: number; repulsion?: number; /** width / height of the pane: the cloud is stretched to it */ aspect?: number }
+export interface SimNode { id: string; pinned?: boolean; /** world radius, used for collision */ r: number; /** repulsion multiplier (group bubbles push harder), default 1 */ charge?: number; /** members of an expanded group share a key: they stay together and other nodes keep out of their hull */ group?: string | null; /** stands in the middle of its group */ hub?: boolean }
+export interface SimOptions { /** start these nodes here instead of on the spiral (expand / collapse keeps the picture) */ initial?: Map<string, Point & { /** radius of the disc the node is scattered in around its start */ spread?: number }>; seed?: number; linkDistance?: number; repulsion?: number; /** width / height of the pane: the cloud is stretched to it */ aspect?: number; /** groups are drawn together, with open space between them */ tight?: boolean }
+
+/** Places around the middle of an area: even rings, each a little off the circle so it does not look like a machine drew it. */
+export function orbit(count: number): { places: Point[]; radius: number } {
+  const places: Point[] = [], far = (ring: number) => 37 + ring * 18, holds = (ring: number) => Math.floor((Math.PI * 2 * far(ring)) / 21);
+  let rings = 0, room = 0, radius = 0, around = 0;
+  while (room < count) { around += far(rings); room += holds(rings++); }
+  for (let ring = 0, left = count; ring < rings; ring++) {
+    // as many as its share of the way round, so the outer ring is never a few strays
+    const R = far(ring), on = ring === rings - 1 ? left : Math.min(left, holds(ring), Math.floor((count * R) / around));
+    for (let i = 0; i < on; i++) { const a = -Math.PI / 2 + ring * 0.55 + (i / on) * Math.PI * 2, d = R + Math.sin((places.length + 1) * 12.9898) * 3.2; places.push({ x: Math.cos(a) * d, y: Math.sin(a) * d }); }
+    left -= on; radius = R;
+  }
+  return { places, radius: radius + 22 };
+}
 
 export class ForceSim {
   readonly n: number;
@@ -131,6 +145,9 @@ export class ForceSim {
   private readonly ch: Float64Array;
   private readonly hullOf: Int32Array;
   private readonly hullMembers: number[][] = [];
+  private readonly hubs: number[] = [];
+  private readonly tight: boolean;
+  private readonly orbits: Array<{ hub: number; ids: number[]; places: Point[]; radius: number }> = [];
   private readonly deg: Float64Array;
   private readonly links: Array<{ a: number; b: number; w: number }> = [];
   private readonly dist0: number;
@@ -152,10 +169,12 @@ export class ForceSim {
     this.ch = Float64Array.from(nodes.map((nd) => Math.sqrt(Math.max(nd.charge ?? 1, 0.1))));
     const hk = new Map<string, number>();
     this.hullOf = new Int32Array(n).fill(-1);
-    nodes.forEach((nd, i) => { if (nd.group) { if (!hk.has(nd.group)) { hk.set(nd.group, this.hullMembers.length); this.hullMembers.push([]); } this.hullOf[i] = hk.get(nd.group)!; this.hullMembers[hk.get(nd.group)!].push(i); } });
+    nodes.forEach((nd, i) => { if (nd.group) { if (!hk.has(nd.group)) { hk.set(nd.group, this.hullMembers.length); this.hullMembers.push([]); } this.hullOf[i] = hk.get(nd.group)!; this.hullMembers[hk.get(nd.group)!].push(i); if (nd.hub) this.hubs[hk.get(nd.group)!] = i; } });
+    this.tight = opts.tight ?? false;
+    this.hullMembers.forEach((m, h) => { const hub = this.hubs[h]; if (hub !== undefined) { const ids = m.filter((i) => i !== hub); this.orbits.push({ hub, ids, ...orbit(ids.length) }); } });
     this.deg = new Float64Array(n);
     this.dist0 = opts.linkDistance ?? 120;
-    this.rep = opts.repulsion ?? 7000;
+    this.rep = opts.repulsion ?? (this.tight ? 2200 : 7000);
     const aspect = Math.min(Math.max(opts.aspect ?? 1, 0.4), 3);
     // Equilibrium extent ratio x/y ~ sqrt(gy/gx): gx*gy stays constant, gy/gx = aspect^2.
     this.gx = 1 / Math.sqrt(aspect); this.gy = Math.sqrt(aspect); this.aspect = aspect; // half of the stretch comes from anisotropic gravity, the rest from shape()
@@ -197,7 +216,7 @@ export class ForceSim {
         vx[i] -= fxx; vy[i] -= fyy; vx[j] += fxx; vy[j] += fyy;
         // collision: positional push so discs never overlap (radius + 3 px air)
         const min = this.r[i] + this.r[j] + 5;
-        if (d < min) { const push = ((min - d) / d) * 0.5; x[i] -= dx * push * 0.5; y[i] -= dy * push * 0.5; x[j] += dx * push * 0.5; y[j] += dy * push * 0.5; }
+        if (d < min) { const push = ((min - d) / d) * (this.tight ? 1 : 0.5); x[i] -= dx * push * 0.5; y[i] -= dy * push * 0.5; x[j] += dx * push * 0.5; y[j] += dy * push * 0.5; }
       }
     }
     for (const l of this.links) {
@@ -221,8 +240,29 @@ export class ForceSim {
     }
   }
 
+  /** Areas with a middle: each member has its place around it, and the areas themselves keep apart, with room for a name under each. */
+  private keepOrbits(): void {
+    const at = this.orbits.map((o) => {
+      if (!Number.isNaN(this.fx[o.hub])) return { x: this.fx[o.hub], y: this.fy[o.hub] };
+      let sx = this.x[o.hub], sy = this.y[o.hub], n = 1;
+      o.ids.forEach((i, k) => { if (Number.isNaN(this.fx[i])) { sx += this.x[i] - o.places[k]!.x; sy += this.y[i] - o.places[k]!.y; n++; } });
+      return { x: sx / n, y: sy / n };
+    });
+    const move = (a: number, dx: number, dy: number) => { const o = this.orbits[a]!; if (!Number.isNaN(this.fx[o.hub])) return; at[a]!.x += dx; at[a]!.y += dy; this.x[o.hub] += dx; this.y[o.hub] += dy; for (const i of o.ids) { this.x[i] += dx; this.y[i] += dy; } };
+    for (let a = 0; a < at.length; a++) for (let b = a + 1; b < at.length; b++) {
+      const dx = at[b]!.x - at[a]!.x || 0.01, dy = (at[b]!.y - at[a]!.y) / 1.16, d = Math.hypot(dx, dy), need = this.orbits[a]!.radius + this.orbits[b]!.radius + 22;
+      if (d < need) { const push = ((need - d) / d) * 0.25; move(a, -dx * push, -dy * push); move(b, dx * push, dy * push); }
+    }
+    this.orbits.forEach((o, a) => {
+      const c = at[a]!, go = (i: number, x: number, y: number) => { this.x[i] += (x - this.x[i]) * 0.22; this.y[i] += (y - this.y[i]) * 0.22; };
+      go(o.hub, c.x, c.y);
+      o.ids.forEach((i, k) => go(i, c.x + o.places[k]!.x, c.y + o.places[k]!.y));
+    });
+  }
+
   /** Expanded groups: members are pulled towards their centroid and everything else is kept out of the hull disc. */
   private hulls(alpha: number): void {
+    if (this.orbits.length) this.keepOrbits();
     const pull = this.hullMembers.length > 1 ? 0.1 : 0.012; // with several areas, links between them must not tear one apart
     for (let h = 0; h < this.hullMembers.length; h++) {
       const m = this.hullMembers[h];
@@ -232,8 +272,10 @@ export class ForceSim {
       let R = 0;
       for (const i of m) { R = Math.max(R, Math.hypot(this.x[i] - cx, this.y[i] - cy) + this.r[i]); this.vx[i] -= (this.x[i] - cx) * pull * alpha; this.vy[i] -= (this.y[i] - cy) * pull * alpha; }
       R = this.hullMembers.length > 1 ? Math.min(R + 34, 40 * Math.sqrt(m.length) + 50) : R + 16; // one that strays must not push the neighbours away
+      const own = this.hubs[h] !== undefined;
+      if (own) R = orbit(m.length - 1).radius + 14;
       for (let i = 0; i < this.n; i++) {
-        if (this.hullOf[i] === h) continue;
+        if (this.hullOf[i] === h || (own && this.hubs[this.hullOf[i]] !== undefined)) continue;
         const dx = this.x[i] - cx, dy = this.y[i] - cy, d = Math.hypot(dx, dy) || 0.01, need = R + this.r[i] + 4;
         if (d < need) { const push = (need - d) * 0.2; this.x[i] += (dx / d) * push; this.y[i] += (dy / d) * push; }
       }
@@ -266,10 +308,10 @@ export class ForceSim {
  * Start positions when several areas are open: the areas are laid out first, as one disc each (linked ones close to each other),
  * then the members of each are spread inside its disc.
  */
-export function placeAreas(nodes: SimNode[], links: ForceLink[], areas: readonly { key: string; members: readonly string[] }[], seed: number, aspect: number): Map<string, Point & { spread?: number }> {
+export function placeAreas(nodes: SimNode[], links: ForceLink[], areas: readonly { key: string; members: readonly string[] }[], seed: number, aspect: number, tight = false): Map<string, Point & { spread?: number }> {
   const areaOf = new Map(areas.flatMap((a) => a.members.map((m) => [m, a] as const)));
   const at = (id: string) => (areaOf.has(id) ? `area:${areaOf.get(id)!.key}` : id);
-  const radius = (count: number) => 34 * Math.sqrt(count) + 30;
+  const radius = (count: number) => (tight ? orbit(count - 1).radius + 16 : 34 * Math.sqrt(count) + 30);
   const discs: SimNode[] = [...areas.map((a) => ({ id: `area:${a.key}`, r: radius(a.members.length), charge: 1 + a.members.length / 6 })), ...nodes.filter((n) => !areaOf.has(n.id))];
   const between = new Map<string, ForceLink>();
   for (const l of links) { const source = at(l.source), target = at(l.target); if (source !== target) between.set([source, target].sort().join("|"), { source, target, weight: 0.3 }); }
@@ -278,7 +320,8 @@ export function placeAreas(nodes: SimNode[], links: ForceLink[], areas: readonly
   const out = new Map<string, Point & { spread?: number }>(), centres = sim.positions();
   for (const n of nodes) if (!areaOf.has(n.id)) out.set(n.id, { ...centres.get(n.id)!, spread: 1 });
   for (const a of areas) {
-    const c = centres.get(`area:${a.key}`)!, R = radius(a.members.length) - 32;
+    const c = centres.get(`area:${a.key}`)!, places = tight ? orbit(a.members.length - 1).places : null, R = radius(a.members.length) - (tight ? 52 : 32);
+    if (places) { a.members.forEach((id, i) => out.set(id, { x: c.x + (i ? places[i - 1]!.x * 0.4 : 0), y: c.y + (i ? places[i - 1]!.y * 0.4 : 0), spread: 1 })); continue; }
     a.members.forEach((id, i) => { const d = R * Math.sqrt((i + 0.5) / a.members.length), t = i * 2.399963229728653; out.set(id, { x: c.x + Math.cos(t) * d, y: c.y + Math.sin(t) * d, spread: 1 }); });
   }
   return out;

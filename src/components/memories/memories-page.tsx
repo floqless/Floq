@@ -29,12 +29,11 @@ export default function MemoriesPage() {
   );
   return (
     <MemoryWorkspace page projects={shown} client={client}
-      header={({ status, ready, summary, actions }) => <PageTitle icon={icon} title="Memories" detail={summary}>{!ready && status}{actions}</PageTitle>}
-      before={named.length > 1 && (
+      header={({ status, ready, summary, actions }) => <PageTitle icon={icon} title="Memories" detail={summary}>{!ready && status}{named.length > 1 && (
         <Select value={one ? one.id : ALL} onValueChange={setChoice}>
-          <SelectTrigger aria-label="Project" className="w-36"><SelectValue /></SelectTrigger>
+          <SelectTrigger size="sm" aria-label="Project" className="max-w-44 border-transparent bg-transparent hover:bg-muted dark:bg-transparent dark:hover:bg-muted"><SelectValue /></SelectTrigger>
           <SelectContent position="popper"><SelectItem value={ALL}>All projects</SelectItem>{named.map((p) => <SelectItem key={p.id} value={p.id}><span className="truncate">{p.name}</span></SelectItem>)}</SelectContent>
         </Select>
-      )} />
+      )}{actions}</PageTitle>} />
   );
 }

@@ -21,6 +21,15 @@ const rows = (page: Page) => page.getByTestId('memory-list').locator('li');
 const openLinks = async (page: Page) => { if ((await page.getByTestId('link-options').getAttribute('data-state')) !== 'open') await page.getByTestId('link-options').click(); await expect(page.getByTestId('sim-count')).toBeVisible(); };
 const simCount = async (page: Page) => (await openLinks(page), Number(await page.getByTestId('sim-count').innerText()));
 const supCount = async (page: Page) => (await openLinks(page), Number(await page.getByTestId('sup-count').innerText()));
+/** How the areas are made is chosen in the options of the map. */
+const pick = async (page: Page, id: string) => {
+  const options = page.getByTestId('link-options');
+  if ((await options.getAttribute('data-state')) !== 'open') await options.click();
+  await page.getByTestId(id).click();
+  await options.click();
+  await expect(options).toHaveAttribute('data-state', 'closed');
+};
+const pickType = async (page: Page, id: string) => { await page.getByTestId('type-filter').click(); await page.getByTestId(id).click(); await expect(page.getByTestId(id)).toHaveCount(0); };
 const setTheme = (page: Page, theme: 'light' | 'dark') => page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.dataset.theme = t; }, theme);
 const calls = (page: Page, name: string) => page.evaluate((n) => (window as any).__calls.filter((c: any) => c.name === n), name);
 
@@ -61,8 +70,8 @@ const openGraph = async (page: Page, q = '') => {
   await open(page, q, 'graph');
   await expect(page.getByTestId('graph-canvas')).toBeVisible();
   await expect.poll(() => gcount(page)).toBeGreaterThan(0);
-  await page.getByTestId('group-none').click();
-  await expect(page.getByTestId('group-none')).toHaveAttribute('data-state', 'on');
+  await pick(page, 'group-none');
+  await expect(page.getByRole('switch', { name: 'Areas' })).not.toBeChecked();
   await expect.poll(() => gapi(page, "g.ids().some((i) => i.startsWith('g:'))")).toBe(false);
 };
 /** Opens the graph view in its default (automatic) grouping. */
@@ -77,8 +86,8 @@ test.describe('list view', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await open(page);
     await expect(page.getByTestId('view-list')).toHaveAttribute('data-slot', 'toggle-group-item');
-    await expect(page.getByTestId('chip-fact')).toHaveAttribute('data-slot', 'toggle-group-item');
-    await expect(page.getByLabel('Show forgotten')).toHaveAttribute('data-slot', 'checkbox');
+    await expect(page.getByTestId('type-filter')).toHaveAttribute('data-slot', 'dropdown-menu-trigger');
+    await expect(page.getByLabel('Show forgotten')).toHaveAttribute('data-slot', 'switch');
 
     await page.getByLabel('Search memories').fill('zzzznomatch');
     // The shared Empty carries data-slot="empty" on its own root (the test id is on the same element).
@@ -108,6 +117,7 @@ test.describe('list view', () => {
     await expect(rows(page).first().getByLabel('Pinned')).toBeVisible();
     await expect(page.getByTestId('memory-status')).toContainText('dragonfly');
     await expect(page.getByTestId('memory-status')).toContainText('hybrid');
+    await page.getByTestId('type-filter').click();
     for (const t of ['fact', 'decision', 'procedure', 'episode'] as const) {
       await expect(page.getByTestId(`count-${t}`)).toHaveText(String(visible.filter((m) => m.type === t).length));
     }
@@ -130,10 +140,11 @@ test.describe('list view', () => {
   test('type chips filter and toggle off', async ({ page }) => {
     await open(page);
     const want = visible.filter((m) => m.type === 'decision').length;
-    await page.getByTestId('chip-decision').click();
+    await pickType(page, 'chip-decision');
     await expect(rows(page)).toHaveCount(want);
-    await expect(page.getByTestId('chip-decision')).toHaveAttribute('data-state', 'on');
-    await page.getByTestId('chip-decision').click();
+    await expect(page.getByTestId('type-filter')).toHaveText('Decisions');
+    await page.getByTestId('type-filter').click();
+    await page.getByRole('menuitemradio', { name: 'All types' }).click();
     await expect(rows(page)).toHaveCount(visible.length);
   });
 
@@ -236,12 +247,12 @@ test.describe('graph view (canvas)', () => {
     await open(page);
     await page.getByTestId('view-graph').click();
     await expect.poll(() => gcount(page)).toBe(4); // > 40 memories: grouped by type by default
-    await page.getByTestId('group-none').click();
+    await pick(page, 'group-none');
     await expect.poll(() => gcount(page)).toBe(visible.length);
     await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-nodes', String(visible.length));
     expect(await simCount(page)).toBeGreaterThan(10);
     expect(await page.evaluate(() => localStorage.getItem('floq.memory.view'))).toBe('graph');
-    await expect(page.getByTestId('graph-legend')).toContainText('superseded by');
+    await expect(page.getByTestId('graph-legend')).toContainText('Procedure');
     await page.reload();
     await expect(page.getByTestId('graph-canvas')).toBeVisible();
     await expect(page.getByTestId('view-graph')).toHaveAttribute('data-state', 'on'); // Radix ToggleGroup state: independent of aria-pressed vs aria-checked
@@ -261,13 +272,13 @@ test.describe('graph view (canvas)', () => {
     expect(info.colours).toBe(4);
   });
 
-  test('toolbar uses shared Checkbox (no native inputs) and the canvas wrapper is opaque', async ({ page }) => {
+  test('toolbar uses shared switches (no native inputs) and the canvas wrapper is opaque', async ({ page }) => {
     await openGraph(page);
     const g = page.getByTestId('memory-graph');
     await expect(g.locator('input[type=checkbox]')).toHaveCount(0);
     await openLinks(page);
-    await expect(page.getByRole('checkbox', { name: 'Similarity links' })).toBeChecked();
-    await expect(page.getByRole('checkbox', { name: 'Superseded links' })).toBeChecked();
+    await expect(page.getByRole('switch', { name: 'Similarity links' })).toBeChecked();
+    await expect(page.getByRole('switch', { name: 'Superseded links' })).toBeChecked();
     const bg = await page.getByTestId('graph-canvas').evaluate((c) => getComputedStyle(c.parentElement!).backgroundColor);
     expect(bg).not.toMatch(/rgba\(.*,\s*0(\.\d+)?\)$/);
     expect(bg).not.toBe('rgba(0, 0, 0, 0)');
@@ -408,7 +419,7 @@ test.describe('graph view (canvas)', () => {
     expect((await view()).k).toBeGreaterThan(kBefore * 1.8);
     await page.getByLabel('Fit to view').click(); await viewStable(page);
     const f = await fill(page);
-    expect(f.w).toBeGreaterThanOrEqual(0.8); expect(f.h).toBeGreaterThanOrEqual(0.8);
+    expect(f.w).toBeGreaterThanOrEqual(0.8); expect(f.h).toBeGreaterThanOrEqual(0.75); // the controls stand below it
     for (const side of [f.left, f.right, f.top, f.bottom]) expect(side).toBeGreaterThanOrEqual(0.02);
   });
 
@@ -416,7 +427,7 @@ test.describe('graph view (canvas)', () => {
     await openGraph(page);
     await settle(page);
     const a = await posKey(page), seed = await gapi(page, 'g.seed()');
-    await page.getByLabel('Reset layout').click();
+    await pick(page, 'arrange');
     await expect.poll(() => gapi(page, 'g.seed()')).not.toBe(seed);
     await settle(page);
     expect(await posKey(page)).not.toBe(a);
@@ -438,7 +449,7 @@ test.describe('graph view (canvas)', () => {
     await page.screenshot({ path: `${SHOTS}/graph-search-light.png` });
     await page.getByLabel('Search memories').fill('');
     await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-match', '');
-    await page.getByTestId('chip-fact').click();
+    await pickType(page, 'chip-fact');
     await expect.poll(async () => Number(await page.getByTestId('graph-canvas').getAttribute('data-match'))).toBe(visible.filter((m) => m.type === 'fact').length);
   });
 
@@ -449,7 +460,7 @@ test.describe('graph view (canvas)', () => {
     await settle(page);
     await page.getByLabel('Fit to view').click(); await viewStable(page);
     const f = await fill(page);
-    expect(f.w).toBeGreaterThanOrEqual(0.8); expect(f.h).toBeGreaterThanOrEqual(0.8);
+    expect(f.w).toBeGreaterThanOrEqual(0.8); expect(f.h).toBeGreaterThanOrEqual(0.75); // the controls stand below it
     const a = await labelsOf(page);
     expect(a.length).toBeGreaterThanOrEqual(6);
     expect(overlaps(a)).toEqual([]);
@@ -472,6 +483,7 @@ test.describe('graph view (canvas)', () => {
 
   test('falls back to client-side keyword edges when the endpoint answers 404', async ({ page }) => {
     await openGraph(page, 'graph=404');
+    await openLinks(page);
     await expect(page.getByTestId('graph-meta')).toContainText('computed locally');
     await expect.poll(() => gcount(page)).toBe(visible.length);
     expect(await simCount(page)).toBeGreaterThan(10);
@@ -548,13 +560,14 @@ test.describe('graph view (canvas)', () => {
     await openGraph(page, 'n=400');
     await page.getByLabel('Show forgotten').check();
     await expect.poll(() => gcount(page)).toBe(400);
+    await openLinks(page);
     const layout = Number(await page.getByTestId('graph-meta').getAttribute('data-layout-ms'));
     expect(layout).toBeLessThan(1000);
     await settle(page);
     await page.getByLabel('Fit to view').click(); await viewStable(page);
     expect(overlaps(await labelsOf(page))).toEqual([]);
     const f = await fill(page);
-    expect(f.w).toBeGreaterThanOrEqual(0.8); expect(f.h).toBeGreaterThanOrEqual(0.8);
+    expect(f.w).toBeGreaterThanOrEqual(0.8); expect(f.h).toBeGreaterThanOrEqual(0.75); // the controls stand below it
     const st = await gapi(page, 'g.stats()') as any;
     console.log('PERF400 ' + JSON.stringify({ layoutMs: layout, medianFrameMs: +st.medianMs.toFixed(2), p95FrameMs: +st.p95Ms.toFixed(2) }));
     await page.screenshot({ path: `${SHOTS}/graph-400-light.png` });
@@ -565,6 +578,7 @@ test.describe('graph view (grouped)', () => {
   test('more than 40 memories default to type groups: bubbles with name + count, token colours, size by count', async ({ page }) => {
     await openGrouped(page);
     await expect.poll(() => gcount(page)).toBe(4);
+    await openLinks(page);
     await expect(page.getByTestId('group-type')).toHaveAttribute('data-state', 'on');
     await expect(page.getByTestId('graph-meta')).toContainText('4 groups');
     await settle(page);
@@ -589,26 +603,26 @@ test.describe('graph view (grouped)', () => {
     const small = makeMemories(30).filter((m) => !m.invalidatedAt);
     await openGrouped(page, 'n=30');
     await expect.poll(() => gcount(page)).toBe(small.length);
-    await expect(page.getByTestId('group-none')).toHaveAttribute('data-state', 'on');
+    await expect(page.getByRole('switch', { name: 'Areas' })).not.toBeChecked();
     expect(await gapi(page, "g.ids().some((i) => i.startsWith('g:'))")).toBe(false);
   });
 
   test('topic and author modes partition the memories; Individual brings every node back', async ({ page }) => {
     await openGrouped(page);
-    await page.getByTestId('group-topic').click();
+    await pick(page, 'group-topic');
     await expect.poll(() => gapi(page, "g.ids().length > 0 && g.ids().every((i) => i.startsWith('g:topic:'))")).toBe(true);
     let counts = await gapi(page, 'g.ids().map((i) => g.node(i).count)') as number[];
     expect(counts.length).toBeGreaterThanOrEqual(3); expect(counts.length).toBeLessThanOrEqual(12);
     expect(counts.reduce((a, b) => a + b, 0)).toBe(visible.length);
     const names = (await gapi(page, 'g.ids().map((i) => g.node(i).label)')) as string[];
     expect(names.every((n) => /\S/.test(n))).toBe(true);
-    await page.getByTestId('group-author').click();
+    await pick(page, 'group-author');
     await expect.poll(() => gapi(page, "g.ids().length > 0 && g.ids().every((i) => i.startsWith('g:author:'))")).toBe(true);
     counts = await gapi(page, 'g.ids().map((i) => g.node(i).count)') as number[];
     expect(counts.reduce((a, b) => a + b, 0)).toBe(visible.length);
     await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-hulls', '0');
     await page.screenshot({ path: `${SHOTS}/graph-author-light.png` });
-    await page.getByTestId('group-none').click();
+    await pick(page, 'group-none');
     await expect.poll(() => gcount(page)).toBe(visible.length);
   });
 
@@ -617,6 +631,7 @@ test.describe('graph view (grouped)', () => {
     await settle(page);
     const pos = await gapi(page, `Object.fromEntries(g.ids().map((i) => [i, g.node(i).world]))`) as Record<string, { x: number; y: number }>;
     // Read the layout in the first frame that has every member: it animates, so a later read measures how far they drifted.
+    await openLinks(page);
     const near = await page.evaluate((count) => new Promise<any[]>((resolve) => {
       const g = (document.querySelector('canvas.memgraph') as any).__memgraph;
       const read = () => {
@@ -673,9 +688,9 @@ test.describe('graph view (grouped)', () => {
     const chip = (await gapi(page, `(() => { const c = g.chips()[0], r = g.rect(); return { x: r.left + (c.x0 + c.x1) / 2, y: r.top + (c.y0 + c.y1) / 2 }; })()`)) as { x: number; y: number };
     await page.mouse.click(chip.x, chip.y);
     await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-hulls', '1');
-    await page.getByTestId('collapse-all').click();
+    await pick(page, 'collapse-all');
     await expect.poll(() => gcount(page)).toBe(4);
-    await page.getByTestId('expand-all').click();
+    await pick(page, 'expand-all');
     await expect.poll(() => gcount(page)).toBe(visible.length);
     await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-hulls', '4');
     // an expanded member still opens the detail pane
@@ -774,7 +789,7 @@ test.describe('graph view (grouped)', () => {
     await settle(page);
     // expanding animates the layout: measure the work of those frames too
     await gapi(page, 'g.resetStats()');
-    await page.getByTestId('expand-all').click();
+    await pick(page, 'expand-all');
     await expect.poll(() => gcount(page)).toBe(300);
     await page.waitForTimeout(1200);
     const expanding = await gapi(page, 'g.stats()') as any;
@@ -810,11 +825,11 @@ for (const theme of ['light', 'dark'] as const) {
     await expect.poll(() => gcount(page)).toBe(4);
     await settle(page);
     await page.screenshot({ path: `${SHOTS}/graph-grouped-${theme}.png` });
-    await page.getByTestId('group-topic').click();
+    await pick(page, 'group-topic');
     await expect.poll(() => gapi(page, "g.ids().every((i) => i.startsWith('g:topic:'))")).toBe(true);
     await settle(page);
     await page.screenshot({ path: `${SHOTS}/graph-topic-${theme}.png` });
-    await page.getByTestId('group-type').click();
+    await pick(page, 'group-type');
     await expect.poll(() => gapi(page, "g.ids().every((i) => i.startsWith('g:type:'))")).toBe(true);
     await settle(page);
     const big = await gapi(page, "g.ids().map((i) => g.node(i)).sort((a, b) => b.count - a.count)[0].groupKey") as string;
@@ -822,7 +837,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect.poll(() => gapi(page, 'g.hulls().length')).toBe(1);
     await settle(page);
     await page.screenshot({ path: `${SHOTS}/graph-expanded-${theme}.png` });
-    await page.getByTestId('group-none').click();
+    await pick(page, 'group-none');
     await expect.poll(() => gcount(page)).toBe(fixture.length);
     await settle(page);
     await page.screenshot({ path: `${SHOTS}/graph-${theme}.png` });

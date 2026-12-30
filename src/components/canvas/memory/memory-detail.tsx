@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { IconArrowRight, IconBan, IconPencil, IconPin, IconPinnedOff, IconRestore, IconTrash, IconWorld, IconX } from "@/components/icons";
+import { IconArrowRight, IconBan, IconPencil, IconPin, IconPinnedOff, IconRestore, IconTrash, IconX } from "@/components/icons";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -19,15 +18,6 @@ import { MAX_TEXT, MEMORY_TYPES, titleOf, TYPE_META, typeColor, typeInk } from "
 export interface Related { memory: Memory; weight: number; kind: "semantic" | "keyword" | "supersedes" }
 
 const tint = (type: MemoryType) => ({ ["--mem-tint" as string]: typeColor(type), ["--mem-tint-ink" as string]: typeInk(type) }) as React.CSSProperties;
-
-export function TypeBadge({ type }: { type: MemoryType }) {
-  const meta = TYPE_META[type] ?? TYPE_META.fact, Icon = meta.icon;
-  return (
-    <span className="mem-type-pill inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-medium" style={tint(type)} title={meta.hint}>
-      <Icon aria-hidden size={13} stroke={2} />{meta.label}
-    </span>
-  );
-}
 
 /** A date with the relative form visible and the absolute one on hover; "—" when the runtime sent nothing usable. */
 export function When({ value, prefix = "" }: { value: unknown; prefix?: string }) {
@@ -119,6 +109,7 @@ export function MemoryDetail({ memory: m, client, related, supersededBy, onClose
   const [reason, setReason] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const invalid = m.invalidatedAt !== null;
+  const DetailIcon = (TYPE_META[m.type] ?? TYPE_META.fact).icon;
 
   useEffect(() => {
     let alive = true;
@@ -134,41 +125,27 @@ export function MemoryDetail({ memory: m, client, related, supersededBy, onClose
   const maxWeight = Math.max(0.0001, ...related.filter((r) => r.kind !== "supersedes").map((r) => r.weight));
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Memory detail" data-testid="memory-detail" style={tint(m.type)}>
-      <header className="flex items-start gap-2 px-4 pt-4 pb-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <TypeBadge type={m.type} />
-            {m.pinned && <Badge variant="secondary" className="h-6 rounded-full"><IconPin aria-hidden />Pinned</Badge>}
-            {m.scope === "user" && <Badge variant="outline" className="h-6 rounded-full"><IconWorld aria-hidden />All projects</Badge>}
-            {invalid && <Badge variant="destructive" className="h-6 rounded-full">Forgotten</Badge>}
-          </div>
-          <h3 className={`mt-2.5 text-[17px] leading-snug font-semibold tracking-[-0.01em] break-words ${invalid ? "text-muted-foreground line-through decoration-muted-foreground/50" : ""}`}>{titleOf(m)}</h3>
-          <p className="mt-1 text-xs text-muted-foreground">{m.author ?? "you"} · updated <When value={m.updatedAt} prefix="Updated " /></p>
-        </div>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close detail" className="-mt-1 -mr-1" onClick={onClose}><IconX aria-hidden /></Button>
+      <header className="flex items-center justify-end px-3 pt-3">
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close detail" onClick={onClose}><IconX aria-hidden /></Button>
       </header>
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 pb-4">
-        <p className="text-[13px] leading-relaxed break-words whitespace-pre-wrap">{m.text}</p>
-
-        <section aria-label="Details">
-          <h4 className="mem-eyebrow mb-2">Details</h4>
-          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--mem-pane-border)] bg-[var(--mem-pane-border)] text-xs">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 pb-6">
+        <div>
+          <span aria-hidden className="mem-detail-icon"><DetailIcon size={24} stroke={1.5} /></span>
+          <h3 className={`mt-3 text-[22px] leading-7 font-semibold tracking-[-0.01em] text-balance break-words ${invalid ? "text-muted-foreground line-through decoration-muted-foreground/50" : ""}`}>{titleOf(m)}</h3>
+          <dl className="mem-props" aria-label="Details">
             {([
+              ["Type", <span key="t" className="inline-flex items-center gap-1.5"><span aria-hidden className="mem-dot" style={{ background: typeColor(m.type) }} />{(TYPE_META[m.type] ?? TYPE_META.fact).label}</span>],
+              ["Scope", m.scope === "user" ? "All my projects" : projectName ?? "This project"],
+              ["Author", m.author ?? "you"],
               ["Created", <When key="c" value={m.createdAt} prefix="Created " />],
               ["Updated", <When key="u" value={m.updatedAt} prefix="Updated " />],
-              ["Author", m.author ?? "you"],
-              ["Scope", m.scope === "user" ? "All my projects" : projectName ?? "This project"],
-            ] as const).map(([k, v]) => (
-              <div key={k} className="bg-[var(--mem-pane-strong)] px-3 py-2">
-                <dt className="text-[11px] text-muted-foreground">{k}</dt>
-                <dd className="mt-0.5 truncate font-medium">{v}</dd>
-              </div>
-            ))}
+              ...(m.pinned ? [["Pinned", "Given to every agent at the start"]] as const : []),
+              ...(invalid ? [["Forgotten", <span key="f" className="text-destructive"><When value={m.invalidatedAt} prefix="Forgotten " />: {m.invalidReason ?? "no reason given"}</span>]] as const : []),
+            ] as const).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
           </dl>
-          {invalid && <p className="mt-2 rounded-lg bg-destructive/8 px-3 py-2 text-xs text-destructive">Forgotten <When value={m.invalidatedAt} prefix="Forgotten " />: {m.invalidReason ?? "no reason given"}</p>}
-          <p className="mt-2 truncate font-mono text-[11px] text-muted-foreground" title={m.id}>{m.id}</p>
-        </section>
+        </div>
+        <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{m.text}</p>
 
         {(supersededBy || related.length > 0) && (
           <section aria-label="Related">
@@ -207,10 +184,11 @@ export function MemoryDetail({ memory: m, client, related, supersededBy, onClose
               );
             })}
           </ol>
+          <p className="mt-4 truncate text-xs text-muted-foreground select-text" title={m.id}>ID {m.id}</p>
         </section>
       </div>
 
-      <footer className="space-y-2 border-t border-[var(--mem-pane-border)] px-4 py-3">
+      <footer className="space-y-2 border-t border-[var(--mem-pane-border)] px-4 py-2.5">
         {forgetting && (
           <div className="flex items-center gap-2">
             <Input aria-label="Reason" placeholder="Why is this no longer true? (optional)" autoFocus value={reason} onChange={(e) => setReason(e.target.value)}
@@ -220,11 +198,11 @@ export function MemoryDetail({ memory: m, client, related, supersededBy, onClose
           </div>
         )}
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button type="button" size="sm" variant="secondary" onClick={onEdit}><IconPencil aria-hidden />Edit</Button>
-          <Button type="button" size="sm" variant="secondary" onClick={() => void run(() => client.updateMemory(m.id, { pinned: !m.pinned }))}>{m.pinned ? <IconPinnedOff aria-hidden /> : <IconPin aria-hidden />}{m.pinned ? "Unpin" : "Pin"}</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={onEdit}><IconPencil aria-hidden />Edit</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => void run(() => client.updateMemory(m.id, { pinned: !m.pinned }))}>{m.pinned ? <IconPinnedOff aria-hidden /> : <IconPin aria-hidden />}{m.pinned ? "Unpin" : "Pin"}</Button>
           {invalid
-            ? <Button type="button" size="sm" variant="secondary" onClick={() => void run(() => client.updateMemory(m.id, { invalidated: false }), "Memory restored")}><IconRestore aria-hidden />Restore</Button>
-            : <Button type="button" size="sm" variant="secondary" onClick={() => setForgetting((v) => !v)}><IconBan aria-hidden />Forget</Button>}
+            ? <Button type="button" size="sm" variant="ghost" onClick={() => void run(() => client.updateMemory(m.id, { invalidated: false }), "Memory restored")}><IconRestore aria-hidden />Restore</Button>
+            : <Button type="button" size="sm" variant="ghost" onClick={() => setForgetting((v) => !v)}><IconBan aria-hidden />Forget</Button>}
           <span className="flex-1" />
           {confirmDelete
             ? <Button type="button" size="sm" variant="destructive" onClick={() => void run(() => client.deleteMemory(m.id), "Memory deleted", onDeleted)} onBlur={() => setConfirmDelete(false)} autoFocus>Delete permanently?</Button>

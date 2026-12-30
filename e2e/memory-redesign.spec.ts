@@ -5,6 +5,14 @@ import fs from 'node:fs';
 // Floq-palette graph, and the reference screenshots in .tmp/shots/memory-{graph,list,detail}-{dark,light}.png.
 const SHOTS = '.tmp/shots';
 const url = (q = '') => `/e2e/harness/memory.html${q ? `?${q}` : ''}`;
+/** How the areas are made is chosen in the options of the map. */
+const pick = async (page: Page, id: string) => {
+  const options = page.getByTestId('link-options');
+  if ((await options.getAttribute('data-state')) !== 'open') await options.click();
+  await page.getByTestId(id).click();
+  await options.click();
+  await expect(options).toHaveAttribute('data-state', 'closed');
+};
 const setTheme = (page: Page, theme: 'light' | 'dark') => page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.dataset.theme = t; }, theme);
 const gapi = (page: Page, expr: string) => page.evaluate((s) => { const g = (document.querySelector('canvas.memgraph') as any).__memgraph; return new Function('g', `return ${s}`)(g); }, expr);
 
@@ -78,15 +86,17 @@ test.describe('layout', () => {
         return bad;
       });
       expect(over).toEqual([]);
-      // title, view toggle and New share one row centre line (± 6 px) on wide windows
+      // title and New share one row centre line on wide windows; so do the views, the search and what is shown
       if (width >= 1280) {
-        const ys = await Promise.all([page.getByRole('heading', { name: 'Memory' }), page.getByTestId('view-list'), page.getByRole('button', { name: 'New', exact: true })].map(async (l) => { const b = (await l.boundingBox())!; return b.y + b.height / 2; }));
+        const ys = await Promise.all([page.getByRole('heading', { name: 'Memory' }), page.getByRole('button', { name: 'New', exact: true })].map(async (l) => { const b = (await l.boundingBox())!; return b.y + b.height / 2; }));
         expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(14);
+        const tools = await Promise.all([page.getByTestId('view-list'), page.getByLabel('Search memories'), page.getByTestId('type-filter'), page.getByLabel('Show forgotten')].map(async (l) => { const b = (await l.boundingBox())!; return b.y + b.height / 2; }));
+        expect(Math.max(...tools) - Math.min(...tools)).toBeLessThan(4);
       }
       // the detail pane and the list sit side by side from 820 px (md) up
       const list = (await page.getByTestId('memory-list').boundingBox())!, side = (await page.getByTestId('memory-side').boundingBox())!;
       expect(side.x).toBeGreaterThan(list.x + list.width - 1);
-      expect(Math.abs(side.y - list.y)).toBeLessThan(2);
+      expect(Math.abs(side.y - (await page.getByText('Name', { exact: true }).locator('..').boundingBox())!.y)).toBeLessThan(4); // the names of the columns stand above the list
     });
   }
 });
@@ -94,7 +104,7 @@ test.describe('layout', () => {
 test.describe('graph styling', () => {
   test('Floq palette per type, curved links, dot grid stage, glow on selection', async ({ page }) => {
     await open(page, 'n=30', 'graph');
-    await page.getByTestId('group-none').click();
+    await pick(page, 'group-none');
     await settleGraph(page);
     const colors = await gapi(page, 'g.colors()') as any;
     const toHex = (c: string) => c.trim().toLowerCase();
@@ -130,7 +140,7 @@ test.describe('screenshots', () => {
       await noInvalid(page);
       await page.screenshot({ path: `${SHOTS}/memory-detail-${theme}.png` });
       await page.getByTestId('view-graph').click();
-      await page.getByTestId('group-none').click();
+      await pick(page, 'group-none');
       await settleGraph(page);
       await page.screenshot({ path: `${SHOTS}/memory-graph-${theme}.png` });
     });

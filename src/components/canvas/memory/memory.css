@@ -30,7 +30,7 @@
 
 .mem-pane { background-color: var(--mem-pane); border: 1px solid var(--mem-pane-border); }
 .mem-pane-strong { background-color: var(--mem-pane-strong); border: 1px solid var(--mem-pane-border); }
-.mem-stage { background-color: var(--mem-stage); border-color: var(--mem-pane-border); }
+.mem-stage { container-type: inline-size; background-color: var(--mem-stage); border-color: var(--mem-pane-border); }
 .mem-float {
   background-color: var(--mem-float);
   border: 1px solid var(--mem-pane-border);
@@ -50,24 +50,109 @@
 /* type tile: tinted square behind a type icon */
 .mem-type-tile { background-color: color-mix(in oklab, var(--mem-tint) 14%, transparent); color: var(--mem-tint-ink); }
 .dark .mem-type-tile { background-color: color-mix(in oklab, var(--mem-tint) 20%, transparent); }
-.mem-type-pill { background-color: color-mix(in oklab, var(--mem-tint) 12%, transparent); color: var(--mem-tint-ink); }
+
+/* the one toolbar: which view, search, then what is shown */
+.mem-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-block: 10px; }
+.mem-tab { color: var(--muted-foreground); }
+.mem-tab[data-state="on"] { border-color: transparent; background: var(--muted); color: var(--foreground); }
+/* the views as one control; what is chosen slides to its new place */
+.mem-views { position: relative; display: grid; grid-template-columns: repeat(4, 88px); border-radius: 10px; padding: 3px; background: var(--muted); }
+.mem-views::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: 88px; border-radius: 7px; background: var(--background); box-shadow: 0 0 0 1px var(--mem-pane-border), 0 1px 2px rgb(0 0 0 / 0.16); transition: translate 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.mem-views[data-view="globe"]::before { translate: 88px; }
+.mem-views[data-view="list"]::before { translate: 176px; }
+.mem-views[data-view="folder"]::before { translate: 264px; }
+.mem-views .mem-tab { position: relative; border-radius: 7px; background: none; font-size: 12.5px; transition: color 140ms ease; }
+.mem-views .mem-tab:hover { background: none; color: var(--foreground); }
+.mem-search { position: relative; display: flex; min-width: 130px; max-width: 420px; height: 34px; flex: 1 1 130px; align-items: center; gap: 8px; border-radius: 10px; padding-inline: 10px 7px; background: var(--mem-row-hover); transition: background-color 140ms ease; }
+.mem-search:hover { background: var(--mem-row-open); }
+.mem-search + .mem-tool { margin-left: auto; }
+.mem-search:focus-within { background: none; outline: 2px solid var(--ring); outline-offset: -1px; }
+.mem-search > svg { width: 15px; height: 15px; flex: none; color: var(--muted-foreground); }
+.mem-toolbar .mem-search > input[type="text"] { min-width: 0; height: 100%; flex: 1; border: 0; background: none; box-shadow: none; font-size: 13px; outline: none; }
+.mem-search > input::placeholder { color: var(--muted-foreground); }
+.mem-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+@container (max-width: 700px) { .mem-views { grid-template-columns: repeat(4, 34px); } .mem-views::before { width: 34px; } .mem-views[data-view="globe"]::before { translate: 34px; } .mem-views[data-view="list"]::before { translate: 68px; } .mem-views[data-view="folder"]::before { translate: 102px; } .mem-views .mem-tab { gap: 0; padding: 0; font-size: 0; } .mem-toolbar .mem-search { min-width: 90px; flex-basis: 90px; } .mem-toolbar { column-gap: 8px; } }
+.mem-tool { padding-inline: 6px; color: var(--muted-foreground); font-size: 12.5px; font-weight: 500; }
+.mem-tool[data-on], .mem-tool[data-state="open"] { color: var(--foreground); }
+.mem-switch { display: inline-flex; min-height: 28px; cursor: pointer; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; color: var(--muted-foreground); }
+.mem-switch:hover, .mem-switch:has([data-state="checked"]) { color: var(--foreground); }
+.mem-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
+
+/* what was found, under the search field of the map */
+.mem-found { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: max(100%, min(440px, 80vw)); border: 1px solid var(--mem-pane-border); border-radius: 12px; padding: 4px; background: var(--popover); box-shadow: var(--shadow-elev-2); }
+.mem-found button { display: flex; width: 100%; height: 34px; align-items: center; gap: 8px; border-radius: 8px; padding-inline: 8px; font-size: 13px; text-align: left; outline: none; }
+.mem-found button:hover, .mem-found button[aria-current] { background: var(--mem-row-open); }
+.mem-found button:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.mem-found svg { width: 16px; height: 16px; flex: none; }
+.mem-found-where { margin-left: auto; flex: none; padding-left: 12px; color: var(--muted-foreground); font-size: 12px; }
+.mem-found-more { padding: 6px 8px; color: var(--muted-foreground); font-size: 12px; }
+
+/* on the map */
+.mem-tip-sub { display: block; margin-top: 1px; color: var(--muted-foreground); }
+.mem-dock { position: absolute; bottom: 14px; left: 50%; z-index: 2; display: flex; height: 40px; align-items: center; gap: 4px; border: 1px solid var(--mem-pane-border); border-radius: 13px; padding-inline: 12px 5px; background: var(--popover); box-shadow: var(--shadow-elev-2); translate: -50%; }
+.mem-dock .mem-switch { margin-right: 8px; }
+.mem-dock button:not([role="switch"]) { color: var(--muted-foreground); }
+.mem-dock button:not([role="switch"]):hover, .mem-dock button[data-state="open"] { color: var(--foreground); }
+.mem-dock-line { width: 1px; height: 18px; margin-inline: 4px; background: var(--mem-pane-border); }
+@container (max-width: 540px) { .mem-dock .mem-switch svg { display: none; } .mem-dock { gap: 0; padding-inline: 9px 3px; } }
+.mem-legend { position: absolute; bottom: 14px; left: 10px; display: flex; width: 196px; max-height: calc(100% - 28px); flex-direction: column; font-size: 12px; color: var(--muted-foreground); }
+.mem-legend-areas { min-height: 0; overflow-y: auto; }
+.mem-legend-areas button { display: flex; width: 100%; height: 24px; align-items: center; gap: 8px; border-radius: 6px; padding-inline: 6px; text-align: left; outline: none; }
+.mem-legend-areas button:hover { background: var(--mem-row-open); }
+.mem-legend-areas button:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.mem-legend-count { margin-left: auto; padding-left: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.mem-legend-lines { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-inline: 6px; color: var(--muted-foreground); }
+.mem-legend-lines li { display: inline-flex; align-items: center; gap: 6px; }
+.mem-legend:has(> .mem-legend-lines) { width: auto; padding-bottom: 4px; }
+.mem-legend:has(> .mem-legend-lines) .mem-legend-lines { flex-direction: column; }
+.mem-legend-areas button { transition: color 120ms ease, background-color 120ms ease; }
+.mem-legend-areas button:hover, .mem-legend-areas button:focus-visible { color: var(--foreground); }
+@container (max-width: 760px) { .mem-legend { display: none; } }
+
+/* folders */
+.mem-folder { display: flex; width: 100%; height: 34px; align-items: center; gap: 8px; border-radius: 8px; padding-inline: 8px; font-size: 13px; text-align: left; outline: none; }
+.mem-folder:hover { background: var(--mem-row-hover); }
+.mem-folder[aria-current] { background: var(--mem-row-open); }
+.mem-folder:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.mem-folder svg { width: 16px; height: 16px; flex: none; }
+.mem-folder > svg { color: var(--muted-foreground); }
+.mem-folder[aria-expanded] { font-weight: 500; }
+.mem-folder .mem-folder-arrow { width: 14px; height: 14px; transition: rotate 140ms ease; }
+.mem-folder[aria-expanded="true"] .mem-folder-arrow { rotate: 90deg; }
+.mem-folder-count { margin-left: auto; flex: none; padding-left: 12px; color: var(--muted-foreground); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.mem-folder-items { margin-left: 15px; border-left: 1px solid var(--mem-pane-border); padding-left: 8px; }
+
+/* the open memory */
+.mem-detail-icon { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 12px; background: color-mix(in oklab, var(--mem-tint) 16%, transparent); color: var(--mem-tint-ink); }
+.mem-detail-icon svg { display: block; }
+.mem-props { margin-top: 16px; font-size: 13px; line-height: 20px; }
+.mem-props > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); padding-block: 4px; }
+.mem-props dt { color: var(--muted-foreground); }
+.mem-props dd { overflow-wrap: anywhere; }
 
 /* its own page: to the edges, with the open memory docked at the right, or over the map when there is no room for both */
 .mem-page .mem-side { border-width: 0 0 0 1px; }
 .mem-page .mem-side { flex: none; width: clamp(320px, 34%, 400px); }
 .mem-page .mem-pane { border: 0; border-radius: 0; background: none; }
-.mem-page [data-testid="memory-list"] { width: 100%; max-width: 860px; margin-inline: auto; padding: 0 12px 24px; }
+.mem-page { --mem-stage: var(--background); }
 @container (max-width: 760px) {
   .mem-page .mem-side { position: absolute; inset: 0; z-index: 20; width: auto; border-left: 0; }
 }
 
-/* list rows */
-.mem-row { border: 1px solid transparent; }
+/* list rows: one line each, under the names of the columns */
+.mem-row { position: relative; display: grid; height: 40px; cursor: pointer; grid-template-columns: 18px minmax(0, 1fr) 120px minmax(76px, auto); align-items: center; gap: 10px; border-radius: 8px; padding-inline: 8px; }
 .mem-row:hover { background-color: var(--mem-row-hover); }
-.mem-row[data-active] { border-color: color-mix(in oklab, var(--ring) 55%, transparent); }
-.mem-row[data-open] { background-color: var(--mem-row-open); border-color: var(--mem-pane-border); }
-.mem-row[data-open]::before {
-  content: ""; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--mem-tint);
+[role="listbox"]:focus .mem-row[data-active] { box-shadow: inset 0 0 0 2px var(--ring); }
+.mem-row[data-open] { background-color: var(--mem-row-open); }
+.mem-row-head { flex: none; height: 32px; margin-inline: 8px; cursor: default; color: var(--muted-foreground); font-size: 12px; }
+.mem-row-head:hover { background: none; }
+.mem-row-icon { color: var(--mem-tint-ink); }
+.mem-row-where { display: flex; min-width: 0; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: 12px; }
+.mem-row-place { border-radius: 6px; padding: 5px; color: var(--muted-foreground); }
+.mem-row-place:hover { background: var(--accent); color: var(--foreground); }
+@container (max-width: 560px) {
+  .mem-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .mem-row-where, .mem-row-body { display: none; }
 }
 
 /* similarity meter in Related */
@@ -83,14 +168,17 @@ canvas.memgraph { image-rendering: auto; }
 canvas.memgraph:focus-visible { outline: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .mem-dialog .mem-row, .mem-dialog .mem-anim { transition: none !important; animation: none !important; }
+  .mem-dialog .mem-row, .mem-dialog .mem-anim, .mem-dialog .mem-views::before, .mem-dialog .mem-folder-arrow { transition: none !important; animation: none !important; }
 }
 
 /* Opaque panes: nothing behind them shows through. */
 .mem-dialog { --mem-pane: var(--card); --mem-pane-strong: var(--card); --mem-float: var(--popover); }
 @media (forced-colors: active) {
   .mem-pane, .mem-pane-strong, .mem-float, .mem-stage { background: Canvas; border-color: CanvasText; box-shadow: none; backdrop-filter: none; }
-  .mem-row[data-open] { border-color: Highlight; }
-  .mem-row[data-open]::before, .mem-meter > span { background: Highlight; }
-  .mem-type-tile, .mem-type-pill { background: Canvas; color: CanvasText; forced-color-adjust: none; }
+  .mem-row[data-open], .mem-folder[aria-current] { outline: 1px solid Highlight; outline-offset: -1px; }
+  .mem-meter > span { background: Highlight; }
+  .mem-type-tile { background: Canvas; color: CanvasText; forced-color-adjust: none; }
+  .mem-dot { forced-color-adjust: none; }
+  .mem-dock { background: Canvas; border-color: CanvasText; box-shadow: none; }
+  .mem-views::before { background: Highlight; }
 }

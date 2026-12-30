@@ -1,10 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { IconAlertTriangle, IconBrain, IconDatabaseOff, IconGraph, IconList, IconPlus, IconRefresh, IconSearch } from "@/components/icons";
+import { IconAlertTriangle, IconBrain, IconChevronDown, IconDatabaseOff, IconFolder, IconGraph, IconList, IconPlus, IconRefresh, IconSearch, IconWorld } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { LoadingState } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePerformancePrefs } from "@/lib/prefs";
@@ -14,9 +12,10 @@ import { RuntimeError, type RuntimeClient } from "@/lib/runtime/client";
 import { errorMessage } from "@/lib/runtime/store";
 import type { Memory, MemoryGraph, MemoryStatus, MemoryType } from "@/lib/runtime/types";
 import { MemoryDetail, MemoryForm, type Related } from "./memory-detail";
-import { MemoryGraphView } from "./memory-graph-view";
+import { MemoryFolders } from "./memory-folders";
+import { LayerSwitch, MemoryGraphView } from "./memory-graph-view";
 import { MemoryList } from "./memory-list";
-import { MEMORY_TYPES, readView, sortMemories, titleOf, TYPE_META, typeColor, writeView } from "./memory-meta";
+import { MEMORY_TYPES, type MemoryView, readView, sortMemories, titleOf, TYPE_META, typeColor, typeInk, writeView } from "./memory-meta";
 import "./memory.css";
 
 export interface MemoryProject { id: string; name: string }
@@ -25,7 +24,7 @@ export interface MemoryHeader {
   status: ReactNode;
   ready: boolean;
   summary: string;
-  /** List or graph, and New. */
+  /** New. */
   actions: ReactNode;
 }
 export interface MemoryWorkspaceHandle { /** Closes the open memory; false when none is open. */ closePanel: () => boolean }
@@ -36,14 +35,14 @@ interface Props {
   client: RuntimeClient | null;
   /** A page has the whole window: the map goes to its edges and starts as named areas. */
   page?: boolean;
-  /** Before the search field, such as the choice of a project. */
-  before?: ReactNode;
   header: (header: MemoryHeader) => ReactNode;
   onPlaceMemory?: (id: string) => void;
   ref?: Ref<MemoryWorkspaceHandle>;
 }
 
 const REFRESH_MS = 30_000;
+/** Results listed under the search field of the map. */
+const FOUND = 8;
 
 type Panel = { kind: "view"; id: string } | { kind: "edit"; id: string } | { kind: "new" } | null;
 
@@ -69,8 +68,10 @@ function statusTitle(status: MemoryStatus | null): string {
 }
 
 /** What agents remember: a searchable list and a map of it, with one shared detail pane. */
-export function MemoryWorkspace({ projects, client, page = false, before, header, onPlaceMemory, ref }: Props) {
-  const [view, setView] = useState<"list" | "graph">(() => readView(page));
+export function MemoryWorkspace({ projects, client, page = false, header, onPlaceMemory, ref }: Props) {
+  const [view, setView] = useState<MemoryView>(() => readView(page));
+  const onMap = view === "graph" || view === "globe";
+  const [listing, setListing] = useState(false);
   const key = projects.map((p) => p.id).join();
   const ids = useMemo(() => key.split(",").filter(Boolean), [key]);
   const nameOf = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
@@ -141,7 +142,7 @@ export function MemoryWorkspace({ projects, client, page = false, before, header
   useEffect(() => { const t = setTimeout(() => void loadSearch(), q ? 250 : 0); return () => clearTimeout(t); }, [loadSearch, q]);
   // The graph needs the memories (for the local fallback); refetch it when the set of ids changes, not on every text edit.
   const idsKey = useMemo(() => all.map((m) => m.id + ":" + m.supersededBy + ":" + m.updatedAt).join("|"), [all]);
-  useEffect(() => { if (view === "graph" && !loading && !disabled && (!error || all.length)) void loadGraph(all); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [view, idsKey, loadGraph, loading, disabled, error]);
+  useEffect(() => { if (view !== "list" && !loading && !disabled && (!error || all.length)) void loadGraph(all); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [view, idsKey, loadGraph, loading, disabled, error]);
 
   useEffect(() => {
     let alive = true;
@@ -149,7 +150,7 @@ export function MemoryWorkspace({ projects, client, page = false, before, header
     return () => { alive = false; };
   }, [client]);
 
-  const changeView = (v: "list" | "graph") => { setView(v); writeView(v, page); };
+  const changeView = (v: MemoryView) => { setView(v); writeView(v, page); };
   const refresh = useCallback(() => { void loadAll(); void loadSearch(); }, [loadAll, loadSearch]);
 
   // Agents write memories at any time.
@@ -179,6 +180,7 @@ export function MemoryWorkspace({ projects, client, page = false, before, header
   useImperativeHandle(ref, () => ({ closePanel: () => { if (!panel) return false; setPanel(null); return true; } }), [panel]);
   /** Enter in the search field goes through what was found. */
   const step = (by: number) => {
+    setListing(false);
     if (!q || !shown.length) return;
     const at = shown.findIndex((m) => m.id === openId);
     show(shown[at < 0 ? (by > 0 ? 0 : shown.length - 1) : (at + by + shown.length) % shown.length]!.id);
@@ -222,39 +224,58 @@ export function MemoryWorkspace({ projects, client, page = false, before, header
               <span aria-hidden className="size-1.5 rounded-full" style={{ background: TONE_COLOR[tone] }} />{statusLabel(status, mode)}
             </span>
           ),
-          actions: <>
-            <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={view} aria-label="View"
-              onValueChange={(v) => { if (v === "list" || v === "graph") changeView(v); }}>
-              {([["list", "List", IconList], ["graph", page ? "Map" : "Graph", IconGraph]] as const).map(([v, label, Icon]) => (
-                <ToggleGroupItem key={v} value={v} data-testid={`view-${v}`} className="px-3"><Icon aria-hidden />{label}</ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <Button type="button" size="sm" disabled={disabled || !client || !ids.length} onClick={() => setPanel({ kind: "new" })}><IconPlus aria-hidden />New</Button>
-          </>,
+          actions: <Button type="button" size="sm" disabled={disabled || !client || !ids.length} onClick={() => setPanel({ kind: "new" })}><IconPlus aria-hidden />New</Button>,
         })}
 
-        <div className={`flex flex-wrap items-center gap-2 ${pad} ${page ? "py-3" : "pb-3"}`}>
-          {before}
-          <div className={`relative ${page ? "min-w-44" : "min-w-56"} flex-1`}>
-            <IconSearch aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input ref={searchRef} aria-label="Search memories" placeholder="Search memories" className={`h-9 rounded-[10px] pl-9 ${q ? "pr-20" : "pr-10"}`} value={query} onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); } else if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery(""); } }} />
-            {q && hits
-              ? <span role="status" className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground tabular-nums" title="Enter goes to the next one">{openId && shown.some((m) => m.id === openId) ? `${shown.findIndex((m) => m.id === openId) + 1} of ${shown.length}` : `${shown.length} found`}</span>
-              : <kbd aria-hidden className="mem-kbd pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2">/</kbd>}
-          </div>
-          <ToggleGroup type="single" variant="outline" size="sm" spacing={1} aria-label="Filter by type" className="flex-wrap"
-            value={type} onValueChange={(v) => setType(v as MemoryType | "")}>
-            {MEMORY_TYPES.map((t) => (
-              <ToggleGroupItem key={t} value={t} data-testid={`chip-${t}`} className="h-9 gap-1.5 rounded-[10px] px-2.5 text-xs" title={TYPE_META[t].hint}>
-                <span aria-hidden className="size-2 rounded-full" style={{ background: typeColor(t) }} />{TYPE_META[t].label}
-                <span className="mem-count" data-testid={`count-${t}`}>{counts[t] ?? 0}</span>
-              </ToggleGroupItem>
+        <div className={`mem-toolbar ${pad}`}>
+          <ToggleGroup type="single" size="sm" spacing={0} value={view} aria-label="View" className="mem-views" data-view={view} onValueChange={(v) => { if (v) changeView(v as MemoryView); }}>
+            {([["graph", page ? "Map" : "Graph", IconGraph], ["globe", "Globe", IconWorld], ["list", "List", IconList], ["folder", "Folders", IconFolder]] as const).map(([v, label, Icon]) => (
+              <ToggleGroupItem key={v} value={v} data-testid={`view-${v}`} className="mem-tab"><Icon aria-hidden />{label}</ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <div className="flex h-9 items-center gap-2 px-1">
-            <Checkbox id="memory-show-forgotten" checked={showInvalid} onCheckedChange={(c) => setShowInvalid(c === true)} />
-            <Label htmlFor="memory-show-forgotten" className="text-xs font-normal whitespace-nowrap text-muted-foreground">{page ? "Forgotten" : "Show forgotten"}</Label>
+          <div className="mem-search" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setListing(false); }}>
+            <IconSearch aria-hidden />
+            <input ref={searchRef} type="text" autoComplete="off" spellCheck={false} aria-label="Search memories" placeholder="Search" value={query} onFocus={() => setListing(true)} onChange={(e) => { setQuery(e.target.value); setListing(true); }}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); } else if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery(""); } }} />
+            {q && hits
+              ? <span role="status" className="shrink-0 text-xs text-muted-foreground tabular-nums" title="Enter goes to the next one">{openId && shown.some((m) => m.id === openId) ? `${shown.findIndex((m) => m.id === openId) + 1} of ${shown.length}` : `${shown.length} found`}</span>
+              : <kbd aria-hidden className="mem-kbd">/</kbd>}
+            {onMap && listing && q && hits && shown.length > 0 && (
+              <ul aria-label="Found memories" className="mem-found" data-testid="memory-found">
+                {shown.slice(0, FOUND).map((m) => {
+                  const TypeIcon = TYPE_META[m.type].icon;
+                  return (
+                    <li key={m.id}>
+                      <button type="button" aria-current={m.id === openId || undefined} onClick={() => { setListing(false); show(m.id); }}>
+                        <TypeIcon aria-hidden style={{ color: typeInk(m.type) }} /><span className="truncate">{titleOf(m)}</span>
+                        <span className="mem-found-where">{m.scope === "user" ? "All projects" : projects.length > 1 ? nameOf.get(m.projectId ?? "") : TYPE_META[m.type].label}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+                {shown.length > FOUND && <li className="mem-found-more">{shown.length - FOUND} more in the list</li>}
+              </ul>
+            )}
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" size="sm" variant="ghost" className="mem-tool" aria-label={`Type: ${type ? TYPE_META[type].plural : "all"}`} data-testid="type-filter" data-on={type || undefined}>
+                {type && <span aria-hidden className="mem-dot" style={{ background: typeColor(type) }} />}{type ? TYPE_META[type].plural : "All types"}<IconChevronDown aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-48">
+              <DropdownMenuRadioGroup value={type} onValueChange={(v) => setType(v as MemoryType | "")}>
+                <DropdownMenuRadioItem value="">All types</DropdownMenuRadioItem>
+                {MEMORY_TYPES.map((k) => (
+                  <DropdownMenuRadioItem key={k} value={k} data-testid={`chip-${k}`} title={TYPE_META[k].hint}>
+                    <span aria-hidden className="mem-dot" style={{ background: typeColor(k) }} />{TYPE_META[k].plural}<span className="ml-auto pr-5 text-xs text-muted-foreground tabular-nums" data-testid={`count-${k}`}>{counts[k] ?? 0}</span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <div className="mem-tools">
+            <LayerSwitch id="memory-show-forgotten" label="Forgotten" name="Show forgotten" checked={showInvalid} onChange={setShowInvalid} />
           </div>
         </div>
 
@@ -286,7 +307,7 @@ export function MemoryWorkspace({ projects, client, page = false, before, header
           {!loading && !disabled && (
             <div className={`flex min-h-0 flex-1 flex-col md:flex-row ${page ? "" : "gap-3"}`}>
               <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${hasPanel ? "max-md:h-1/2" : ""}`}>
-                {view === "list" ? (
+                {!onMap ? (
                   shown.length === 0 && !error ? (
                     <Empty data-testid="memory-empty" className={`flex-1 ${page ? "border-0" : "mem-pane rounded-xl border-solid"}`}>
                       <EmptyHeader>
@@ -296,11 +317,13 @@ export function MemoryWorkspace({ projects, client, page = false, before, header
                       </EmptyHeader>
                       {!filtering && client && <Button type="button" size="sm" variant="secondary" onClick={() => setPanel({ kind: "new" })}><IconPlus aria-hidden />New memory</Button>}
                     </Empty>
+                  ) : view === "folder" ? (
+                    <MemoryFolders items={shown} edges={graph.data?.edges ?? []} openId={openId} filtering={filtering} onOpen={open} projectNames={projects.length > 1 ? nameOf : undefined} />
                   ) : (
                     <MemoryList items={shown} activeId={activeId} openId={openId} searching={q !== ""} onOpen={open} onActive={setActiveId} reduceMotion={reduceMotion} onPlace={onPlaceMemory} projectNames={projects.length > 1 ? nameOf : undefined} />
                   )
                 ) : (
-                  <MemoryGraphView memories={all} graph={graph.data} loading={graph.loading && !graph.data} source={graph.source} matches={matches} selectedId={openId} onSelect={open} page={page} projectNames={projects.length > 1 ? nameOf : undefined} reveal={reveal} />
+                  <MemoryGraphView memories={all} graph={graph.data} loading={graph.loading && !graph.data} source={graph.source} matches={matches} selectedId={openId} onSelect={open} page={page} projectNames={projects.length > 1 ? nameOf : undefined} reveal={reveal} globe={view === "globe"} onClear={() => setPanel((p) => (p?.kind === "view" ? null : p))} />
                 )}
               </div>
 

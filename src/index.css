@@ -113,6 +113,16 @@
   --mem-decision-ink: #A85000;
   --mem-procedure-ink: #08716A;
   --mem-episode-ink: #6E3BC0;
+  /* Areas of the memory map: one each, in this order; the grey one is for what belongs to none. */
+  --mem-area-1: #2F74D0;
+  --mem-area-2: #8A52DE;
+  --mem-area-3: #D9691A;
+  --mem-area-4: #C93F86;
+  --mem-area-5: #A67C00;
+  --mem-area-6: #3B8F3E;
+  --mem-area-7: #A0683B;
+  --mem-area-8: #0E8A94;
+  --mem-area-other: #7B8187;
   --radius: 0.5rem;
   --ascii-skeleton: #85888d;
   --ascii-accent: #f97316;
@@ -242,6 +252,15 @@
   --mem-decision-ink: #FFA445;
   --mem-procedure-ink: #4BD3C5;
   --mem-episode-ink: #BE9BF5;
+  --mem-area-1: #6AA5F8;
+  --mem-area-2: #AE8CF5;
+  --mem-area-3: #F59A5B;
+  --mem-area-4: #EC82B5;
+  --mem-area-5: #E0BE5C;
+  --mem-area-6: #7FCB7A;
+  --mem-area-7: #CFA886;
+  --mem-area-8: #55C5CE;
+  --mem-area-other: #8C939A;
   --sidebar: #0b0c0d;
   --sidebar-foreground: #f2f3f4;
   --sidebar-primary: #f2f3f4;
