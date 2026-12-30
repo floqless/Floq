@@ -1,3 +1,4 @@
+import { BrowserButton } from "@/components/inbox/chat-browser";
 import { useEffect, useId, useRef, useState } from "react";
 import { IconArrowUp, IconGitBranch, IconPlayerStopFilled, IconPlus } from "@/components/icons";
 import { AttachmentChips, useAttachments, useTauriDrop } from "@/components/canvas/canvas-attachments";
@@ -68,6 +69,7 @@ export function Composer({ sessionId, name, session, denies, onSend }: ComposerP
         {files.items.length > 0 && <div className="px-3 pt-3"><AttachmentChips items={files.items} progress={files.progress} uploading={busy === "send"} onRemove={files.remove} /></div>}
         <div className="flex items-end gap-1.5 p-2">
           <Button type="button" variant="ghost" size="icon" className="text-muted-foreground" aria-label="Attach files" disabled={disabled || busy !== null} onClick={() => picker.current?.click()}><IconPlus aria-hidden="true" /></Button>
+          <BrowserButton />
           <input ref={picker} type="file" multiple hidden onChange={(e) => { files.addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; field.current?.focus(); }} />
           <Textarea ref={field} rows={1} value={busy === "send" ? "" : text} disabled={disabled} readOnly={busy === "send"} aria-label={`Message ${name}`} aria-busy={busy === "send" || undefined} aria-describedby={denies && filled ? hint : undefined}
             placeholder={disabled ? "This agent is no longer there" : denies ? "Write to deny and say what to do instead" : `Message ${name}`} className="max-h-48 min-h-8 flex-1 px-1 py-1.5 text-sm disabled:bg-transparent dark:bg-transparent"

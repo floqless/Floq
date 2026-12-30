@@ -1,0 +1,21 @@
+.chat-code {
+  display: flow-root;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+.chat-code > button {
+  display: block;
+  margin: 5px 5px 0 auto;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font: 500 12px/1.5 var(--font-sans, sans-serif);
+  cursor: pointer;
+}
+.chat-code > button:is(:hover, :focus-visible) {
+  background: color-mix(in oklab, currentColor 10%, transparent);
+}
+:is(.chat-text, .channels-prose) .chat-code > pre {
+  margin: 0;
+  padding-top: 4px;
+  background: transparent;
+}

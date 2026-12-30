@@ -510,6 +510,9 @@ export class RuntimeClient {
     url.search = "";
     return url.toString();
   }
+  chatBrowserPoll = (sessionId: string, owner: string, reply?: { id: string; result: string } | { stop: true }) =>
+    this.call<{ request: { id: string; args: string[] } | null }>("POST", "/v1/browser/chat", { sessionId, owner, ...reply });
+
   browserStatus = () => this.call<BrowserStatus>("GET", "/v1/browser");
   /** "Use the server connection this time": a transient runtime override, the saved egress mode is left alone. */
   browserEgressOverride = (server: boolean) => this.call<BrowserEgress>("POST", "/v1/browser/egress/override", { server });

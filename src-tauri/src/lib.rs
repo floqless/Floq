@@ -1,3 +1,4 @@
+mod chat_browser;
 mod egress;
 mod port_forward;
 mod island;
@@ -1081,6 +1082,7 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            chat_browser::chat_browser,
             set_runtime_origin,
             local_runtime::commands::local_vault_proof,
             local_runtime::local_runtime_status,

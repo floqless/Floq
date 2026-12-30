@@ -1,3 +1,4 @@
+import { BrowserButton, ChatBrowser } from "@/components/inbox/chat-browser";
 import { PermissionPicker } from "@/components/agents/permission-picker";
 import { ChatMessageBody } from "@/components/inbox/chat-attachments";
 import { ClaudeProgress } from "@/components/inbox/claude-progress";
@@ -155,6 +156,7 @@ function GroupComposer({ group, working, sending, onSend, onStop }: { group: Pro
         {files.items.length > 0 && <div className="px-3 pt-3"><AttachmentChips items={files.items} progress={files.progress} uploading={busy} onRemove={files.remove} /></div>}
         <div className="flex items-end gap-1.5 p-2">
           <Button type="button" variant="ghost" size="icon" aria-label="Attach files" disabled={busy} onClick={() => picker.current?.click()}><IconPaperclip aria-hidden="true" /></Button>
+          <BrowserButton />
           <input ref={picker} type="file" multiple hidden onChange={(e) => { files.addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           <MentionField ref={field} members={group.members} initial={text} label={`Message ${group.name}`} placeholder="Message the group, or @ someone" onChange={change} onSend={() => void send()} />
           {working && !filled
@@ -364,6 +366,7 @@ function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; o
   return (
     <GroupContext value={{ members: group.members, doing }}>
     {[...spoke].filter(([id]) => sessions.some((s) => s.id === id)).map(([id, answers]) => <SeatRecord key={id} sessionId={id} answers={answers} working={working.some((m) => m.sessionId === id)} onRecord={onRecord} />)}
+    <ChatBrowser agents={group.members} key={group.id} groupId={group.id} share={(url) => chat.send(url)}>
     <section className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={`Group chat of ${group.name}`}>
       <div ref={log} role="log" aria-label={`Messages in ${group.name}`} aria-busy={chat.loading} tabIndex={0} className="chat-log group-log min-h-0 flex-1 overflow-y-auto pt-6 outline-none"
         onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
@@ -419,6 +422,7 @@ function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; o
         <GroupComposer key={group.id} group={group} working={working.length > 0} sending={chat.sending} onStop={stop} onSend={(text) => { atEnd.current = true; return chat.send(text); }} />
       </div>
     </section>
+    </ChatBrowser>
     </GroupContext>
   );
 }

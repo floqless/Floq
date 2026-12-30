@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "floq"
-version = "1.0.132"
+version = "1.0.133"
 dependencies = [
  "chrono",
  "futures-util",
@@ -1197,6 +1197,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-future",
+ "wry",
  "zeroize",
 ]
 

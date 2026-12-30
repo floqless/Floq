@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from '@playwright/test';
 
 // The app itself over a synthetic runtime: one project with a main agent and its helper.
@@ -415,4 +416,79 @@ test('direct chat shows the saved image and opens the preview', async ({ page })
   await expect(page.locator('.chat-bubble').filter({ has: preview })).not.toContainText('.floq');
   await preview.click();
   await expect(page.locator('[data-slot=dialog-content] img[alt="image.png"]')).toBeVisible();
+});
+
+test('copy code keeps indentation and literal characters in a group', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const code = 'if (a < b && b > 0) {\n  send("@Nova");\n}';
+  await openGroup(page, 'dark', ['Inline `x`\n\n```js\n' + code + '\n```']);
+  const button = page.getByRole('log').getByRole('button', { name: 'Copy code' });
+  await button.click();
+  await expect(page.getByRole('button', { name: 'Copied!' })).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied.replace(/\r\n/g, '\n')).toBe(code);
+});
+
+test('chat browser pins to a group and shares only on request', async ({ page }) => {
+  test.setTimeout(60000);
+  const sent = await openGroup(page);
+  const controls: Array<{ sessionId: string; result?: string; stop?: boolean }> = [];
+  await page.route('**/v1/browser/chat', route => {
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ headers, status: 204 });
+    controls.push(route.request().postDataJSON());
+    return route.fulfill({ headers, json: { request: controls.length === 1 ? { id: 'a', args: ['go', 'https://example.org/next'] } : null } });
+  });
+  await page.evaluate(() => {
+    let current = '';
+    Object.assign(window, { isTauri: true, __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} }, __TAURI_INTERNALS__: {
+      transformCallback: () => 1, unregisterCallback: () => {},
+      invoke: async (name: string, data: { action: string; url?: string }) => {
+        if (name !== 'chat_browser') return;
+        if (data.action === 'close') current = '';
+        if (data.url) current = data.url;
+        return current;
+      },
+    } });
+  });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Open browser').click();
+  await button('Add browser to group').click();
+  const address = page.getByRole('textbox', { name: 'Browser address' });
+  await address.fill('example.org/docs');
+  await address.press('Enter');
+  await expect(address).toHaveValue('https://example.org/docs');
+  expect(sent).toEqual([]);
+  page.once('dialog', (d) => d.accept());
+  await button('Share link').click();
+  await expect.poll(() => sent[0]).toBe('https://example.org/docs');
+  page.once('dialog', d => d.accept());
+  await page.getByLabel('Browser control').selectOption('s-main');
+  await expect.poll(() => controls.some(c => c.sessionId === 's-main' && c.result === 'https://example.org/next')).toBe(true);
+  await button('Take control').click();
+  await expect.poll(() => controls.some(c => c.stop)).toBe(true);
+  await button('Close browser').click();
+  await page.evaluate(() => { Object.assign(window, { isTauri: false }); });
+  await page.getByRole('log').locator('.mention-chip', { hasText: 'Nova' }).first().click();
+  await expect(address).toHaveCount(0);
+  await button('Open browser').click();
+  await expect(address).toBeVisible();
+  await expect(button('Add browser to group')).toHaveCount(0);
+  await button('Close browser').click();
+  await button('Group').click();
+  await button('Remove browser from group').click();
+  await button('Close browser').click();
+  await expect(address).toHaveCount(0);
+});
+
+test('chat browser actions operate on visible fields without exposing passwords', async ({ page }) => {
+  await page.setContent('<input placeholder="City"><input type="password" value="hidden"><button onclick="document.title=document.querySelector(\'input\').value">Apply</button>');
+  const script = readFileSync('src-tauri/src/chat_page.js', 'utf8');
+  const run = (...args: string[]) => page.evaluate<string>('(' + script + ')(' + JSON.stringify(args) + ')');
+  expect(await run('read')).toContain('City');
+  expect(await run('read')).not.toContain('hidden');
+  expect(await run('fill', '2', 'blocked')).toContain('requires the user');
+  expect(await run('fill', '1', 'Sao Paulo')).toBe('Filled');
+  expect(await run('click', '3')).toBe('Clicked');
+  await expect(page).toHaveTitle('Sao Paulo');
 });

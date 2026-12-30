@@ -41,7 +41,7 @@ const isTableStart = (lines: string[], i: number) => lines[i].includes("|") && i
 
 /** Small markdown subset to HTML. All input is escaped first, and only http(s) links are produced, so the output needs no further sanitizing. */
 /** `breaks`: a single newline inside a paragraph is a line break (chat messages), instead of a space. */
-export function markdownToHtml(src: string, options: { breaks?: boolean } = {}): string {
+export function markdownToHtml(src: string, options: { breaks?: boolean; copyCode?: boolean } = {}): string {
   const out: string[] = [];
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
@@ -51,7 +51,10 @@ export function markdownToHtml(src: string, options: { breaks?: boolean } = {}):
       const code: string[] = [];
       for (i++; i < lines.length && !/^```/.test(lines[i]); i++) code.push(lines[i]);
       i++;
-      out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+      const block = `<pre><code>${esc(code.join("\n"))}</code></pre>`;
+      out.push(options.copyCode
+        ? `<div class="chat-code"><button type="button" data-copy-code aria-live="polite">Copy code</button>${block}</div>`
+        : block);
       continue;
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);

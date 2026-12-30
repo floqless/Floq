@@ -58,7 +58,7 @@ export function GroupText({ text, onOpen }: { text: string; onOpen: (sessionId: 
   const { members } = useContext(GroupContext);
   const names = members.map((m) => m.name).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the names decide, not the list, which is new at every refresh
-  const html = useMemo(() => mentionSlots(markdownToHtml(markMentions(text, members), { breaks: true }), members), [text, names]);
+  const html = useMemo(() => mentionSlots(markdownToHtml(markMentions(text, members), { breaks: true, copyCode: true }), members), [text, names]);
   const box = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState<{ html: string; places: HTMLElement[] }>({ html: "", places: [] });
   useLayoutEffect(() => { setSlots({ html, places: [...(box.current?.querySelectorAll<HTMLElement>("[data-mention]") ?? [])] }); }, [html]);

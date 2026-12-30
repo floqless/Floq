@@ -1,3 +1,4 @@
+import { copyCode } from "./copy-code";
 import { useMemo, type MouseEvent, type ReactNode } from "react";
 import { IconArrowLeft } from "@/components/icons";
 import { cn } from "cn";
@@ -11,6 +12,7 @@ import { clockTime, fullDate } from "./format";
 import "./inbox.css";
 
 export function openLink(event: MouseEvent<HTMLDivElement>) {
+  copyCode(event);
   const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
   if (!link) return;
   event.preventDefault();
@@ -41,7 +43,7 @@ export function LinkedText({ text }: { text: string }) {
 
 /** Agent text. markdownToHtml escapes all input and only emits a fixed set of tags. */
 export function MessageText({ text, className }: { text: string; className?: string }) {
-  const html = useMemo(() => markdownToHtml(text, { breaks: true }), [text]);
+  const html = useMemo(() => markdownToHtml(text, { breaks: true, copyCode: true }), [text]);
   return <div className={cn("chat-text", className)} onClick={openLink} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 

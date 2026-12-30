@@ -1,3 +1,4 @@
+import { copyCode } from "@/components/inbox/copy-code";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconArrowDown, IconMessageCircle, IconRobot } from "@/components/icons";
 import { cn } from "cn";
@@ -78,8 +79,8 @@ function renderUserBody(body: string, members: readonly SessionSummary[]): React
 }
 
 function AgentMarkdown({ body }: { body: string }) {
-  const html = useMemo(() => markdownToHtml(body), [body]);
-  return <div className="channels-prose min-w-0 break-words" dangerouslySetInnerHTML={{ __html: html }} />;
+  const html = useMemo(() => markdownToHtml(body, { copyCode: true }), [body]);
+  return <div onClick={copyCode} className="channels-prose min-w-0 break-words" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /** Hover and focus action bar with the quick reactions. */

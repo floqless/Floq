@@ -1,3 +1,4 @@
+import { ChatBrowser } from "@/components/inbox/chat-browser";
 import { ChatMessageBody } from "@/components/inbox/chat-attachments";
 import { ClaudeProgress } from "./claude-progress";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -216,6 +217,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: A
     : unanswered && !quiet ? { kind: "work", text: transcript.entries.length ? "Working" : `${title} is starting` } : null;
 
   return (
+    <ChatBrowser agents={[{ sessionId, name: title }]}>
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={`Conversation with ${title}`}>
       {!hideHeader && <PaneTitle onBack={onBack} title={title} detail={[state, getProjectName(projectId)].filter(Boolean).join(" · ")}
         avatar={<AgentAvatar session={self} size={18} badge={false} />}>
@@ -276,6 +278,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: A
       {sendError && <p role="alert" className={cn(COLUMN, "pt-1 text-xs text-destructive")}>{sendError}</p>}
       {footer || <Composer sessionId={sessionId} name={title} session={session} denies={!!denied} onSend={send} />}
     </section>
+    </ChatBrowser>
   );
 }
 
