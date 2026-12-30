@@ -78,3 +78,12 @@ test("tools run from a script are named by what they are for", () => {
   assert.deepEqual(over.map((s) => s.type === "tool" && [toolLabel(s.tool).verb, toolLabel(s.tool).object, s.tool.output]), [["Find the scanner", "", null], ["Ran", "a script", "42"]]);
   assert.equal(stepsLabel(over), "Ran 2 commands");
 });
+
+test("legacy attachment labels recover the matching upload in one bubble", () => {
+  const body = "hi\n\nAttached files:\n\x27/home/.floq/attachments/605dd3bc-3a87-49f3-bc22-d35d4b33fd79/image.png\x27";
+  const entries = [say("user", "e", 1, body)];
+  const blocks = timeline([stored("m", 1, "hi\n\nAttached: image.png")], entries, "over");
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0]?.type === "mine" && blocks[0].message.body, body);
+  assert.equal(timeline([stored("m", 1, "hi\n\nAttached: other.png")], entries, "over").length, 2);
+});

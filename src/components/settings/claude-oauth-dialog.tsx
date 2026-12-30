@@ -129,7 +129,8 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
             const result = await client.claudeOAuthFinish(flow.flowId, clean, addAccount ? { addAccount: true } : undefined);
             if (!result.connected) throw new Error("Claude did not connect. Try again.");
             setPlan(result.plan);
-            if (addAccount && relogin === undefined && result.renewed) {
+            const reserve = result.active === false || (result.active === undefined && addAccount);
+            if (reserve && relogin === undefined && result.renewed) {
                 setSame(result.label ?? "an account that is already here");
                 setCode("");
                 setOpened(false);
@@ -137,10 +138,11 @@ export default function ClaudeOAuthDialog({ open: isOpen, onOpenChange, onConnec
                 return;
             }
             setConnected(true);
-            if (!addAccount) confirmProviderStatus(client, "claude", result);
-            if (relogin !== undefined && addAccount && result.renewed === false) toast.info("That was another account", { description: `${result.label ?? "It"} was added. ${relogin} still needs its sign-in.` });
+            if (!reserve) confirmProviderStatus(client, "claude", result);
+            if (!reserve && result.active) toast.success("Claude connected");
+            else if (relogin !== undefined && addAccount && result.renewed === false) toast.info("That was another account", { description: `${result.label ?? "It"} was added. ${relogin} still needs its sign-in.` });
             else if (relogin !== undefined) toast.success(`${relogin} is signed in again`);
-            else toast.success(addAccount ? "Claude account added" : "Claude connected", { description: addAccount ? "It stays in reserve until a usage limit moves your agents to it." : "Claude sessions can now use your account." });
+            else toast.success(reserve ? "Claude account added" : "Claude connected", { description: reserve ? "It stays in reserve until a usage limit moves your agents to it." : "Claude sessions can now use your account." });
             onConnected?.();
             setTimeout(() => close(false), 1000);
         } catch (e) {

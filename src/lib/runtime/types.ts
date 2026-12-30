@@ -817,6 +817,7 @@ export type CodexLoginAttempt =
 export interface AntigravityAccount { id: string; label: string; active: boolean; state: "connected" | "disconnected" }
 
 export interface ClaudeOAuthResult {
+  active?: boolean;
   connected: boolean;
   plan?: string | null;
   slot?: string;

@@ -401,3 +401,18 @@ test('a bot that woke up shows its steps in the group, also after it brought in 
   await expect(log.locator('.live-line').last()).toContainText(/[45]m/);
   await page.screenshot({ path: '.tmp/shots/group-woke.png' });
 });
+
+test('direct chat shows the saved image and opens the preview', async ({ page }) => {
+  await openGroup(page);
+  const body = "Check this\n\nAttached files:\n'C:\\User\\.floq\\attachments\\3331862e-58a2-45b8-83f5-66604ccaa621\\image.png'";
+  await page.route('**/v1/inbox/agents/s-main/messages*', route => route.fulfill({
+    headers: { 'access-control-allow-origin': '*' },
+    json: { provider: 'claude', messages: [{ id: 'photo', kind: 'message', eventKind: 'composer', direction: 'user', body, createdAt: now, status: null, data: null }] },
+  }));
+  await page.getByRole('log').locator('.mention-chip', { hasText: 'Nova' }).click();
+  const preview = page.getByRole('button', { name: 'Preview image.png' });
+  await expect(preview).toBeEnabled();
+  await expect(page.locator('.chat-bubble').filter({ has: preview })).not.toContainText('.floq');
+  await preview.click();
+  await expect(page.locator('[data-slot=dialog-content] img[alt="image.png"]')).toBeVisible();
+});

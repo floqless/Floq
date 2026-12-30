@@ -22,7 +22,11 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
     const finished = useFinishedChats();
     const { bot, conversations } = row;
     const dismissed = row.state === "dismissed";
-    const modelLabel = bot.model && (info?.providers.find((p) => p.id === bot.provider)?.models?.find((m) => m.id === bot.model)?.label ?? bot.model);
+    const session = current ?? row.focus;
+    const provider = session?.provider ?? bot.provider;
+    const model = session?.model || (provider === bot.provider ? bot.model : null);
+    const modelLabel = model ? info?.providers.find((p) => p.id === provider)?.models?.find((m) => m.id === model)?.label || model : "Default";
+    const effort = session ? session.effort : bot.effort;
     const project = projects.find((p) => p.id === current?.projectId);
     const mates = partners(conversations, sessions);
     const own = new Set(conversations.map((s) => s.id));
@@ -49,7 +53,7 @@ export function BotProfile({ row, asks, current }: { row: BotRow; asks: Asks; cu
                 <Button type="button" variant="secondary" className="flex-1" title="Work in its terminal yourself" disabled={!current || dismissed} onClick={() => current && openSession(current)}><IconTerminal2 aria-hidden="true" />Take over</Button>
             </div>
             <dl className="flex gap-2">
-                <div className="bot-fact"><dt className="text-xs text-muted-foreground">Model</dt><dd className="mt-0.5 text-[13px] font-medium wrap-anywhere">{[PROVIDER_LABEL[bot.provider], modelLabel, bot.effort].filter(Boolean).join(", ")}</dd></div>
+                <div className="bot-fact"><dt className="text-xs text-muted-foreground">Model</dt><dd className="mt-0.5 text-[13px] font-medium wrap-anywhere" title={model || undefined}>{[PROVIDER_LABEL[provider], modelLabel, effort].filter(Boolean).join(", ")}</dd></div>
                 <div className="bot-fact"><dt className="text-xs text-muted-foreground">Works in</dt><dd className="mt-0.5 text-[13px] font-medium wrap-anywhere">{project ? project.displayName?.trim() || project.name : "All projects"}</dd></div>
             </dl>
 

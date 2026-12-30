@@ -1,3 +1,4 @@
+import { PermissionPicker } from "@/components/agents/permission-picker";
 import { ChatMessageBody } from "@/components/inbox/chat-attachments";
 import { ClaudeProgress } from "@/components/inbox/claude-progress";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -71,7 +72,7 @@ function MemberModel({ member }: { member: GroupMember }) {
   const [busy, setBusy] = useState(false);
   const session = sessions.find((s) => s.id === member.sessionId);
   const bot = bots.find((b) => b.id === member.botId);
-  if (session) return <SessionModelPicker session={session} name={member.name} />;
+  if (session) return <><SessionModelPicker session={session} name={member.name} /><PermissionPicker session={session} name={member.name} /></>;
   if (!client || !bot) return null;
   const pick = async (provider: AgentProviderId, model: string | null, label: string) => {
     setBusy(true);

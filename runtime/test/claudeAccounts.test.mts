@@ -287,3 +287,27 @@ test("usageOf: a failed read (429) serves the last value and is not retried duri
   assert.equal((await accounts.usageOf(U, b.slot))?.[0]?.usedPercent, 20);
   assert.equal(calls, 2, "no new request while backing off");
 });
+
+test("a successful login replaces a disconnected active Claude account", async () => {
+  uuids.tokA = "uuid-a"; uuids.tokB = "uuid-b";
+  const { broker, accounts, changed, db } = await setup();
+  await broker.save(U, "claude", cred("tokA"));
+  await accounts.list(U);
+  await db.query("UPDATE provider_credentials SET status = 'disconnected' WHERE user_id = $1 AND provider = 'claude'", [U]);
+  assert.equal((await accounts.list(U))[0]?.status, "disconnected");
+  const b = await accounts.add(U, cred("tokB"));
+  assert.equal(b.active, true);
+  assert.equal((await broker.get(U, "claude"))?.accessToken, "tokB");
+  assert.deepEqual(changed, [{ slot: b.slot, token: "tokB" }]);
+});
+
+test("moving a reserve to first place recovers a disconnected Claude login", async () => {
+  uuids.tokA = "uuid-a"; uuids.tokB = "uuid-b";
+  const { broker, accounts, db } = await setup();
+  await broker.save(U, "claude", cred("tokA"));
+  const b = await accounts.add(U, cred("tokB"));
+  assert.equal(b.active, false);
+  await db.query("UPDATE provider_credentials SET status = 'disconnected' WHERE user_id = $1 AND provider = 'claude'", [U]);
+  assert.equal((await accounts.reorder(U, [b.slot, "primary"])).switched, true);
+  assert.equal((await broker.get(U, "claude"))?.accessToken, "tokB");
+});

@@ -61,6 +61,8 @@ export interface SendOptions {
   onProgress?: (attachmentId: string, fraction: number) => void;
   /** An agent that does not run is started first; called when that begins. */
   onWake?: (session: SessionSummary) => void;
+  /** Exact delivered body, including this target's uploaded file references. */
+  onDelivered?: (sessionId: string, body: string) => void;
   /** The caller says itself what went wrong. */
   quiet?: boolean;
 }
@@ -103,7 +105,11 @@ export async function sendToTargets(options: SendOptions): Promise<SendResult> {
   const results = await Promise.all(targets.map(async (session) => {
     try {
       const start = () => { onWake?.(session); return wakeSession(client, session, wake, getSession); };
-      const deliver = async () => deliverMessage(client, session.id, withPaths(text, await uploadAttachments(client, session.id, attachments, report(session.id))));
+      const deliver = async () => {
+        const body = withPaths(text, await uploadAttachments(client, session.id, attachments, report(session.id)));
+        await deliverMessage(client, session.id, body);
+        options.onDelivered?.(session.id, body);
+      };
       // Only a just-woken agent needs to finish its first paint; a running one takes typed input even mid-turn.
       if (dormant.some((item) => item.id === session.id)) await start();
       try { await deliver(); } catch (error) {

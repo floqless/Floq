@@ -215,7 +215,8 @@ export class ClaudeAccounts {
   async list(userId: string): Promise<AccountInfo[]> {
     await this.ensureActiveMeta(userId);
     const active = await this.activeSlot(userId);
-    return (await this.rows(userId)).map((r) => ({ slot: r.slot, label: r.label, plan: r.plan, active: r.slot === active, status: r.status === "connected" ? "connected" : "disconnected" }));
+    const connected = (await this.credentials.status(userId)).claude.connected;
+    return (await this.rows(userId)).map((r) => ({ slot: r.slot, label: r.label, plan: r.plan, active: r.slot === active, status: (r.slot === active ? connected : r.status === "connected") ? "connected" : "disconnected" }));
   }
 
   /** Slots that could take over right now (connected, with a stored credential, not the active one), in the order given first. */
@@ -252,9 +253,9 @@ export class ClaudeAccounts {
     }
   }
 
-  /** Connect another login as a reserve slot. The active credential is not touched. Refuses a login that is already connected. */
-  add(userId: string, data: CredentialData, labelInput?: unknown): Promise<AddedAccount> {
-    return this.serial(userId, async () => {
+  /** Renew or add a login. Keep a healthy active account and recover a disconnected one. */
+  async add(userId: string, data: CredentialData, labelInput?: unknown): Promise<AddedAccount> {
+    const added = await this.serial(userId, async () => {
       if (!validCredential("claude", data)) throw badRequest("Not a valid Claude login", "invalid_code");
       await this.ensureActiveMeta(userId);
       const uuid = (await this.fetchProfile(String(data.accessToken)))?.accountUuid ?? null;
@@ -290,6 +291,11 @@ export class ClaudeAccounts {
       log.info("claude_accounts.added", { userId, slot });
       return { slot, label, plan, active: false, status: "connected" as const, renewed: false };
     });
+    if (!added.active && !(await this.credentials.status(userId)).claude.connected) {
+      await this.switchTo(userId, added.slot, "login");
+      added.active = (await this.activeSlot(userId)) === added.slot;
+    }
+    return added;
   }
 
   private cleanLabel(value: unknown): string | null {
@@ -312,9 +318,9 @@ export class ClaudeAccounts {
    * Make `slot` the active login: its credential becomes provider_credentials(claude) and the previous active credential
    * moves to its own slot row, in one transaction (nothing is lost on a crash). Idempotent when it is already active.
    */
-  async switchTo(userId: string, slot: string, reason: "manual" | "fallback" | "swap_back" | "order" | "remove" = "manual"): Promise<{ from: string; to: string; changed: boolean }> {
+  async switchTo(userId: string, slot: string, reason: "login" | "manual" | "fallback" | "swap_back" | "order" | "remove" = "manual"): Promise<{ from: string; to: string; changed: boolean }> {
     // A credential the CLI rotated in the sandbox file is adopted first (outside the chain: adopting may need it).
-    if (SLOT.test(slot) && this.beforeSwitch) await this.beforeSwitch(userId).catch((error) => log.warn("claude_accounts.pre_switch_sync_failed", { userId, reason: error instanceof Error ? error.message.slice(0, 80) : "unknown" }));
+    if (reason !== "login" && SLOT.test(slot) && this.beforeSwitch) await this.beforeSwitch(userId).catch((error) => log.warn("claude_accounts.pre_switch_sync_failed", { userId, reason: error instanceof Error ? error.message.slice(0, 80) : "unknown" }));
     return this.serial(userId, async () => {
       if (!SLOT.test(slot)) throw notFound("Account not found");
       await this.ensureActiveMeta(userId);
@@ -345,19 +351,27 @@ export class ClaudeAccounts {
           throw error;
         }
       }
-      let activated: CredentialData = target;
+      const activated: CredentialData = target;
+      let switched = false;
       await this.transaction(userId, async (db) => {
         // The same lock the credential broker takes for a refresh: no refresh runs between reading and replacing the active credential.
         await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["cred:" + userId + ":claude"]);
         const current = await this.credentials.get(userId, "claude", db);
-        if (!current) throw conflict("Claude is not connected", "not_connected");
-        const expires = expiryOf("claude", current);
-        await db.query("UPDATE claude_accounts SET data_enc = $3, expires_at = $4 WHERE user_id = $1 AND slot = $2", [userId, from, encryptSecret(this.config.encryptionKey, JSON.stringify(current), this.aad(userId, from)), expires ? new Date(expires) : null]);
+        if (current && reason === "login") return;
+        if (current) {
+          const expires = expiryOf("claude", current);
+          await db.query("UPDATE claude_accounts SET data_enc = $3, expires_at = $4 WHERE user_id = $1 AND slot = $2", [userId, from, encryptSecret(this.config.encryptionKey, JSON.stringify(current), this.aad(userId, from)), expires ? new Date(expires) : null]);
+        } else {
+          if (reason !== "manual" && reason !== "order" && reason !== "login") throw conflict("Claude is not connected", "not_connected");
+          await db.query("UPDATE claude_accounts SET status = 'disconnected', data_enc = NULL, expires_at = NULL WHERE user_id = $1 AND slot = $2", [userId, from]);
+        }
+        switched = true;
         await this.credentials.save(userId, "claude", activated, db);
         await db.query("UPDATE claude_accounts SET data_enc = NULL, expires_at = NULL, fail_count = 0, next_attempt_at = NULL WHERE user_id = $1 AND slot = $2", [userId, slot]);
         await db.query("INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING", [userId]);
         await db.query("UPDATE user_settings SET active_claude_slot = $2, active_claude_since = now() WHERE user_id = $1", [userId, slot]);
       });
+      if (!switched) return { from, to: from, changed: false };
       this.usageCache.delete(userId + ":" + from);
       this.usageCache.delete(userId + ":" + slot);
       log.info("claude_accounts.switched", { userId, from, to: slot, fromAccountId: from, toAccountId: slot, reason });

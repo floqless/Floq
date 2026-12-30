@@ -1,3 +1,4 @@
+import { splitChatAttachments } from "../../lib/chat-attachments.ts";
 // Pure rules that put an agent's own record (what its CLI wrote) and Floq's messages into one conversation.
 // Dependency-free so Node unit tests can import it (e2e/transcript-model.unit.mts).
 import { normalizeAgentText, splitRelayedMessage } from "./agent-text.ts";
@@ -46,13 +47,15 @@ const SAME_WITHIN_MS = 30 * 60_000;
 
 /** User rows of the record that Floq already stores as a message, with that message, so they are not shown twice. */
 export function alreadyStored<T extends ChatMessage>(entries: readonly TranscriptEntry[], messages: readonly T[]): Map<string, T> {
-  const free = messages.filter((m) => m.kind === "message" && m.body.trim()).map((m) => ({ message: m, text: words(splitRelayedMessage(normalizeAgentText(m.body)).text).replace(/ Attached: .*$/, ""), at: Date.parse(m.createdAt) }));
+  const free = messages.filter((m) => m.kind === "message" && m.body.trim()).map((m) => ({ message: m, text: words(splitRelayedMessage(normalizeAgentText(m.body)).text), at: Date.parse(m.createdAt) }));
   const twice = new Map<string, T>();
   for (const entry of entries) {
     if (entry.type !== "user") continue;
     const text = words(entry.text);
+    const { text: caption, files } = splitChatAttachments(entry.text);
+    const legacy = files.length ? words(caption + "\n\nAttached: " + files.map((f) => f.name).join(", ")) : null;
     const at = entry.at ? Date.parse(entry.at) : NaN;
-    const match = free.findIndex((m) => (m.text === text || (m.text.length >= 12 && text.includes(m.text))) && (Number.isNaN(at) || Math.abs(at - m.at) < SAME_WITHIN_MS));
+    const match = free.findIndex((m) => (m.text === text || m.text === legacy || (!legacy && m.text.length >= 12 && text.includes(m.text))) && (Number.isNaN(at) || Math.abs(at - m.at) < SAME_WITHIN_MS));
     if (match >= 0) { twice.set(entry.id, free[match]!.message); free.splice(match, 1); }
   }
   return twice;
@@ -113,7 +116,8 @@ export function timeline<T extends ChatMessage>(messages: readonly T[], entries:
     last = entry.at && entry.at > last ? entry.at : last;
     // Floq saves a message after it was typed, when the agent may already be at work: its place is where the agent read it.
     const message = twice.get(entry.id);
-    if (message) items.push(...chatBlocks([message]).map((stored) => ({ at: last, stored })));
+    const display = message && message.direction === "user" && entry.type === "user" && splitChatAttachments(entry.text).files.length ? { ...message, body: entry.text } : message;
+    if (display) items.push(...chatBlocks([display]).map((stored) => ({ at: last, stored })));
     else items.push({ at: last, entry });
   }
   // Both lists are in order; a stored message goes before what the agent did at the same moment.

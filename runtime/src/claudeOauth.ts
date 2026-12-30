@@ -77,7 +77,7 @@ export class ClaudeOAuth {
     return { flowId, authorizeUrl: url.toString() };
   }
 
-  async finish(userId: string, flowId: unknown, pasted: unknown, extra: { addAccount?: boolean; label?: unknown } = {}): Promise<{ connected: true; plan: string | null; slot?: string; label?: string; renewed?: boolean }> {
+  async finish(userId: string, flowId: unknown, pasted: unknown, extra: { addAccount?: boolean; label?: unknown } = {}): Promise<{ connected: true; plan: string | null; slot?: string; label?: string; active?: boolean; renewed?: boolean }> {
     this.prune();
     if (typeof flowId !== "string" || typeof pasted !== "string" || !pasted.trim() || pasted.length > 2000) {
       throw badRequest("flowId and code are required");
@@ -135,7 +135,7 @@ export class ClaudeOAuth {
     if (extra.addAccount && !this.accounts) throw badRequest("Multiple Claude accounts are not available", "accounts_unavailable");
     // A working login is never replaced by another account's, even when the app did not know there was one.
     const inUse = !extra.addAccount && this.accounts
-      ? (await this.accounts.list(userId).catch(() => [])).some((account) => account.active && account.status === "connected")
+      ? (await this.accounts.list(userId).catch(() => [])).some((account) => account.active)
       : false;
     if (this.accounts && (extra.addAccount || inUse)) {
       const added = await this.accounts.add(userId, data, extra.label).catch((error: unknown) => {
@@ -144,7 +144,7 @@ export class ClaudeOAuth {
       });
       if (added) {
         log.info("login.connected", { userId, provider: "claude", via: "oauth", slot: added.slot, renewed: added.renewed });
-        return { connected: true, plan: added.plan, slot: added.slot, label: added.label, renewed: added.renewed };
+        return { connected: true, plan: added.plan, slot: added.slot, label: added.label, active: added.active, renewed: added.renewed };
       }
     }
     await this.credentials.save(userId, "claude", data);

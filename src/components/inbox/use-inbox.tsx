@@ -72,11 +72,12 @@ function useInboxValue() {
     let target = sessionsRef.current.find((s) => s.id === sessionId);
     if (!client || (!text.trim() && !attachments.length) || !target) return false;
     if (target.archived && runtime?.restoreConversation) target = await runtime.restoreConversation(sessionId);
-    const sent = await sendToTargets({ client, targets: [target], text: text.trim(), attachments, onProgress, wake, onWake, quiet: true, getSession: (id) => sessionsRef.current.find((s) => s.id === id) });
+    let body = text.trim();
+    const sent = await sendToTargets({ client, targets: [target], text: body, attachments, onProgress, wake, onWake, quiet: true, getSession: (id) => sessionsRef.current.find((s) => s.id === id),
+      onDelivered: (_, delivered) => { body = delivered; } });
     if (!sent.delivered.length) throw new Error(sent.failed[0]?.error ?? "The message was not delivered.");
     if (typeof client.recordAgentInboxMessage === "function") {
-      const files = attachments.length ? `Attached: ${attachments.map((a) => a.name).join(", ")}` : "";
-      try { await client.recordAgentInboxMessage(sessionId, [text.trim(), files].filter(Boolean).join("\n\n")); }
+      try { await client.recordAgentInboxMessage(sessionId, body); }
       catch (error) { toast.error("Message sent, but not saved to this conversation", { description: errorMessage(error) }); }
     }
     return true;
