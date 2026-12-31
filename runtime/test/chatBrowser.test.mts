@@ -85,3 +85,58 @@ test("floq tinydroid passes the selected action and preserves spaces", async () 
     assert.deepEqual(received, { path: "/internal/tinydroid", body: { args: ["type", "Sao Paulo"] } });
   } finally { server.close(); }
 });
+
+test("TinyDroid validates open, shot and Unicode input and keeps takeover reversible", async () => {
+  const device = new ChatBrowserRelay("TinyDroid");
+  const owner = "00000000-0000-4000-8000-000000000001";
+  const poll = (body = {}) => device.poll("u", "s", { owner, ...body });
+  const send = (args: string[]) => device.execute("u", "s", args);
+  assert.throws(() => send(["shot"]), /No active/);
+  poll();
+  for (const args of [["install","test.apk"],["shot","path"],["open","-p"],["open","com.foo;id"],["open","a..b"],["type","a\nid"],["type","a&b"]])
+    assert.throws(() => send(args), /Invalid/);
+  for (const args of [["type","a\u00e7\u00e3o"],["open","com.unify.app"],["shot"]]) {
+    const result = send(args);
+    const request = poll().request!;
+    assert.deepEqual(request.args, args);
+    const value = "png:" + "A".repeat(100000);
+    poll({ id: request.id, result: value });
+    assert.equal((await result).length, args[0] === "shot" ? value.length : 16000);
+  }
+  const pending = send(["read"]);
+  poll({ manual: true });
+  assert.match(await pending, /took control/);
+  assert.throws(() => send(["shot"]), /user has control/);
+  poll();
+  const resumed = send(["enter"]);
+  assert.equal(poll().request?.args[0], "enter");
+  poll({ stop: true });
+  assert.match(await resumed, /ended/);
+});
+
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("shot saves a large PNG in the project's Artifacts directory without printing image data", async () => {
+  const root = mkdtempSync(join(tmpdir(), "floq-shot-"));
+  const bytes = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(100000)]);
+  const server = createServer((req, res) => {
+    req.resume();
+    res.end(JSON.stringify({ result: "png:" + bytes.toString("base64") }));
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const cli = fileURLToPath(new URL("../image/floq.mts", import.meta.url));
+    const child = spawn(process.execPath, ["--import", "tsx", cli, "tinydroid", "shot"], {
+      env: { ...process.env, FLOQ_ARTIFACTS_DIR: root, FLOQ_API_URL: "http://127.0.0.1:" + address.port, FLOQ_AGENT_TOKEN: "test" },
+    });
+    let output = "";
+    child.stdout.on("data", chunk => output += chunk);
+    assert.equal(await new Promise(resolve => child.on("close", resolve)), 0);
+    assert.ok(output.startsWith(join(root, "TinyDroid-")) && output.trim().endsWith(".png"));
+    assert.deepEqual(readFileSync(output.trim()), bytes);
+  } finally { server.close(); rmSync(root, {recursive: true, force: true}); }
+});

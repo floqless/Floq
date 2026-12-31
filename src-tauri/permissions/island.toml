@@ -11,6 +11,7 @@ commands.allow = [
   "tiny_start",
   "tiny_stop",
   "tiny_action",
+  "tiny_install",
   "set_runtime_origin",
   "local_runtime_status",
   "local_runtime_pull",

@@ -1088,6 +1088,7 @@ pub fn run() {
             #[cfg(windows)] tinydroid::tiny_start,
             #[cfg(windows)] tinydroid::tiny_stop,
             #[cfg(windows)] tinydroid::tiny_action,
+            #[cfg(windows)] tinydroid::tiny_install,
             set_runtime_origin,
             local_runtime::commands::local_vault_proof,
             local_runtime::local_runtime_status,

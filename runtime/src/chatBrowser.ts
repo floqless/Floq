@@ -4,6 +4,7 @@ import { badRequest, conflict, forbidden } from "./errors.js";
 interface Request { id: string; args: string[] }
 interface Lease {
   owner: string;
+  manual?: boolean;
   timer: NodeJS.Timeout;
   pending?: { request: Request; delivered: boolean; finish: (result: string) => void };
 }
@@ -27,7 +28,7 @@ export class ChatBrowserRelay {
     const timer = setTimeout(() => {
       const active = this.leases.get(key);
       if (active?.timer === timer) this.stop(key, active);
-    }, this.device === "TinyDroid" ? 12000 : 5000);
+    }, this.device === "TinyDroid" ? 20000 : 5000);
     timer.unref();
     if (!lease) {
       lease = { owner, timer };
@@ -36,9 +37,18 @@ export class ChatBrowserRelay {
       clearTimeout(lease.timer);
       lease.timer = timer;
     }
+    lease.manual = body.manual === true;
+    if (lease.manual) {
+      lease.pending?.finish("User took control");
+      delete lease.pending;
+      return { request: null };
+    }
     const task = lease.pending;
     if (task && body.id === task.request.id && typeof body.result === "string") {
-      task.finish(body.result.slice(0, 16000));
+      const shot = this.device === "TinyDroid" && task.request.args[0] === "shot";
+      task.finish(shot && body.result.startsWith("png:")
+        ? (body.result.length <= 12 * 1024 * 1024 + 4 ? body.result : "Screenshot too large")
+        : body.result.slice(0, 16000));
       delete lease.pending;
     } else if (task && !task.delivered) {
       task.delivered = true;
@@ -55,7 +65,8 @@ export class ChatBrowserRelay {
 
   execute(user: string, session: string, args: unknown) {
     const lease = this.leases.get(JSON.stringify([user, session]));
-    if (!lease) throw forbidden(`No access to the ${this.device} panel in this chat. Respect manual takeover.`);
+    if (!lease) throw forbidden(`No active ${this.device} panel in this chat. Open or start it first.`);
+    if (lease.manual) throw forbidden("The user has control. Wait for them to return control to agents.");
     if (lease.pending) throw conflict(`A ${this.device} action is already running`);
     if (this.device === "TinyDroid") {
       if (!validTinyInput(args)) throw badRequest("Invalid TinyDroid command");
@@ -66,7 +77,7 @@ export class ChatBrowserRelay {
       const timeout = setTimeout(() => {
         if (lease.pending?.request === request) delete lease.pending;
         resolve("Action timed out. Check the screen before retrying.");
-      }, 10000);
+      }, this.device === "TinyDroid" && args[0] === "open" ? 18000 : 10000);
       lease.pending = { request, delivered: false, finish: (result) => { clearTimeout(timeout); resolve(result); } };
     });
   }
@@ -76,8 +87,9 @@ function validTinyInput(args: unknown): args is string[] {
   if (!Array.isArray(args) || args.length > 5 || !args.every(a => typeof a === "string" && a.length <= 2048)) return false;
   const [command, ...values] = args;
   switch (command) {
-    case "read": case "back": case "home": case "enter": return !values.length;
-    case "type": return values.length === 1 && /^[a-zA-Z0-9 ._@-]+$/.test(values[0]);
+    case "read": case "shot": case "back": case "home": case "enter": return !values.length;
+    case "open": return values.length === 1 && values[0].length <= 255 && /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(values[0]);
+    case "type": return values.length === 1 && /^[\p{L}\p{M}\p{N} ._@-]+$/u.test(values[0]);
     case "tap": case "swipe":
       return values.length === (command === "tap" ? 2 : 4) && values.every(v => /^\d{1,4}$/.test(v));
     default: return false;

@@ -168,10 +168,19 @@ pub fn tiny_stop(window: WebviewWindow, owner: String) -> Result<(), String> {
 fn input(args: &[String]) -> Result<Vec<String>, String> {
     let words = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
     match args.first().map(String::as_str) {
-        Some("read") => Ok(words("uiautomator dump /dev/tty")),
-        Some("back") => Ok(words("input keyevent 4")),
-        Some("home") => Ok(words("input keyevent 3")),
-        Some("enter") => Ok(words("input keyevent 66")),
+        Some("read") if args.len() == 1 => Ok(words("uiautomator dump /dev/tty")),
+        Some("shot") if args.len() == 1 => Ok(Vec::new()),
+        Some("open") if args.len() == 2 && valid_package(&args[1]) => Ok(vec![
+            "monkey".into(),
+            "-p".into(),
+            args[1].clone(),
+            "-c".into(),
+            "android.intent.category.LAUNCHER".into(),
+            "1".into(),
+        ]),
+        Some("back") if args.len() == 1 => Ok(words("input keyevent 4")),
+        Some("home") if args.len() == 1 => Ok(words("input keyevent 3")),
+        Some("enter") if args.len() == 1 => Ok(words("input keyevent 66")),
         Some("tap" | "swipe")
             if args.len() == if args[0] == "tap" { 3 } else { 5 }
                 && args[1..]
@@ -184,19 +193,96 @@ fn input(args: &[String]) -> Result<Vec<String>, String> {
         }
         Some("type")
             if args.len() == 2
-                && args[1]
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b" ._@-".contains(&b)) =>
+                && args[1].len() <= 8192
+                && regex::Regex::new(r"\A[\p{L}\p{M}\p{N} ._@-]+\z")
+                    .unwrap()
+                    .is_match(&args[1]) =>
         {
             let mut v = words("input text");
             v.push(args[1].replace(' ', "%s"));
             Ok(v)
         }
         _ => Err(
-            "Use read, tap X Y, swipe X Y X Y, type TEXT (simple ASCII), enter, back or home"
+            "Use read, shot, open PACKAGE, tap X Y, swipe X Y X Y, type TEXT, enter, back or home"
                 .into(),
         ),
     }
+}
+
+fn valid_package(s: &str) -> bool {
+    let parts: Vec<_> = s.split('.').collect();
+    s.len() <= 255
+        && parts.len() >= 2
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.as_bytes()[0].is_ascii_alphabetic()
+                && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+}
+
+// Installation is deliberately outside the agent action allowlist. The path
+// comes only from the Windows file picker, never from a renderer argument.
+#[tauri::command]
+pub async fn tiny_install(window: WebviewWindow, owner: String) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    super::require_main(&window)?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Install APK on TinyDroid")
+        .add_filter("Android package", &["apk"])
+        .pick_file(move |file| {
+            let _ = tx.send(file);
+        });
+    let Some(file) = rx.await.map_err(|_| "File picker closed")? else {
+        return Ok(false);
+    };
+    let apk = file.into_path().map_err(|_| "Select a local APK")?;
+    if !apk.is_absolute()
+        || !apk.is_file()
+        || !apk
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
+    {
+        return Err("Select an APK file".into());
+    }
+    let (path, target) = DEVICE
+        .lock()
+        .map_err(|_| "No device")?
+        .as_ref()
+        .filter(|d| d.owner == owner)
+        .and_then(|d| d.adb.clone())
+        .ok_or("Device closed")?;
+    let run = |args: Vec<&str>, install: bool| {
+        let mut cmd = tokio::process::Command::new(&path);
+        cmd.creation_flags(0x08000000).kill_on_drop(true).args(args);
+        if install {
+            cmd.arg(&apk);
+        }
+        async move {
+            tokio::time::timeout(
+                Duration::from_secs(if install { 90 } else { 4 }),
+                cmd.output(),
+            )
+            .await
+            .map_err(|_| "ADB timeout".to_owned())?
+            .map_err(|e| e.to_string())
+        }
+    };
+    run(vec!["connect", &target], false).await?;
+    let output = run(vec!["-s", &target, "install", "-r"], true).await?;
+    if !output.status.success()
+        || !String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|l| l.trim() == "Success")
+    {
+        return Err(
+            "TinyDroid did not confirm installation. Check APK compatibility and signing.".into(),
+        );
+    }
+    Ok(true)
 }
 
 #[tauri::command]
@@ -226,19 +312,126 @@ pub async fn tiny_action(
                 .map_err(|e| e.to_string())
         }
     };
-    run(vec!["connect".into(), target.clone()]).await?;
-    let mut params = vec!["-s".into(), target, "shell".into()];
-    params.extend(action);
-    let output = run(params).await?;
-    if !output.status.success() {
-        return Err("TinyDroid input requires a debuggable app".into());
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    Ok(if text.trim().is_empty() {
-        "Sent".into()
+    let execute = |action: &[String]| {
+        let mut params = vec!["-s".into(), target.clone()];
+        if action.is_empty() {
+            params.extend(["exec-out".into(), "screencap".into(), "-p".into()]);
+        } else {
+            params.push("shell".into());
+            params.extend_from_slice(action);
+        }
+        run(params)
+    };
+    // Only retry a failure that happened before command delivery.
+    let opening = args[0] == "open";
+    let check = if opening {
+        vec!["pm".into(), "path".into(), args[1].clone()]
     } else {
-        text.chars().take(14000).collect()
-    })
+        action.clone()
+    };
+    let mut output = execute(&check).await?;
+    let err = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success()
+        && (err.contains("not found") || err.contains("offline") || err.contains("no devices"))
+    {
+        run(vec!["connect".into(), target.clone()]).await?;
+        output = execute(&check).await?;
+    }
+    if opening {
+        if !output.status.success() || !output.stdout.starts_with(b"package:") {
+            return Err(format!("Could not confirm installation of {}. Check the package name and device connection.", args[1]));
+        }
+        let launch = execute(&action).await?;
+        if !launch.status.success() {
+            return Err("Installed, but the launcher failed".into());
+        }
+        let dump = input(&["read".into()])?;
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            let xml = execute(&dump).await?;
+            if xml.status.success()
+                && String::from_utf8_lossy(&xml.stdout)
+                    .contains(&format!(" package=\"{}\"", args[1]))
+            {
+                return Ok(format!("Installed and visible: {}", args[1]));
+            }
+        }
+        return Err("Installed, but opening was not confirmed. Check with read or shot.".into());
+    }
+    if !output.status.success() {
+        return Err("ADB action failed. Check that the app is debuggable.".into());
+    }
+    if action.is_empty() {
+        if output.stdout.len() > 9 * 1024 * 1024 || !output.stdout.starts_with(b"\x89PNG\r\n\x1a\n")
+        {
+            return Err("Invalid or oversized screenshot".into());
+        }
+        return Ok(format!(
+            "png:{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, output.stdout)
+        ));
+    }
+    if args[0] == "read" {
+        return compact_screen(&String::from_utf8_lossy(&output.stdout));
+    }
+    Ok("Sent".into())
+}
+
+fn compact_screen(xml: &str) -> Result<String, String> {
+    let node = regex::Regex::new(r"<node\s+([^>]*)>").unwrap();
+    let attr = regex::Regex::new(r#"([\w-]+)="([^"]*)""#).unwrap();
+    let mut out = String::new();
+    for tag in node.captures_iter(xml) {
+        let values: std::collections::HashMap<_, _> = attr
+            .captures_iter(&tag[1])
+            .map(|m| (m.get(1).unwrap().as_str(), m.get(2).unwrap().as_str()))
+            .collect();
+        let get = |key: &str| values.get(key).copied().unwrap_or("");
+        let secret = get("password") != "false";
+        let class = get("class").rsplit('.').next().unwrap_or("");
+        let mut line = format!("{} {} {}", get("package"), class, get("bounds"));
+        if secret {
+            line.push_str(" password [redacted]");
+        } else {
+            for key in ["text", "content-desc", "resource-id"] {
+                if !get(key).is_empty() {
+                    line.push_str(&format!(" {}={:?}", key, get(key)));
+                }
+            }
+        }
+        for key in ["clickable", "focused", "checked", "scrollable"] {
+            if get(key) == "true" {
+                line.push(' ');
+                line.push_str(key);
+            }
+        }
+        if out.len() + line.len() > 15000 {
+            out.push_str("[truncated: scroll or use shot]");
+            break;
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    if out.is_empty() {
+        Err("No accessible nodes. Try shot.".into())
+    } else {
+        Ok(out)
+    }
+}
+
+#[test]
+fn private_screen() {
+    let xml = r#"<node text="private value" password="true" content-desc="hidden"/><node text="public" password="false"/>"#;
+    let out = compact_screen(xml).unwrap();
+    assert!(!out.contains("private") && !out.contains("hidden") && out.contains("public"));
+    assert!(compact_screen(&xml.repeat(1000))
+        .unwrap()
+        .contains("[truncated"));
+    assert!(input(&["open".into(), "com.unify.app".into()]).is_ok());
+    assert!(input(&["open".into(), "com.unify.app;id".into()]).is_err());
+    assert!(input(&["type".into(), "a\u{e7}\u{e3}o".into()]).is_ok());
+    assert!(input(&["type".into(), "a\nid".into()]).is_err());
+    assert!(input(&["shot".into(), "extra".into()]).is_err());
 }
 
 #[test]

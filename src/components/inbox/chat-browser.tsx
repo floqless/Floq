@@ -34,13 +34,14 @@ function PanelControl({ agents, device, execute }: {
   const { client } = useRuntime();
   const session = useContext(PanelSession);
   const [manual, setManual] = useState(session?.manual ?? false);
+  const manualRef = useRef(manual);
   const [active, setActive] = useState("");
   const action = useRef(execute);
   useLayoutEffect(() => { action.current = execute; }, [execute]);
   const members = JSON.stringify([...new Set(agents.flatMap(a => a.sessionId ? [a.sessionId] : []))].sort());
   const controller = agents.find(a => a.sessionId === active);
   useLayoutEffect(() => {
-    if (!client || manual || members === "[]") return;
+    if (!client || members === "[]") return;
     const ids: string[] = JSON.parse(members);
     const owner = crypto.randomUUID();
     let stopped = false;
@@ -51,16 +52,16 @@ function PanelControl({ agents, device, execute }: {
     async function poll(id: string, reply?: { id: string; result: string }) {
       if (!client || stopped) return;
       try {
-        const { request } = await client[device](id, owner, reply);
+        const { request } = await client[device](id, owner, manualRef.current ? { manual: true } : reply);
         if (stopped) { void release(id); return; }
         if (request) {
           let result = "Another action is running. Try again when the panel is visible and idle.";
-          if (!busy && !document.hidden) {
+          if (!manualRef.current && !busy && !document.hidden) {
             busy = true;
             clearTimeout(idle);
             setActive(id);
             try { result = await action.current(request.args); }
-            catch { result = "Action failed. Read the screen again."; }
+            catch (error) { result = device === "tinyDroidPoll" ? String(error).slice(0, 300) : "Action failed. Read the screen again."; }
             finally {
               busy = false;
               if (!stopped) idle = window.setTimeout(() => setActive(""), 15000);
@@ -73,7 +74,7 @@ function PanelControl({ agents, device, execute }: {
         if (!stopped) timers.set(id, window.setTimeout(() => void poll(id), 3000));
         return;
       }
-      timers.set(id, window.setTimeout(() => void poll(id), 600));
+      timers.set(id, window.setTimeout(() => void poll(id), device === "tinyDroidPoll" ? 250 : 600));
     }
     ids.forEach(id => void poll(id));
     return () => {
@@ -83,13 +84,18 @@ function PanelControl({ agents, device, execute }: {
       ids.forEach(id => void release(id));
       setActive("");
     };
-  }, [client, device, manual, members]);
+  }, [client, device, members]);
   if (!client || members === "[]") return null;
   return <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2 text-sm">
     <span role="status" className="mr-auto truncate text-muted-foreground">
       {manual ? "You have control" : controller ? controller.name + " has control" : "Agents in this chat can take control"}
     </span>
-    {!manual && <Button size="sm" variant="secondary" onClick={() => { if (session) session.manual = true; setManual(true); }}>Take control</Button>}
+    <Button size="sm" variant="secondary" onClick={() => {
+      manualRef.current = !manual;
+      if (session) session.manual = !manual;
+      setActive("");
+      setManual(!manual);
+    }}>{manual ? "Return control to agents" : "Take control"}</Button>
   </div>;
 }
 
@@ -286,6 +292,7 @@ function geometry(element: HTMLElement) {
 function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
   const session = useContext(PanelSession)!;
   const [owner, setOwner] = useState(session.debug ? session.owner : "");
+  const [installing, setInstalling] = useState(false);
   const [online, setOnline] = useState(session.online);
   const [running, setRunning] = useState(!!session.url);
   const [url, setUrl] = useState(session.url);
@@ -324,8 +331,15 @@ function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
   };
 
   return <aside className="chat-browser" aria-label="TinyDroid">
-    <div className="flex items-center gap-2 border-b px-4 py-3 text-sm">
+    <div className="flex items-center flex-wrap gap-2 border-b px-4 py-3 text-sm">
       <IconDeviceMobile size={16} /><strong>TinyDroid</strong>
+      {running && owner && <Button variant="secondary" size="sm" disabled={installing} onClick={async () => {
+        setInstalling(true);
+        try {
+          if (await invoke<boolean>("tiny_install", { owner })) toast.success("APK installed on TinyDroid");
+        } catch (error) { toast.error(String(error)); }
+        finally { setInstalling(false); }
+      }}>{installing ? "Installing..." : "Install APK"}</Button>}
       {running && <><span className="truncate">{online ? "Online" : "Offline"}</span>
         <Button size="sm" variant="secondary" onClick={stopDevice}>Stop</Button></>}
       <Button className="ml-auto" size="icon-xs" variant="ghost" aria-label="Close TinyDroid" onClick={close}><IconX /></Button>

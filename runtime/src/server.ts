@@ -1963,7 +1963,7 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
 
     // Agent <-> Browser node wires (same model as note links): the agent's floq-browser MCP then drives that node's page.
     if ((url.pathname === "/v1/browser/chat" || url.pathname === "/v1/tinydroid") && method === "POST") {
-      const body = await readJson<Record<string, unknown>>(req);
+      const body = await readJson<Record<string, unknown>>(req, url.pathname === "/v1/tinydroid" ? 13 * 1024 * 1024 : config.maxBodyBytes);
       if (typeof body.sessionId !== "string") throw badRequest("Session required");
       await orchestrator.toolkitCaller(userId, body.sessionId, false);
       return send(res, 200, (url.pathname === "/v1/tinydroid" ? tinyDroid : chatBrowser).poll(userId, body.sessionId, body));

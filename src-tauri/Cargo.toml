@@ -1,6 +1,6 @@
 [package]
 name = "floq"
-version = "1.0.137"
+version = "1.0.138"
 description = "Desktop workspace for running Claude Code and Codex agents on a server you host"
 authors = ["Victor Lima"]
 license = "MIT"
@@ -38,6 +38,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 hmac = "0.12"
 sha2 = "0.10"
+base64 = "0.22"
+regex = "1"
 zeroize = { version = "1", features = ["derive"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
