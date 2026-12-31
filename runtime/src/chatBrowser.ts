@@ -55,7 +55,7 @@ export class ChatBrowserRelay {
 
   execute(user: string, session: string, args: unknown) {
     const lease = this.leases.get(JSON.stringify([user, session]));
-    if (!lease) throw forbidden(`Ask the user to grant this session control in the ${this.device} panel`);
+    if (!lease) throw forbidden(`No access to the ${this.device} panel in this chat. Respect manual takeover.`);
     if (lease.pending) throw conflict(`A ${this.device} action is already running`);
     if (this.device === "TinyDroid") {
       if (!validTinyInput(args)) throw badRequest("Invalid TinyDroid command");

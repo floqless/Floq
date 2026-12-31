@@ -7,6 +7,10 @@ commands.allow = ["island_intent", "island_set_layout", "island_log"]
 identifier = "allow-main-commands"
 description = "Allow the main window to use the existing application and desktop commands."
 commands.allow = [
+  "chat_browser",
+  "tiny_start",
+  "tiny_stop",
+  "tiny_action",
   "set_runtime_origin",
   "local_runtime_status",
   "local_runtime_pull",
@@ -23,12 +27,6 @@ commands.allow = [
   "local_runtime_setup_token",
   "local_runtime_session",
   "local_runtime_vault_unlock",
-  "local_host_status",
-  "local_host_install",
-  "local_host_start",
-  "local_host_stop",
-  "local_host_logs",
-  "local_session",
   "local_vault_proof",
   "get_memory_details",
   "inspect_dropped_file",

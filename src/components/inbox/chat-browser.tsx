@@ -1,7 +1,10 @@
 import { useRuntime } from "@/lib/runtime/store";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { IconArrowLeft, IconArrowRight, IconPin, IconPinnedOff, IconRefresh, IconWorld, IconX } from "@/components/icons";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { IconDeviceMobile, IconArrowLeft, IconArrowRight, IconPin, IconPinnedOff, IconRefresh, IconWorld, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
 import { openExternal } from "@/lib/open-external";
@@ -16,10 +19,76 @@ export function BrowserButton() {
   const label = browser.open ? "Hide browser" : "Open browser";
   return <>
     {isTauri() && /Windows/i.test(navigator.userAgent) && <Button type="button" variant="ghost" size="icon" title="TinyDroid" aria-label="TinyDroid" aria-pressed={browser.tiny} onClick={browser.toggleTiny}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg>
+      <IconDeviceMobile aria-hidden />
     </Button>}
     <Button type="button" variant="ghost" size="icon" title={label} aria-label={label} aria-pressed={browser.open} onClick={browser.toggle}><IconWorld aria-hidden /></Button>
   </>;
+}
+
+function PanelControl({ agents, device, execute }: {
+  agents: Agent[];
+  device: "chatBrowserPoll" | "tinyDroidPoll";
+  execute: (args: string[]) => Promise<string>;
+}) {
+  const { client } = useRuntime();
+  const [manual, setManual] = useState(false);
+  const [active, setActive] = useState("");
+  const action = useRef(execute);
+  useLayoutEffect(() => { action.current = execute; }, [execute]);
+  const members = JSON.stringify([...new Set(agents.flatMap(a => a.sessionId ? [a.sessionId] : []))].sort());
+  const controller = agents.find(a => a.sessionId === active);
+  useLayoutEffect(() => {
+    if (!client || manual || members === "[]") return;
+    const ids: string[] = JSON.parse(members);
+    const owner = crypto.randomUUID();
+    let stopped = false;
+    let busy = false;
+    let idle: number;
+    const timers = new Map<string, number>();
+    const release = (id: string) => client[device](id, owner, { stop: true }).catch(() => {});
+    async function poll(id: string, reply?: { id: string; result: string }) {
+      if (!client || stopped) return;
+      try {
+        const { request } = await client[device](id, owner, reply);
+        if (stopped) { void release(id); return; }
+        if (request) {
+          let result = "Another action is running. Try again when the panel is visible and idle.";
+          if (!busy && !document.hidden) {
+            busy = true;
+            clearTimeout(idle);
+            setActive(id);
+            try { result = await action.current(request.args); }
+            catch { result = "Action failed. Read the screen again."; }
+            finally {
+              busy = false;
+              if (!stopped) idle = window.setTimeout(() => setActive(""), 15000);
+            }
+          }
+          if (!stopped) void poll(id, { id: request.id, result });
+          return;
+        }
+      } catch {
+        if (!stopped) timers.set(id, window.setTimeout(() => void poll(id), 3000));
+        return;
+      }
+      timers.set(id, window.setTimeout(() => void poll(id), 600));
+    }
+    ids.forEach(id => void poll(id));
+    return () => {
+      stopped = true;
+      clearTimeout(idle);
+      timers.forEach(timer => clearTimeout(timer));
+      ids.forEach(id => void release(id));
+      setActive("");
+    };
+  }, [client, device, manual, members]);
+  if (!client || members === "[]") return null;
+  return <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2 text-sm">
+    <span role="status" className="mr-auto truncate text-muted-foreground">
+      {manual ? "You have control" : controller ? controller.name + " has control" : "Agents in this chat can take control"}
+    </span>
+    {!manual && <Button size="sm" variant="secondary" onClick={() => setManual(true)}>Take control</Button>}
+  </div>;
 }
 
 function address(input: string) {
@@ -57,10 +126,6 @@ export function ChatBrowser({ children, groupId, agents, share }: { agents: Agen
 }
 
 function BrowserPane({ agents, close, pin, pinned, share }: { agents: Agent[]; close: () => void; pin?: () => void; pinned: boolean; share?: (url: string) => Promise<boolean> }) {
-  const { client } = useRuntime();
-  const [agent, setAgent] = useState("");
-  const [activity, setActivity] = useState("");
-  const controlling = agents.find((a) => a.sessionId === agent);
   const host = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState("");
@@ -125,54 +190,29 @@ function BrowserPane({ agents, close, pin, pinned, share }: { agents: Agent[]; c
       void command("close").catch(() => {});
     };
   }, [native, owner]);
-  useEffect(() => {
-    if (!agent || !client || !controlling) { setAgent(""); return; }
-    let stopped = false;
-    let timer: number;
-    let reply: { id: string; result: string } | undefined;
-    const poll = async () => {
-      try {
-        const { request } = await client.chatBrowserPoll(agent, owner, reply);
-        if (stopped) return;
-        reply = undefined;
-        if (request) {
-          const [op, value] = request.args;
-          let result = "Action blocked";
-          if (document.hidden || last.current === "hidden") result = "Wait for the user to return to the browser";
-          else try {
-            setActivity(op ?? "");
-            if (op === "go" && value && /^https?:\/\//i.test(value)) {
-              const target = address(value);
-              if (started.current) result = await command("go", target);
-              else if (host.current) {
-                result = await command("open", target, geometry(host.current));
-                started.current = true;
-                setCurrent(target);
-                setDraft(target);
-              }
-            }
-            else if (!started.current) result = "No page open. Use floq browser chat go URL first.";
-            else if (op === "back" || op === "forward" || op === "reload") result = await command(op);
-            else if (op && ["read", "click", "fill", "scroll", "enter"].includes(op)) result = await command("interact", JSON.stringify(request.args));
-          } catch { result = "Action failed. Read the page again."; }
-          reply = { id: request.id, result };
-        }
-        if (!stopped) timer = window.setTimeout(poll, reply ? 0 : 600);
-      } catch {
-        if (!stopped) { toast.error("Browser control disconnected. Check the agent and engine."); setAgent(""); }
+  const execute = async (args: string[]) => {
+    if (last.current === "hidden") return "Wait for the user to return to the browser";
+    const [op, value] = args;
+    let result = "Action blocked";
+    if (op === "go" && value && /^https?:\/\//i.test(value)) {
+      const target = address(value);
+      if (started.current) result = await command("go", target);
+      else if (host.current) {
+        result = await command("open", target, geometry(host.current));
+        started.current = true;
+        setCurrent(target);
+        setDraft(target);
       }
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      void client.chatBrowserPoll(agent, owner, { stop: true }).catch(() => {});
-    };
-  }, [agent, client, controlling?.sessionId, owner]);
+    }
+    else if (!started.current) result = "No page open. Use floq browser chat go URL first.";
+    else if (op === "back" || op === "forward" || op === "reload") result = await command(op);
+    else if (op && ["read", "click", "fill", "scroll", "enter"].includes(op)) result = await command("interact", JSON.stringify(args));
+    return result;
+  };
 
   const pinTitle = pinned ? "Remove browser from group" : "Add browser to group";
   return <aside aria-label="Chat browser" className="chat-browser">
-    <div className="flex items-center gap-1 px-2 py-1">
+    <div className="flex items-center gap-2 px-4 py-3">
       <IconWorld size={16} /><strong className="mr-auto text-sm">Browser</strong>
       {pin && <Button variant="ghost" size="xs" title={pinTitle} aria-label={pinTitle} aria-pressed={pinned} onClick={pin}>{pinned ? <IconPinnedOff /> : <IconPin />}{pinned ? "Pinned" : "Add to group"}</Button>}
       {share && current && <Button variant="secondary" size="xs" disabled={sharing} title={current} onClick={async () => {
@@ -184,35 +224,19 @@ function BrowserPane({ agents, close, pin, pinned, share }: { agents: Agent[]; c
       }}>Share link</Button>}
       <Button variant="ghost" size="icon-xs" aria-label="Close browser" onClick={close}><IconX /></Button>
     </div>
-    <form className="flex items-center gap-1 border-b px-2 pb-2" onSubmit={(e) => { e.preventDefault(); void navigate(); }}>
+    <form className="flex items-center gap-2 border-b px-4 pb-3" onSubmit={(e) => { e.preventDefault(); void navigate(); }}>
       {native && (["back", "forward", "reload"] as const).map((action, i) => {
         const Icon = [IconArrowLeft, IconArrowRight, IconRefresh][i]!;
         return <Button key={action} type="button" size="icon-xs" variant="ghost" disabled={!current} aria-label={action} onClick={() => void command(action).catch(() => toast.error("Navigation unavailable"))}><Icon /></Button>;
       })}
-      <input ref={input} autoFocus aria-label="Browser address" className="min-w-0 flex-1 rounded-lg bg-muted px-3 py-1.5 text-sm" placeholder="Search or enter address" value={draft} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} />
-      <Button size="xs" type="submit" disabled={!draft.trim()}>Go</Button>
+      <Input ref={input} autoFocus aria-label="Browser address" className="flex-1" placeholder="Search or enter address" value={draft} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} />
+      <Button size="sm" type="submit" disabled={!draft.trim()}>Go</Button>
     </form>
-    {native && client && <div className="flex flex-wrap items-center gap-2 border-b px-2 py-1 text-xs">
-      {controlling ? <>
-        <span className="mr-auto truncate text-primary">{controlling.name} controls this page {activity && " - " + activity}</span>
-        <Button size="xs" onClick={() => setAgent("")}>Take control</Button>
-      </> : <label className="flex items-center gap-2">Control
-        <select aria-label="Browser control" className="rounded border bg-background px-2 py-1" value="" onChange={(e) => {
-          const next = agents.find((a) => a.sessionId === e.target.value);
-          if (next?.sessionId && window.confirm("Allow " + next.name + " to read and interact with this tab, including signed-in pages, until you take back control or close it?")) {
-            setActivity("");
-            setAgent(next.sessionId);
-          }
-        }}>
-          <option value="">You</option>
-          {agents.map((a) => a.sessionId && <option key={a.sessionId} value={a.sessionId}>{a.name}</option>)}
-        </select>
-      </label>}
-    </div>}
-    {failure && <p role="alert" className="p-2 text-xs text-destructive">{failure}</p>}
+    {native && <PanelControl agents={agents} device="chatBrowserPoll" execute={execute} />}
+    {failure && <p role="alert" className="px-4 py-3 text-sm text-destructive">{failure}</p>}
     <div ref={host} className="grid min-h-0 flex-1 place-items-center">
       {!current && <div className="max-w-xs p-4 text-center text-sm text-muted-foreground"><IconWorld className="mx-auto mb-3 size-8" />
-        {native ? "Enter an address or choose an agent to navigate here. You can take control back at any time." : "Embedded browsing requires Floq for Windows. Go opens your default browser."}</div>}
+        {native ? "Enter an address or ask an agent in this chat to navigate." : "Embedded browsing requires Floq for Windows. Go opens your default browser."}</div>}
     </div>
   </aside>;
 }
@@ -223,75 +247,58 @@ function geometry(element: HTMLElement) {
 }
 
 function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
-  const { client } = useRuntime();
-  const [agent, setAgent] = useState("");
+  const [owner, setOwner] = useState("");
   const [online, setOnline] = useState(false);
   const [running, setRunning] = useState(false);
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
-  const selected = agents.find(a => a.sessionId === agent);
-  const allowed = !agent || (!!selected && !!client);
-
   useEffect(() => {
     if (!running) return;
-    if (!allowed) { setRunning(false); setAgent(""); return; }
     const owner = crypto.randomUUID();
     let disposed = false;
-    let timer: number;
     const stop = () => invoke("tiny_stop", { owner }).catch(() => {});
-    async function poll(reply?: { id: string; result: string }) {
-      if (!client || disposed) return;
-      try {
-        const { request } = await client.tinyDroidPoll(agent, owner, reply);
-        if (disposed) {
-          await client.tinyDroidPoll(agent, owner, { stop: true });
-          return;
-        }
-        if (request) {
-          const result = await invoke<string>("tiny_action", { owner, args: request.args })
-            .catch(e => "Action failed: " + String(e));
-          if (!disposed) void poll({ id: request.id, result });
-        } else timer = window.setTimeout(() => void poll(), 400);
-      } catch (e) {
-        if (!disposed) { setError(String(e)); setRunning(false); }
-      }
-    }
-    void invoke<string>("tiny_start", { owner, online, debug: !!agent }).then(address => {
+    let debug = true;
+    const launch = () => invoke<string>("tiny_start", { owner, online, debug });
+    void launch().catch(e => {
+      if (disposed || !String(e).includes("Android SDK Platform-Tools")) throw e;
+      debug = false;
+      return launch();
+    }).then(address => {
       if (disposed) return void stop();
       setUrl(address);
-      if (agent) void poll();
+      if (debug) setOwner(owner);
+      else toast.error("Manual control only. Install Android SDK Platform-Tools for agent access.");
     }).catch(e => {
       if (!disposed) { setError(String(e)); setRunning(false); }
     });
     return () => {
       disposed = true;
-      window.clearTimeout(timer);
       setUrl("");
-      if (agent) void client?.tinyDroidPoll(agent, owner, { stop: true }).catch(() => {});
+      setOwner("");
       void stop();
     };
-  }, [agent, allowed, client, online, running]);
+  }, [online, running]);
 
   return <aside className="chat-browser" aria-label="TinyDroid">
-    <div className="flex items-center gap-2 border-b p-2 text-sm">
-      <strong>TinyDroid</strong>
-      {running && <><span className="truncate">{selected?.name ?? "Manual"} ? {online ? "Online" : "Offline"}</span>
-        <Button size="sm" variant="secondary" onClick={() => { setRunning(false); setAgent(""); }}>Stop</Button></>}
-      <Button className="ml-auto" size="icon" variant="ghost" aria-label="Close TinyDroid" onClick={close}><IconX /></Button>
+    <div className="flex items-center gap-2 border-b px-4 py-3 text-sm">
+      <IconDeviceMobile size={16} /><strong>TinyDroid</strong>
+      {running && <><span className="truncate">{online ? "Online" : "Offline"}</span>
+        <Button size="sm" variant="secondary" onClick={() => setRunning(false)}>Stop</Button></>}
+      <Button className="ml-auto" size="icon-xs" variant="ghost" aria-label="Close TinyDroid" onClick={close}><IconX /></Button>
     </div>
+    {running && url && owner && <PanelControl agents={agents} device="tinyDroidPoll"
+      execute={args => invoke<string>("tiny_action", { owner, args })} />}
     {running ? url ? <iframe className="min-h-0 w-full flex-1 border-0" title="TinyDroid Android" sandbox="allow-scripts allow-same-origin" src={url} /> :
-      <p role="status" className="p-4">Starting Android?</p> :
-      <div className="m-auto flex max-w-sm flex-col gap-4 p-5 text-sm">
-        <label>Device control
-          <select className="mt-1 w-full rounded-md border bg-background p-2" value={agent} onChange={e => setAgent(e.target.value)}>
-            <option value="">Just me</option>
-            {client && agents.map(a => a.sessionId && <option key={a.sessionId} value={a.sessionId}>{a.name}</option>)}
-          </select>
-        </label>
-        {agent && <p>Starting enables local ADB and lets this agent read and operate Android until you stop the device.</p>}
-        <label><input type="checkbox" checked={online} onChange={e => setOnline(e.target.checked)} /> Allow network access</label>
-        <Button disabled={!allowed} onClick={() => { setError(""); setRunning(true); }}>Start TinyDroid</Button>
-        {error && <p role="alert">{error}</p>}
+      <p role="status" className="p-4">Starting Android&hellip;</p> :
+      <div className="flex min-h-0 flex-1 overflow-y-auto p-4">
+        <div className="m-auto flex w-full max-w-sm flex-col gap-5 py-4">
+          <FieldDescription>Agents in this chat can read and operate Android through local ADB. Take control at any time to stop agent access.</FieldDescription>
+          <Field orientation="horizontal">
+            <FieldLabel><Checkbox checked={online} onCheckedChange={checked => setOnline(checked === true)} /> Allow network access</FieldLabel>
+          </Field>
+          <Button onClick={() => { setError(""); setRunning(true); }}>Start TinyDroid</Button>
+          {error && <FieldError className="break-words">{error}</FieldError>}
+        </div>
       </div>}
   </aside>;
 }
