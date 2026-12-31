@@ -10,8 +10,8 @@ function fixture(t) {
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const home = join(base, "home");
   mkdirSync(home, { recursive: true });
-  const handle = { mountPath: home, uid: process.getuid() };
-  const manager = { get: async () => ({ projectId: "proj-1" }), withUserShardActivity: async (_u, fn) => fn(handle) };
+  const handle = { mountPath: home, uid: process.getuid?.() ?? 0 };
+  const manager = { project: async () => ({ id: "proj-1" }), get: async () => ({ projectId: "proj-1" }), withUserShardActivity: async (_u, fn) => fn(handle) };
   const shards = { wake: async () => handle, driver: { homePath: () => "/home/user" } };
   return { base, home, handle, svc: new Artifacts(manager, shards) };
 }
@@ -70,12 +70,12 @@ test("lists files newest first, skips symlinks and dotfiles, reads and authorize
 
 test("rejects a root that was swapped for a symlink after the safety walk", async (t) => {
   const { base, home, svc } = fixture(t);
-  const dir = ensureArtifactsDir({ mountPath: home, uid: process.getuid() }, "proj-1");
+  const dir = ensureArtifactsDir({ mountPath: home, uid: process.getuid?.() ?? 0 }, "proj-1");
   writeFileSync(join(dir, "ok.txt"), "ok");
   mkdirSync(join(base, "elsewhere", "proj-1"), { recursive: true });
   writeFileSync(join(base, "elsewhere", "proj-1", "stolen.txt"), "secret");
   let reads = 0;
-  const handle = { uid: process.getuid(), get mountPath() {
+  const handle = { uid: process.getuid?.() ?? 0, get mountPath() {
     // read 1 = ensureArtifactsDir's walk; read 2 happens after it, so swap there.
     if (++reads === 2) { try { renameSync(join(home, "Artifacts"), join(home, "Artifacts.bak")); symlinkSync(join(base, "elsewhere"), join(home, "Artifacts")); } catch { /* ignore */ } }
     return home;
@@ -84,4 +84,23 @@ test("rejects a root that was swapped for a symlink after the safety walk", asyn
   await assert.rejects(swapped.read("u", "s", "stolen.txt"), (e) => e.status === 404);
   assert.ok(reads >= 2, "swap hook ran");
   void svc;
+});
+
+test("library pages cover nested files and keep the legacy sidebar bounded", async (t) => {
+  const { handle, svc } = fixture(t);
+  const root = ensureArtifactsDir(handle, "proj-1");
+  const deep = join(root, "a", "b", "c", "d", "e", "f");
+  mkdirSync(deep, {recursive:true});
+  writeFileSync(join(deep, "nested.txt"), "deep");
+  for (let i = 0; i < 505; i++) writeFileSync(join(root, i + ".txt"), "x");
+  const sidebar = await svc.list("u", "proj-1", true);
+  assert.equal(sidebar.entries.length, 500);
+  assert.equal(sidebar.truncated, true);
+  const first = await svc.list("u", "proj-1", true, 0);
+  assert.ok(first.nextOffset >= 500);
+  const last = await svc.list("u", "proj-1", true, first.nextOffset);
+  assert.equal(last.nextOffset, undefined);
+  const paths = new Set([...first.entries, ...last.entries].map(f => f.path));
+  assert.equal(paths.size, 506);
+  assert.ok(paths.has("a/b/c/d/e/f/nested.txt"));
 });

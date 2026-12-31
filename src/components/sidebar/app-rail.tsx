@@ -1,5 +1,5 @@
 import { type ComponentType } from "react";
-import { IconBox, IconBrain, IconDots, IconHome, IconInbox, IconLock, IconSettings, IconShieldLock, IconSparkles, IconTerminal2 } from "@/components/icons";
+import { IconBox, IconBrain, IconPackage, IconDots, IconHome, IconInbox, IconLock, IconSettings, IconShieldLock, IconSparkles, IconTerminal2 } from "@/components/icons";
 import IconBrandFloq from "@/components/ui/brand/IconBrandFloq";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -21,6 +21,7 @@ const MAIN: NavItem[] = [
     { view: "permissions", label: "Permissions", icon: IconShieldLock },
 ];
 const TOOLS: NavItem[] = [
+    { view: "artifacts", label: "Artifacts", icon: IconPackage },
     { view: "memories", label: "Memories", icon: IconBrain },
     { view: "skills", label: "Skills & MCP", icon: IconSparkles },
     { view: "secrets", label: "Secrets", icon: IconLock },

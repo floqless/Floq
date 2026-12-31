@@ -3,3 +3,32 @@
 @container (max-width: 780px) {
   .chat-browser { position: absolute; inset: 0; width: 100%; z-index: 12; }
 }
+
+.panel-launch {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(100%, 365px);
+  padding: 20px 24px 64px;
+  gap: 12px;
+  text-align: center;
+}
+.panel-launch h2 { font-size: 21px; line-height: 1.25; font-weight: 600; letter-spacing: -.035em; }
+.panel-launch p { font-size: 13px; line-height: 1.55; color: var(--muted-foreground); text-wrap: pretty; }
+.panel-illustration { width: 148px; color: var(--muted-foreground); margin-bottom: 4px; }
+.panel-network { display: flex; align-items: center; gap: 9px; width: 100%; padding: 12px 0; margin: 9px 0 4px; border-top: 1px solid var(--border); font-size: 13px; cursor: pointer; }
+.panel-network > svg { color: var(--muted-foreground); }
+.browser-launch { width: min(100%, 510px); }
+.panel-address { display: flex; align-items: center; flex: 1; min-width: 0; gap: 6px; border-radius: 10px; color: var(--muted-foreground); padding: 2px 4px 2px 11px; background: var(--muted); }
+.panel-address:focus-within { box-shadow: inset 0 0 0 1px var(--field-focus), 0 0 0 3px var(--field-halo); }
+.panel-address input[data-slot=input] { flex: 1; color: var(--foreground); background: transparent; border: 0; box-shadow: none; padding: 0 3px; font-size: 13px; }
+.browser-launch .panel-address { width: 100%; padding: 7px 8px 7px 14px; margin: 10px 0 2px; border-radius: 15px; }
+.browser-launch .panel-address input { font-size: 14px; }
+.panel-loading { display: grid; justify-items: center; gap: 20px; padding: 12px 0 58px; }
+.panel-progress { width: 148px; height: 3px; border-radius: 3px; background: var(--muted); overflow: hidden; }
+.panel-progress::after { content: ""; display: block; width: 40%; height: 100%; border-radius: inherit; background: var(--brand); animation: panel-scan 1.2s ease-in-out infinite alternate; }
+.panel-boot { transform-origin: center; animation: panel-breathe 1.2s ease-in-out infinite alternate; }
+@keyframes panel-scan { to { transform: translateX(150%); } }
+@keyframes panel-breathe { to { transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .panel-progress::after, .panel-boot { animation: none; } }

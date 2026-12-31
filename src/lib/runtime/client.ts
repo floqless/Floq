@@ -916,6 +916,21 @@ export class RuntimeClient {
   /** The project's shared Artifacts folder (agent deliverables), newest first; created on demand. */
   listArtifacts = (target: RuntimeDataTarget) => this.call<ArtifactListing>("GET", dataRoute(target, "artifacts"));
 
+  listAllArtifacts = async (projectId: string): Promise<ArtifactListing> => {
+    const route = `/v1/projects/${encodeURIComponent(projectId)}/artifacts`;
+    const entries = new Map<string, ArtifactListing["entries"][number]>();
+    let offset = 0;
+    let truncated = false;
+    for (;;) {
+      const page = await this.call<ArtifactListing>("GET", route + "?offset=" + offset);
+      for (const item of page.entries) entries.set(item.path, item);
+      truncated ||= page.truncated;
+      if (page.nextOffset === undefined) return { dir: page.dir, entries: [...entries.values()], truncated };
+      if (!Number.isSafeInteger(page.nextOffset) || page.nextOffset <= offset) throw new Error("Invalid artifacts page");
+      offset = page.nextOffset;
+    }
+  };
+
   readArtifact = (target: RuntimeDataTarget, path: string) => {
     const route = dataRoute(target, "artifacts");
     const workspace = workspaceQuery(target);

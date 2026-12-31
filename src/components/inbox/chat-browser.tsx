@@ -1,10 +1,12 @@
+import { createPortal } from "react-dom";
 import { useRuntime } from "@/lib/runtime/store";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Switch } from "@/components/ui/switch";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { IconDeviceMobile, IconArrowLeft, IconArrowRight, IconPin, IconPinnedOff, IconRefresh, IconWorld, IconX } from "@/components/icons";
+import { IconWifi, IconSearch, IconPlayerPlayFilled, IconLink, IconHandStop, IconRobot, IconDeviceMobile, IconArrowLeft, IconArrowRight, IconPin, IconPinnedOff, IconRefresh, IconWorld, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
 import { openExternal } from "@/lib/open-external";
@@ -26,10 +28,11 @@ export function BrowserButton() {
   </>;
 }
 
-function PanelControl({ agents, device, execute }: {
+function PanelControl({ agents, device, execute, destination }: {
+  destination?: HTMLElement | null;
   agents: Agent[];
   device: "chatBrowserPoll" | "tinyDroidPoll";
-  execute: (args: string[]) => Promise<string>;
+  execute: (args: string[], sessionId: string) => Promise<string>;
 }) {
   const { client } = useRuntime();
   const session = useContext(PanelSession);
@@ -56,11 +59,11 @@ function PanelControl({ agents, device, execute }: {
         if (stopped) { void release(id); return; }
         if (request) {
           let result = "Another action is running. Try again when the panel is visible and idle.";
-          if (!manualRef.current && !busy && !document.hidden) {
+          if (!manualRef.current && !busy && (!document.hidden || device === "tinyDroidPoll")) {
             busy = true;
             clearTimeout(idle);
             setActive(id);
-            try { result = await action.current(request.args); }
+            try { result = await action.current(request.args, id); }
             catch (error) { result = device === "tinyDroidPoll" ? String(error).slice(0, 300) : "Action failed. Read the screen again."; }
             finally {
               busy = false;
@@ -86,17 +89,19 @@ function PanelControl({ agents, device, execute }: {
     };
   }, [client, device, members]);
   if (!client || members === "[]") return null;
-  return <div className={device === "tinyDroidPoll" ? "flex min-w-0 flex-1 flex-wrap items-center gap-2" : "flex flex-wrap items-center gap-3 border-b px-4 py-2 text-sm"}>
-    <span role="status" className="mr-auto truncate text-muted-foreground">
-      {manual ? "You have control" : controller ? controller.name + " has control" : "Agents in this chat can take control"}
+  const controls = <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+    <span role="status" className="mr-auto flex min-w-0 items-center gap-2 text-muted-foreground">
+      {manual ? <IconHandStop size={16} /> : <IconRobot size={16} />}
+      <span className="truncate">{manual ? "You have control" : controller ? controller.name + " has control" : "Agent access on"}</span>
     </span>
-    <Button size="sm" variant="secondary" onClick={() => {
+    <Button size="sm" variant="ghost" onClick={() => {
       manualRef.current = !manual;
       if (session) session.manual = !manual;
       setActive("");
       setManual(!manual);
     }}>{manual ? "Return control to agents" : "Take control"}</Button>
   </div>;
+  return destination === undefined ? controls : destination && createPortal(controls, destination);
 }
 
 function address(input: string) {
@@ -116,15 +121,66 @@ function address(input: string) {
 type Panel = { chat: string; owner: string; manual: boolean; url: string; online: boolean; debug: boolean };
 const live: { browser?: Panel; tiny?: Panel } = {};
 const PanelSession = createContext<Panel | null>(null);
+// The device lease belongs to the app, not to the currently mounted chat.
+type Binding = { panel: Panel; owner: string; projectId?: string; agents: Agent[]; slot: HTMLElement | null };
+let binding: Binding | null = null;
+const listeners = new Set<() => void>();
+function bindDevice(next: Binding | null) {
+  binding = next;
+  listeners.forEach(notify => notify());
+}
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  return () => { listeners.delete(notify); };
+}
+
+export function TinyDroidHost() {
+  const { client, user, activeOrganizationId } = useRuntime();
+  const device = useSyncExternalStore(subscribe, () => binding);
+  useLayoutEffect(() => () => {
+    if (live.tiny) closePanel("tiny");
+  }, [client, user?.id, activeOrganizationId]);
+  if (!device || !client || !user) return null;
+  const { panel, owner, agents, slot, projectId } = device;
+  return <PanelSession value={panel}>
+    <PanelControl key={owner} agents={agents} device="tinyDroidPoll" destination={slot}
+      execute={async (args, id) => {
+        if (projectId && !binding?.slot) {
+          const group = await client.projectGroup(projectId);
+          if ("floq:group-browser:" + group.id !== panel.chat || !group.members.some(m => m.sessionId === id))
+            return "This session is no longer in the device's group.";
+        }
+        if (binding?.owner !== owner || panel.manual || !binding.agents.some(a => a.sessionId === id))
+          return "Device control ended";
+        return invoke<string>("tiny_action", { owner, args });
+      }} />
+  </PanelSession>;
+}
+
+function TinyControlSlot({ agents, owner, projectId }: { agents: Agent[]; owner: string; projectId?: string }) {
+  const panel = useContext(PanelSession)!;
+  const ref = useRef<HTMLDivElement>(null);
+  const members = JSON.stringify(agents.map(({sessionId, name}) => ({sessionId, name})));
+  useLayoutEffect(() => {
+    const slot = ref.current;
+    bindDevice({ panel, owner, projectId, agents: JSON.parse(members), slot });
+    return () => {
+      if (binding?.slot === slot) bindDevice({ ...binding, slot: null });
+    };
+  }, [panel, owner, projectId, members]);
+  return <div className="contents" ref={ref} />;
+}
+
 function closePanel(kind: keyof typeof live) {
   const panel = live[kind];
   if (!panel) return;
   delete live[kind];
+  if (kind === "tiny") bindDevice(null);
   if (isTauri()) void invoke(kind === "browser" ? "chat_browser" : "tiny_stop",
     { owner: panel.owner, action: "close" }).catch(() => {});
 }
 
-export function ChatBrowser({ children, groupId, agents, share }: { agents: Agent[]; children: ReactNode; groupId?: string; share?: (url: string) => Promise<boolean> }) {
+export function ChatBrowser({ children, groupId, projectId, agents, share }: { projectId?: string; agents: Agent[]; children: ReactNode; groupId?: string; share?: (url: string) => Promise<boolean> }) {
   const key = groupId ? "floq:group-browser:" + groupId : "";
   const [pinned, setPinned] = useState(() => !!key && localStorage.getItem(key) === "1");
   const chat = key || "dm:" + agents[0]?.sessionId;
@@ -141,6 +197,10 @@ export function ChatBrowser({ children, groupId, agents, share }: { agents: Agen
     live[kind] = session;
   }, [tiny, open, session]);
   const togglePanel = (kind: "browser" | "tiny") => {
+    if (kind === "tiny" && !tiny && live.tiny?.url && live.tiny.chat !== chat) {
+      toast.error("TinyDroid is running in another chat. Stop it there before switching.");
+      return;
+    }
     if (open) closePanel("browser");
     if (tiny) closePanel("tiny");
     Object.assign(session, { owner: isTauri() ? crypto.randomUUID() : "web", url: "", manual: false, online: false, debug: false });
@@ -159,11 +219,36 @@ export function ChatBrowser({ children, groupId, agents, share }: { agents: Agen
     <div className="chat-split">
       {children}
       <PanelSession value={session}>
-      {tiny && <TinyPane agents={agents} close={toggleTiny} />}
+      {tiny && <TinyPane projectId={projectId} agents={agents} close={toggleTiny} />}
       {open && <BrowserPane agents={agents} close={toggle} pin={key ? pin : undefined} pinned={pinned} share={share} />}
       </PanelSession>
     </div>
   </Browser>;
+}
+
+function PanelIllustration({ phone = false, loading = false }: { phone?: boolean; loading?: boolean }) {
+  return <svg aria-hidden="true" viewBox="0 0 160 100" className="panel-illustration" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <g opacity=".23" strokeDasharray="1 6">
+      <path d="M4 50H156M17 34H143M17 66H143" />
+      <circle cx="80" cy="50" r="47" />
+    </g>
+    {phone ? <>
+      <rect x="55" y="8" width="50" height="84" rx="10" fill="var(--background)" />
+      <path d="M74 14h12M74 86h12" />
+      <g className={loading ? "panel-boot" : undefined}>
+        <rect x="66" y="39" width="28" height="22" rx="8" fill="var(--brand)" stroke="none" />
+        <path d="M71 40l-3-5m21 5 3-5" stroke="var(--brand)" strokeWidth="2.4" />
+        <path d="M75 48v4m10-4v4" stroke="var(--brand-foreground)" strokeWidth="3" />
+      </g>
+    </> : <>
+      <g transform="rotate(-18 80 50)">
+        <circle cx="80" cy="50" r="34" fill="var(--background)" />
+        <ellipse cx="80" cy="50" rx="16" ry="34" />
+        <path d="M46 50h68M51 32q29 10 58 0M51 68q29-10 58 0" />
+      </g>
+      <path d="M95 51l32 13-13 5 9 13-7 5-9-14-9 11z" fill="var(--brand)" stroke="var(--background)" strokeWidth="3" />
+    </>}
+  </svg>;
 }
 
 function BrowserPane({ agents, close, pin, pinned, share }: { agents: Agent[]; close: () => void; pin?: () => void; pinned: boolean; share?: (url: string) => Promise<boolean> }) {
@@ -174,6 +259,7 @@ function BrowserPane({ agents, close, pin, pinned, share }: { agents: Agent[]; c
   const [current, setCurrent] = useState(session.url);
   useLayoutEffect(() => { session.url = current; }, [current, session]);
   const [failure, setFailure] = useState("");
+  const [confirmLink, setConfirmLink] = useState("");
   const [sharing, setSharing] = useState(false);
   const owner = session.owner;
   const native = isTauri() && /Windows/i.test(navigator.userAgent);
@@ -254,33 +340,52 @@ function BrowserPane({ agents, close, pin, pinned, share }: { agents: Agent[]; c
   };
 
   const pinTitle = pinned ? "Remove browser from group" : "Add browser to group";
+  const addressBar = <form className="panel-address" onSubmit={event => { event.preventDefault(); void navigate(); }}>
+    {current ? <IconWorld size={16} /> : <IconSearch size={18} />}
+    <Input ref={input} autoFocus={!current} aria-label="Browser address" placeholder="Search or enter address" value={draft}
+      onFocus={e => e.currentTarget.select()} onChange={e => setDraft(e.target.value)} />
+    <Button size="icon-sm" variant="ghost" type="submit" disabled={!draft.trim()} aria-label="Go"><IconArrowRight /></Button>
+  </form>;
   return <aside aria-label="Chat browser" className="chat-browser">
-    <div className="flex items-center gap-2 px-4 py-3">
-      <IconWorld size={16} /><strong className="mr-auto text-sm">Browser</strong>
-      {pin && <Button variant="ghost" size="xs" title={pinTitle} aria-label={pinTitle} aria-pressed={pinned} onClick={pin}>{pinned ? <IconPinnedOff /> : <IconPin />}{pinned ? "Pinned" : "Add to group"}</Button>}
-      {share && current && <Button variant="secondary" size="xs" disabled={sharing} title={current} onClick={async () => {
-        if (!window.confirm("Send this address to the group?\n\n" + current)) return;
-        setSharing(true);
-        try { if (!await share(current)) throw new Error(); }
-        catch { toast.error("Could not share this link"); }
-        finally { setSharing(false); }
-      }}>Share link</Button>}
-      <Button variant="ghost" size="icon-xs" aria-label="Close browser" onClick={close}><IconX /></Button>
+    <div className="flex flex-wrap items-center gap-1 border-b px-3 py-2">
+      {native && <PanelControl agents={agents} device="chatBrowserPoll" execute={execute} />}
+      <div className="ml-auto flex items-center gap-1">
+        {share && current && <Button variant="ghost" size="icon-sm" disabled={sharing} title="Send link to group" aria-label="Send link to group" onClick={() => setConfirmLink(current)}><IconLink /></Button>}
+        {pin && <Button variant="ghost" size="icon-sm" title={pinTitle} aria-label={pinTitle} aria-pressed={pinned} className="aria-pressed:bg-accent" onClick={pin}>{pinned ? <IconPinnedOff /> : <IconPin />}</Button>}
+        <Button variant="ghost" size="icon-sm" aria-label="Close browser" onClick={close}><IconX /></Button>
+      </div>
     </div>
-    <form className="flex items-center gap-2 border-b px-4 pb-3" onSubmit={(e) => { e.preventDefault(); void navigate(); }}>
+    {current && <div className="flex items-center gap-1 border-b px-3 py-2">
       {native && (["back", "forward", "reload"] as const).map((action, i) => {
         const Icon = [IconArrowLeft, IconArrowRight, IconRefresh][i]!;
-        return <Button key={action} type="button" size="icon-xs" variant="ghost" disabled={!current} aria-label={action} onClick={() => void command(action).catch(() => toast.error("Navigation unavailable"))}><Icon /></Button>;
+        return <Button key={action} type="button" size="icon-sm" variant="ghost" aria-label={action} onClick={() => void command(action).catch(() => toast.error("Navigation unavailable"))}><Icon /></Button>;
       })}
-      <Input ref={input} autoFocus aria-label="Browser address" className="flex-1" placeholder="Search or enter address" value={draft} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} />
-      <Button size="sm" type="submit" disabled={!draft.trim()}>Go</Button>
-    </form>
-    {native && <PanelControl agents={agents} device="chatBrowserPoll" execute={execute} />}
-    {failure && <p role="alert" className="px-4 py-3 text-sm text-destructive">{failure}</p>}
-    <div ref={host} className="grid min-h-0 flex-1 place-items-center">
-      {!current && <div className="max-w-xs p-4 text-center text-sm text-muted-foreground"><IconWorld className="mx-auto mb-3 size-8" />
-        {native ? "Enter an address or ask an agent in this chat to navigate." : "Embedded browsing requires Floq for Windows. Go opens your default browser."}</div>}
+      {addressBar}
+    </div>}
+    {current && failure && <p role="alert" className="px-4 py-3 text-sm text-destructive">{failure}</p>}
+    <div ref={host} className="flex min-h-0 flex-1 overflow-auto">
+      {!current && <div className="panel-launch browser-launch">
+        <PanelIllustration />
+        <h2>Browse the web</h2>
+        {addressBar}
+        {failure && <FieldError>{failure}</FieldError>}
+        <p>{native ? "You can also ask an agent in this chat to open a page." : "Links open in your default browser."}</p>
+      </div>}
     </div>
+    <AlertDialog open={!!confirmLink} onOpenChange={open => { if (!open) setConfirmLink(""); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader><AlertDialogTitle>Send this link to the group?</AlertDialogTitle>
+          <AlertDialogDescription className="break-all">{confirmLink}</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={async () => {
+            setSharing(true);
+            try { if (!await share?.(confirmLink)) throw new Error(); }
+            catch { toast.error("Could not share this link"); }
+            finally { setSharing(false); }
+          }}>Send link</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </aside>;
 }
 
@@ -289,7 +394,7 @@ function geometry(element: HTMLElement) {
   return [left, top, width, height].map((v) => Math.round(v * window.devicePixelRatio));
 }
 
-function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
+function TinyPane({ agents, close, projectId }: { projectId?: string; agents: Agent[]; close: () => void }) {
   const session = useContext(PanelSession)!;
   const [owner, setOwner] = useState(session.debug ? session.owner : "");
   const [installing, setInstalling] = useState(false);
@@ -323,6 +428,7 @@ function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
     };
   }, [online, running, session]);
   const stopDevice = () => {
+    bindDevice(null);
     void invoke("tiny_stop", { owner: session.owner }).catch(() => {});
     Object.assign(session, { url: "", manual: false, debug: false, owner: crypto.randomUUID() });
     setRunning(false);
@@ -331,13 +437,11 @@ function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
   };
 
   return <aside className="chat-browser" aria-label="TinyDroid">
-    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-sm">
-      {running && url ? owner && <PanelControl agents={agents} device="tinyDroidPoll"
-        execute={args => invoke<string>("tiny_action", { owner, args })} /> :
-        <><IconDeviceMobile size={16} /><strong>TinyDroid</strong></>}
-      <Button className="ml-auto" size="icon-xs" variant="ghost" aria-label="Close TinyDroid" onClick={close}><IconX /></Button>
+    <div className={url ? "flex flex-wrap items-center gap-2 border-b px-3 py-2" : "flex justify-end px-3 py-2"}>
+      {url && owner && <TinyControlSlot agents={agents} owner={owner} projectId={projectId} />}
+      <Button className="ml-auto" size="icon-sm" variant="ghost" aria-label="Close TinyDroid" onClick={close}><IconX /></Button>
     </div>
-    {running ? url ? <TinyViewer url={url}>
+    {url ? <TinyViewer url={url}>
       {owner && <Button variant="secondary" size="sm" disabled={installing} onClick={async () => {
         setInstalling(true);
         try {
@@ -347,15 +451,23 @@ function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
       }}>{installing ? "Installing..." : "Install APK"}</Button>}
       <Button size="sm" variant="secondary" onClick={stopDevice}>Stop</Button>
     </TinyViewer> :
-      <p role="status" className="p-4">Starting Android&hellip;</p> :
-      <div className="flex min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="m-auto flex w-full max-w-sm flex-col gap-5 py-4">
-          <FieldDescription>Agents in this chat can read and operate Android through local ADB. Take control at any time to stop agent access.</FieldDescription>
-          <Field orientation="horizontal">
-            <FieldLabel><Checkbox checked={online} onCheckedChange={checked => setOnline(checked === true)} /> Allow network access</FieldLabel>
-          </Field>
-          <Button onClick={() => { setError(""); setRunning(true); }}>Start TinyDroid</Button>
-          {error && <FieldError className="break-words">{error}</FieldError>}
+      <div className="flex min-h-0 flex-1 overflow-auto">
+        <div className="panel-launch">
+          <PanelIllustration phone loading={running} />
+          <h2>TinyDroid</h2>
+          {running ? <div role="status" className="panel-loading">
+            <span className="sr-only">Starting Android</span>
+            <span aria-hidden="true" className="panel-progress" />
+            <Button variant="ghost" size="sm" onClick={stopDevice}>Cancel</Button>
+          </div> : <>
+            <p>Run Android alongside your chat. Agents can keep working when you switch conversations.</p>
+            <label className="panel-network">
+              <IconWifi size={17} />Network access
+              <Switch className="ml-auto" checked={online} onCheckedChange={setOnline} />
+            </label>
+            <Button className="w-full" onClick={() => { setError(""); setRunning(true); }}><IconPlayerPlayFilled />Start TinyDroid</Button>
+            {error && <FieldError className="break-words">{error}</FieldError>}
+          </>}
         </div>
       </div>}
   </aside>;

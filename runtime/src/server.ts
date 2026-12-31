@@ -2162,7 +2162,12 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
     if (projectArtifacts) {
       if (!artifacts) throw notFound();
       await manager.requireProject(userId, await activeOrg(), projectArtifacts[1]);
-      if (method === "GET") return send(res, 200, await artifacts.list(userId, projectArtifacts[1], true));
+      if (method === "GET") {
+        const rawOffset = url.searchParams.get("offset");
+        const offset = rawOffset === null ? undefined : Number(rawOffset);
+        if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) throw badRequest("Invalid artifacts offset", "invalid_offset");
+        return send(res, 200, await artifacts.list(userId, projectArtifacts[1], true, offset));
+      }
     }
     const projectArtifactContent = /^\/v1\/projects\/([\w-]+)\/artifacts\/content$/.exec(url.pathname);
     if (projectArtifactContent && method === "GET") {

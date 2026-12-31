@@ -368,7 +368,7 @@ function GroupConversation({ group, onOpen, onNewBot }: { group: ProjectGroup; o
     <GroupContext value={{ members: group.members, doing }}>
     {[...spoke].filter(([id]) => sessions.some((s) => s.id === id)).map(([id, answers]) => <SeatRecord key={id} sessionId={id} answers={answers} working={working.some((m) => m.sessionId === id)} onRecord={onRecord} />)}
     <ChatArtifactProject value={group.projectId}>
-    <ChatBrowser agents={group.members} key={group.id} groupId={group.id} share={(url) => chat.send(url)}>
+    <ChatBrowser projectId={group.projectId} agents={group.members} key={group.id} groupId={group.id} share={(url) => chat.send(url)}>
     <section className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={`Group chat of ${group.name}`}>
       <div ref={log} role="log" aria-label={`Messages in ${group.name}`} aria-busy={chat.loading} tabIndex={0} className="chat-log group-log min-h-0 flex-1 overflow-y-auto pt-6 outline-none"
         onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>

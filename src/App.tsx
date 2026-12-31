@@ -35,6 +35,8 @@ import HomeView from "./components/home/home-view";
 import SettingsDialog from "./components/settings/settings-dialog";
 import { useRuntime } from "./lib/runtime/store";
 import SkillsPage from "./components/skills/skills-page";
+import { TinyDroidHost } from "./components/inbox/chat-browser";
+import ArtifactsPage from "./components/artifacts/artifacts-page";
 import MemoriesPage from "./components/memories/memories-page";
 import SecretsPage from "./components/secrets/secrets-page";
 import PermissionsPage from "./components/permissions/permissions-page";
@@ -70,7 +72,7 @@ function App() {
   const waitingForUser = usePendingApprovals() + useAttentionState().decisions.length;
   useInboxSync(user ? client : null);
   useEffect(() => {
-    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "bot" ? `${botName ?? "Bots"} — Floq` : view === "inbox" ? "Inbox — Floq" : view === "channels" ? "Channels — Floq" : view === "memories" ? "Memories — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "permissions" ? "Permissions — Floq" : view === "canvas" ? "Canvas — Floq" : view === "chat" ? "Chat — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", waitingForUser);
+    const title = titleWithPending(view === "plugin" ? `${pluginViewLabel ?? "Plugin"} — Floq` : view === "bot" ? `${botName ?? "Bots"} — Floq` : view === "inbox" ? "Inbox — Floq" : view === "channels" ? "Channels — Floq" : view === "artifacts" ? "Artifacts \u2014 Floq" : view === "memories" ? "Memories — Floq" : view === "skills" ? "Skills — Floq" : view === "secrets" ? "Secrets — Floq" : view === "permissions" ? "Permissions — Floq" : view === "canvas" ? "Canvas — Floq" : view === "chat" ? "Chat — Floq" : view === "terminal" ? "Terminal — Floq" : view === "session" ? "Agent — Floq" : "Floq", waitingForUser);
     document.title = title;
     // Native window title too, so the taskbar shows "(1) Floq" while the window is minimized or unfocused.
     if (isTauri()) void getCurrentWindow().setTitle(title).catch(() => undefined);
@@ -83,6 +85,7 @@ function App() {
 
   return (
     <TooltipProvider>
+      <TinyDroidHost />
       {user && <AppSidebar />}
       <main data-workspace-view={view}
         className="workspace-frame workspace-surface workspace-view relative min-w-0 flex-1 overflow-hidden">
@@ -104,6 +107,7 @@ function App() {
             {view === "channels" && <div className="absolute inset-0 overflow-hidden"><ChannelsPage /></div>}
             {view === "chat" && <ProjectChatPage />}
             {view === "canvas" && <div className="absolute inset-0 overflow-hidden"><AgentCanvasPage /></div>}
+            {view === "artifacts" && <div className="absolute inset-0 overflow-hidden"><ArtifactsPage /></div>}
             {view === "memories" && <div className="absolute inset-0 overflow-hidden"><MemoriesPage /></div>}
             {view === "skills" && <div className="absolute inset-0 overflow-y-auto"><SkillsPage /></div>}
             {view === "secrets" && <div className="absolute inset-0 overflow-y-auto"><SecretsPage /></div>}

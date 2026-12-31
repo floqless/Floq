@@ -17,7 +17,7 @@ test("normalizeView sends legacy tasks and channels views to home and preserves 
   assert.equal(normalizeView("tasks"), "home");
   assert.equal(normalizeView("channels"), "home");
 
-  const kept: AppView[] = ["home", "inbox", "skills", "secrets", "permissions", "canvas", "chat", "terminal", "session", "plugin"];
+  const kept: AppView[] = ["home", "inbox", "artifacts", "skills", "secrets", "permissions", "canvas", "chat", "terminal", "session", "plugin"];
   for (const view of kept) {
     assert.equal(normalizeView(view), view);
   }
@@ -27,17 +27,18 @@ test("The rail has Home, Inbox and Permissions first and the tools after; Channe
   const sidebarSrc = fs.readFileSync("src/components/sidebar/app-rail.tsx", "utf8");
   const labels = (name: string) => [...sidebarSrc.slice(sidebarSrc.indexOf(`const ${name}:`)).split("];")[0].matchAll(/label:\s*"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(labels("MAIN"), ["Home", "Inbox", "Permissions"]);
-  assert.deepEqual(labels("TOOLS"), ["Memories", "Skills & MCP", "Secrets", "Terminal"]);
+  assert.deepEqual(labels("TOOLS"), ["Artifacts", "Memories", "Skills & MCP", "Secrets", "Terminal"]);
 
   const paletteSrc = fs.readFileSync("src/components/sidebar/command-palette.tsx", "utf8");
   assert.doesNotMatch(paletteSrc, /navigate\(["']channels["']\)/);
-  for (const view of ["home", "inbox", "permissions", "memories", "skills", "secrets", "terminal"]) assert.match(paletteSrc, new RegExp(`navigate\\("${view}"\\)`));
+  for (const view of ["home", "inbox", "permissions", "artifacts", "memories", "skills", "secrets", "terminal"]) assert.match(paletteSrc, new RegExp(`navigate\\("${view}"\\)`));
 });
 
 test("terminal visibility and view transitions stay consistent", () => {
   assert.equal(isTerminalHidden("terminal"), false);
   assert.equal(isTerminalHidden("session"), false);
   assert.equal(isTerminalHidden("home"), true);
+  assert.equal(isTerminalHidden("artifacts"), true);
   assert.equal(isTerminalHidden("skills"), true);
   assert.equal(isTerminalHidden("secrets"), true);
   assert.equal(isTerminalHidden("permissions"), true);

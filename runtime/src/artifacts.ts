@@ -1,4 +1,4 @@
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, lstatSync } from "node:fs";
 import { downloadContentType } from "./mediaTypes.js";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -21,7 +21,7 @@ const READ_LIMIT_BYTES = 512 * 1024;
 export const ARTIFACT_LINK_PREFIX = "@artifacts/";
 
 export interface ArtifactEntry { name: string; path: string; size: number; modifiedAt: number }
-export interface ArtifactListing { dir: string; entries: ArtifactEntry[]; truncated: boolean }
+export interface ArtifactListing { dir: string; entries: ArtifactEntry[]; truncated: boolean; nextOffset?: number }
 
 /** Home-relative folder for a project's shared deliverables, e.g. `Artifacts/<project id>`. */
 export function artifactsRel(projectId: string | null | undefined): string {
@@ -35,7 +35,17 @@ export function ensureArtifactsDir(handle: Pick<ShardHandle, "mountPath" | "uid"
   const dir = join(resolve(home), artifactsRel(projectId));
   // Every segment is opened (or created and chowned) through a descriptor that never follows a link and stays pinned while the
   // next one is handled, so an agent swapping ~/Artifacts for a symlink cannot make root create or chown anything elsewhere.
-  try { mkdirOwned(home, dir, handle.uid, 0o755); } catch (error) {
+  try {
+    // Windows lacks O_NOFOLLOW. Reject existing links and junctions before
+    // creating a project folder. root() separately checks the resolved path.
+    if (process.platform === "win32") {
+      for (const part of [join(home, "Artifacts"), dir]) {
+        const info = lstatSync(part, { throwIfNoEntry: false });
+        if (info && (!info.isDirectory() || info.isSymbolicLink())) throw new UnsafeHomePathError("Unsafe artifacts directory");
+      }
+    }
+    mkdirOwned(home, dir, handle.uid, 0o755);
+  } catch (error) {
     if (error instanceof UnsafeHomePathError) throw badRequest("Artifacts storage is unsafe", "unsafe_artifacts_path");
     if ((error as NodeJS.ErrnoException).code === "EEXIST" || (error as NodeJS.ErrnoException).code === "ENOTDIR") throw badRequest("Artifacts storage is unsafe", "unsafe_artifacts_path");
     throw error;
@@ -76,9 +86,15 @@ export class Artifacts {
     return { root, dir: this.shards.driver.homePath(handle) + "/" + artifactsRel(projectId) };
   }
 
-  async list(userId: string, sessionId: string, project = false): Promise<ArtifactListing> {
+  async list(userId: string, sessionId: string, project = false, offset?: number): Promise<ArtifactListing> {
     const { root, dir } = await this.root(userId, sessionId, project);
     const entries: ArtifactEntry[] = [];
+    // The sidebar still gets its original newest-first bounded listing.
+    // The library continues in directory order, skipping stats for preceding pages.
+    const paged = project && offset !== undefined;
+    const start = offset ?? 0;
+    let nextOffset: number | undefined;
+    let accepted = 0;
     let scanned = 0;
     let truncated = false;
     const walk = async (abs: string, rel: string, depth: number): Promise<void> => {
@@ -103,12 +119,23 @@ export class Artifacts {
           };
           try {
             for await (const dirent of handle) {
-              if (++scanned > SCAN_LIMIT) { truncated = true; return; }
+              if (nextOffset !== undefined) return;
+              if (paged && (accepted >= LIST_LIMIT || scanned - start >= SCAN_LIMIT)) {
+                nextOffset = scanned;
+                return;
+              }
+              if (++scanned > SCAN_LIMIT && !paged) { truncated = true; return; }
               const name = dirent.name;
               if (HIDDEN_NAMES.has(name) || name.startsWith(".") || name.includes("\0")) continue;
               const childRel = rel ? `${rel}/${name}` : name;
-              if (dirent.isDirectory()) { if (depth < MAX_DEPTH) await walk(join(abs, name), childRel, depth + 1); continue; }
+              if (dirent.isDirectory()) {
+                if (depth < (paged ? 64 : MAX_DEPTH)) await walk(join(abs, name), childRel, depth + 1);
+                else if (paged) truncated = true;
+                continue;
+              }
+              if (scanned <= start) continue;
               if (!dirent.isFile()) continue; // symlinks are never listed
+              accepted++;
               pending.push({ name, childRel });
               if (pending.length >= STAT_CONCURRENCY) await flush();
             }
@@ -118,6 +145,7 @@ export class Artifacts {
     };
     await walk(root, "", 0);
     entries.sort((a, b) => b.modifiedAt - a.modifiedAt || a.path.localeCompare(b.path));
+    if (paged) return { dir, entries, truncated, nextOffset };
     return { dir, entries: entries.slice(0, LIST_LIMIT), truncated: truncated || entries.length > LIST_LIMIT };
   }
 

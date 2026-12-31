@@ -25,6 +25,7 @@ export interface ArtifactListing {
   dir: string;
   entries: ArtifactEntry[];
   truncated: boolean;
+  nextOffset?: number;
 }
 
 export interface FileContent {
