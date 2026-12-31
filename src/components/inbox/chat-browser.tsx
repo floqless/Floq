@@ -8,6 +8,7 @@ import { IconDeviceMobile, IconArrowLeft, IconArrowRight, IconPin, IconPinnedOff
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
 import { openExternal } from "@/lib/open-external";
+import { TinyViewer } from "./tiny-viewer";
 import "./chat-browser.css";
 
 type Agent = { sessionId: string | null; name: string };
@@ -31,7 +32,8 @@ function PanelControl({ agents, device, execute }: {
   execute: (args: string[]) => Promise<string>;
 }) {
   const { client } = useRuntime();
-  const [manual, setManual] = useState(false);
+  const session = useContext(PanelSession);
+  const [manual, setManual] = useState(session?.manual ?? false);
   const [active, setActive] = useState("");
   const action = useRef(execute);
   useLayoutEffect(() => { action.current = execute; }, [execute]);
@@ -87,7 +89,7 @@ function PanelControl({ agents, device, execute }: {
     <span role="status" className="mr-auto truncate text-muted-foreground">
       {manual ? "You have control" : controller ? controller.name + " has control" : "Agents in this chat can take control"}
     </span>
-    {!manual && <Button size="sm" variant="secondary" onClick={() => setManual(true)}>Take control</Button>}
+    {!manual && <Button size="sm" variant="secondary" onClick={() => { if (session) session.manual = true; setManual(true); }}>Take control</Button>}
   </div>;
 }
 
@@ -103,13 +105,44 @@ function address(input: string) {
   throw new Error("Enter a valid web address");
 }
 
+// Native supports one live viewer of each kind. Keep its handle in memory
+// across chat navigation, never in persisted chat history.
+type Panel = { chat: string; owner: string; manual: boolean; url: string; online: boolean; debug: boolean };
+const live: { browser?: Panel; tiny?: Panel } = {};
+const PanelSession = createContext<Panel | null>(null);
+function closePanel(kind: keyof typeof live) {
+  const panel = live[kind];
+  if (!panel) return;
+  delete live[kind];
+  if (isTauri()) void invoke(kind === "browser" ? "chat_browser" : "tiny_stop",
+    { owner: panel.owner, action: "close" }).catch(() => {});
+}
+
 export function ChatBrowser({ children, groupId, agents, share }: { agents: Agent[]; children: ReactNode; groupId?: string; share?: (url: string) => Promise<boolean> }) {
   const key = groupId ? "floq:group-browser:" + groupId : "";
   const [pinned, setPinned] = useState(() => !!key && localStorage.getItem(key) === "1");
-  const [open, setOpen] = useState(pinned);
-  const [tiny, setTiny] = useState(false);
-  const toggle = () => { setTiny(false); setOpen(prev => !prev); };
-  const toggleTiny = () => { setOpen(false); setTiny(prev => !prev); };
+  const chat = key || "dm:" + agents[0]?.sessionId;
+  const [tiny, setTiny] = useState(() => live.tiny?.chat === chat);
+  const [open, setOpen] = useState(() => !tiny && (pinned || live.browser?.chat === chat));
+  const [session] = useState<Panel>(() => {
+    const saved = tiny ? live.tiny : live.browser;
+    return saved?.chat === chat ? saved : { chat, owner: isTauri() ? crypto.randomUUID() : "web", manual: false, url: "", online: false, debug: false };
+  });
+  useLayoutEffect(() => {
+    if (!open && !tiny) return;
+    const kind = tiny ? "tiny" : "browser";
+    if (live[kind] && live[kind] !== session) closePanel(kind);
+    live[kind] = session;
+  }, [tiny, open, session]);
+  const togglePanel = (kind: "browser" | "tiny") => {
+    if (open) closePanel("browser");
+    if (tiny) closePanel("tiny");
+    Object.assign(session, { owner: isTauri() ? crypto.randomUUID() : "web", url: "", manual: false, online: false, debug: false });
+    setOpen(kind === "browser" && !open);
+    setTiny(kind === "tiny" && !tiny);
+  };
+  const toggle = () => togglePanel("browser");
+  const toggleTiny = () => togglePanel("tiny");
   const pin = () => {
     if (pinned) localStorage.removeItem(key);
     else localStorage.setItem(key, "1");
@@ -119,8 +152,10 @@ export function ChatBrowser({ children, groupId, agents, share }: { agents: Agen
   return <Browser value={{ open, toggle, tiny, toggleTiny }}>
     <div className="chat-split">
       {children}
+      <PanelSession value={session}>
       {tiny && <TinyPane agents={agents} close={toggleTiny} />}
       {open && <BrowserPane agents={agents} close={toggle} pin={key ? pin : undefined} pinned={pinned} share={share} />}
+      </PanelSession>
     </div>
   </Browser>;
 }
@@ -128,14 +163,16 @@ export function ChatBrowser({ children, groupId, agents, share }: { agents: Agen
 function BrowserPane({ agents, close, pin, pinned, share }: { agents: Agent[]; close: () => void; pin?: () => void; pinned: boolean; share?: (url: string) => Promise<boolean> }) {
   const host = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState("");
-  const [current, setCurrent] = useState("");
+  const session = useContext(PanelSession)!;
+  const [draft, setDraft] = useState(session.url);
+  const [current, setCurrent] = useState(session.url);
+  useLayoutEffect(() => { session.url = current; }, [current, session]);
   const [failure, setFailure] = useState("");
   const [sharing, setSharing] = useState(false);
-  const [owner] = useState(() => isTauri() ? crypto.randomUUID() : "web");
+  const owner = session.owner;
   const native = isTauri() && /Windows/i.test(navigator.userAgent);
   const command = (action: string, url?: string, bounds?: number[]) => invoke<string>("chat_browser", { owner, action, url, bounds });
-  const started = useRef(false);
+  const started = useRef(!!session.url);
   const last = useRef("");
   const navigate = async () => {
     try {
@@ -187,7 +224,7 @@ function BrowserPane({ agents, close, pin, pinned, share }: { agents: Agent[]; c
       observer.disconnect();
       overlays.disconnect();
       clearInterval(timer);
-      void command("close").catch(() => {});
+      void command("hide").catch(() => {});
     };
   }, [native, owner]);
   const execute = async (args: string[]) => {
@@ -247,14 +284,15 @@ function geometry(element: HTMLElement) {
 }
 
 function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
-  const [owner, setOwner] = useState("");
-  const [online, setOnline] = useState(false);
-  const [running, setRunning] = useState(false);
-  const [url, setUrl] = useState("");
+  const session = useContext(PanelSession)!;
+  const [owner, setOwner] = useState(session.debug ? session.owner : "");
+  const [online, setOnline] = useState(session.online);
+  const [running, setRunning] = useState(!!session.url);
+  const [url, setUrl] = useState(session.url);
   const [error, setError] = useState("");
   useEffect(() => {
-    if (!running) return;
-    const owner = crypto.randomUUID();
+    if (!running || session.url) return;
+    const owner = session.owner;
     let disposed = false;
     const stop = () => invoke("tiny_stop", { owner }).catch(() => {});
     let debug = true;
@@ -265,6 +303,7 @@ function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
       return launch();
     }).then(address => {
       if (disposed) return void stop();
+      Object.assign(session, { url: address, debug, online });
       setUrl(address);
       if (debug) setOwner(owner);
       else toast.error("Manual control only. Install Android SDK Platform-Tools for agent access.");
@@ -273,22 +312,27 @@ function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
     });
     return () => {
       disposed = true;
-      setUrl("");
-      setOwner("");
-      void stop();
+      if (!session.url) void stop();
     };
-  }, [online, running]);
+  }, [online, running, session]);
+  const stopDevice = () => {
+    void invoke("tiny_stop", { owner: session.owner }).catch(() => {});
+    Object.assign(session, { url: "", manual: false, debug: false, owner: crypto.randomUUID() });
+    setRunning(false);
+    setUrl("");
+    setOwner("");
+  };
 
   return <aside className="chat-browser" aria-label="TinyDroid">
     <div className="flex items-center gap-2 border-b px-4 py-3 text-sm">
       <IconDeviceMobile size={16} /><strong>TinyDroid</strong>
       {running && <><span className="truncate">{online ? "Online" : "Offline"}</span>
-        <Button size="sm" variant="secondary" onClick={() => setRunning(false)}>Stop</Button></>}
+        <Button size="sm" variant="secondary" onClick={stopDevice}>Stop</Button></>}
       <Button className="ml-auto" size="icon-xs" variant="ghost" aria-label="Close TinyDroid" onClick={close}><IconX /></Button>
     </div>
     {running && url && owner && <PanelControl agents={agents} device="tinyDroidPoll"
       execute={args => invoke<string>("tiny_action", { owner, args })} />}
-    {running ? url ? <iframe className="min-h-0 w-full flex-1 border-0" title="TinyDroid Android" sandbox="allow-scripts allow-same-origin" src={url} /> :
+    {running ? url ? <TinyViewer url={url} /> :
       <p role="status" className="p-4">Starting Android&hellip;</p> :
       <div className="flex min-h-0 flex-1 overflow-y-auto p-4">
         <div className="m-auto flex w-full max-w-sm flex-col gap-5 py-4">

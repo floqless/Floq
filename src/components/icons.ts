@@ -184,6 +184,8 @@ export {
     IconHexagon,
     IconHistory,
     IconHome,
+    IconKeyboard,
+    IconRotateClockwise,
     IconHorse,
     IconIceCream,
     IconInbox,

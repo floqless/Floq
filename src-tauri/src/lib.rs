@@ -1141,6 +1141,12 @@ pub fn run() {
                     let builder = tauri::WebviewWindowBuilder::from_config(app, config)?
                         .general_autofill_enabled(false)
                         .visible(config.label != "main" || !desktop::is_background_launch());
+                    #[cfg(windows)]
+                    let builder = if config.label == "main" {
+                        builder.initialization_script_for_all_frames(include_str!("tiny-viewer.js"))
+                    } else {
+                        builder
+                    };
                     // Debug WebView2 options can conflict with a running release
                     // instance when both use the same browser profile.
                     #[cfg(all(windows, debug_assertions))]

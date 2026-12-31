@@ -1,3 +1,4 @@
+import { ChatArtifactProject, useArtifactImages } from "@/components/inbox/chat-artifact-images";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AgentAvatar } from "@/components/agents/agent-avatar";
@@ -56,13 +57,15 @@ export function MentionChip({ name, open }: { name: string; open?: (sessionId: s
 /** Text of the group, with a chip where someone is named. */
 export function GroupText({ text, onOpen }: { text: string; onOpen: (sessionId: string) => void }) {
   const { members } = useContext(GroupContext);
+  const projectId = useContext(ChatArtifactProject);
   const names = members.map((m) => m.name).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the names decide, not the list, which is new at every refresh
-  const html = useMemo(() => mentionSlots(markdownToHtml(markMentions(text, members), { breaks: true, copyCode: true }), members), [text, names]);
+  const html = useMemo(() => mentionSlots(markdownToHtml(markMentions(text, members), { breaks: true, copyCode: true, projectId }), members), [text, names, projectId]);
   const box = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState<{ html: string; places: HTMLElement[] }>({ html: "", places: [] });
   useLayoutEffect(() => { setSlots({ html, places: [...(box.current?.querySelectorAll<HTMLElement>("[data-mention]") ?? [])] }); }, [html]);
+  const images = useArtifactImages(box, html, projectId);
   const content = useMemo(() => ({ __html: html }), [html]);
   const chips: ReactNode[] = slots.html === html ? slots.places.map((el, i) => createPortal(<MentionChip name={el.dataset.mention ?? EVERYONE} open={onOpen} />, el, String(i))) : [];
-  return <><div ref={box} className="chat-text" onClick={(e: MouseEvent<HTMLDivElement>) => openLink(e)} dangerouslySetInnerHTML={content} />{chips}</>;
+  return <><div ref={box} className="chat-text" onClick={(e: MouseEvent<HTMLDivElement>) => openLink(e)} dangerouslySetInnerHTML={content} />{chips}{images}</>;
 }

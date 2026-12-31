@@ -14,11 +14,24 @@ export function addressEnd(address: string): number {
 const anchor = (href: string, text: string) => `<a href="${href}" rel="noopener noreferrer" target="_blank">${text}</a>`;
 
 /** Links and code first, out of reach of the marks around them; bare addresses become links too. */
-function inline(raw: string): string {
+function renderInline(raw: string, projectId?: string | null): string {
   const kept: string[] = [];
   const keep = (html: string) => `\u0000${kept.push(html) - 1}\u0000`;
   let s = esc(raw.replace(/[\u0000-\u0002]/g, ""));
   s = s.replace(/`([^`]+)`/g, (_, code: string) => keep(`<code>${code}</code>`));
+  // Only produce inert placeholders. The chat resolves paths through the project's artifact API.
+  if (projectId) {
+    s = s.replace(/!\[([^\]\n]*)\]\(<?((?:[a-z]:[\\/]|\/)[^\n<>]*?\.(?:png|jpe?g|gif|webp|avif|bmp))>?\)/gi,
+      (original, alt: string, absolute: string) => {
+        const path = absolute.replace(/\\/g, "/");
+        const marker = "/artifacts/" + projectId.toLowerCase() + "/";
+        const start = path.toLowerCase().lastIndexOf(marker);
+        if (start < 0) return original;
+        const relative = path.slice(start + marker.length);
+        if (relative.split("/").some(part => !part || part === "." || part === ".." || /[:%\u0000-\u001f]/.test(part))) return original;
+        return keep(`<span data-artifact-image="${relative}">${alt || relative}</span>`);
+      });
+  }
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, text: string, href: string) => `${keep(anchor(href, "").slice(0, -4))}\u0001${text}\u0002`);
   // In escaped text an address ends at a quote or an angle bracket.
   s = s.replace(/\u0001[^\u0002]*\u0002|https?:\/\/(?:(?!&(?:lt|gt|quot);)[^\s\u0000-\u0002|])+/g, (found) => {
@@ -41,7 +54,8 @@ const isTableStart = (lines: string[], i: number) => lines[i].includes("|") && i
 
 /** Small markdown subset to HTML. All input is escaped first, and only http(s) links are produced, so the output needs no further sanitizing. */
 /** `breaks`: a single newline inside a paragraph is a line break (chat messages), instead of a space. */
-export function markdownToHtml(src: string, options: { breaks?: boolean; copyCode?: boolean } = {}): string {
+export function markdownToHtml(src: string, options: { breaks?: boolean; copyCode?: boolean; projectId?: string | null } = {}): string {
+  const inline = (raw: string) => renderInline(raw, options.projectId);
   const out: string[] = [];
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   let i = 0;

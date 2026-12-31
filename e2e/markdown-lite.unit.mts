@@ -29,3 +29,20 @@ test("bare addresses are links; what surrounds them, code and written links stay
   assert.equal(markdownToHtml('<https://a.dev> "https://b.dev" https://'), `<p>&lt;${link("https://a.dev")}&gt; &quot;${link("https://b.dev")}&quot; https://</p>`);
   assert.doesNotMatch(markdownToHtml("javascript:alert(1) https://a.dev/\"onclick=x"), /href="(?!https:\/\/a\.dev\/")/);
 });
+test("chat previews raster images from this project's Artifacts folder only", () => {
+  const projectId = "96ea79a2-6972-4105-979a-a60ab5d67ea6";
+  const path = "C:/Users/Victor/AppData/Local/FloqNative/data/agents/local/00000000-0000-4000-8000-000000000001/Artifacts/" + projectId + "/TinyDroid-FPS.png";
+  const image = (p: string) => "![TinyDroid](" + p + ")";
+  const render = (text: string) => markdownToHtml(text, { projectId });
+  for (const p of [path, path.replaceAll("/", "\\")]) {
+    assert.match(render(image(p)), /data-artifact-image="TinyDroid-FPS.png"/);
+    assert.ok(!render(image(p)).includes("Victor"));
+  }
+  assert.match(render(image(path.replace("TinyDroid", "sub/My (new) TinyDroid"))), /sub\/My \(new\) TinyDroid-FPS.png/);
+  for (const p of [path.replace(projectId, "other"), path.replace("TinyDroid", "../TinyDroid"), path.replace("TinyDroid", "%2e%2e/TinyDroid"), "C:/private.png", "file:///private.png"]) {
+    assert.doesNotMatch(render(image(p)), /data-artifact-image=/);
+  }
+  assert.doesNotMatch(render("`" + image(path) + "`"), /data-artifact-image=/);
+  assert.doesNotMatch(render("```\n" + image(path) + "\n```"), /data-artifact-image=/);
+  assert.doesNotMatch(markdownToHtml(image(path)), /data-artifact-image=/);
+});

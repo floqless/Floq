@@ -1,5 +1,6 @@
 import { copyCode } from "./copy-code";
-import { useMemo, type MouseEvent, type ReactNode } from "react";
+import { ChatArtifactProject, useArtifactImages } from "./chat-artifact-images";
+import { useContext, useRef, useMemo, type MouseEvent, type ReactNode } from "react";
 import { IconArrowLeft } from "@/components/icons";
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
@@ -43,8 +44,11 @@ export function LinkedText({ text }: { text: string }) {
 
 /** Agent text. markdownToHtml escapes all input and only emits a fixed set of tags. */
 export function MessageText({ text, className }: { text: string; className?: string }) {
-  const html = useMemo(() => markdownToHtml(text, { breaks: true, copyCode: true }), [text]);
-  return <div className={cn("chat-text", className)} onClick={openLink} dangerouslySetInnerHTML={{ __html: html }} />;
+  const projectId = useContext(ChatArtifactProject);
+  const box = useRef<HTMLDivElement>(null);
+  const content = useMemo(() => ({ __html: markdownToHtml(text, { breaks: true, copyCode: true, projectId }) }), [text, projectId]);
+  const images = useArtifactImages(box, content.__html, projectId);
+  return <><div ref={box} className={cn("chat-text", className)} onClick={openLink} dangerouslySetInnerHTML={content} />{images}</>;
 }
 
 /** Title of what is open, in the title bar. While only one pane fits, the way back to the list is a row in the pane. */
