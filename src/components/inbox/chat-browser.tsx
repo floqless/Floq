@@ -86,7 +86,7 @@ function PanelControl({ agents, device, execute }: {
     };
   }, [client, device, members]);
   if (!client || members === "[]") return null;
-  return <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2 text-sm">
+  return <div className={device === "tinyDroidPoll" ? "flex min-w-0 flex-1 flex-wrap items-center gap-2" : "flex flex-wrap items-center gap-3 border-b px-4 py-2 text-sm"}>
     <span role="status" className="mr-auto truncate text-muted-foreground">
       {manual ? "You have control" : controller ? controller.name + " has control" : "Agents in this chat can take control"}
     </span>
@@ -331,22 +331,22 @@ function TinyPane({ agents, close }: { agents: Agent[]; close: () => void }) {
   };
 
   return <aside className="chat-browser" aria-label="TinyDroid">
-    <div className="flex items-center flex-wrap gap-2 border-b px-4 py-3 text-sm">
-      <IconDeviceMobile size={16} /><strong>TinyDroid</strong>
-      {running && owner && <Button variant="secondary" size="sm" disabled={installing} onClick={async () => {
+    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-sm">
+      {running && url ? owner && <PanelControl agents={agents} device="tinyDroidPoll"
+        execute={args => invoke<string>("tiny_action", { owner, args })} /> :
+        <><IconDeviceMobile size={16} /><strong>TinyDroid</strong></>}
+      <Button className="ml-auto" size="icon-xs" variant="ghost" aria-label="Close TinyDroid" onClick={close}><IconX /></Button>
+    </div>
+    {running ? url ? <TinyViewer url={url}>
+      {owner && <Button variant="secondary" size="sm" disabled={installing} onClick={async () => {
         setInstalling(true);
         try {
           if (await invoke<boolean>("tiny_install", { owner })) toast.success("APK installed on TinyDroid");
         } catch (error) { toast.error(String(error)); }
         finally { setInstalling(false); }
       }}>{installing ? "Installing..." : "Install APK"}</Button>}
-      {running && <><span className="truncate">{online ? "Online" : "Offline"}</span>
-        <Button size="sm" variant="secondary" onClick={stopDevice}>Stop</Button></>}
-      <Button className="ml-auto" size="icon-xs" variant="ghost" aria-label="Close TinyDroid" onClick={close}><IconX /></Button>
-    </div>
-    {running && url && owner && <PanelControl agents={agents} device="tinyDroidPoll"
-      execute={args => invoke<string>("tiny_action", { owner, args })} />}
-    {running ? url ? <TinyViewer url={url} /> :
+      <Button size="sm" variant="secondary" onClick={stopDevice}>Stop</Button>
+    </TinyViewer> :
       <p role="status" className="p-4">Starting Android&hellip;</p> :
       <div className="flex min-h-0 flex-1 overflow-y-auto p-4">
         <div className="m-auto flex w-full max-w-sm flex-col gap-5 py-4">

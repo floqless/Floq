@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { IconArrowsMaximize, IconArrowsMinimize, IconChevronLeft, IconHome, IconKeyboard, IconRotateClockwise } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -13,7 +13,7 @@ const controls = [
 ] as const;
 const rates = ["0", "30", "60", "90", "120"];
 
-export function TinyViewer({ url }: { url: string }) {
+export function TinyViewer({ url, children }: { url: string; children: ReactNode }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -73,6 +73,7 @@ export function TinyViewer({ url }: { url: string }) {
       </div>
       {!fullscreen && <>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={memory}>{memory}</span>
+        {children}
         <Select value={fps} onValueChange={value => send("fps", value)}>
           <SelectTrigger size="sm" aria-label="Frames per second"><SelectValue /></SelectTrigger>
           <SelectContent side="top" align="end">
