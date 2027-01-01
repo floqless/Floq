@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconCheck, IconChevronRight, IconCopy, IconDownload, IconFolderOpen, IconFiles, IconX } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { FloqSurface } from "@/components/ui/floq-surface";
@@ -51,10 +51,15 @@ function Breadcrumb({ path }: { path: string }) {
 }
 
 /** Modal read-only viewer for a file picked in the Files tab (text with highlighting, or an image). */
-export default function FileDialog({ client, target, path, label, source = "workspace", onReveal, onClose }: { client: RuntimeClient; target: RuntimeDataTarget; path: string; label?: string; source?: "workspace" | "artifacts"; onReveal?: () => void; onClose: () => void }) {
+export default function FileDialog({ client, target, path, label, source = "workspace", initialLine, onReveal, onClose }: { client: RuntimeClient; target: RuntimeDataTarget; path: string; label?: string; source?: "workspace" | "artifacts"; initialLine?: number; onReveal?: () => void; onClose: () => void }) {
   const isImage = IMAGE_EXT.test(path);
   const [file, setFile] = useState<FileContent | null>(null);
-  const docKind = docKindForPath(path);
+  const kind = docKindForPath(path);
+  const docKind = initialLine && (kind === "markdown" || kind === "json" || kind === "html") ? null : kind;
+  const selected = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (initialLine && file) selected.current?.scrollIntoView({ block: "center" });
+  }, [initialLine, file]);
   const linkUrl = useCallback(() => (source === "artifacts" ? client.artifactDownloadUrl(target, path) : client.fileDownloadUrl(target, path)), [client, target, path, source]);
   const getDocUrl = linkUrl;
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -147,7 +152,7 @@ export default function FileDialog({ client, target, path, label, source = "work
             : shown && (
               <div className="flex w-max min-w-full font-mono text-[11px] leading-[18px]">
                 <pre aria-hidden className="sticky left-0 shrink-0 select-none border-r border-border bg-background px-2 text-right text-muted-foreground/70 tabular-nums">{shown.map((_, index) => index + 1).join("\n")}</pre>
-                <pre aria-label={`Contents of ${file.path}`} className="min-w-0 flex-1 px-3 whitespace-pre">{colored ? colored.map((line, index) => <span key={index}>{line}{"\n"}</span>) : (shown.join("\n") || " ")}{lines && lines.length > shown.length ? `\n\n… ${(lines.length - shown.length).toLocaleString()} more lines not shown` : ""}</pre>
+                <pre aria-label={`Contents of ${file.path}`} className="min-w-0 flex-1 px-3 whitespace-pre">{colored || initialLine ? (colored || shown).map((line, index) => <span key={index} ref={index + 1 === initialLine ? selected : undefined} className={index + 1 === initialLine ? "bg-amber-400/25 outline outline-amber-500/40" : undefined}>{line}{"\n"}</span>) : (shown.join("\n") || " ")}{lines && lines.length > shown.length ? `\n\n… ${(lines.length - shown.length).toLocaleString()} more lines not shown` : ""}</pre>
               </div>
             )}
         </div>

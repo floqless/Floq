@@ -21,6 +21,19 @@ function renderInline(raw: string, projectId?: string | null): string {
   s = s.replace(/`([^`]+)`/g, (_, code: string) => keep(`<code>${code}</code>`));
   // Only produce inert placeholders. The chat resolves paths through the project's artifact API.
   if (projectId) {
+    // Local references stay scoped to this chat's project. Never send a drive path to the OS.
+    s = s.replace(/(?<!!)\[([^\]\n\x00]+)\]\(((?:[a-z]:[\\/]|\/)(?:[^\n()\x00]|\([^()\n]*\))+)\)/gi,
+      (original, label: string, absolute: string) => {
+        const path = absolute.replace(/\\/g, "/");
+        const marker = "/artifacts/" + projectId.toLowerCase() + "/";
+        const start = path.toLowerCase().lastIndexOf(marker);
+        if (start < 0) return original;
+        const tail = path.slice(start + marker.length);
+        const position = /(?::|#L)([1-9]\d{0,8})(?::\d+)?$/.exec(tail);
+        const relative = (position ? tail.slice(0, position.index) : tail).replace(/%20/g, " ");
+        if (relative.split("/").some(part => !part || part === "." || part === ".." || /[:%\u0000-\u001f]/.test(part))) return original;
+        return keep('<span data-artifact-file="' + relative + '" data-label="' + label + '" data-line="' + (position?.[1] ?? "") + '"></span>');
+      });
     s = s.replace(/!\[([^\]\n]*)\]\(<?((?:[a-z]:[\\/]|\/)[^\n<>]*?\.(?:png|jpe?g|gif|webp|avif|bmp))>?\)/gi,
       (original, alt: string, absolute: string) => {
         const path = absolute.replace(/\\/g, "/");

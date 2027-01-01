@@ -46,3 +46,16 @@ test("chat previews raster images from this project's Artifacts folder only", ()
   assert.doesNotMatch(render("```\n" + image(path) + "\n```"), /data-artifact-image=/);
   assert.doesNotMatch(markdownToHtml(image(path)), /data-artifact-image=/);
 });
+
+test("chat resolves project artifact links with line references and keeps foreign files inert", () => {
+  const projectId = "4e82c439-a4a2-4c38-aa38-57bd765f6723";
+  const root = "C:/Users/Victor/Artifacts/" + projectId + "/";
+  const render = (url: string) => markdownToHtml("[Report](" + url + ")", { projectId });
+  assert.match(render(root + "report.md:74"), /data-artifact-file="report.md" data-label="Report" data-line="74"/);
+  assert.match(render(root + "folder/My%20report (1).md#L10"), /data-artifact-file="folder\/My report \(1\).md".*data-line="10"/);
+  assert.match(render((root + "doc.pdf").replaceAll("/", "\\")), /data-artifact-file="doc.pdf"/);
+  for (const path of [root + "../other", root + "%2e%2e/doc", root + "a:stream", root + "a//b", "C:/private.txt", "C:/Artifacts/other/report.md:74"]) {
+    assert.doesNotMatch(render(path), /data-artifact-file/);
+  }
+  assert.doesNotMatch(markdownToHtml("[Report](" + root + "doc.md)"), /data-artifact-file/);
+});
