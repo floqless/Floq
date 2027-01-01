@@ -1,3 +1,5 @@
+import { chatEvent } from "./chat-event";
+import { ChatEventBadge } from "./chat-event-badge";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconDownload } from "@/components/icons";
 import { FileIcon } from "@/components/agents/right-sidebar/file-icons";
@@ -78,6 +80,8 @@ function AttachmentCard({ file }: { file: ChatAttachment }) {
 }
 
 export function ChatMessageBody({ body, children }: { body: string; children: (text: string) => ReactNode }) {
+  const event = chatEvent(body);
+  if (event) return <ChatEventBadge event={event} raw={body} />;
   const { text, files } = splitChatAttachments(body);
   return <>
     {text && children(text)}
