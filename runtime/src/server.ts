@@ -2448,11 +2448,11 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         serveChatAttachment(handle.mountPath, chatAttachment[1], url.searchParams.get("name"), url.searchParams.get("preview") === "1", res));
     }
     const attachmentMatch = /^\/v1\/sessions\/([\w-]+)\/attachments$/.exec(url.pathname);
-    if (attachmentMatch && method === "PUT") {
+    if ((attachmentMatch || url.pathname === "/v1/attachments") && method === "PUT") {
       // Raw binary body streamed to disk; name in the query string, size capped by FLOQ_MAX_UPLOAD_BYTES.
       const length = req.headers["content-length"];
       const contentLength = length !== undefined && /^\d+$/.test(length) ? Number(length) : null;
-      return send(res, 201, await manager.uploadSessionAttachmentStream(attachmentMatch[1], userId, url.searchParams.get("name"), req, { maxBytes: config.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES, contentLength }));
+      return send(res, 201, await manager.uploadSessionAttachmentStream(attachmentMatch?.[1] ?? null, userId, url.searchParams.get("name"), req, { maxBytes: config.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES, contentLength }));
     }
     if (attachmentMatch && method === "POST") {
       const body = await readJson<{ name?: unknown; data?: unknown }>(req, 6 * 1024 * 1024);

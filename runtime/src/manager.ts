@@ -2060,8 +2060,9 @@ export class SessionManager {
   }
 
   /** Stream a raw request body into the same attachment location without buffering it in memory. */
-  async uploadSessionAttachmentStream(id: string, userId: string, name: unknown, source: Readable, options: { maxBytes: number; contentLength: number | null }): Promise<{ path: string; size: number }> {
-    this.getLive(id, userId);
+  async uploadSessionAttachmentStream(id: string | null, userId: string, name: unknown, source: Readable, options: { maxBytes: number; contentLength: number | null }): Promise<{ path: string; size: number }> {
+    // A welcome message uploads to the authenticated user's home before session creation.
+    if (id !== null) this.getLive(id, userId);
     if (!validAttachmentName(name)) throw badRequest("Choose a file with a valid name", "invalid_attachment_name");
     // Uploads land on the shared shards volume: bound how many one user can stream at once.
     const inFlight = uploadsInFlight.get(userId) ?? 0;

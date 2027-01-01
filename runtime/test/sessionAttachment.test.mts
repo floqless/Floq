@@ -87,3 +87,19 @@ test("attachment upload writes private, owned bytes outside the checkout and ret
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("welcome upload uses the signed-in home before a session exists", async () => {
+  const { Readable } = await import("node:stream");
+  const home = mkdtempSync(join(tmpdir(), "floq-welcome-"));
+  try {
+    const manager = managerFor(home);
+    const upload = (session: string | null, name: string) => manager.uploadSessionAttachmentStream(session, "owner-1", name, Readable.from([Buffer.from("jpeg")]), { maxBytes: 100, contentLength: 4 });
+    await assert.rejects(upload("unknown", "photo.jpg"));
+    await assert.rejects(upload(null, "../photo.jpg"));
+    const saved = await upload(null, "photo.jpg");
+    assert.equal(saved.size, 4);
+    assert.match(saved.path.replaceAll("\\", "/"), /\.floq\/attachments\/[\w-]+\/photo\.jpg$/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

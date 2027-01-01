@@ -22,3 +22,11 @@ export function claudeProgress(screen: string): string {
   }
   return "";
 }
+
+/** The terminal shows rendered emphasis while the transcript keeps Markdown. */
+export function alreadyShown(text: string, line: string): boolean {
+  const plain = (value: string) => value.replace(/(\*\*|__|~~|`)(.+?)\1/g, "$2").replace(/\s+/g, " ").trim();
+  const saved = plain(text);
+  const preview = plain(line);
+  return !!preview && (saved.includes(preview) || saved.replace(/ /g, "") === preview.replace(/ /g, ""));
+}

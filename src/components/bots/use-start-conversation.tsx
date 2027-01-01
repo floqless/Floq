@@ -3,13 +3,14 @@ import { toast } from "sonner";
 import { confirmAutoApprove } from "@/components/agents/auto-approve-confirm";
 import SetupAgentsDialog from "@/components/agents/setup-agents-dialog";
 import { useUsableProviders } from "@/components/agents/use-usable-providers";
+import { withPaths, type Attachment } from "@/components/canvas/canvas-send";
 import { titleFromMessage } from "@/lib/bots";
 import { inboxMemory, sentMessage } from "@/lib/inbox-store";
 import { formatModelDecision } from "@/lib/model-decision";
 import { errorMessage, useRuntime } from "@/lib/runtime/store";
 import type { AgentProviderId, Bot, CreateSessionInput, SessionSummary } from "@/lib/runtime/types";
 
-export interface StartRequest { bot: Bot; /** Only where the user starts it inside a project. */ projectId?: string; workspaceId?: string | null; isolated?: boolean; /** Only this chat runs on something else than the bot does. */ provider?: AgentProviderId; model?: string | null; message: string }
+export interface StartRequest { bot: Bot; /** Only where the user starts it inside a project. */ projectId?: string; workspaceId?: string | null; isolated?: boolean; /** Only this chat runs on something else than the bot does. */ provider?: AgentProviderId; model?: string | null; message: string; attachments?: Attachment[]; onProgress?: (id: string, fraction: number) => void }
 
 /**
  * Starts a conversation with a bot: provider set up first if needed, then the one-time auto-approve question, then the session.
@@ -28,7 +29,7 @@ export function useStartConversation(onStarted: (session: SessionSummary, reques
         running.current = true;
         setBusy(true);
         setError(null);
-        const message = request.message.trim();
+        let message = request.message.trim();
         const provider = request.provider ?? request.bot.provider;
         try {
             if (!(await confirmAutoApprove(client, provider))) return;
@@ -39,7 +40,19 @@ export function useStartConversation(onStarted: (session: SessionSummary, reques
             if (request.projectId) { input.projectId = request.projectId; input.specKit = true; }
             if (request.workspaceId) input.workspaceId = request.workspaceId;
             if (request.isolated) input.isolated = true;
-            if (message) { input.prompt = message; input.title = titleFromMessage(message); }
+            const paths: string[] = [];
+            for (const item of request.attachments ?? []) {
+                if (!item.blob) throw new Error("Choose the file again to attach it.");
+                const uploaded = await client.uploadSessionAttachmentStream(null, item.blob, item.name,
+                    (loaded, total) => request.onProgress?.(item.id, loaded / Math.max(1, total || item.size)));
+                paths.push(uploaded.path);
+                request.onProgress?.(item.id, 1);
+            }
+            if (message || paths.length) {
+                input.title = titleFromMessage(message || request.attachments?.[0]?.name || "");
+                message = withPaths(message, paths);
+                input.prompt = message;
+            }
             const session = await client.createSession(input);
             // The first message goes in with the start: the conversation has to record it, as it does for every later one.
             // The chat opens with it already there, instead of an empty page until the list arrives.

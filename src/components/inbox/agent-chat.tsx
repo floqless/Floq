@@ -1,6 +1,6 @@
 import { ChatArtifactProject } from "@/components/inbox/chat-artifact-images";
 import { ChatBrowser } from "@/components/inbox/chat-browser";
-import { ChatMessageBody } from "@/components/inbox/chat-attachments";
+import { ChatMessageBody, SendingAttachments } from "@/components/inbox/chat-attachments";
 import { AgentProgress } from "./claude-progress";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconCircle, IconCircleCheck, IconExternalLink, IconMessage, IconRobot } from "@/components/icons";
@@ -123,7 +123,7 @@ function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: A
   const [loadError, setLoadError] = useState("");
   const [sendError, setSendError] = useState("");
   /** On its way to the agent: in the chat at once, until the list has it. */
-  const [sending, setSending] = useState<AgentChatMessage | null>(null);
+  const [sending, setSending] = useState<(AgentChatMessage & { caption: string; attachments: Parameters<ComposerProps["onSend"]>[1] }) | null>(null);
   /** The message had to start the agent first. */
   const [waking, setWaking] = useState(false);
   const { transcript, load: loadTranscript } = useTranscript(sessionId);
@@ -184,7 +184,8 @@ function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: A
   const send: ComposerProps["onSend"] = async (text, attachments, onProgress) => {
     setSendError("");
     atEnd.current = true;
-    setSending(sentMessage([text, attachments.length ? `Attached: ${attachments.map((a) => a.name).join(", ")}` : ""].filter(Boolean).join("\n\n")));
+    // The legacy label is only a matching key for transcript deduplication.
+    setSending({ caption: text, attachments, ...sentMessage([text, attachments.length ? `Attached: ${attachments.map((a) => a.name).join(", ")}` : ""].filter(Boolean).join("\n\n")) });
     try {
       if (denied) {
         // The answer first, so the agent stops waiting; then what to do instead. A request that ended meanwhile needs no answer.
@@ -192,8 +193,9 @@ function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: A
       }
       if (!await replyToAgent(sessionId, text, attachments, onProgress, () => setWaking(true))) throw new Error("This agent is no longer there.");
     } catch (e) { setSending(null); setSendError(`Not sent, your message is still in the field. ${errorMessage(e)}`); return false; } finally { setWaking(false); }
-    void load().finally(() => setSending(null));
+    const refresh = load().finally(() => setSending(null));
     void loadTranscript();
+    if (attachments.length) await refresh;
     return true;
   };
   const openChat = (id: string) => { selectInboxRow(agentRowId(id)); if (view !== "inbox") navigate("inbox"); };
@@ -257,7 +259,9 @@ function Conversation({ sessionId, onBack, hideHeader = false, name, footer }: A
                     : block.type === "question" ? <QuestionCard tool={block.tool} live={working || inTerminal} onOpen={openTerminal} />
                     : block.type === "proposal" ? <ProposalCard tool={block.tool} live={working || inTerminal} onOpen={openTerminal} />
                     : block.type === "request" ? <RequestMessage message={block.message} sessionId={sessionId} sessionTitle={title} />
-                    : block.type === "mine" ? <><div className="chat-bubble"><ChatMessageBody body={splitRelayedMessage(normalizeAgentText(block.message.body || "")).text}>{(text) => <MessageText text={text} />}</ChatMessageBody></div>{unread.has(block.message.id) && <p className="mt-1 text-right text-xs text-muted-foreground">Waiting. {title} reads it after this step.</p>}</>
+                    : block.type === "mine" ? <><div className="chat-bubble">{sending && block.message.id === sending.id && sending.attachments.length > 0
+                      ? <>{sending.caption && <MessageText text={sending.caption} />}<SendingAttachments items={sending.attachments} /></>
+                      : <ChatMessageBody body={splitRelayedMessage(normalizeAgentText(block.message.body || "")).text}>{(text) => <MessageText text={text} />}</ChatMessageBody>}</div>{unread.has(block.message.id) && <p className="mt-1 text-right text-xs text-muted-foreground">Waiting. {title} reads it after this step.</p>}</>
                     : block.type === "relayed" ? <Peer from={block.from} agent={sessions.find((s) => (block.fromId ? s.id === block.fromId : s.title === block.from))} onOpen={openChat}><MessageBody message={block.message} /></Peer>
                     : <MessageBody message={block.message} />}
                 </article>

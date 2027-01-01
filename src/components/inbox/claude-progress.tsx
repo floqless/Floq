@@ -1,8 +1,8 @@
 import { LiveLine } from "./live-line";
-import { terminalActivity, transcriptActivity } from "./live-activity";
+import { currentActivity, terminalActivity, transcriptActivity } from "./live-activity";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
-import { claudeProgress } from "@/lib/claude-progress";
+import { alreadyShown, claudeProgress } from "@/lib/claude-progress";
 import { useRuntime } from "@/lib/runtime/store";
 import type { ServerFrame, SessionSummary } from "@/lib/runtime/types";
 import type { AgentTranscript } from "@/lib/inbox-store";
@@ -78,15 +78,26 @@ export function AgentProgress({ session, transcript, follow, since, className, q
     document.addEventListener("visibilitychange", connect);
     return () => { document.removeEventListener("visibilitychange", connect); stop(); };
   }, [client, id]);
-  const visible = line && !transcript?.entries.some((e) => e.type === "text" && e.text.replace(/\s+/g, " ").includes(line));
+  const visible = line && !transcript?.entries.some((e) => e.type === "text" && alreadyShown(e.text, line));
   useLayoutEffect(() => { if (visible) latest.current(); }, [visible, line]);
   const known = transcriptActivity(transcript?.entries ?? []);
-  const status = task && known && !known.startsWith("Last step: ") && !task.startsWith(known) && task !== "Running a command"
-    ? task + " ? " + known
-    : task === "Running a command" && known && !known.startsWith("Last step: ") ? known : task || known || "Waiting for the next activity update";
-  return <>
-    {visible && !queued && <p role="status" className="chat-text break-words">{line}</p>}
-    <LiveLine since={since} detail="total" className={className}>{status}</LiveLine>
+  const active = currentActivity(task, known);
+  // Spinner frames can briefly hide the command. Allow one transcript poll
+  // before falling back, without delaying a different command or a new turn.
+  const scope = JSON.stringify([session?.id, since]);
+  const [held, setHeld] = useState({ scope, label: active });
+  useLayoutEffect(() => {
+    if (active) {
+      setHeld({ scope, label: active });
+      return;
+    }
+    const timer = window.setTimeout(() => setHeld({ scope, label: "" }), 2500);
+    return () => window.clearTimeout(timer);
+  }, [scope, active]);
+  const status = active || (held.scope === scope && held.label) || known || "Waiting for the next activity update";
+  return <div className={className}>
+    {visible && !queued && <p role="status" className="chat-text mb-3 break-words">{line}</p>}
+    <LiveLine since={since} detail="total">{status}</LiveLine>
     {queued && <p className="text-xs text-muted-foreground">{queued}</p>}
-  </>;
+  </div>;
 }

@@ -1028,13 +1028,14 @@ export class RuntimeClient {
   }
 
   /** Raw-body streaming upload endpoint (PUT); used for any size, with no JSON/base64 in memory. */
-  attachmentStreamUrl(id: string, name: string): string {
+  attachmentStreamUrl(id: string | null, name: string): string {
+    if (id === null) return `${this.baseUrl}/v1/attachments?name=${encodeURIComponent(name)}`;
     return `${this.baseUrl}/v1/sessions/${encodeURIComponent(id)}/attachments?name=${encodeURIComponent(name)}`;
   }
 
   /** Upload a Blob/File with progress (XHR: fetch cannot report upload progress). Aborting `signal` cancels and the runtime deletes the partial file. */
   uploadSessionAttachmentStream(
-    id: string,
+    id: string | null,
     file: Blob,
     name: string,
     onProgress?: (loaded: number, total: number) => void,

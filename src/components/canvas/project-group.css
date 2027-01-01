@@ -42,8 +42,8 @@
 .mention-chip > :is(svg, span) { display: inline-block; width: 16px; height: 16px; margin-right: 4px; vertical-align: -3px; }
 .group-helpers { display: flex; width: 100%; min-height: 32px; cursor: pointer; align-items: center; gap: 8px; border-radius: 8px; padding: 4px 8px 4px 4px; color: var(--muted-foreground); font-size: 13px; text-align: left; outline: none; }
 .group-helpers:hover { background: var(--muted); color: var(--foreground); }
-.group-helpers:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
-.group-helpers-mark { transition: transform 150ms; }
+.group-helpers:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.group-helpers-mark { margin-left: auto; transition: transform 150ms; }
 .group-helpers[aria-expanded="true"] .group-helpers-mark { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .group-helpers-mark { transition: none; } }
 .floq-reduced-motion .group-helpers-mark { transition: none; }

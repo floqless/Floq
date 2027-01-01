@@ -84,3 +84,49 @@ test('a runtime that answers late fills the app without a restart', async ({ pag
   up = true;
   await expect.poll(() => answered.filter((p) => p === '/v1/info').length, { timeout: 25_000 }).toBeGreaterThan(0);
 });
+
+test('welcome composer pastes JFIF with no MIME and starts with only the image', async ({ page }) => {
+  const posts = await open(page, []);
+  const uploads: string[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  await page.route('**/v1/attachments?*', async route => {
+    const request = route.request();
+    if (request.method() !== 'PUT') return route.fallback();
+    await pending;
+    uploads.push(new URL(request.url()).searchParams.get('name')!);
+    await route.fulfill({ json: { path: '/home/.floq/attachments/id/photo.jpg', size: request.postDataBuffer()?.length } });
+  });
+  await page.getByRole('textbox', { name: 'Message Nova' }).evaluate(async field => {
+    const blob = await new Promise<Blob>(resolve => document.createElement('canvas').toBlob(b => resolve(b!), 'image/jpeg'));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([blob], 'photo.JFIF'));
+    field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  });
+  const preview = page.getByRole('button', { name: 'Preview photo.jpg' });
+  await expect(preview.locator('img')).toHaveJSProperty('naturalWidth', 300);
+  await page.getByRole('button', { name: 'Send to Nova' }).click();
+  const bubble = page.getByRole('log');
+  await expect(bubble.getByRole('img', { name: 'photo.jpg' })).toHaveJSProperty('naturalWidth', 300);
+  await expect(bubble).not.toContainText('Attached:');
+  finish();
+  await expect.poll(() => sessions(posts).length).toBe(1);
+  expect(uploads).toEqual(['photo.jpg']);
+  expect(sessions(posts)[0].prompt).toContain('/home/.floq/attachments/id/photo.jpg');
+  expect(sessions(posts)[0].title).toBe('photo.jpg');
+});
+
+test('picker upload failure keeps first draft and image for retry', async ({ page }) => {
+  const posts = await open(page, []);
+  await page.route('**/v1/attachments?*', route => route.fulfill({ status: 413, json: { error: { message: 'Too large' } } }));
+  const picker = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach files' }).click();
+  await (await picker).setFiles({ name: 'test.png', mimeType: 'image/png', buffer: Buffer.from('test') });
+  const field = page.getByRole('textbox', { name: 'Message Nova' });
+  await field.fill('See image');
+  await field.press('Enter');
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(field).toHaveValue('See image');
+  await page.getByRole('button', { name: 'Remove test.png' }).click();
+  expect(sessions(posts)).toHaveLength(0);
+});

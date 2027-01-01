@@ -1,6 +1,8 @@
 import { chatEvent } from "./chat-event";
 import { ChatEventBadge } from "./chat-event-badge";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Attachment } from "@/components/canvas/canvas-send";
+import { Spinner } from "@/components/ui/spinner";
 import { IconDownload } from "@/components/icons";
 import { FileIcon } from "@/components/agents/right-sidebar/file-icons";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -10,7 +12,7 @@ import { useRuntime, errorMessage } from "@/lib/runtime/store";
 import { splitChatAttachments, type ChatAttachment } from "@/lib/chat-attachments";
 
 const images = new Map(Object.entries({
-  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif",
+  jfif: "image/jpeg", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif",
   webp: "image/webp", avif: "image/avif", bmp: "image/bmp",
 }));
 
@@ -58,7 +60,8 @@ function AttachmentCard({ file }: { file: ChatAttachment }) {
       {mime && !failed && (
         <button type="button" aria-label={`Preview ${name}`} disabled={!url} onClick={() => setOpen(true)}
           className="block aspect-video w-full cursor-zoom-in bg-muted/60 focus-visible:inset-ring-2 focus-visible:inset-ring-ring">
-          {url && <img src={url} alt={name} className="size-full object-contain" onError={() => setFailed(true)} />}
+          {url ? <img src={url} alt={name} className="size-full object-contain" onError={() => setFailed(true)} />
+            : <Spinner className="mx-auto size-4 text-muted-foreground" aria-label="Loading preview" />}
         </button>
       )}
       <button type="button" title={name} aria-label={`Save ${name}`} disabled={!client || saving} onClick={() => void download()}
@@ -89,4 +92,19 @@ export function ChatMessageBody({ body, children }: { body: string; children: (t
       {files.map((file, index) => <AttachmentCard key={file.id + file.name + index} file={file} />)}
     </div>}
   </>;
+}
+
+/** Keep the same footprint as AttachmentCard until the saved message replaces this one. */
+export function SendingAttachments({ items }: { items: Attachment[] }) {
+  return <div className="flex min-w-0 flex-col items-end gap-2 not-first:mt-2">
+    {items.map(item => <div key={item.id} className="w-64 max-w-full overflow-hidden rounded-xl border border-border bg-card/80">
+      {item.previewUrl ? <img src={item.previewUrl} alt={item.name} className="aspect-video w-full bg-muted/60 object-contain" />
+        : images.has(item.name.split(".").pop()?.toLowerCase() ?? "") && <div className="aspect-video w-full bg-muted/60" />}
+      <div className="flex items-center gap-2 px-3 py-2.5 text-xs">
+        <FileIcon name={item.name} className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+        <Spinner aria-label="Sending attachment" className="size-4 shrink-0 text-muted-foreground" />
+      </div>
+    </div>)}
+  </div>;
 }

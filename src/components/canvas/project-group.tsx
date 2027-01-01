@@ -195,9 +195,12 @@ function Helpers({ who, state, preview, children }: { who: GroupMember[]; state:
     <div className="mt-4">
       <button type="button" className="group-helpers" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
         <span className="group-faces shrink-0" aria-hidden="true">{who.slice(0, 3).map((m) => <MemberFace key={m.id} member={m} size={20} />)}</span>
-        <span className="shrink-0"><span className="font-medium text-foreground">{names}</span> {state === "reported" ? "reported" : who.length > 1 ? "are working" : "is working"}</span>
-        {state === "working" && <Spinner role="presentation" aria-hidden="true" className="size-3.5 shrink-0" />}
-        <span className="min-w-0 flex-1 truncate">{!open && preview}</span>
+        <span className="min-w-0 truncate font-medium text-foreground" title={names}>{names}</span>
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          {state === "working" && <Spinner role="presentation" aria-hidden="true" className="size-3.5 shrink-0" />}
+          {state === "reported" ? "Reported" : "Working"}
+        </span>
+        {!open && preview && <span className="min-w-0 flex-1 truncate">{preview}</span>}
         <IconChevronRight aria-hidden="true" className="group-helpers-mark size-3.5 shrink-0" />
       </button>
       {open && <div id={id} className="ml-3.5 border-l border-border pb-1 pl-4">{children}</div>}

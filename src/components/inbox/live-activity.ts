@@ -58,3 +58,11 @@ export function transcriptActivity(entries: readonly TranscriptEntry[]): string 
   }
   return last;
 }
+
+// Prefer a specific tool description. A terminal repaint is not another command.
+export function currentActivity(task: string, known: string) {
+  const live = known.startsWith("Last step: ") ? "" : known;
+  const [command, background] = task.split(" · ");
+  const label = live && live !== "Running a command" ? live : command || live;
+  return label && background ? label + " · " + background : label;
+}

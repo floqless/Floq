@@ -25,7 +25,11 @@ export function useAttachments() {
     }));
     if (made.length) setItems((list) => [...list, ...made]);
   }, []);
-  const addFiles = useCallback((files: File[]) => browserUploadItems(files, add), [add]);
+  const addFiles = useCallback((files: File[]) => browserUploadItems(files.map(file => {
+    // Windows clipboard items may have a JFIF extension but no MIME type.
+    if (!/\.jfif$/i.test(file.name) && !/^image\/(?:jfif|pjpeg)$/i.test(file.type)) return file;
+    return new File([file], file.name.replace(/\.jfif$/i, ".jpg"), { type: "image/jpeg", lastModified: file.lastModified });
+  }), add), [add]);
   const remove = useCallback((id: string) => {
     setItems((list) => {
       const gone = list.find((item) => item.id === id);

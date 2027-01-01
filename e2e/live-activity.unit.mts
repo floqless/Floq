@@ -1,6 +1,7 @@
+import { alreadyShown } from "../src/lib/claude-progress.ts";
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
-import { terminalActivity, transcriptActivity, commandActivity } from "../src/components/inbox/live-activity.ts";
+import { currentActivity, terminalActivity, transcriptActivity, commandActivity } from "../src/components/inbox/live-activity.ts";
 import type { TranscriptEntry } from "../src/components/inbox/transcript-model.ts";
 
 test("Claude wait and background count without command arguments or output", () => {
@@ -16,4 +17,18 @@ test("activity belongs to this turn, with a last step distinct from live work", 
   assert.equal(transcriptActivity([row,{type:"user",text:"new turn"} as TranscriptEntry]),"");
   assert.equal(transcriptActivity([{type:"tool",tool:{kind:"command",status:"done",command:"npm test"}} as TranscriptEntry]),"Last step: Running tests");
   assert.equal(transcriptActivity([{type:"thinking",text:"private"} as TranscriptEntry]),"");
+});
+
+test("one current command label wins over stale history and duplicated terminal status", () => {
+  const running = "Running a command";
+  assert.equal(currentActivity(running, "Last step: " + running), running);
+  assert.equal(currentActivity(running + " · 1 background task", running), running + " · 1 background task");
+  assert.equal(currentActivity(running, "Running tests"), "Running tests");
+  assert.equal(currentActivity("", "Last step: " + running), "");
+});
+
+test("terminal progress does not repeat formatted or wrapped transcript text", () => {
+  assert.ok(alreadyShown("Replace Carteira with **BEAUTY**.", "Replace Carteira with BEAUTY."));
+  assert.ok(alreadyShown("Check the report.", "Check the re port."));
+  assert.ok(!alreadyShown("Check the report.", "Check the results."));
 });
