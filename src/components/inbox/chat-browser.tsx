@@ -57,6 +57,11 @@ function PanelControl({ agents, device, execute, destination }: {
       try {
         const { request } = await client[device](id, owner, manualRef.current ? { manual: true } : reply);
         if (stopped) { void release(id); return; }
+        const kind = device === "chatBrowserPoll" ? "browser" : "tiny";
+        if (pending?.started && pending.session === id && pending.kind === kind && live[kind] === session && activeChat?.accepts(id)
+            && (kind === "browser" || binding?.slot)) {
+          pending.finish(manualRef.current ? "The user has control." : undefined);
+        }
         if (request) {
           let result = "Another action is running. Try again when the panel is visible and idle.";
           if (!manualRef.current && !busy && (!document.hidden || device === "tinyDroidPoll")) {
@@ -118,7 +123,7 @@ function address(input: string) {
 
 // Native supports one live viewer of each kind. Keep its handle in memory
 // across chat navigation, never in persisted chat history.
-type Panel = { chat: string; owner: string; manual: boolean; url: string; online: boolean; debug: boolean };
+type Panel = { chat: string; groupProject?: string; members?: (string | null)[]; owner: string; manual: boolean; url: string; online: boolean; debug: boolean };
 const live: { browser?: Panel; tiny?: Panel } = {};
 const PanelSession = createContext<Panel | null>(null);
 // The device lease belongs to the app, not to the currently mounted chat.
@@ -171,7 +176,32 @@ function TinyControlSlot({ agents, owner, projectId }: { agents: Agent[]; owner:
   return <div className="contents" ref={ref} />;
 }
 
+type LaunchKind = "browser" | "tiny";
+type Launch = { id: string; session: string; kind: LaunchKind };
+let pending: (Launch & { started?: boolean; finish: (error?: string) => void }) | null = null;
+let activeChat: { accepts: (id: string) => boolean; show: (kind: LaunchKind) => void } | null = null;
+
+export function requestPanel(frame: Launch, navigate: (projectId?: string) => void, reply: (error?: string) => void) {
+  if (pending) return reply("A panel is opening.");
+  if (live.browser?.manual || live.tiny?.manual) return reply("The user has control.");
+  const existing = live[frame.kind];
+  if (existing && !existing.members?.includes(frame.session)) return reply("This panel belongs to another chat.");
+  const timer = window.setTimeout(() => finish("The panel did not become ready."), 40000);
+  function finish(error?: string) {
+    if (pending?.id !== frame.id) return;
+    window.clearTimeout(timer);
+    pending = null;
+    reply(error);
+  }
+  pending = { ...frame, finish };
+  if (activeChat?.accepts(frame.session)) activeChat.show(frame.kind);
+  else navigate(existing?.groupProject);
+}
+
+export function cancelPanelRequest() { pending?.finish("Desktop disconnected."); }
+
 function closePanel(kind: keyof typeof live) {
+  if (pending?.kind === kind) pending.finish("Panel closed.");
   const panel = live[kind];
   if (!panel) return;
   delete live[kind];
@@ -207,6 +237,32 @@ export function ChatBrowser({ children, groupId, projectId, agents, share }: { p
     setOpen(kind === "browser" && !open);
     setTiny(kind === "tiny" && !tiny);
   };
+  const [launchTiny, setLaunchTiny] = useState(0);
+  useLayoutEffect(() => {
+    session.groupProject = groupId ? projectId : undefined;
+    session.members = agents.map(agent => agent.sessionId);
+    const entry = {
+      accepts: (id: string) => agents.some(a => a.sessionId === id),
+      show: (kind: LaunchKind) => {
+        if (!pending || pending.started) return;
+        pending.started = true;
+        if (session.manual) return pending?.finish("The user has control.");
+        if (live[kind] && live[kind] !== session) return pending?.finish("This panel belongs to another chat.");
+        if (kind === "browser") {
+          if (tiny) return pending?.finish("TinyDroid is open. Close it before switching panels.");
+          if (!open) togglePanel("browser");
+        } else {
+          if (open) return pending?.finish("Browser is open. Close it before switching panels.");
+          if (session.url && !session.debug) return pending?.finish("Android SDK Platform-Tools required for agent control.");
+          if (!tiny) togglePanel("tiny");
+          setLaunchTiny(n => n + 1);
+        }
+      },
+    };
+    activeChat = entry;
+    if (pending && entry.accepts(pending.session)) entry.show(pending.kind);
+    return () => { if (activeChat === entry) activeChat = null; };
+  });
   const toggle = () => togglePanel("browser");
   const toggleTiny = () => togglePanel("tiny");
   const pin = () => {
@@ -219,7 +275,7 @@ export function ChatBrowser({ children, groupId, projectId, agents, share }: { p
     <div className="chat-split">
       {children}
       <PanelSession value={session}>
-      {tiny && <TinyPane projectId={projectId} agents={agents} close={toggleTiny} />}
+      {tiny && <TinyPane launch={launchTiny} projectId={projectId} agents={agents} close={toggleTiny} />}
       {open && <BrowserPane agents={agents} close={toggle} pin={key ? pin : undefined} pinned={pinned} share={share} />}
       </PanelSession>
     </div>
@@ -394,7 +450,7 @@ function geometry(element: HTMLElement) {
   return [left, top, width, height].map((v) => Math.round(v * window.devicePixelRatio));
 }
 
-function TinyPane({ agents, close, projectId }: { projectId?: string; agents: Agent[]; close: () => void }) {
+function TinyPane({ agents, close, projectId, launch }: { launch: number; projectId?: string; agents: Agent[]; close: () => void }) {
   const session = useContext(PanelSession)!;
   const [owner, setOwner] = useState(session.debug ? session.owner : "");
   const [installing, setInstalling] = useState(false);
@@ -402,6 +458,12 @@ function TinyPane({ agents, close, projectId }: { projectId?: string; agents: Ag
   const [running, setRunning] = useState(!!session.url);
   const [url, setUrl] = useState(session.url);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (launch && pending?.kind === "tiny" && !session.url) {
+      setError("");
+      setRunning(true);
+    }
+  }, [launch, session]);
   useEffect(() => {
     if (!running || session.url) return;
     const owner = session.owner;
@@ -418,9 +480,9 @@ function TinyPane({ agents, close, projectId }: { projectId?: string; agents: Ag
       Object.assign(session, { url: address, debug, online });
       setUrl(address);
       if (debug) setOwner(owner);
-      else toast.error("Manual control only. Install Android SDK Platform-Tools for agent access.");
+      else { if (pending?.kind === "tiny") pending.finish("Android SDK Platform-Tools required."); toast.error("Manual control only. Install Android SDK Platform-Tools for agent access."); }
     }).catch(e => {
-      if (!disposed) { setError(String(e)); setRunning(false); }
+      if (!disposed) { if (pending?.kind === "tiny") pending.finish("Android failed to start. See the TinyDroid panel."); setError(String(e)); setRunning(false); }
     });
     return () => {
       disposed = true;
@@ -428,6 +490,7 @@ function TinyPane({ agents, close, projectId }: { projectId?: string; agents: Ag
     };
   }, [online, running, session]);
   const stopDevice = () => {
+    if (pending?.kind === "tiny") pending.finish("Android startup cancelled.");
     bindDevice(null);
     void invoke("tiny_stop", { owner: session.owner }).catch(() => {});
     Object.assign(session, { url: "", manual: false, debug: false, owner: crypto.randomUUID() });

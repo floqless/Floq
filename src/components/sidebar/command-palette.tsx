@@ -49,7 +49,7 @@ const matchScore: typeof defaultFilter = (value, search, keywords) => {
 
 /** Ctrl/Cmd+K palette to jump to views, sessions and settings. */
 export default function CommandPalette() {
-    const { info, user, sessions, projects, searchOpen, setSearchOpen, navigate, openCanvas, openSession, openSettings, setNewAgentOpen } =
+    const { client, activeOrganizationId, info, user, sessions, projects, searchOpen, setSearchOpen, navigate, openCanvas, openSession, openSettings, setNewAgentOpen } =
         useRuntime();
     const localMode = isLocalMode(info?.server.capabilities);
     const localOwner = isLocalOwner(user);
@@ -58,6 +58,18 @@ export default function CommandPalette() {
     const inputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => { if (!searchOpen) setQuery(""); }, [searchOpen]);
+
+    const [secretNames, setSecretNames] = useState<string[]>([]);
+    const searching = searchOpen && !!query.trim();
+    useEffect(() => {
+        setSecretNames([]);
+        if (!searching || !client?.secrets) return;
+        let cancelled = false;
+        void client.secrets().then(entries => {
+            if (!cancelled) setSecretNames(entries.map(entry => entry.name));
+        }).catch(() => {});
+        return () => { cancelled = true; };
+    }, [client, activeOrganizationId, searching]);
 
     const isAdmin = useIsAdmin();
     const settingsHits = useMemo(
@@ -132,6 +144,11 @@ export default function CommandPalette() {
                         {standingSupported !== false && <CommandItem onSelect={run(() => openNewStandingApproval())}><IconShieldPlus />New standing approval</CommandItem>}
                         <CommandItem onSelect={run(() => openSettings())}><IconSettings />Settings</CommandItem>
                     </CommandGroup>
+                    {searching && secretNames.length > 0 && <CommandGroup heading="Secrets">
+                        {secretNames.map(name => <CommandItem key={name} value={name} onSelect={run(() => navigate("secrets", name))}>
+                            <IconLock /><span className="min-w-0 truncate font-mono">{name}</span><CommandShortcut>Secret</CommandShortcut>
+                        </CommandItem>)}
+                    </CommandGroup>}
                     {bots.length > 0 && <CommandGroup heading="Bots">
                         {bots.map((bot) => <CommandItem key={bot.id} value={`bot ${bot.name} ${bot.job} ${bot.id}`} onSelect={run(() => navigate("bot", bot.id))}>
                             <BotAvatar bot={bot} size={20} badge={false} /><span className="min-w-0 flex-1 truncate">{bot.name}</span><CommandShortcut className="max-w-[50%] truncate">{bot.job}</CommandShortcut>

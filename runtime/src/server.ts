@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseStart } from "./transcode.js";
-import { ChatBrowserRelay } from "./chatBrowser.js";
+import { ChatBrowserRelay, PanelLaunches } from "./chatBrowser.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { DEFAULT_MAX_UPLOAD_BYTES } from "./attachments.js";
 import { serveChatAttachment } from "./chatAttachment.js";
@@ -157,6 +157,7 @@ function toolkitProvider(provider: string): "claude" | "codex" {
 }
 
 export function createRuntimeServer({ config, setupToken: setupTokenDep, manager, auth, settings, github, vault, orchestrator, links, notes, wired, subagents, memories, pool, credentials, claudeOauth, usage, claudeConnectors, fallback, claudeAccounts, skills, gitReview, workspaceFiles, artifacts, tasks, projectTasks: sharedProjectTasks, automations: sharedAutomations, channels: sharedChannels, channelThreads: sharedChannelThreads, channelRoutines: sharedChannelRoutines, shards, plugins, modelRouting, browser, browserMcp, browserLinks, notifications: sharedNotifications }: Deps) {
+  const launches = new PanelLaunches();
   const chatBrowser = new ChatBrowserRelay();
   const tinyDroid = new ChatBrowserRelay("TinyDroid");
   const channels = sharedChannels ?? new Channels(pool, manager, orchestrator);
@@ -617,7 +618,20 @@ export function createRuntimeServer({ config, setupToken: setupTokenDep, manager
         case "tinydroid":
         case "browser/chat": {
           await orchestrator.toolkitCaller(userId, sessionId, false);
-          return send(res, 200, { result: await (url.pathname === "/internal/tinydroid" ? tinyDroid : chatBrowser).execute(userId, sessionId, body.args) });
+          const android = path === "tinydroid";
+          const args = body.args;
+          if (Array.isArray(args) && args[0] === (android ? "start" : "open")) {
+            if (args.length > (android ? 1 : 2)) throw badRequest("Unexpected launch arguments");
+            if (args.length === 2) {
+              if (typeof args[1] !== "string" || args[1].length > 2048 || !/^https?:\/\//i.test(args[1]) || !URL.canParse(args[1])) throw badRequest("Expected an HTTP or HTTPS URL");
+              const address = new URL(args[1]);
+              if (address.username || address.password) throw badRequest("Credentials in URLs are not allowed");
+            }
+            await launches.open(userId, sessionId, android ? "tiny" : "browser");
+            const result = args.length === 2 ? await chatBrowser.execute(userId, sessionId, ["go", args[1]]) : android ? "TinyDroid ready" : "Browser ready";
+            return send(res, 200, { result });
+          }
+          return send(res, 200, { result: await (android ? tinyDroid : chatBrowser).execute(userId, sessionId, args) });
         }
         case "browser/list":
         case "browser/link":
@@ -2695,6 +2709,19 @@ const wsToken = (req: IncomingMessage, url: URL): string | null => {
           const live: LivePeer = { ws, userId, authSessionId, headers };
           livePeers.add(live);
           ws.on("close", () => livePeers.delete(live));
+          const desktop = (frame: unknown) => ws.send(JSON.stringify(frame));
+          let disconnect: (() => void) | undefined;
+          ws.on("message", raw => {
+            const text = raw.toString();
+            if (text.length > 1024) return;
+            try {
+              const frame = JSON.parse(text);
+              if (frame?.type === "panel-host") disconnect ??= launches.connect(userId, desktop);
+              if (frame?.type === "panel-result" && typeof frame.id === "string")
+                launches.acknowledge(userId, desktop, frame.id, frame.ok === true ? undefined : String(frame.error || "Panel unavailable"));
+            } catch { /* Ignore unrelated event frames. */ }
+          });
+          ws.on("close", () => disconnect?.());
           const off = links.hub.subscribe(userId, (event) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event)); });
           const offPorts = portRequests.subscribe(userId, (frame) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame)); });
           const emitInboxRef = async (prefix: string, refId: string) => {

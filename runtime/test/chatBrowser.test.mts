@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ChatBrowserRelay } from "../src/chatBrowser.js";
+import { ChatBrowserRelay, PanelLaunches } from "../src/chatBrowser.js";
 
 test("desktop grants exactly one session, delivers once, revokes pending actions", async () => {
   const relay = new ChatBrowserRelay();
@@ -139,4 +139,48 @@ test("shot saves a large PNG in the project's Artifacts directory without printi
     assert.ok(output.startsWith(join(root, "TinyDroid-")) && output.trim().endsWith(".png"));
     assert.deepEqual(readFileSync(output.trim()), bytes);
   } finally { server.close(); rmSync(root, {recursive: true, force: true}); }
+});
+
+test("panel launch targets one desktop and requires its own acknowledgement", async () => {
+  const launches = new PanelLaunches();
+  const frames: Array<{ id: string; session: string; kind: string }> = [];
+  const desktop = (frame: typeof frames[number]) => { frames.push(frame); };
+  const off = launches.connect("u", desktop);
+  assert.throws(() => launches.open("other", "a", "tiny"));
+  const opened = launches.open("u", "a", "browser");
+  assert.equal(frames[0].session, "a");
+  assert.equal(frames[0].kind, "browser");
+  launches.acknowledge("u", () => {}, frames[0].id);
+  assert.throws(() => launches.open("u", "b", "tiny"));
+  launches.acknowledge("u", desktop, frames[0].id);
+  await opened;
+  const denied = launches.open("u", "b", "tiny");
+  launches.acknowledge("u", desktop, frames[1].id, "The user has control.");
+  await assert.rejects(denied, /user has control/);
+  const pending = launches.open("u", "b", "tiny");
+  off();
+  await assert.rejects(pending, /disconnected/);
+});
+
+test("CLI requests visible panels, keeping Android package open distinct", async () => {
+  const requests: unknown[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const part of req) raw += part;
+    requests.push([req.url, JSON.parse(raw).args]);
+    res.end(JSON.stringify({ result: "Ready" }));
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const cli = fileURLToPath(new URL("../image/floq.mts", import.meta.url));
+    for (const args of [["browser", "chat", "open", "https://example.org/"], ["tinydroid", "start"]]) {
+      const child = spawn(process.execPath, ["--import", "tsx", cli, ...args], {
+        env: { ...process.env, FLOQ_API_URL: "http://127.0.0.1:" + address.port, FLOQ_AGENT_TOKEN: "test" },
+      });
+      assert.equal(await new Promise(resolve => child.on("close", resolve)), 0);
+    }
+    assert.deepEqual(requests, [["/internal/browser/chat", ["open", "https://example.org/"]], ["/internal/tinydroid", ["start"]]]);
+  } finally { server.close(); }
 });

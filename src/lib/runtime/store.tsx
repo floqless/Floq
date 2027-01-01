@@ -207,6 +207,7 @@ interface RuntimeContextValue {
   pluginViewId: string | null;
   /** Bot whose page is showing, otherwise null. */
   botViewId: string | null;
+  secretViewName?: string | null;
   /** Project whose agents are shown as a chat (null in every other view). */
   chatProjectId: string | null;
   /** Select a project and open its Agent Canvas. */
@@ -310,6 +311,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const canvasProjectId = view === "canvas" ? history.stack[history.index].arg : null;
   const pluginViewId = view === "plugin" ? history.stack[history.index].arg : null;
   const chatProjectId = view === "chat" ? history.stack[history.index].arg : null;
+  const secretViewName = view === "secrets" ? history.stack[history.index].arg : null;
   const botViewId = view === "bot" ? history.stack[history.index].arg : null;
   const historyRef = useRef(history);
   historyRef.current = history;
@@ -330,7 +332,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     setSettingsOpen(false);
     const entry: HistoryEntry = plugin ?? {
       view: next,
-      arg: next === "session" ? (arg ?? selectedRef.current) : next === "canvas" || next === "chat" ? (arg ?? activeProjectIdRef.current) : next === "plugin" || next === "bot" ? arg ?? null : null,
+      arg: next === "session" ? (arg ?? selectedRef.current) : next === "canvas" || next === "chat" ? (arg ?? activeProjectIdRef.current) : next === "plugin" || next === "bot" || next === "secrets" ? arg ?? null : null,
     };
     const current = h.stack[h.index];
     const pushed = pushEntry(h, entry);
@@ -1223,6 +1225,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       canvasProjectId,
       pluginViewId,
       botViewId,
+      secretViewName,
       chatProjectId,
       openCanvas,
       navigate,
@@ -1308,6 +1311,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       canvasProjectId,
       pluginViewId,
       botViewId,
+      secretViewName,
       chatProjectId,
       openCanvas,
       navigate,

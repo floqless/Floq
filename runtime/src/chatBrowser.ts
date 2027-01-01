@@ -65,7 +65,7 @@ export class ChatBrowserRelay {
 
   execute(user: string, session: string, args: unknown) {
     const lease = this.leases.get(JSON.stringify([user, session]));
-    if (!lease) throw forbidden(`No active ${this.device} panel in this chat. Open or start it first.`);
+    if (!lease) throw forbidden(`No active ${this.device} panel in this chat. Run ${this.device === "Browser" ? "floq browser chat open" : "floq tinydroid start"} first.`);
     if (lease.manual) throw forbidden("The user has control. Wait for them to return control to agents.");
     if (lease.pending) throw conflict(`A ${this.device} action is already running`);
     if (this.device === "TinyDroid") {
@@ -93,5 +93,49 @@ function validTinyInput(args: unknown): args is string[] {
     case "tap": case "swipe":
       return values.length === (command === "tap" ? 2 : 4) && values.every(v => /^\d{1,4}$/.test(v));
     default: return false;
+  }
+}
+
+type Desktop = (frame: { type: "panel-launch"; id: string; session: string; kind: "browser" | "tiny" }) => void;
+
+// One desktop handles a launch. Only that same authenticated socket may acknowledge it.
+export class PanelLaunches {
+  private desktops = new Map<string, Set<Desktop>>();
+  private pending = new Map<string, { desktop: Desktop; id: string; finish: (error?: string) => void }>();
+
+  connect(user: string, desktop: Desktop) {
+    const peers = this.desktops.get(user) ?? new Set<Desktop>();
+    peers.add(desktop);
+    this.desktops.set(user, peers);
+    return () => {
+      peers.delete(desktop);
+      if (!peers.size) this.desktops.delete(user);
+      const task = this.pending.get(user);
+      if (task?.desktop === desktop) task.finish("Floq desktop disconnected.");
+    };
+  }
+
+  acknowledge(user: string, desktop: Desktop, id: string, error?: string) {
+    const task = this.pending.get(user);
+    if (task && task.desktop === desktop && task.id === id) task.finish(error);
+  }
+
+  open(user: string, session: string, kind: "browser" | "tiny") {
+    const desktop = [...(this.desktops.get(user) ?? [])].pop();
+    if (!desktop) throw conflict("Floq Native on Windows must be connected.");
+    if (this.pending.has(user)) throw conflict("A panel is already opening.");
+    return new Promise<void>((resolve, reject) => {
+      const id = randomUUID();
+      const timer = setTimeout(() => finish("Panel did not become ready. Check Floq Native."), 45000);
+      const finish = (error?: string) => {
+        clearTimeout(timer);
+        this.pending.delete(user);
+        if (error) reject(conflict(error.slice(0, 240)));
+        else resolve();
+      };
+      this.pending.set(user, { desktop, id, finish });
+      try { desktop({ type: "panel-launch", id, session, kind }); }
+      catch { finish("Floq desktop disconnected."); }
+    });
   }
 }

@@ -29,10 +29,16 @@ import { ViewSecretDialog } from "./view-secret-dialog";
 
 export default function SecretsPage() {
     const client = useClient();
-    const { info } = useRuntime();
+    const { info, secretViewName, searchOpen } = useRuntime();
     const canView = Boolean(info?.server.capabilities?.includes("vault-view"));
     const canTransfer = Boolean(info?.server.capabilities?.includes("vault-transfer"));
     const [secrets, setSecrets] = useState<SecretInfo[] | null>(null);
+    const match = useRef<HTMLTableRowElement>(null);
+    useEffect(() => {
+        if (!searchOpen && secretViewName && secrets) {
+            match.current?.scrollIntoView({ block: "center" });
+        }
+    }, [secretViewName, secrets, searchOpen]);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [editing, setEditing] = useState<SecretInfo | null>(null);
     const [formOpen, setFormOpen] = useState(false);
@@ -156,7 +162,7 @@ export default function SecretsPage() {
                     </TableHeader>
                     <TableBody>
                         {secrets.map((secret) => (
-                            <TableRow key={secret.name}>
+                            <TableRow key={secret.name} ref={secret.name === secretViewName ? match : undefined} data-state={secret.name === secretViewName ? "selected" : undefined}>
                                 <TableCell className="font-mono text-xs">{secret.name}</TableCell>
                                 <TableCell className="max-w-40 truncate text-muted-foreground">{secret.description}</TableCell>
                                 <TableCell className="whitespace-normal text-xs">{EXPOSURE_LABEL[secret.expose]}</TableCell>
