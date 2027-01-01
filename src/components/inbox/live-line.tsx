@@ -23,7 +23,7 @@ export function LiveLine({ children, since, detail, className }: { children: Rea
   return (
     <div className={cn("live-line", className)}>
       <span className="live-mark" aria-hidden="true"><i /><i /><i /></span>
-      <p role="status" className="live-text min-w-0 truncate">{children}</p>
+      <p role="status" className="live-text min-w-0 break-words">{children}</p>
       <span className="shrink-0 text-xs tabular-nums" aria-hidden="true">{[elapsed(now - from), detail].filter(Boolean).join(" · ")}</span>
     </div>
   );

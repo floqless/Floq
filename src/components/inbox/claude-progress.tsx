@@ -1,3 +1,5 @@
+import { LiveLine } from "./live-line";
+import { terminalActivity, transcriptActivity } from "./live-activity";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { claudeProgress } from "@/lib/claude-progress";
@@ -8,17 +10,22 @@ import { registerUnicode11 } from "@/lib/terminal-unicode";
 
 // Read the same screen as Canvas, without opening a renderer or sending input or resize frames.
 // This is a temporary status only. Never put terminal output in the conversation history.
-export function ClaudeProgress({ session, transcript, follow }: {
-  session?: SessionSummary;
+export function AgentProgress({ session, transcript, follow, since, className, queued }: {
+  session?: SessionSummary | null;
   transcript?: AgentTranscript;
   follow: () => void;
+  since?: string | null;
+  className?: string;
+  queued?: string;
 }) {
   const { client } = useRuntime();
   const id = session?.provider === "claude" && session.state === "running" ? session.id : null;
   const [line, setLine] = useState("");
+  const [task, setTask] = useState("");
   const latest = useRef(follow);
   latest.current = follow;
   useEffect(() => {
+    setTask("");
     setLine("");
     if (!id || !client || !client.streamUrl) return;
     let socket: WebSocket | undefined;
@@ -35,10 +42,11 @@ export function ClaudeProgress({ session, transcript, follow }: {
     };
     const connect = () => {
       stop();
+      setTask("");
       setLine("");
       if (document.hidden) return;
       const ws = socket = new WebSocket(client.streamUrl(id, 0));
-      ws.onclose = () => { retry = window.setTimeout(connect, 5000); };
+      ws.onclose = () => { setTask(""); setLine(""); retry = window.setTimeout(connect, 5000); };
       ws.onmessage = (event) => {
         let frame: ServerFrame;
         try { frame = JSON.parse(String(event.data)); } catch { return; }
@@ -59,7 +67,9 @@ export function ClaudeProgress({ session, transcript, follow }: {
             const buf = term.buffer.active;
             const lines = [];
             for (let i = buf.baseY; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
-            setLine(claudeProgress(lines.join("\n")));
+            const screen = lines.join("\n");
+            setTask(terminalActivity(screen));
+            setLine(claudeProgress(screen));
           }, 300);
         });
       };
@@ -70,5 +80,13 @@ export function ClaudeProgress({ session, transcript, follow }: {
   }, [client, id]);
   const visible = line && !transcript?.entries.some((e) => e.type === "text" && e.text.replace(/\s+/g, " ").includes(line));
   useLayoutEffect(() => { if (visible) latest.current(); }, [visible, line]);
-  return visible ? <p role="status" className="chat-text break-words">{line}</p> : null;
+  const known = transcriptActivity(transcript?.entries ?? []);
+  const status = task && known && !known.startsWith("Last step: ") && !task.startsWith(known) && task !== "Running a command"
+    ? task + " ? " + known
+    : task === "Running a command" && known && !known.startsWith("Last step: ") ? known : task || known || "Waiting for the next activity update";
+  return <>
+    {visible && !queued && <p role="status" className="chat-text break-words">{line}</p>}
+    <LiveLine since={since} detail="total" className={className}>{status}</LiveLine>
+    {queued && <p className="text-xs text-muted-foreground">{queued}</p>}
+  </>;
 }
